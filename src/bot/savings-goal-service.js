@@ -4,6 +4,8 @@ const { parseMoney } = require('../expense-parser');
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { normalizeText } = require('./text-utils');
+const { BRL_AMOUNT, formatBrlCents, parseBrlCents } = require('./brl-cents');
+const { savingsScenarios, validRates } = require('./savings-scenarios');
 
 const SAVINGS_GOAL_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
 const MONEY_PATTERN_TEXT = '(?:R\\$\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:[,.]\\d{1,2})?';
@@ -81,8 +83,71 @@ function topCategory(expenses) {
     .sort((a, b) => b.total - a.total || a.categoria.localeCompare(b.categoria))[0] || null;
 }
 
+const SIMULATION_USAGE = [
+  'Informe a renda líquida do mês e os gastos já comprometidos (contas, parcelas e outras despesas do mês).',
+  'Exemplo: simular economia 4000 gastos 3500',
+  'Com renda cadastrada, use: simular economia gastos 3500.',
+  'Se você não tem gastos comprometidos, informe gastos 0.',
+].join('\n');
+
+const SIMULATION_PATTERN = new RegExp(
+  `^simular\\s+economia\\s+(?:(${BRL_AMOUNT.source})\\s+)?gastos\\s+(${BRL_AMOUNT.source})$`,
+  'i'
+);
+
+function parseSavingsSimulationCommand(text) {
+  const command = String(text || '').trim();
+  if (!/^simular\s+economia(?:\s|$)/i.test(command)) {
+    return null;
+  }
+  const match = command.match(SIMULATION_PATTERN);
+  if (!match) {
+    return { action: 'simulate', error: SIMULATION_USAGE };
+  }
+  const netIncomeCents = match[1] ? parseBrlCents(match[1]) : undefined;
+  const committedCents = parseBrlCents(match[2]);
+  if ((match[1] && !netIncomeCents) || committedCents === null) {
+    return { action: 'simulate', error: SIMULATION_USAGE };
+  }
+  return { action: 'simulate', netIncomeCents, committedCents };
+}
+
+function savingsSimulationMessage(command) {
+  const { availableCents, deficitCents, scenarios } = savingsScenarios(command);
+  let remainingLine = `Sobra com os gastos informados: ${formatBrlCents(availableCents)}.`;
+  if (deficitCents > 0) {
+    remainingLine = `Os gastos informados superam a renda em ${formatBrlCents(deficitCents)}. Nenhuma meta cabe agora.`;
+  }
+  const visibleScenarios = command.useSurplus && !availableCents ? [] : scenarios;
+
+  return [
+    '🎯 Simulação de economia do mês',
+    `Renda líquida: ${formatBrlCents(command.netIncomeCents)}. Gastos comprometidos: ${formatBrlCents(command.committedCents)}.`,
+    remainingLine,
+    '',
+    ...visibleScenarios.map(({ label, rate, targetCents, gapCents, fits }) => {
+      const status = deficitCents > 0 ? 'não cabe' : fits ? 'cabe' : `faltam ${formatBrlCents(gapCents)} de folga`;
+      const basis = command.useSurplus ? 'da sobra' : 'da renda';
+      return `${label} (${rate}% ${basis}): ${formatBrlCents(targetCents)} — ${status}.`;
+    }),
+    '',
+    'É uma simulação; nenhuma meta foi salva.',
+  ].join('\n');
+}
+
 function parseSavingsGoalCommand(text) {
+  const simulation = parseSavingsSimulationCommand(text);
+  if (simulation) {
+    return simulation;
+  }
   const command = normalizedCommand(text);
+
+  if (/^definir faixas de economia(?:\s|$)/.test(command)) {
+    const rates = command.match(/^definir faixas de economia (\d{1,3}) (\d{1,3}) (\d{1,3})$/)?.slice(1).map(Number);
+    return validRates(rates)
+      ? { action: 'rates', rates }
+      : { action: 'rates', error: 'Envie três percentuais crescentes entre 1 e 100. Exemplo: definir faixas de economia 10 17 33.' };
+  }
 
   if (/^(cancelar|remover)\s+(minha\s+)?meta(?:\s+de\s+economia)?$/.test(command)) {
     return {
@@ -258,14 +323,14 @@ function createSavingsGoalService({
     return Boolean(tag && session?.group === DEFAULT_GROUP && session?.user === tag);
   }
 
-  function currentGoalPath(session) {
+  function currentGoalPath(session, date) {
     const tag = normalizeAccessTag(session?.tag || session?.user);
 
-    return `grupos/${DEFAULT_GROUP}/usuarios/${tag}/metasEconomia/${dateUtils.monthKey()}`;
+    return `grupos/${DEFAULT_GROUP}/usuarios/${tag}/metasEconomia/${dateUtils.monthKey(date)}`;
   }
 
-  async function readCurrentGoal(session) {
-    const snap = await get(ref(db, currentGoalPath(session)));
+  async function readCurrentGoal(session, date) {
+    const snap = await get(ref(db, currentGoalPath(session, date)));
 
     return snap.val() || null;
   }
@@ -275,6 +340,29 @@ function createSavingsGoalService({
     const snap = await get(ref(db, `grupos/${DEFAULT_GROUP}/usuarios/${tag}/perfilFinanceiro`));
 
     return snap.val() || {};
+  }
+
+  async function installmentGoalImpact(session, date) {
+    if (!hasValidAccessSession(session)) {
+      return null;
+    }
+
+    const goal = await readCurrentGoal(session, date);
+    if (!goal || goal.ativo === false || !validPositiveNumber(goal.valorMeta)) {
+      return null;
+    }
+    const [expenses, profile] = await Promise.all([
+      transactionStore.listMonthlyExpensesWithIds({ group: DEFAULT_GROUP, user: session.user, date }),
+      readProfile(session),
+    ]);
+    const { rendaMensal, diferencaMeta } = buildGoalAnalysis({ expenses, goal, profile });
+    if (!rendaMensal || !Number.isFinite(diferencaMeta)) {
+      return null;
+    }
+    const detail = diferencaMeta < 0
+      ? `você está ${formatMoney(Math.abs(diferencaMeta))} abaixo da meta, considerando os gastos registrados.`
+      : `ainda cabem ${formatMoney(diferencaMeta)} em gastos sem comprometer a meta, considerando os gastos registrados.`;
+    return `🎯 Neste mês, com essa parcela: ${detail}`;
   }
 
   async function createGoal(session, parsedGoal) {
@@ -352,6 +440,23 @@ function createSavingsGoalService({
       return command.error;
     }
 
+    if (command.action === 'rates') {
+      const tag = normalizeAccessTag(session.tag || session.user);
+      await update(ref(db, `grupos/${DEFAULT_GROUP}/usuarios/${tag}/perfilFinanceiro`), { faixasEconomia: command.rates });
+      return `Faixas salvas sobre a renda líquida. Boa: ${command.rates[0]}% · Muito boa: ${command.rates[1]}% · Excelente: ${command.rates[2]}%.`;
+    }
+
+    if (command.action === 'simulate') {
+      const profile = await readProfile(session);
+      const netIncomeCents = command.netIncomeCents ?? Math.round(Number(profile.rendaMensal) * 100);
+      if (!Number.isSafeInteger(netIncomeCents) || netIncomeCents <= 0) {
+        return 'Informe sua renda líquida na simulação ou cadastre a renda com: recebo 3000 todo dia 5.';
+      }
+      const rates = validRates(profile.faixasEconomia) ? profile.faixasEconomia : undefined;
+      const useSurplus = !rates && command.netIncomeCents === undefined;
+      return savingsSimulationMessage({ ...command, netIncomeCents, rates, useSurplus });
+    }
+
     if (command.action === 'create') {
       return await createGoal(session, command.goal);
     }
@@ -368,6 +473,7 @@ function createSavingsGoalService({
   }
 
   return {
+    installmentGoalImpact,
     processarMetaEconomia,
   };
 }

@@ -1,5 +1,6 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
 const { parseMoney } = require('../expense-parser');
 const { createTransactionStore, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const {
@@ -273,10 +274,13 @@ function createExpenseService({
   dateUtils,
   db,
   firebaseOps,
+  now = () => new Date(),
   siteUrl,
   transactionStore: providedTransactionStore,
 }) {
-  const { dateParts, monthKey, todayIso } = dateUtils;
+  const dateParts = (date = now()) => dateUtils.dateParts(date);
+  const monthKey = (date = now()) => dateUtils.monthKey(date);
+  const todayIso = (date = now()) => dateUtils.todayIso(date);
   const { get, ref, remove, set } = firebaseOps;
   const transactionStore = providedTransactionStore || createTransactionStore({
     db,
@@ -323,7 +327,7 @@ function createExpenseService({
         nome: command.name,
         palavras: command.words,
       }])[0]?.palavras || [normalizeText(command.name)],
-      createdAt: new Date().toISOString(),
+      createdAt: now().toISOString(),
     };
 
     await set(ref(db, customCategoryPath(session.group, session.user, id)), category);
@@ -470,23 +474,34 @@ ${siteUrl}`;
     ].join('\n');
   }
 
-  async function registrarParcelamento(session, { valor, desc, parcelas }) {
-    if (!valor || valor <= 0) {
+  async function registrarParcelamento(session, { valor, desc, parcelas }, referenceDate = now()) {
+    const totalCents = Math.round(valor * 100);
+    if (!Number.isSafeInteger(totalCents) || totalCents <= 0) {
       return 'Qual foi o valor total? 💸';
     }
 
-    if (parcelas < 2 || parcelas > 60) {
+    if (!Number.isInteger(parcelas) || parcelas < 2 || parcelas > 60) {
       return 'Parcelas devem ser entre 2 e 60.';
     }
 
     const customCategories = await getCategoriasPersonalizadas(session);
     const category = detectarCategoria(desc, customCategories);
-    const installmentValue = Math.round((valor / parcelas) * 100) / 100;
-    const parcelaId = String(Date.now());
-    const today = new Date();
+    if (totalCents < parcelas) {
+      return 'Cada parcela precisa ter pelo menos R$ 0,01.';
+    }
+    const baseCents = Math.floor(totalCents / parcelas);
+    const extraCentCount = totalCents % parcelas;
+    const parcelaId = randomUUID();
+    const { year, month, day } = dateParts(referenceDate);
+    let lastDate = referenceDate;
 
     for (let index = 0; index < parcelas; index++) {
-      const date = new Date(today.getFullYear(), today.getMonth() + index, today.getDate());
+      const targetMonth = Number(month) - 1 + index;
+      const endOfMonth = new Date(Date.UTC(Number(year), targetMonth + 1, 0)).getUTCDate();
+      // Noon UTC retains the calendar day in the bot's Brazilian time zone.
+      const date = new Date(Date.UTC(Number(year), targetMonth, Math.min(Number(day), endOfMonth), 12));
+      const installmentCents = baseCents + (index < extraCentCount ? 1 : 0);
+      lastDate = date;
 
       await transactionStore.saveExpense({
         date,
@@ -495,7 +510,7 @@ ${siteUrl}`;
         user: session.user,
         expense: {
           desc: `${desc} (${index + 1}/${parcelas}x)`,
-          value: installmentValue,
+          value: installmentCents / 100,
           cat: category,
           date: todayIso(date),
           user: session.user,
@@ -504,17 +519,22 @@ ${siteUrl}`;
           parcelaNum: index + 1,
           parcelaTotal: parcelas,
           origem: 'bot',
-          createdAt: new Date().toISOString(),
+          createdAt: now().toISOString(),
         },
       });
     }
 
+    const last = dateParts(lastDate);
+    const chargeLine = extraCentCount
+      ? `${extraCentCount}x de ${formatMoney((baseCents + 1) / 100)} + ${parcelas - extraCentCount}x de ${formatMoney(baseCents / 100)}`
+      : `${parcelas}x de ${formatMoney(baseCents / 100)}`;
+
     return `💳 *${desc}* parcelado!
-💸 Total: ${formatMoney(valor)}
-📅 ${parcelas}x de ${formatMoney(installmentValue)}
+💸 Total: ${formatMoney(totalCents / 100)}
+📅 ${chargeLine}
 📂 Categoria: ${category}
 
-As parcelas foram lançadas nos próximos ${parcelas} meses.
+A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCase()}/${last.year}.
 
 🌐 Ver no site:
 ${siteUrl}`;
@@ -531,7 +551,9 @@ ${siteUrl}`;
     const customCategories = await getCategoriasPersonalizadas(session);
     const category = categoriaFinal(description, expense.cat, customCategories);
 
+    const recordedAt = now();
     await transactionStore.saveExpense({
+      date: recordedAt,
       group: session.group,
       phone: session.phone,
       user: session.user,
@@ -539,11 +561,11 @@ ${siteUrl}`;
         desc: description,
         value,
         cat: category,
-        date: expense.data || todayIso(),
+        date: expense.data || todayIso(recordedAt),
         user: session.user,
         viaBot: true,
         origem: source,
-        createdAt: new Date().toISOString(),
+        createdAt: recordedAt.toISOString(),
       },
     });
 

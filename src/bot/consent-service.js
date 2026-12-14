@@ -17,10 +17,12 @@ const COMMANDS = [
 const ACCEPT_PATTERN = /^(sim[, ]+)?(aceito|eu aceito|concordo|aceito os termos|aceitar ia)$/;
 const REFUSE_PATTERN = /^(nao aceito|não aceito|recuso|nao quero|não quero|nao concordo)$/;
 
-function consentNotice() {
+function consentNotice({ ollama = false } = {}) {
   return [
-    '🔒 Esse recurso usa IA externa (DeepSeek).',
-    'Envio só números agregados, percentuais, categorias e prazos — nunca nome, telefone, e-mail, tag, apelidos ou descrições dos seus gastos.',
+    ollama ? '🔒 Esse recurso usa uma instância Ollama configurada para o SalvaMoney.' : '🔒 Esse recurso usa IA externa (DeepSeek).',
+    ollama
+      ? 'Suas perguntas passam por filtros de privacidade. Para personalizar a resposta, uso dados agregados como categorias, orçamento e metas.'
+      : 'Envio só números agregados, percentuais, categorias e prazos — nunca nome, telefone, e-mail, tag, apelidos ou descrições dos seus gastos.',
     'Responda *aceito* para ativar ou *não aceito* para seguir só com respostas locais.',
     'Você pode desativar quando quiser: _desativar IA_.',
   ].join('\n');
@@ -96,7 +98,7 @@ function createConsentService({
   function requestConsent(session, pendingText = null) {
     markPrompt(sessionTag(session), pendingText);
 
-    return consentNotice();
+    return consentNotice({ ollama: Boolean(config?.ollama?.baseUrl) });
   }
 
   async function setAiState(tag, estado) {
@@ -153,6 +155,8 @@ function createConsentService({
     const matched = COMMANDS.find(({ pattern }) => pattern.test(command));
 
     if (!matched && (ACCEPT_PATTERN.test(command) || REFUSE_PATTERN.test(command))) {
+      if (config?.ollama?.baseUrl && !hasPrompt(tag)) return null;
+
       const state = await aiState(tag);
 
       if (!hasPrompt(tag) && state === 'aceito') {

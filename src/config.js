@@ -80,7 +80,15 @@ const config = {
   weeklyReportSchedulerEnabled: process.env.WEEKLY_REPORT_SCHEDULER_ENABLED !== 'false',
   requireRouteTokens: !['development', 'test'].includes(nodeEnv),
   port: process.env.PORT || 3000,
+  storageBackend: String(process.env.STORAGE_BACKEND || 'firebase').trim(),
+  databaseUrl: String(process.env.DATABASE_URL || '').trim(),
   features: resolveFeatureFlags(),
+  ollama: {
+    apiKey: String(process.env.OLLAMA_API_KEY || ''),
+    baseUrl: String(process.env.OLLAMA_BASE_URL || '').trim(),
+    model: String(process.env.OLLAMA_MODEL || 'qwen3.5:9b').trim(),
+    timeoutMs: envNumber('OLLAMA_TIMEOUT_MS', 10000),
+  },
   deepseek: {
     apiKey: String(process.env.DEEPSEEK_API_KEY || ''),
     baseUrl: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
@@ -104,7 +112,8 @@ const config = {
     circuitCooldownMs: envNumber('AI_CIRCUIT_COOLDOWN_MS', 60000),
     contextMaxMessages: envNumber('AI_CONTEXT_MAX_MESSAGES', 6),
     contextTtlMs: envNumber('AI_CONTEXT_TTL_MS', 24 * 60 * 60 * 1000),
-    consentVersion: process.env.AI_CONSENT_VERSION || '2026-09-v1',
+    consentVersion: process.env.AI_CONSENT_VERSION ||
+      (process.env.OLLAMA_BASE_URL?.trim() ? '2026-12-ollama-v1' : '2026-09-v1'),
   },
   budget: {
     monthlyBrl: envNumber('AI_MONTHLY_BUDGET_BRL', 60),
@@ -143,11 +152,15 @@ const config = {
 
 function validateEnv() {
   const requiredEnv = [
-    'FIREBASE_DB_URL',
     'EVOLUTION_API_URL',
     'EVOLUTION_API_KEY',
     'EVOLUTION_INSTANCE',
   ];
+  if (!['firebase', 'postgres'].includes(config.storageBackend)) {
+    console.error('❌ STORAGE_BACKEND deve ser firebase ou postgres.');
+    process.exit(1);
+  }
+  requiredEnv.push(config.storageBackend === 'postgres' ? 'DATABASE_URL' : 'FIREBASE_DB_URL');
 
   const missingEnv = requiredEnv.filter((key) => !process.env[key]);
 
@@ -162,7 +175,7 @@ function validateEnv() {
     Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS) ||
     Boolean(config.firebase.projectId && config.firebase.clientEmail && config.firebase.privateKey);
 
-  if (!hasServiceAccount) {
+  if (config.storageBackend === 'firebase' && !hasServiceAccount) {
     console.error(
       '❌ Configure credenciais do Firebase Admin: FIREBASE_SERVICE_ACCOUNT_BASE64, ' +
       'FIREBASE_SERVICE_ACCOUNT_JSON, GOOGLE_APPLICATION_CREDENTIALS ou ' +
@@ -172,7 +185,7 @@ function validateEnv() {
   }
 
   if (!config.groqApiKey) {
-    console.warn('⚠️ GROQ_API_KEY ausente. Sem IA, sem áudio e sem imagem.');
+    console.warn('⚠️ GROQ_API_KEY ausente. Áudio e imagem do WhatsApp ficam indisponíveis.');
   }
 
   if (!config.webhookToken) {
@@ -199,13 +212,17 @@ function validateEnv() {
 // Avisos de configuração sem valores secretos: apenas nomes de variáveis.
 function featureWarnings(currentConfig = config) {
   const warnings = [];
-  const { features = {}, deepseek = {}, brave = {}, pricing = {} } = currentConfig;
+  const { features = {}, deepseek = {}, brave = {}, ollama = {}, pricing = {} } = currentConfig;
 
-  if (features.conversationalAi && !deepseek.apiKey) {
+  if (ollama.baseUrl && !features.conversationalAi) {
+    warnings.push('⚠️ Configure FEATURE_CONVERSATIONAL_AI=true para ativar o Ollama.');
+  }
+
+  if (features.conversationalAi && !ollama.baseUrl && !deepseek.apiKey) {
     warnings.push('⚠️ FEATURE_CONVERSATIONAL_AI ativa sem DEEPSEEK_API_KEY. A IA conversacional usará somente regras locais.');
   }
 
-  if (features.conversationalAi && (
+  if (features.conversationalAi && !ollama.baseUrl && (
     pricing.deepseekInputUsdPerMTok === null ||
     pricing.deepseekOutputUsdPerMTok === null ||
     pricing.usdBrlRate === null

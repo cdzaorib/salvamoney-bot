@@ -2,6 +2,7 @@
 
 const { getContext } = require('./request-context');
 const { sanitizeMessages } = require('./privacy');
+const { createOllamaClient } = require('./ollama-client');
 
 // Tarefas que podem ir para a DeepSeek (e para o fallback GPT-OSS). Tarefas ligadas a
 // descrições de transações continuam fora da DeepSeek por regra de privacidade.
@@ -70,12 +71,20 @@ function createAiGateway({
   groqClient,
   logger = console,
   now = () => Date.now(),
+  ollamaClient = config?.ollama?.baseUrl ? createOllamaClient({ config }) : null,
 }) {
   const features = config?.features || {};
   const aiSettings = config?.ai || {};
   const maxRetries = Math.max(0, Math.min(1, Number(aiSettings.maxRetries ?? 1)));
 
-  const providers = [
+  const providers = config?.ollama?.baseUrl ? [
+    {
+      name: 'ollama',
+      available: () => Boolean(ollamaClient),
+      call: (request) => ollamaClient.chat(request),
+      timeoutMs: Number(config.ollama.timeoutMs || 10000),
+    },
+  ] : [
     {
       name: 'deepseek',
       available: () => Boolean(deepseekClient?.isConfigured?.()),
@@ -120,7 +129,7 @@ function createAiGateway({
       return 'tarefa_nao_permitida';
     }
 
-    if (requireConsent && context?.aiConsent !== true) {
+    if (context?.aiDisabled || ((requireConsent || config?.ollama?.baseUrl) && context?.aiConsent !== true)) {
       return 'sem_consentimento';
     }
 
@@ -141,7 +150,8 @@ function createAiGateway({
 
   // Reserva atômica do custo estimado antes de cada tentativa (inclusive retry).
   async function reserve(provider, request) {
-    if (!costTracker) {
+    // A instância Ollama é operada pelo dono do bot. A hospedagem é cobrada fora do contador de tokens.
+    if (!costTracker || provider === 'ollama') {
       return { allowed: true, reservation: null };
     }
 
@@ -248,8 +258,13 @@ function createAiGateway({
 
     const policy = TASK_POLICIES[task] || {};
     const wantsJson = json ?? Boolean(policy.json);
-    const deadline = now() + Number(deadlineMs || aiSettings.textDeadlineMs || 3000);
-    const sanitized = sanitizeMessages(messages, privacy);
+    const defaultDeadline = config?.ollama?.baseUrl ? providers[0].timeoutMs : aiSettings.textDeadlineMs;
+    const deadline = now() + Number(deadlineMs || defaultDeadline || 3000);
+    const tag = getContext()?.tag;
+    const sanitized = sanitizeMessages(messages, {
+      ...privacy,
+      knownTags: [...(privacy.knownTags || []), ...(tag ? [tag] : [])],
+    });
     const request = {
       json: wantsJson,
       maxTokens: maxTokens || policy.maxTokens || 500,

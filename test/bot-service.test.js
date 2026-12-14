@@ -468,6 +468,7 @@ function createService({
   firebaseOpsOverrides = {},
   groqOverrides = {},
   notificationSender,
+  now,
   randomInt,
   seed = {},
   session = null,
@@ -502,6 +503,7 @@ function createService({
     safeLog,
     sessionStore,
     userService: resolvedUserService,
+    now,
   });
 
   return {
@@ -5599,7 +5601,7 @@ test('parcelamento rounds installment values for 100 in 3x using the site-compat
   });
   const resposta = await service.processarMensagem('5511999999999', 'parcelei 100 compra em 3x');
 
-  assert.match(resposta, /3x de R\$ 33,33/);
+  assert.match(resposta, /1x de R\$ 33,34 \+ 2x de R\$ 33,33/);
   assert.equal(firebase.pushes.length, 3);
 
   const parcelaId = firebase.pushes[0].value.parcelaId;
@@ -5609,7 +5611,7 @@ test('parcelamento rounds installment values for 100 in 3x using the site-compat
   firebase.pushes.forEach((push, index) => {
     assert.match(push.path, /grupos\/SALVAMONEY\/usuarios\/482913\/gastos\//);
     assert.equal(push.value.desc, `compra (${index + 1}/3x)`);
-    assert.equal(push.value.value, 33.33);
+    assert.equal(push.value.value, index === 0 ? 33.34 : 33.33);
     assert.equal(push.value.user, '482913');
     assert.equal(push.value.viaBot, true);
     assert.equal(push.value.parcelaId, parcelaId);
@@ -5618,6 +5620,31 @@ test('parcelamento rounds installment values for 100 in 3x using the site-compat
     assert.equal(push.value.origem, 'bot');
     assert.equal(push.value.parcela, undefined);
   });
+});
+
+test('parcelamento informa o fim, preserva o mês e explica o impacto na meta', async () => {
+  const userPath = 'grupos/SALVAMONEY/usuarios/482913';
+  const seed = expenseSeed();
+  const user = seed.grupos.SALVAMONEY.usuarios['482913'];
+  user.perfilFinanceiro = { rendaMensal: 100 };
+  user.metasEconomia = { '2026_11': { ativo: true, valorMeta: 80 } };
+  user.gastos = {};
+  const { firebase, service } = createService({
+    configOverrides: { monthIndexMode: 'zero', timeZone: 'America/Sao_Paulo' },
+    now: () => new Date('2027-01-01T02:00:00.000Z'),
+    seed,
+    session: { group: 'SALVAMONEY', user: '482913' },
+  });
+
+  const resposta = await service.processarMensagem('5511999999999', 'parcelei 100 compra em 3x');
+  assert.match(resposta, /última parcela está prevista para fevereiro\/2027/);
+  assert.match(resposta, /R\$ 13,34 abaixo da meta/);
+  assert.deepEqual(firebase.pushes.map((push) => push.value.date), [
+    '2026-12-31', '2027-01-31', '2027-02-28',
+  ]);
+  assert.deepEqual(firebase.pushes.map((push) => push.path), [
+    userPath + '/gastos/2026_11', userPath + '/gastos/2027_0', userPath + '/gastos/2027_1',
+  ]);
 });
 
 test('parcelamento accepts the help menu example with amount before installments', async () => {
@@ -5727,4 +5754,57 @@ test('AI action can register an expense when the simple parser has no expense', 
   assert.match(resposta, /registrado/);
   assert.equal(firebase.pushes.length, 1);
   assert.equal(firebase.pushes[0].value.origem, 'ia');
+});
+
+test('agenda de parcelas soma centavos por mês e só os registros do titular', async () => {
+  const seed = expenseMonthsSeed({
+    '2026_11': {
+      primeiro: { parcelaId: 'tv', value: 33.34 },
+      outro: { parcelaId: 'roupa', value: 14.11 },
+      mercado: { value: 20 },
+    },
+    '2027_0': { segundo: { parcelaId: 'tv', value: 33.33 } },
+    '2027_1': { terceiro: { parcelaId: 'tv', value: 33.33 } },
+    '2027_5': { foraDaJanela: { parcelaId: 'livro', value: 600 } },
+  });
+  seed.grupos.SALVAMONEY.usuarios['123456'] = {
+    gastos: { '2026_11': { outroTitular: { parcelaId: 'privado', value: 999.99 } } },
+  };
+  seed.transactionsByUser = {
+    '5511999999999': { '2026_11': { espelho: { parcelaId: 'tv', value: 33.34 } } },
+  };
+  const { firebase, service } = createService({
+    configOverrides: { timeZone: 'America/Sao_Paulo' },
+    now: () => new Date('2027-01-01T02:00:00Z'),
+    session: { group: 'SALVAMONEY', user: '482913' },
+    seed,
+  });
+
+  const reply = await service.processarMensagem('5511999999999', 'Minhas parcelas?');
+  assert.match(reply, /Dezembro\/2026: R\$ 47,45 \(2 parcelas\)/);
+  assert.match(reply, /Janeiro\/2027: R\$ 33,33 \(1 parcela\)/);
+  assert.match(reply, /Fevereiro\/2027: R\$ 33,33 \(1 parcela\)/);
+  assert.match(reply, /Maio\/2027: R\$ 0,00/);
+  assert.doesNotMatch(reply, /Junho|999,99/);
+  assert.match(reply, /Não é saldo em aberto/);
+  assert.equal(firebase.pushes.length, 0);
+  assert.equal(firebase.updates.length, 0);
+  assert.equal(firebase.sets.length, 0);
+});
+
+test('agenda de parcelas exige sessão e avisa sobre falha sem inventar saldo', async () => {
+  const noSession = createService();
+  assert.match(await noSession.service.processarMensagem('5511999999999', 'parcelas futuras'), /Entre com sua tag/);
+
+  const failure = createService({
+    session: { group: 'SALVAMONEY', user: '482913' },
+    firebaseOpsOverrides: {
+      get: async (path) => {
+        if (String(path).includes('/gastos/')) throw new Error('offline');
+        return { exists: () => false, val: () => null };
+      },
+    },
+  });
+  const reply = await failure.service.processarMensagem('5511999999999', 'agenda de parcelas');
+  assert.match(reply, /Não consegui carregar suas parcelas/);
 });
