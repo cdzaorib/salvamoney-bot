@@ -17,6 +17,6 @@ Configure `PLUGGY_PERSONAL_CONNECTIONS` como variável secreta, usando a estrutu
 
 Cada número aceita até cinco conexões do mesmo titular. Mantenha `itemId` no singular quando houver só uma conexão, ou use a lista `itemIds`. Use as credenciais do respectivo titular e remova uma conexão se ele revogar a autorização. O comando `gastos do banco` mostra os débitos em BRL do mês por conta e as compras lançadas por cartão. A saída segue a ordem das conexões cadastradas. As saídas incluem transferências e pagamentos da fatura. Somá-las às compras do cartão pode duplicar esses pagamentos.
 
-A consulta é sob demanda e retorna totais. A integração atual não grava o extrato, não envia dados bancários ao modelo e não faz conciliação com entradas manuais.
+A consulta é sob demanda. `fechamento financeiro` e `revisar gastos do banco` cruzam os últimos sete dias com os lançamentos do SalvaMoney. Uma coincidência de data, valor e descrição só é indicada como única quando há uma candidata de cada lado. Casos com mesmo valor no mesmo dia ficam para revisar. Pagamentos de fatura e transferências próprias identificáveis ficam separados. A revisão não grava o extrato e não envia dados bancários ao modelo.
 
 Para diagnóstico local com valores fictícios, use `node --test test/pluggy-preview.test.js test/personal-finance.test.js`. A prévia independente `node --env-file=.env scripts/pluggy-preview.js` aceita `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET`, `PLUGGY_ITEM_ID` e opcionalmente `PLUGGY_ACCOUNT_ID`. A saída pode conter dados financeiros e deve ficar no terminal privado.

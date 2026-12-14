@@ -1,6 +1,7 @@
 'use strict';
 
 const { formatBrlCents } = require('./brl-cents');
+const { renderBankReview } = require('./bank-reconciliation');
 const { normalizedCommand } = require('./finance-utils');
 const { hasValidAccessSession, sessionTag } = require('./user-data');
 
@@ -34,7 +35,7 @@ function parseConnections(value) {
   return normalized;
 }
 
-function createPersonalPluggyService({ env = process.env, fetchImpl = fetch, now = () => new Date() } = {}) {
+function createPersonalPluggyService({ env = process.env, fetchImpl = fetch, now = () => new Date(), listExpenses } = {}) {
   const connections = parseConnections(env.PLUGGY_PERSONAL_CONNECTIONS);
 
   async function read(path, signal, headers, body) {
@@ -49,12 +50,13 @@ function createPersonalPluggyService({ env = process.env, fetchImpl = fetch, now
     return await response.json();
   }
 
-  async function monthlyActivity(account, today, readApi) {
-    const firstDay = today.slice(0, 7) + '-01';
+  async function monthlyActivity(account, today, readApi, reviewStart) {
+    const firstDay = reviewStart || today.slice(0, 7) + '-01';
     const tomorrow = new Date(Date.parse(today) + 86400000).toISOString().slice(0, 10);
     const params = new URLSearchParams({ accountId: account.id, dateFrom: firstDay, dateTo: tomorrow });
     const seen = new Set();
     const cursors = new Set();
+    const rows = [];
     let total = 0;
     let count = 0;
 
@@ -79,48 +81,58 @@ function createPersonalPluggyService({ env = process.env, fetchImpl = fetch, now
         seen.add(row.id);
         total += cents;
         count += 1;
+        if (reviewStart) rows.push({ date, cents, kind: account.type,
+          description: typeof row.description === 'string' ? row.description.slice(0, 200) : '',
+          category: typeof row.category === 'string' ? row.category.slice(0, 120) : '' });
       }
 
-      if (!data.next) return { total, count, partial: false };
+      if (!data.next) return { total, count, rows, partial: false };
       const cursor = typeof data.next === 'string' && data.next.startsWith('?')
         ? new URLSearchParams(data.next).get('after') : null;
       if (!cursor || cursors.has(cursor)) throw new Error('Paginação inválida.');
       cursors.add(cursor);
       params.set('after', cursor);
     }
-    return { total, count, partial: true };
+    return { total, count, rows, partial: true };
   }
 
-  async function connectionActivity(itemId, today, readApi) {
+  async function connectionActivity(itemId, today, readApi, reviewStart) {
+    const unavailable = (message) => ({ message, rows: [], partial: true, available: false });
     try {
       const item = await readApi('/items/' + encodeURIComponent(itemId));
       const expires = item.consentExpiresAt ? Date.parse(item.consentExpiresAt) : null;
       if (item.id !== itemId || item.status !== 'UPDATED' ||
           (expires !== null && (!Number.isFinite(expires) || expires <= now().getTime()))) {
-        return 'A conexão precisa ser atualizada. Confira a autorização no Meu Pluggy.';
+        return unavailable('A conexão precisa ser atualizada. Confira a autorização no Meu Pluggy.');
       }
       const { results } = await readApi('/accounts?' + new URLSearchParams({ itemId }));
       if (!Array.isArray(results)) throw new Error('Contas indisponíveis.');
       const compatible = results.filter((account) => typeof account?.id === 'string' && account.itemId === itemId &&
         (account.type === 'BANK' || (account.type === 'CREDIT' && account.subtype === 'CREDIT_CARD')));
-      if (!compatible.length) return 'O Meu Pluggy ainda não retornou contas ou cartões compatíveis.';
+      if (!compatible.length) return unavailable('O Meu Pluggy ainda não retornou contas ou cartões compatíveis.');
       const lines = [];
+      const rows = [];
+      let incomplete = item.executionStatus === 'PARTIAL_SUCCESS' || compatible.length > 10;
       for (const [index, account] of compatible.slice(0, 10).entries()) {
-        const { count, partial, total } = await monthlyActivity(account, today, readApi);
+        const { count, partial, total, rows: accountRows } = await monthlyActivity(account, today, readApi, reviewStart);
+        rows.push(...accountRows);
+        incomplete ||= partial;
         const type = account.type === 'BANK' ? 'Saídas da conta' : 'Compras lançadas no cartão';
         lines.push(`${type} ${index + 1}: ${formatBrlCents(total)} (${count} registros${partial ? ', parcial' : ''})`);
       }
-      if (item.executionStatus === 'PARTIAL_SUCCESS' || compatible.length > 10) {
+      if (incomplete) {
         lines.push('O provedor retornou dados parciais ou há mais contas que o limite da consulta.');
       }
-      return lines.join('\n');
+      return { message: lines.join('\n'), rows, partial: incomplete, available: true };
     } catch {
-      return 'O Meu Pluggy não respondeu a tempo para esta conexão. Confira no aplicativo e tente novamente.';
+      return unavailable('O Meu Pluggy não respondeu a tempo para esta conexão. Confira no aplicativo e tente novamente.');
     }
   }
 
   async function process(session, phone, text) {
-    if (normalizedCommand(text) !== 'gastos do banco') return null;
+    const command = normalizedCommand(text);
+    const review = command === 'revisar gastos do banco' || command === 'fechamento financeiro';
+    if (command !== 'gastos do banco' && !review) return null;
 
     const ownerPhone = String(phone || '').replace(/\D/g, '');
     const connection = Object.hasOwn(connections, ownerPhone) ? connections[ownerPhone] : null;
@@ -136,10 +148,19 @@ function createPersonalPluggyService({ env = process.env, fetchImpl = fetch, now
       if (typeof apiKey !== 'string' || !apiKey) throw new Error('Credencial temporária ausente.');
       const readApi = (path) => read(path, signal, { 'X-API-KEY': apiKey });
       const today = DATE_BR.format(now());
-      const banks = await Promise.all(itemIds.map((itemId) => connectionActivity(itemId, today, readApi)));
+      const firstDay = review ? new Date(Date.parse(today) - 6 * 86400000).toISOString().slice(0, 10) : undefined;
+      const banks = await Promise.all(itemIds.map((itemId) => connectionActivity(itemId, today, readApi, firstDay)));
+      if (review) {
+        if (!banks.some((bank) => bank.available)) return 'Nenhuma conexão retornou dados para a revisão. Confira as autorizações no Meu Pluggy.';
+        const dates = [...new Set([firstDay.slice(0, 7), today.slice(0, 7)])];
+        const expenses = (await Promise.all(dates.map((month) => listExpenses({
+          date: new Date(month + '-15T12:00:00Z'), group: session.group, user: session.user,
+        })))).flat();
+        return renderBankReview({ banks, expenses, firstDay, today });
+      }
       return [
         '🏦 Movimentações em reais neste mês pelo Meu Pluggy',
-        ...banks.map((bank, index) => itemIds.length > 1 ? `\n*Conexão ${index + 1}*\n${bank}` : bank),
+        ...banks.map(({ message }, index) => itemIds.length > 1 ? `\n*Conexão ${index + 1}*\n${message}` : message),
         '',
         'As saídas incluem transferências e pagamentos de fatura. Compare os totais de conta e cartão separadamente.',
       ].join('\n');

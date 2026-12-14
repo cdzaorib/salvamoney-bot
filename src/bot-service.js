@@ -349,7 +349,6 @@ function createBotService({
     timeZone: TIME_ZONE,
   });
   const { dateParts } = dateUtils;
-  const personalPluggy = createPersonalPluggyService({ now });
   const invoiceImport = createInvoiceImportService({ db, firebaseOps: { get, ref, transaction }, dateUtils, now, logger });
   const watchlistService = createWatchlistService({ db, firebaseOps: { get, ref, remove, set }, now });
   const todayIso = (date = now()) => dateUtils.todayIso(date);
@@ -377,6 +376,7 @@ function createBotService({
     registrarParcelamento,
   } = expenseService;
   const listExpenses = ({ group, user, date }) => getGastosMesComIds(group, user, date);
+  const personalPluggy = createPersonalPluggyService({ now, listExpenses });
   const userData = createUserDataStore({ db, firebaseOps: { get, ref } });
   const projectInstallments = createInstallmentProjection({ dateUtils, listExpenses, now });
   const simulatePurchase = createPurchaseSimulation({
@@ -981,6 +981,7 @@ function createBotService({
         '- onde posso economizar?',
         '- estou gastando muito com delivery?',
         '- gastos do banco',
+        '- fechamento financeiro',
         '- acompanhar PETR4 · minha lista de ações',
         '',
         'Alertas:',

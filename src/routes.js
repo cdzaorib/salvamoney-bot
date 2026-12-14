@@ -66,7 +66,7 @@ function registerRoutes({
       const messageId = getMessageId(body);
       const mediaInfo = getMediaInfo(body);
       const sensitiveFlow = mediaInfo?.type === 'invoice-csv' ||
-        /^\s*(?:pr[eé]via|revisar|confirmar|cancelar)\s+fatura\b/i.test(texto);
+        /^\s*(?:(?:pr[eé]via|revisar|confirmar|cancelar)\s+fatura\b|(?:revisar\s+)?gastos do banco\b|fechamento financeiro\b)/i.test(texto);
       const safeText = sensitiveFlow ? '[fatura]' : logText(texto);
 
       console.log('🔎 Dados extraídos:', JSON.stringify({
