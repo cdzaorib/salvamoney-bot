@@ -29,10 +29,18 @@ const { createFinancialAdvisorService } = require('./bot/financial-advisor-servi
 const { createFinancialProfileService } = require('./bot/financial-profile-service');
 const { createFixedExpenseService } = require('./bot/fixed-expense-service');
 const { createIntentRouterService } = require('./bot/intent-router-service');
+const { createInvoiceImportService } = require('./bot/invoice-import-service');
 const { createMonthlySummaryService, isMonthlySummaryCommand } = require('./bot/monthly-summary-service');
+const { createPaydayBudget } = require('./bot/payday-budget');
+const { payrollReply } = require('./bot/payroll-service');
+const { createPersonalPluggyService } = require('./bot/personal-pluggy-service');
+const { createPurchaseSimulation } = require('./bot/purchase-simulation');
+const { createInstallmentProjection, isInstallmentProjectionCommand } = require('./bot/installment-projection');
 const { createSavingsGoalService } = require('./bot/savings-goal-service');
 const { normalizeText } = require('./bot/text-utils');
 const { createWeeklyPlannerService } = require('./bot/weekly-planner-service');
+const { createUserDataStore } = require('./bot/user-data');
+const { createWatchlistService } = require('./bot/watchlist-service');
 const { createWeeklyReportPreferencesService } = require('./bot/weekly-report-preferences-service');
 const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/weekly-report-service');
 const { parsearGasto, parsearParcelamento } = require('./expense-parser');
@@ -340,11 +348,15 @@ function createBotService({
     monthIndexMode: config.monthIndexMode,
     timeZone: TIME_ZONE,
   });
-  const { dateParts, todayIso } = dateUtils;
+  const { dateParts } = dateUtils;
+  const invoiceImport = createInvoiceImportService({ db, firebaseOps: { get, ref, transaction }, dateUtils, now, logger });
+  const watchlistService = createWatchlistService({ db, firebaseOps: { get, ref, remove, set }, now });
+  const todayIso = (date = now()) => dateUtils.todayIso(date);
   const expenseService = createExpenseService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, remove, set },
+    now,
     siteUrl: SITE_URL,
   });
   const {
@@ -363,6 +375,17 @@ function createBotService({
     registrarGasto,
     registrarParcelamento,
   } = expenseService;
+  const listExpenses = ({ group, user, date }) => getGastosMesComIds(group, user, date);
+  const personalPluggy = createPersonalPluggyService({ now, listExpenses });
+  const userData = createUserDataStore({ db, firebaseOps: { get, ref } });
+  const projectInstallments = createInstallmentProjection({ dateUtils, listExpenses, now });
+  const simulatePurchase = createPurchaseSimulation({
+    dateUtils,
+    listExpenses,
+    now,
+    userData,
+  });
+  const paydayBudget = createPaydayBudget({ dateUtils, listExpenses, now, userData });
   const fixedExpenseService = createFixedExpenseService({
     dateUtils,
     db,
@@ -426,6 +449,7 @@ function createBotService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, update },
+    now,
   });
   const chargeService = createChargeService({
     dateUtils,
@@ -570,11 +594,22 @@ function createBotService({
 
   async function registrarParcelamentoComAlertas(session, installment) {
     return await withMessageIdempotency(session, 'parcelamento', async () => {
-      const response = await registrarParcelamento(session, installment);
+      const date = now();
+      const response = await registrarParcelamento(session, installment, date);
+      if (!shouldCheckAlerts(response)) {
+        return response;
+      }
 
-      return shouldCheckAlerts(response)
-        ? await appendAlertMessages(response, session)
-        : response;
+      let withGoalImpact = response;
+      try {
+        const impact = await savingsGoalService.installmentGoalImpact(session, date);
+        if (impact) {
+          withGoalImpact = [response, impact].join('\n\n');
+        }
+      } catch (err) {
+        console.error('Erro ao verificar impacto do parcelamento na meta:', errorSummary(err));
+      }
+      return await appendAlertMessages(withGoalImpact, session);
     });
   }
 
@@ -920,6 +955,10 @@ function createBotService({
         'Gastos:',
         '- gastei 30 no mercado',
         '- gastei 120 em 3x no cartão',
+        '- minhas parcelas',
+        '- prévia fatura (CSV)',
+        '- simular compra 1200 em 6x gastos 1800',
+        '- quanto posso gastar saldo 1000',
         '- apagar mercado',
         '- quanto gastei com delivery esse mês?',
         '- adicionar categoria Pets com ração, veterinário, petshop',
@@ -930,13 +969,20 @@ function createBotService({
         '',
         'Perfil:',
         '- recebo 3000 todo dia 5',
+        '- salário líquido 2026 3000',
+        '- simular economia gastos 2000',
+        '- definir faixas de economia 10 17 33',
         '- meu cartão vence dia 12',
         '- definir orçamento 2000',
+        '- simular economia 4000 gastos 3500',
         '',
         'Inteligência:',
         '- resumo do mês',
         '- onde posso economizar?',
         '- estou gastando muito com delivery?',
+        '- gastos do banco',
+        '- fechamento financeiro',
+        '- acompanhar PETR4 · minha lista de ações',
         '',
         'Alertas:',
         '- me avise quando eu gastar mais de 300 com mercado',
@@ -957,6 +1003,9 @@ function createBotService({
     if (isAccountLogoutCommand(msg)) {
       return await logoutAccountSession(phone, sessao);
     }
+
+    const invoice = await invoiceImport.process(sessao, phone, msg, mediaInfo);
+    if (invoice) return invoice;
 
     if (hasPendingDelete(sessao) && isDeleteStartCommand(msg)) {
       await clearPendingDeleteSession(phone, sessao);
@@ -989,6 +1038,34 @@ function createBotService({
 
     if (respostaConta) {
       return respostaConta;
+    }
+
+    const payroll = payrollReply(msg, dateParts(now()).year);
+    if (payroll) return payroll;
+    const bankActivity = await personalPluggy.process(sessao, phone, msg);
+    if (bankActivity) return bankActivity;
+    const watchlist = await watchlistService.process(sessao, msg);
+    if (watchlist) return watchlist;
+    try {
+      const simulation = await simulatePurchase(sessao, msg);
+      if (simulation) return simulation;
+      const toPayday = await paydayBudget(sessao, msg);
+      if (toPayday) return toPayday;
+    } catch (err) {
+      console.error('Erro ao simular compra:', errorSummary(err));
+      return 'Não consegui carregar os dados da simulação. Tente novamente em instantes.';
+    }
+
+    if (isInstallmentProjectionCommand(msg)) {
+      if (!hasValidAccessSession(sessao)) {
+        return 'Entre com sua tag de 6 dígitos usando: entrar 123456';
+      }
+      try {
+        return await projectInstallments(sessao);
+      } catch (err) {
+        console.error('Erro ao consultar agenda de parcelas:', errorSummary(err));
+        return 'Não consegui carregar suas parcelas agora. Tente novamente em instantes.';
+      }
     }
 
     // ── SEM SESSÃO VÁLIDA ──

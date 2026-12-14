@@ -103,6 +103,10 @@ test('integração: fluxo completo amigo → divisão no cartão → fechamento 
   const report = await harness.say(USERS.ana, 'balanço');
 
   assert.match(report, /Valores a receber: R\$ 0,00/);
+  // O gasto da Ana foi lançado em setembro, na compra. O fechamento em
+  // outubro não deve duplicar nem deslocar a despesa do mês original.
+  assert.match(await harness.say(USERS.ana, 'resumo'), /Nenhum gasto registrado em Outubro/);
+  harness.clock.now = new Date('2026-09-30T15:00:00.000Z');
   assert.match(await harness.say(USERS.ana, 'resumo'), /Gastos pagos: R\$ 100,00/);
 });
 

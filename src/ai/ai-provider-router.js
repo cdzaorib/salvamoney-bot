@@ -80,7 +80,7 @@ function createAiProviderRouter({
     : DEFAULT_TIMEOUT_MS;
 
   function hasGroq() {
-    return Boolean(config?.groqApiKey && groq?.chamarIA);
+    return Boolean(!config?.ollama?.baseUrl && config?.groqApiKey && groq?.chamarIA);
   }
 
   function inputTokensOf(messages) {

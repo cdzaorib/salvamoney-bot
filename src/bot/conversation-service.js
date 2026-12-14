@@ -108,9 +108,11 @@ function createConversationService({
   config,
   consentService,
   conversationContext,
+  dateUtils,
   expenseService,
   friendService,
   logger = console,
+  now = () => new Date(),
   personalityService,
   splitService,
   summaryHandler,
@@ -122,10 +124,13 @@ function createConversationService({
 
   async function aggregates(session) {
     const tag = sessionTag(session);
-    const profile = (await userData.readChild(tag, 'perfilFinanceiro')) || {};
-    const expenses = transactionStore
-      ? await transactionStore.listMonthlyExpensesWithIds({ group: 'SALVAMONEY', user: tag })
-      : [];
+    const date = now();
+    const [savedProfile, expenses, goal] = await Promise.all([
+      userData.readChild(tag, 'perfilFinanceiro'),
+      transactionStore ? transactionStore.listMonthlyExpensesWithIds({ date, group: 'SALVAMONEY', user: tag }) : [],
+      dateUtils ? userData.readChild(tag, `metasEconomia/${dateUtils.monthKey(date)}`) : null,
+    ]);
+    const profile = savedProfile || {};
     const byCategory = {};
 
     expenses.forEach((expense) => {
@@ -144,6 +149,7 @@ function createConversationService({
         aReceber: balances.aReceberCents / 100,
       } : null,
       mes: {
+        metaEconomia: goal?.ativo !== false ? Number(goal?.valorMeta) || null : null,
         orcamentoMensal: Number(profile.orcamentoMensal) || null,
         percentualOrcamento: Number(profile.orcamentoMensal) > 0 ? Math.round((total / Number(profile.orcamentoMensal)) * 100) : null,
         topCategorias: Object.entries(byCategory)

@@ -2,6 +2,8 @@
 
 Bot que registra gastos via WhatsApp e salva direto no Firebase..
 
+O [guia do assistente financeiro](docs/assistente-financeiro.md) explica a configuração do Qwen, as simulações financeiras, a consulta pelo Meu Pluggy e a migração para PostgreSQL.
+
 ## Recursos
 
 - Registro de gastos por texto, áudio e imagem

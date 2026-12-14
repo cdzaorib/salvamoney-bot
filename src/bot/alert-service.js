@@ -289,7 +289,7 @@ function createAlertService({
   }
 
   async function createAlert(session, alerta) {
-    const timestamp = now();
+    const timestamp = new Date(now()).toISOString();
     const data = {
       ...alerta,
       ativo: true,
@@ -305,7 +305,7 @@ function createAlertService({
   async function deactivateAlert(session, alerta) {
     await update(ref(db, alertaPath(session, alerta.id)), {
       ativo: false,
-      updatedAt: now(),
+      updatedAt: new Date(now()).toISOString(),
     });
 
     return removedAlertMessage(alerta);
@@ -383,7 +383,8 @@ function createAlertService({
     }
 
     const alertas = await listAlerts(session);
-    const currentMonthKey = dateUtils.monthKey();
+    const referenceDate = new Date(now());
+    const currentMonthKey = dateUtils.monthKey(referenceDate);
     const pendingAlerts = alertas.filter((alerta) => alerta.ultimoDisparoMes !== currentMonthKey);
 
     if (!pendingAlerts.length) {
@@ -391,7 +392,7 @@ function createAlertService({
     }
 
     const expenses = await transactionStore.listMonthlyExpensesWithIds({
-      date: new Date(),
+      date: referenceDate,
       group: DEFAULT_GROUP,
       user: normalizeAccessTag(session.tag || session.user),
     });
@@ -408,7 +409,7 @@ function createAlertService({
 
       await update(ref(db, alertaPath(session, alerta.id)), {
         ultimoDisparoMes: currentMonthKey,
-        updatedAt: now(),
+        updatedAt: new Date(now()).toISOString(),
       });
       messages.push(triggerMessage(alerta, Math.round(total * 100) / 100));
     }
