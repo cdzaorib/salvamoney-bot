@@ -7,7 +7,6 @@ const { createAiProviderRouter } = require('../src/ai/ai-provider-router');
 const { createOllamaClient } = require('../src/ai/ollama-client');
 const { runWithContext } = require('../src/ai/request-context');
 const { calculatePayroll2026, payrollReply } = require('../src/bot/payroll-service');
-const { createPersonalPluggyService } = require('../src/bot/personal-pluggy-service');
 const { createHarness, USERS } = require('./helpers/assistant-harness');
 
 test('2026 CLT salary simulation uses progressive INSS, IRRF reduction, dependents and ceiling', () => {
@@ -69,94 +68,4 @@ test('Ollama handles structured output and text does not fall back to Groq or De
     assert.deepEqual(await router.generateJson(request), { intent: 'unknown' });
   });
   assert.equal(calls, 2);
-});
-
-test('Pluggy matches the sender and the item, paginates results and keeps bank and card figures separate', async () => {
-  const phone = '5521999999999';
-  const session = { group: 'SALVAMONEY', user: '123456' };
-  const calls = [];
-  const record = (accountId, id, amount, fields = {}) => ({
-    accountId, id, amount, date: '2026-12-01T14:30:00Z', type: 'DEBIT', status: 'POSTED', currencyCode: 'BRL', ...fields,
-  });
-  const service = createPersonalPluggyService({
-    env: { PLUGGY_PERSONAL_CONNECTIONS: JSON.stringify({
-      [phone]: { tag: '123456', clientId: 'demo-id', clientSecret: 'demo-secret', itemId: 'demo-item' },
-    }) },
-    now: () => new Date('2026-12-14T15:00:00Z'),
-    fetchImpl: async (url) => {
-      const parsed = new URL(url);
-      calls.push(parsed);
-      const account = parsed.searchParams.get('accountId');
-      const providerResponse = {
-        '/auth': { apiKey: 'short-lived' },
-        '/items/demo-item': { id: 'demo-item', status: 'UPDATED' },
-        '/accounts': { results: [
-          { id: 'bank', type: 'BANK', itemId: 'demo-item' },
-          { id: 'card', type: 'CREDIT', subtype: 'CREDIT_CARD', itemId: 'demo-item' },
-          { id: 'other', type: 'BANK', itemId: 'other-item' },
-        ] },
-        '/v2/transactions': account === 'card'
-          ? { results: [record('card', 'c1', 12), record('card', 'cpf', -100, { type: 'CREDIT' })] }
-          : parsed.searchParams.has('after')
-            ? { results: [record('bank', 'b1', -50), record('bank', 'b2', -25)] }
-            : { results: [record('bank', 'b1', -50), record('bank', 'b3', -77, { status: 'PENDING' })],
-              next: '?accountId=another-account&after=next-cursor' },
-      };
-      return { ok: true, json: async () => providerResponse[parsed.pathname] };
-    },
-  });
-
-  assert.match(await service.process(session, '5521888888888', 'gastos do banco'), /Nenhuma conexão/);
-  assert.match(await service.process({ ...session, user: '654321' }, phone, 'gastos do banco'), /Nenhuma conexão/);
-  assert.equal(calls.length, 0);
-  const reply = await service.process(session, phone, 'gastos do banco');
-  assert.match(reply, /Saídas da conta 1: R\$ 75,00/);
-  assert.match(reply, /cartão 2: R\$ 12,00/);
-  assert.doesNotMatch(reply, /demo-item|short-lived|demo-secret/);
-  assert.equal(calls.find((url) => url.searchParams.has('after')).searchParams.get('accountId'), 'bank');
-  assert.ok(!calls.some((url) => url.searchParams.get('accountId') === 'other'));
-});
-
-test('Pluggy report keeps a working bank visible when another connection needs consent', async () => {
-  const phone = '5521999999999';
-  const session = { group: 'SALVAMONEY', user: '123456' };
-  const calls = [];
-  const service = createPersonalPluggyService({
-    env: { PLUGGY_PERSONAL_CONNECTIONS: JSON.stringify({
-      [phone]: { tag: '123456', clientId: 'id', clientSecret: 'secret', itemIds: ['first', 'second'] },
-    }) },
-    now: () => new Date('2026-12-14T15:00:00Z'),
-    fetchImpl: async (url) => {
-      const { pathname, searchParams } = new URL(url);
-      calls.push(pathname);
-      const data = {
-        '/auth': { apiKey: 'temp' },
-        '/items/first': { id: 'first', status: 'UPDATED' },
-        '/items/second': { id: 'second', status: 'UPDATED', consentExpiresAt: '2026-11-01T14:00:00Z' },
-        '/accounts': { results: searchParams.get('itemId') === 'first'
-          ? [{ id: 'bank', type: 'BANK', itemId: 'first' }]
-          : [] },
-        '/v2/transactions': { results: [{
-          accountId: 'bank', id: 'a', amount: -60, type: 'DEBIT', status: 'POSTED',
-          currencyCode: 'BRL', date: '2026-12-10T00:00:00Z',
-        }] },
-      };
-      return { ok: true, json: async () => data[pathname] };
-    },
-  });
-
-  const reply = await service.process(session, phone, 'gastos do banco');
-  assert.match(reply, /Conexão 1\*\nSaídas da conta 1: R\$ 60,00/);
-  assert.match(reply, /Conexão 2\*\nA conexão precisa ser atualizada/);
-  assert.equal(calls.filter((path) => path === '/auth').length, 1);
-  assert.equal(calls.filter((path) => path === '/accounts').length, 1);
-});
-
-test('Pluggy refuses to configure the same connection for two account holders', () => {
-  const data = { clientId: 'id', clientSecret: 'secret' };
-  const env = { PLUGGY_PERSONAL_CONNECTIONS: JSON.stringify({
-    5521999999999: { ...data, tag: '123456', itemIds: ['same'] },
-    5521888888888: { ...data, tag: '234567', itemId: 'same' },
-  }) };
-  assert.throws(() => createPersonalPluggyService({ env }), /Revise os titulares/);
 });

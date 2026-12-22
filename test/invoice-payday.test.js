@@ -21,7 +21,7 @@ test('fatura CSV mantém lançamentos anteriores, exclui pagamentos e confirma s
   ].join('\n');
   const preview = await say(USERS.ana, input);
   assert.match(preview, /1 compra\(s\) nova\(s\) · R\$ 22,35/);
-  assert.match(preview, /descrição diferente: 1. Créditos\/pagamentos: 1/);
+  assert.match(preview, /Já registradas ou repetidas no CSV: 2\..* Créditos\/pagamentos: 1/);
   assert.equal(Object.keys(userValue(USERS.ana, 'gastos/2026_11')).length, 2);
   const confirmation = preview.match(/confirmar fatura [a-f0-9]{6}/)[0];
   assert.match(await say(USERS.carlos, confirmation), /indisponível ou expirada/);

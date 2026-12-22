@@ -1,6 +1,8 @@
 # Meu Pluggy no SalvaMoney
 
-Cada titular autoriza seu banco pelo fluxo oficial do [Meu Pluggy](https://docs.pluggy.ai/en/docs/guides/meu-pluggy-personal-use). Valide a consulta com a conexão de Sandbox antes de vincular contas reais. O comando fica disponível para o par de número completo de WhatsApp e tag cadastrado no servidor.
+Cada titular autoriza seu banco pelo fluxo oficial do [Meu Pluggy](https://docs.pluggy.ai/en/docs/guides/meu-pluggy-personal-use). Valide a consulta com a conexão de Sandbox antes de vincular contas reais. Os comandos ficam disponíveis para o par de número completo de WhatsApp e tag cadastrado no servidor.
+
+## Configuração
 
 Configure `PLUGGY_PERSONAL_CONNECTIONS` como variável secreta, usando a estrutura abaixo com os dados do próprio titular.
 
@@ -15,8 +17,35 @@ Configure `PLUGGY_PERSONAL_CONNECTIONS` como variável secreta, usando a estrutu
 }
 ```
 
-Cada número aceita até cinco conexões do mesmo titular. Mantenha `itemId` no singular quando houver só uma conexão, ou use a lista `itemIds`. Use as credenciais do respectivo titular e remova uma conexão se ele revogar a autorização. O comando `gastos do banco` mostra os débitos em BRL do mês por conta e as compras lançadas por cartão. A saída segue a ordem das conexões cadastradas. As saídas incluem transferências e pagamentos da fatura. Somá-las às compras do cartão pode duplicar esses pagamentos.
+Cada número aceita até cinco conexões do mesmo titular. Mantenha `itemId` no singular quando houver só uma conexão, ou use a lista `itemIds`. Use as credenciais do respectivo titular e remova uma conexão se ele revogar a autorização. A mesma conexão não pode ser usada por dois titulares: o servidor recusa a configuração ao iniciar.
 
-A consulta é sob demanda. `fechamento financeiro` e `revisar gastos do banco` cruzam os últimos sete dias com os lançamentos do SalvaMoney. Uma coincidência de data, valor e descrição só é indicada como única quando há uma candidata de cada lado. Casos com mesmo valor no mesmo dia ficam para revisar. Pagamentos de fatura e transferências próprias identificáveis ficam separados. A revisão não grava o extrato e não envia dados bancários ao modelo.
+## Comandos
 
-Para diagnóstico local com valores fictícios, use `node --test test/pluggy-preview.test.js test/personal-finance.test.js`. A prévia independente `node --env-file=.env scripts/pluggy-preview.js` aceita `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET`, `PLUGGY_ITEM_ID` e opcionalmente `PLUGGY_ACCOUNT_ID`. A saída pode conter dados financeiros e deve ficar no terminal privado.
+| Mensagem | O que acontece |
+| --- | --- |
+| `conciliar banco` | Mostra o que já estava anotado, o que é novo e o que não é gasto. Só lança depois do *SIM* |
+| `conciliar banco 60 dias` | Mesmo processo, com outro período (de 7 a 120 dias) |
+| `ativar conciliação automática` | Antes de cada fechamento, lança as compras novas e separa o que for duvidoso |
+| `desfazer conciliação` | Tira o que a última conciliação lançou. O que foi anotado à mão continua |
+| `gastos do banco` | Total do mês por conta e cartão, sem contar a fatura duas vezes |
+| `revisar` ou `tem parcela duplicada?` | Pergunta, um por um, os casos de possível duplicidade |
+| `desfazer revisão` | Desfaz a última resposta da revisão |
+
+## Como cada movimentação é tratada
+
+- **Compra no cartão ou saída da conta:** é gasto. Se já existe um lançamento igual, o bot só liga os dois. Se parece igual, pergunta.
+- **Pagamento da fatura:** não é gasto. As compras do cartão já contaram quando foram feitas. O bot reconhece o pagamento pela descrição e também pelo valor e pela data da fatura, o que cobre boletos sem descrição clara.
+- **Transferência entre contas próprias, aplicação e resgate:** ficam fora dos gastos.
+- **Parcelas:** cada parcela conta no próprio mês. As próximas entram como previstas e são trocadas pela cobrança real quando ela chega. Se o banco também mandar a compra inteira, ela fica de fora.
+- **Estorno:** anula a compra correspondente. Se a compra já estava lançada, o bot pergunta antes de tirar.
+- **Compra que some do banco:** costuma ser pré-autorização cancelada. Depois de alguns dias o bot pergunta.
+
+Quando a autorização é renovada, o banco troca os identificadores das movimentações. O bot reconhece as mesmas linhas e não lança de novo.
+
+## Privacidade
+
+A consulta é feita quando a pessoa pede ou, com a conciliação automática ligada, antes do fechamento. O extrato completo não é gravado: ficam só os lançamentos criados e um identificador embaralhado de cada movimentação, usado para não repetir. Dados bancários não são enviados ao modelo de IA e não aparecem nos logs.
+
+## Diagnóstico
+
+Para testar com valores fictícios, use `node --test test/pluggy-client.test.js test/bank-engine.test.js test/bank-sync.test.js test/review.test.js`. A prévia independente `node --env-file=.env scripts/pluggy-preview.js` aceita `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET`, `PLUGGY_ITEM_ID` e opcionalmente `PLUGGY_ACCOUNT_ID`. A saída pode conter dados financeiros e deve ficar no terminal privado.

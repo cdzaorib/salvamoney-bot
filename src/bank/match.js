@@ -7,6 +7,7 @@ const { TIPOS, daysBetween } = require('./classify');
 const { merchantSimilarity, sameMerchant } = require('./merchant');
 
 const MAX_DAYS = 4;
+const LATE_DAYS = 10;
 const INSTALLMENT_MAX_DAYS = 45;
 const REFUND_MAX_DAYS = 90;
 const PURCHASE_MAX_DAYS = 5;
@@ -42,6 +43,11 @@ function purchaseDate(row) {
   return row.parcela?.compra || (row.parcela ? addMonthsIso(row.date, -(row.parcela.num - 1)) : row.date);
 }
 
+// Valor redondo se repete por acaso; R$ 254,33 na mesma loja dez dias depois, não.
+function isLateEntry(cents, similarity) {
+  return similarity >= 0.6 && cents % 100 !== 0;
+}
+
 // Compara uma movimentação com um lançamento. Devolve null quando não podem ser a mesma compra.
 function comparePair(row, expense, categoryOf) {
   const saved = installmentOf(expense);
@@ -56,7 +62,15 @@ function comparePair(row, expense, categoryOf) {
   const gap = Math.min(...expenseCents(expense).map((cents) => Math.abs(cents - row.cents)), Infinity);
   const days = expenseDistance(row, expense);
 
-  if (gap > tolerance || days > (installment ? INSTALLMENT_MAX_DAYS : MAX_DAYS)) {
+  if (gap > tolerance || days > (installment ? INSTALLMENT_MAX_DAYS : LATE_DAYS)) {
+    return null;
+  }
+
+  const similarity = merchantSimilarity(row.description, expense.desc);
+  // Anotado dias depois: com nome e centavos iguais vale perguntar, mas não ligar sozinho.
+  const late = !installment && days > MAX_DAYS;
+
+  if (late && !isLateEntry(row.cents, similarity)) {
     return null;
   }
 
@@ -70,9 +84,10 @@ function comparePair(row, expense, categoryOf) {
     expense,
     gap,
     installment,
+    late,
     row,
     sameCategory: comparable && bankCategory === savedCategory,
-    similarity: merchantSimilarity(row.description, expense.desc),
+    similarity,
   };
 }
 
@@ -80,7 +95,7 @@ function takeStrongPairs(pairs, used) {
   const links = [];
 
   [...pairs]
-    .filter((pair) => pair.similarity >= 0.6)
+    .filter((pair) => pair.similarity >= 0.6 && !pair.late)
     .sort((a, b) => Number(b.installment) - Number(a.installment) || b.similarity - a.similarity ||
       a.days - b.days || a.gap - b.gap)
     .forEach((pair) => {
@@ -223,8 +238,10 @@ function reconcile({ categoryOf = () => 'Outros', expenses = [], linkState = () 
 }
 
 module.exports = {
+  LATE_DAYS,
   expenseCents,
   installmentOf,
+  isLateEntry,
   purchaseDate,
   reconcile,
 };

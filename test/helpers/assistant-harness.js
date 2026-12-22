@@ -1,5 +1,6 @@
 'use strict';
 
+const assert = require('node:assert/strict');
 const { createBotService } = require('../../src/bot-service');
 const { createFakeFirebase } = require('./fake-firebase');
 
@@ -64,7 +65,9 @@ function createHarness({
   braveClient = null,
   configOverrides = {},
   costTracker = null,
+  env = {},
   features = ALL_FEATURES,
+  fetchImpl = async () => assert.fail('chamada externa não esperada no teste'),
   firebaseOpsOverrides = {},
   groq = {},
   logger = { error() {}, info() {}, warn() {} },
@@ -89,6 +92,8 @@ function createHarness({
     },
     costTracker,
     db: {},
+    env,
+    fetchImpl,
     firebaseOps: { ...firebase.ops, ...firebaseOpsOverrides },
     groq,
     logger,

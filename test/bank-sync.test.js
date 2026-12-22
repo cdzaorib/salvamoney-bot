@@ -1,0 +1,299 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { createHarness, USERS } = require('./helpers/assistant-harness');
+const { BANK, CARD, connectedEnv, connection, fakePluggy, fromBank, installment, onCard } = require('./helpers/fake-pluggy');
+
+const { ana, bia, carlos } = USERS;
+const TODAY = new Date('2026-12-22T15:00:00.000Z');
+
+function setup(movements, { accounts = [CARD, BANK], env = connectedEnv(ana), now = TODAY, ...world } = {}) {
+  const state = { accounts, pages: [movements], ...world };
+  const fake = fakePluggy(state);
+  const harness = createHarness({ env, fetchImpl: fake.fetchImpl, now });
+
+  return {
+    ...harness,
+    calls: fake.calls,
+    // Todos os lançamentos do usuário, de qualquer mês.
+    expenses: (user = ana) => Object.values(harness.userValue(user, 'gastos') || {})
+      .flatMap((month) => Object.entries(month || {})).filter(([, item]) => item)
+      .map(([id, item]) => ({ id, ...item })).sort((a, b) => a.date.localeCompare(b.date)),
+    world: state,
+  };
+}
+
+const summary = (expenses) => expenses.map(({ date, desc, value }) => [date, desc, value]);
+
+test('mostra a prévia e só lança depois do SIM', async () => {
+  const { expenses, say } = setup([onCard('a', 'PADARIA DO ZE', 18.5, '2026-12-20')]);
+  const preview = await say(ana, 'conciliar banco');
+
+  assert.match(preview, /1 compra nova\*: R\$ 18,50/);
+  assert.match(preview, /Responda \*SIM\*/);
+  assert.deepEqual(expenses(), []);
+  assert.match(await say(ana, 'não'), /não lancei nada/);
+  assert.deepEqual(expenses(), []);
+  await say(ana, 'conciliar banco');
+  assert.match(await say(ana, 'sim'), /Lancei 1 compra \(R\$ 18,50\)/);
+  assert.deepEqual(summary(expenses()), [['2026-12-20', 'Padaria do Ze', 18.5]]);
+  assert.equal(expenses()[0].cat, 'Alimentação');
+});
+
+test('fatura paga, transferência própria e investimento não viram gasto', async () => {
+  const { expenses, say } = setup([
+    onCard('compra', 'RESTAURANTE SABOR', 80, '2026-12-03'),
+    onCard('pagamento', 'Pagamento recebido', -950, '2026-12-10', { type: 'CREDIT' }),
+    fromBank('fatura', 'BOLETO NU PAGAMENTOS SA', -950, '2026-12-10', { operationType: 'BOLETO' }),
+    fromBank('propria', 'PIX ENVIADO', -300, '2026-12-11', { category: 'Same person transfer' }),
+    fromBank('cdb', 'APLICACAO CDB', -200, '2026-12-12'),
+  ]);
+  const preview = await say(ana, 'conciliar banco');
+
+  assert.match(preview, /Fora da conta\* \(3 movimentações/);
+  assert.match(preview, /R\$ 950,00 · fatura do cartão/);
+  await say(ana, 'sim');
+  assert.deepEqual(summary(expenses()), [['2026-12-03', 'Restaurante Sabor', 80]]);
+});
+
+test('liga o que já estava anotado em vez de lançar de novo', async () => {
+  const { expenses, say } = setup([onCard('a', 'UBER *TRIP', 23.45, '2026-12-22')]);
+
+  await say(ana, 'uber 23,45');
+
+  const reply = await say(ana, 'conciliar banco');
+
+  assert.match(reply, /1 compra já estava no SalvaMoney/);
+  assert.match(reply, /nada novo para lançar/);
+  assert.equal(expenses().length, 1);
+  assert.equal(expenses()[0].desc, 'uber');
+  assert.equal(expenses()[0].conta, 'cartao');
+  assert.ok(expenses()[0].bancoId);
+});
+
+test('conferir de novo não duplica nem traz de volta o que o usuário apagou', async () => {
+  const { expenses, say } = setup([
+    onCard('a', 'PADARIA DO ZE', 18.5, '2026-12-20'), onCard('b', 'LIVRARIA CENTRAL', 70, '2026-12-21'),
+  ]);
+
+  await say(ana, 'conciliar banco');
+  await say(ana, 'sim');
+  await say(ana, 'apagar livraria');
+  await say(ana, '1');
+  assert.equal(expenses().length, 1);
+  assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
+  assert.equal(expenses().length, 1);
+});
+
+test('parcela real substitui a prevista e mantém a categoria escolhida', async () => {
+  const { clock, expenses, firebase, say, world } = setup([
+    onCard('p3', 'MAGAZINE LUIZA PARC 03/05', 120, '2026-12-05', installment(3, 5, '2026-10-05')),
+  ]);
+
+  await say(ana, 'conciliar banco');
+  await say(ana, 'sim');
+  assert.deepEqual(summary(expenses()), [
+    ['2026-12-05', 'Magalu (3/5x)', 120], ['2027-01-05', 'Magalu (4/5x)', 120], ['2027-02-05', 'Magalu (5/5x)', 120],
+  ]);
+
+  const forecast = expenses()[1];
+
+  firebase.data.grupos.SALVAMONEY.usuarios[ana.tag].gastos['2027_0'][forecast.id].cat = 'Moradia';
+  clock.now = new Date('2027-01-08T15:00:00.000Z');
+  world.pages[0].push(onCard('p4', 'MAGAZINE LUIZA PARC 04/05', 119.98, '2027-01-06', installment(4, 5, '2026-10-05')));
+  assert.match(await say(ana, 'conciliar banco'), /2 compras já estavam/);
+  assert.deepEqual(summary(expenses()), [
+    ['2026-12-05', 'Magalu (3/5x)', 120], ['2027-01-06', 'Magalu (4/5x)', 119.98], ['2027-02-05', 'Magalu (5/5x)', 120],
+  ]);
+
+  const [, real] = expenses();
+
+  assert.equal(real.cat, 'Moradia');
+  assert.equal(real.previsto, undefined);
+  assert.equal(real.parcelaId, forecast.parcelaId);
+});
+
+test('parcela prevista que o banco não cobrou pode sair junto com as próximas', async () => {
+  const { clock, expenses, say } = setup([
+    onCard('p3', 'MAGAZINE LUIZA PARC 03/06', 120, '2026-12-05', installment(3, 6, '2026-10-05')),
+  ]);
+
+  await say(ana, 'conciliar banco');
+  await say(ana, 'sim');
+  clock.now = new Date('2027-01-10T15:00:00.000Z');
+  assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
+  clock.now = new Date('2027-01-20T15:00:00.000Z');
+  assert.match(await say(ana, 'conciliar banco'), /Essa parcela ainda existe\?\n🏦 05\/01 · Magalu \(4\/6x\)/);
+  assert.match(await say(ana, '1'), /Tirei 3 parcelas previstas de \*Magalu\*/);
+  assert.deepEqual(summary(expenses()), [['2026-12-05', 'Magalu (3/6x)', 120]]);
+});
+
+test('renovar a autorização troca os identificadores e não relança nada', async () => {
+  const { expenses, say, world } = setup([
+    onCard('a', 'PADARIA DO ZE', 18.5, '2026-12-20'), fromBank('b', 'PIX ENVIADO', -90, '2026-12-19', {
+      paymentData: { paymentMethod: 'PIX', receiver: { name: 'Maria Doceira' } },
+    }),
+  ]);
+
+  await say(ana, 'conciliar banco');
+  await say(ana, 'sim');
+
+  const before = summary(expenses());
+
+  world.accounts = [{ ...CARD, id: 'card2' }, { ...BANK, id: 'bank2' }];
+  world.pages = [world.pages[0].map((row) => ({ ...row, accountId: `${row.accountId}2`, id: `${row.id}-novo` }))];
+  assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
+  assert.deepEqual(summary(expenses()), before);
+});
+
+test('pré-autorização cancelada vira pergunta depois de alguns dias', async () => {
+  const { clock, expenses, say, world } = setup([
+    onCard('hotel', 'HOTEL CENTRAL', 500, '2026-12-20', { status: 'PENDING' }), onCard('b', 'LIVRARIA', 70, '2026-12-20'),
+  ]);
+
+  await say(ana, 'conciliar banco');
+  await say(ana, 'sim');
+  world.pages[0].shift();
+  clock.now = new Date('2026-12-23T15:00:00.000Z');
+  assert.match(await say(ana, 'conciliar banco'), /nada novo/);
+  clock.now = new Date('2026-12-28T15:00:00.000Z');
+  assert.match(await say(ana, 'conciliar banco'), /Essa compra foi cancelada\?/);
+  assert.match(await say(ana, '1'), /Tirei \*Hotel Central\*/);
+  assert.deepEqual(summary(expenses()), [['2026-12-20', 'Livraria', 70]]);
+  assert.match(await say(ana, 'conciliar banco'), /nada novo/);
+});
+
+test('compra anotada inteira e parcelada no banco pode ser trocada pelas parcelas', async () => {
+  const { expenses, say } = setup([
+    onCard('p1', 'CASAS BAHIA 01/03', 400, '2026-12-22', installment(1, 3, '2026-12-22')),
+  ]);
+
+  await say(ana, 'geladeira 1200');
+  assert.match(await say(ana, 'conciliar banco'), /Essa compra foi parcelada\?/);
+  assert.match(await say(ana, '1'), /Troquei \*geladeira\* de R\$ 1\.200,00 por 3x de R\$ 400,00/);
+  assert.deepEqual(summary(expenses()), [
+    ['2026-12-22', 'geladeira (1/3x)', 400], ['2027-01-22', 'geladeira (2/3x)', 400], ['2027-02-22', 'geladeira (3/3x)', 400],
+  ]);
+});
+
+test('boleto para o emissor do cartão vira pergunta e a resposta fica guardada', async () => {
+  const { expenses, say, userValue, world } = setup([
+    fromBank('b1', 'PAGAMENTO BOLETO BANCO BRADESCARD', -600, '2026-12-10', { operationType: 'BOLETO' }),
+  ], { accounts: [BANK] });
+
+  assert.match(await say(ana, 'conciliar banco'), /Esse boleto é a fatura do cartão\?/);
+  assert.match(await say(ana, '1'), /são fatura do cartão e não somam/);
+  assert.equal(Object.values(userValue(ana, 'regrasEstabelecimento'))[0].natureza, 'fatura');
+  world.pages[0].push(fromBank('b2', 'PAGAMENTO BOLETO BANCO BRADESCARD', -650, '2026-12-20', { operationType: 'BOLETO' }));
+  assert.match(await say(ana, 'conciliar banco'), /R\$ 650,00 · fatura do cartão/);
+  assert.deepEqual(expenses(), []);
+});
+
+test('estorno de compra já lançada pergunta antes de tirar dos gastos', async () => {
+  const { expenses, say, world } = setup([onCard('a', 'LOJA TENIS', 300, '2026-12-10')]);
+
+  await say(ana, 'conciliar banco');
+  await say(ana, 'sim');
+  world.pages[0].push(onCard('volta', 'ESTORNO LOJA TENIS', -300, '2026-12-21', { type: 'CREDIT' }));
+  assert.match(await say(ana, 'conciliar banco'), /O banco devolveu esta compra\?/);
+  await say(ana, '1');
+  assert.deepEqual(expenses(), []);
+});
+
+test('modo automático lança sem perguntar e desfazer também o desliga', async () => {
+  const { expenses, say, userValue } = setup([onCard('a', 'PADARIA DO ZE', 18.5, '2026-12-20')]);
+
+  await say(ana, 'gastei 50 com presente');
+  assert.match(await say(ana, 'ativar conciliação automática'), /automática ligada/);
+  assert.match(await say(ana, 'conciliar banco'), /Lancei as compras novas/);
+  assert.equal(expenses().length, 2);
+  assert.match(await say(ana, 'desfazer conciliação'), /1 compra saiu.*\n.*Desliguei também/);
+  assert.equal(expenses().length, 1);
+  assert.equal(userValue(ana, 'banco/estado').automatica, false);
+  assert.match(await say(ana, 'desfazer conciliação'), /Não há conciliação recente/);
+});
+
+test('conferência sem novidade não perde a chance de desfazer a anterior', async () => {
+  const { expenses, say } = setup([onCard('a', 'PADARIA DO ZE', 18.5, '2026-12-20')]);
+
+  await say(ana, 'conciliar banco');
+  await say(ana, 'sim');
+  await say(ana, 'conciliar banco');
+  assert.match(await say(ana, 'desfazer conciliação'), /1 compra saiu/);
+  assert.deepEqual(expenses(), []);
+});
+
+test('cada titular vê somente a própria conexão', async () => {
+  const { calls, say, sessions } = setup([onCard('a', 'PADARIA', 18.5, '2026-12-20')]);
+
+  assert.match(await say(carlos, 'conciliar banco'), /Nenhuma conexão bancária/);
+  assert.match(await say(bia, 'gastos do banco'), /Nenhuma conexão bancária/);
+  // Entrar com outra tag no mesmo número não dá acesso ao banco do titular.
+  sessions[ana.phone] = { group: 'SALVAMONEY', tag: carlos.tag, user: carlos.tag };
+  assert.match(await say(ana, 'conciliar banco'), /Nenhuma conexão bancária/);
+  assert.equal(calls.length, 0);
+});
+
+test('a mesma conexão não pode ser configurada para dois titulares', () => {
+  const env = { PLUGGY_PERSONAL_CONNECTIONS: JSON.stringify({
+    [ana.phone]: { ...connection, tag: ana.tag }, [carlos.phone]: { ...connection, tag: carlos.tag },
+  }) };
+
+  assert.throws(() => createHarness({ env }), /Revise os titulares/);
+});
+
+test('banco com problema avisa e não mostra dado parcial como completo', async () => {
+  const broken = setup([], { item: { status: 'LOGIN_ERROR' } });
+
+  assert.match(await broken.say(ana, 'conciliar banco'), /precisa ser renovada no Meu Pluggy/);
+
+  const messages = [];
+  const offline = createHarness({
+    env: connectedEnv(ana), fetchImpl: async () => { throw new Error('segredo-exemplo'); },
+    logger: { error: (...args) => messages.push(args.join(' ')), info() {}, warn() {} }, now: TODAY,
+  });
+
+  assert.match(await offline.say(ana, 'conciliar banco'), /não respondeu a tempo/);
+  assert.deepEqual(messages, ['[banco] falha na conciliação.']);
+});
+
+test('uma conexão com problema não esconde as que funcionam', async () => {
+  const { say } = setup([onCard('a', 'PADARIA DO ZE', 18.5, '2026-12-20')], {
+    env: connectedEnv(ana, { itemIds: ['item', 'outro'] }),
+    fail: (pathname) => pathname === '/items/outro',
+  });
+  const preview = await say(ana, 'conciliar banco');
+
+  assert.match(preview, /Um dos bancos não respondeu agora/);
+  assert.match(preview, /1 compra nova/);
+});
+
+test('gastos do banco soma o mês sem contar a fatura duas vezes', async () => {
+  const { say } = setup([
+    onCard('a', 'RESTAURANTE SABOR', 80, '2026-12-03'), onCard('antiga', 'RESTAURANTE SABOR', 999, '2026-11-20'),
+    fromBank('luz', 'ENEL DISTRIBUICAO', -120, '2026-12-08'),
+    fromBank('fatura', 'PAGAMENTO FATURA CARTAO', -950, '2026-12-10'),
+  ]);
+  const reply = await say(ana, 'gastos do banco');
+
+  assert.match(reply, /Nubank: R\$ 80,00 em 1 gasto/);
+  assert.match(reply, /Conta: R\$ 120,00 em 1 gasto/);
+  assert.match(reply, /Total gasto: R\$ 200,00/);
+  assert.match(reply, /Fora da conta: fatura do cartão R\$ 950,00/);
+  assert.doesNotMatch(reply, /segredo-exemplo|chave-temporaria|9876/);
+});
+
+test('duas respostas SIM seguidas não lançam duas vezes', async () => {
+  const { expenses, say } = setup([onCard('a', 'PADARIA DO ZE', 18.5, '2026-12-20')]);
+
+  await say(ana, 'conciliar banco');
+
+  const [first, second] = await Promise.all([say(ana, 'sim'), say(ana, 'sim')]);
+
+  assert.match(first, /Lancei 1 compra/);
+  assert.doesNotMatch(second, /Lancei/);
+  assert.equal(expenses().length, 1);
+  await say(ana, 'desfazer conciliação');
+  assert.equal(expenses().length, 0);
+});

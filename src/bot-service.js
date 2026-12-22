@@ -22,6 +22,7 @@ const { createAiMediaService } = require('./bot/ai-media-service');
 const { createAssistantService } = require('./bot/assistant-service');
 const { detectarCategoria } = require('./bot/categories');
 const { createChargeService } = require('./bot/charge-service');
+const { createCopilotService } = require('./bot/copilot-service');
 const { MESES, createDateUtils } = require('./bot/date-utils');
 const { createExpenseService } = require('./bot/expense-service');
 const { createExpenseQueryService } = require('./bot/expense-query-service');
@@ -29,11 +30,9 @@ const { createFinancialAdvisorService } = require('./bot/financial-advisor-servi
 const { createFinancialProfileService } = require('./bot/financial-profile-service');
 const { createFixedExpenseService } = require('./bot/fixed-expense-service');
 const { createIntentRouterService } = require('./bot/intent-router-service');
-const { createInvoiceImportService } = require('./bot/invoice-import-service');
 const { createMonthlySummaryService, isMonthlySummaryCommand } = require('./bot/monthly-summary-service');
 const { createPaydayBudget } = require('./bot/payday-budget');
 const { payrollReply } = require('./bot/payroll-service');
-const { createPersonalPluggyService } = require('./bot/personal-pluggy-service');
 const { createPurchaseSimulation } = require('./bot/purchase-simulation');
 const { createInstallmentProjection, isInstallmentProjectionCommand } = require('./bot/installment-projection');
 const { createSavingsGoalService } = require('./bot/savings-goal-service');
@@ -298,6 +297,8 @@ function createBotService({
   conversationContext: providedConversationContext,
   costTracker: providedCostTracker,
   db,
+  env = process.env,
+  fetchImpl = fetch,
   firebaseOps,
   groq,
   idempotencyStore: providedIdempotencyStore,
@@ -349,7 +350,6 @@ function createBotService({
     timeZone: TIME_ZONE,
   });
   const { dateParts } = dateUtils;
-  const invoiceImport = createInvoiceImportService({ db, firebaseOps: { get, ref, transaction }, dateUtils, now, logger });
   const watchlistService = createWatchlistService({ db, firebaseOps: { get, ref, remove, set }, now });
   const todayIso = (date = now()) => dateUtils.todayIso(date);
   const expenseService = createExpenseService({
@@ -376,7 +376,6 @@ function createBotService({
     registrarParcelamento,
   } = expenseService;
   const listExpenses = ({ group, user, date }) => getGastosMesComIds(group, user, date);
-  const personalPluggy = createPersonalPluggyService({ now, listExpenses });
   const userData = createUserDataStore({ db, firebaseOps: { get, ref } });
   const projectInstallments = createInstallmentProjection({ dateUtils, listExpenses, now });
   const simulatePurchase = createPurchaseSimulation({
@@ -468,6 +467,18 @@ function createBotService({
     siteUrl: SITE_URL,
     todayIso,
     userService,
+  });
+  const copilot = createCopilotService({
+    dateUtils,
+    db,
+    env,
+    fetchImpl,
+    firebaseOps: { get, ref, update },
+    getSession,
+    logger,
+    now,
+    registerExpense: registrarGastoComAlertas,
+    saveSession,
   });
   const expenseServiceWithAlerts = {
     ...expenseService,
@@ -584,11 +595,22 @@ function createBotService({
 
   async function registrarGastoComAlertas(session, expense, source = 'texto') {
     return await withMessageIdempotency(session, 'gasto', async () => {
+      const respostaFatura = await copilot.beforeExpense(session, expense);
+
+      if (respostaFatura) {
+        return respostaFatura;
+      }
+
       const response = await registrarGasto(session, expense, source);
 
-      return shouldCheckAlerts(response)
-        ? await appendPersonalityComment(await appendAlertMessages(response, session), session)
-        : response;
+      if (!shouldCheckAlerts(response)) {
+        return response;
+      }
+
+      const repeated = await copilot.afterExpense(session, expense);
+
+      return await appendPersonalityComment(
+        await appendAlertMessages([response, repeated].filter(Boolean).join('\n\n'), session), session);
     });
   }
 
@@ -1004,7 +1026,7 @@ function createBotService({
       return await logoutAccountSession(phone, sessao);
     }
 
-    const invoice = await invoiceImport.process(sessao, phone, msg, mediaInfo);
+    const invoice = await copilot.processInvoice(phone, sessao, msg, mediaInfo);
     if (invoice) return invoice;
 
     if (hasPendingDelete(sessao) && isDeleteStartCommand(msg)) {
@@ -1040,10 +1062,11 @@ function createBotService({
       return respostaConta;
     }
 
+    const respostaCopiloto = await copilot.process(phone, sessao, msg);
+    if (respostaCopiloto) return respostaCopiloto;
+
     const payroll = payrollReply(msg, dateParts(now()).year);
     if (payroll) return payroll;
-    const bankActivity = await personalPluggy.process(sessao, phone, msg);
-    if (bankActivity) return bankActivity;
     const watchlist = await watchlistService.process(sessao, msg);
     if (watchlist) return watchlist;
     try {
