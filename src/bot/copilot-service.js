@@ -2,6 +2,7 @@
 
 const { createSelicClient } = require('../research/selic-client');
 const { createBankSyncService } = require('./bank-sync-service');
+const { createCategoryLearningService } = require('./category-learning-service');
 const { createExpenseGuard } = require('./expense-guard');
 const { createFinanceData } = require('./finance-data');
 const { normalizedCommand } = require('./finance-utils');
@@ -43,7 +44,8 @@ function createCopilotService({
   const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, rules });
   const expenseGuard = createExpenseGuard({ dateUtils, financeData, now, registerExpense });
   const balances = createFreeBalanceService({ bankSync, dateUtils, financeData, now });
-  const closing = createWeeklyClosingService({ balances, bankSync, dateUtils, financeData, now, review });
+  const categories = createCategoryLearningService({ dateUtils, financeData, logger, now, rules });
+  const closing = createWeeklyClosingService({ balances, bankSync, categories, dateUtils, financeData, now, review });
   const loadSituation = createMoneySituation({ dateUtils, financeData, now });
   const savings = createSavingsAdviceService({ financeData, loadSituation, now });
   const investments = createInvestmentGuideService({
@@ -91,6 +93,7 @@ function createCopilotService({
   }
 
   const replies = {
+    categoria: async (phone, session, pending, answer) => await categories.reply(session, pending, answer),
     async conciliar(phone, session, pending, { no, yes }) {
       if (no) {
         return { clear: true, message: 'Tudo bem, não lancei nada. Quando quiser, envie *conciliar banco*.' };
@@ -150,6 +153,7 @@ function createCopilotService({
     (session, phone, text) => balances.process(session, phone, text),
     (session, phone, text) => savings.process(session, text),
     (session, phone, text) => investments.process(session, text),
+    (session, phone, text) => categories.process(session, text),
   ];
 
   async function process(phone, session, text) {
@@ -226,7 +230,16 @@ function createCopilotService({
     }
   }
 
-  return { afterExpense, afterIncome, beforeExpense, process, processInvoice, weeklyClosing };
+  return {
+    afterExpense,
+    afterIncome,
+    beforeExpense,
+    forgetCategory: categories.forgetCategory,
+    learnedCategory: categories.learnedCategory,
+    process,
+    processInvoice,
+    weeklyClosing,
+  };
 }
 
 module.exports = { createCopilotService };

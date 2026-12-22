@@ -20,7 +20,6 @@ const { createAccountService } = require('./bot/account-service');
 const { createAlertService } = require('./bot/alert-service');
 const { createAiMediaService } = require('./bot/ai-media-service');
 const { createAssistantService } = require('./bot/assistant-service');
-const { detectarCategoria } = require('./bot/categories');
 const { createChargeService } = require('./bot/charge-service');
 const { createCopilotService } = require('./bot/copilot-service');
 const { MESES, createDateUtils } = require('./bot/date-utils');
@@ -357,7 +356,9 @@ function createBotService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, remove, set },
+    learnedCategory: async (session, description) => await copilot.learnedCategory(session, description),
     now,
+    onCategoryRemoved: async (session, name) => await copilot.forgetCategory(session, name),
     siteUrl: SITE_URL,
   });
   const {
@@ -522,15 +523,14 @@ function createBotService({
   });
 
   async function classificarCategoriaDoGastoParseado(session, msg, desc) {
-    const customCategories = await getCategoriasPersonalizadas(session);
-    const localCategory = detectarCategoria(desc, customCategories);
+    const localCategory = await expenseService.categoryFor(session, desc);
 
     if (localCategory !== 'Outros') {
       return localCategory;
     }
 
     return await aiMediaService.classificarCategoriaComIA({
-      customCategories,
+      customCategories: await getCategoriasPersonalizadas(session),
       desc,
       texto: msg,
     }) || 'Outros';
@@ -981,6 +981,7 @@ function createBotService({
         'Gastos:',
         '- gastei 30 no mercado',
         '- gastei 120 em 3x no cartão',
+        '- comprei um tênis de 300 em 3x',
         '- minhas parcelas',
         '- prévia fatura (CSV)',
         '- simular compra 1200 em 6x gastos 1800',
@@ -989,6 +990,10 @@ function createBotService({
         '- meu saldo é 1000',
         '- apagar mercado',
         '- quanto gastei com delivery esse mês?',
+        '',
+        'Categorias:',
+        '- mover uber para Trabalho',
+        '- organizar categorias · minhas regras',
         '- adicionar categoria Pets com ração, veterinário, petshop',
         '',
         'Fixos:',

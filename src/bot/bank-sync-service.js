@@ -196,6 +196,12 @@ function createBankSyncService({
       : [];
   }
 
+  function uncategorizedLine(plan) {
+    const count = plan.importadas.filter(({ cat }) => cat === 'Outros').length;
+
+    return count ? [`📂 ${plural(count, 'compra ficou', 'compras ficaram')} sem categoria. Para organizar: *organizar categorias*.`] : [];
+  }
+
   function refundLine(plan) {
     const loose = plan.estornos.filter(({ compra, lancamento }) => !compra && !lancamento);
     const total = loose.reduce((sum, { row }) => sum + row.cents, 0);
@@ -265,6 +271,7 @@ function createBankSyncService({
       message: [
         `✅ Pronto! Lancei ${plural(plan.importadas.length, 'compra', 'compras')} (${formatCents(sumCents(plan.importadas))}) e liguei ${plan.ligadas} que você já tinha anotado.`,
         ...installmentLine(plan),
+        ...uncategorizedLine(plan),
         'Para voltar atrás: *desfazer conciliação*.',
         ...(plan.state.automatica ? [] : ['Quer que eu faça isso sozinho antes do fechamento? Envie *ativar conciliação automática*.']),
       ].join('\n'),

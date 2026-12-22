@@ -44,7 +44,8 @@ function parsearGasto(texto) {
 
   if (m) {
     const v = parseMoney(m[2]);
-    const d = m[1].replace(/^(no|na|em)\s+/i, '').trim();
+    // "comprei um tênis de 300" fala do tênis, não de "um tênis de".
+    const d = m[1].replace(/^(no|na|em|um|uma|uns|umas)\s+/i, '').replace(/\s+(?:de|por|no valor de|custou|deu)$/i, '').trim();
 
     if (v && v > 0 && d) {
       return { valor: v, desc: d };
@@ -54,7 +55,34 @@ function parsearGasto(texto) {
   return null;
 }
 
+// "comprei um tênis de 300 em 3x" traz o total; "comprei uma TV em 10x de 200", o valor de cada parcela.
+const BOUGHT = '^(?:gastei|paguei|comprei|parcelei)\\s+(?:(?:um|uma|uns|umas|o|a)\\s+)?';
+const AMOUNT = '(?:R\\$\\s*)?(\\d[\\d.,]*)(?:\\s+reais)?';
+const TIMES = '(?:parcelad[oa]\\s+)?em\\s+(\\d{1,2})\\s*(?:x|vezes)';
+const TOTAL_IN_INSTALLMENTS = new RegExp(`${BOUGHT}(\\D+?)\\s+(?:de|por|no valor de)\\s+${AMOUNT},?\\s+${TIMES}\\b`, 'i');
+const INSTALLMENTS_OF = new RegExp(`${BOUGHT}(\\D+?),?\\s+${TIMES}\\s+de\\s+${AMOUNT}$`, 'i');
+
+function naturalInstallment(text) {
+  const total = text.match(TOTAL_IN_INSTALLMENTS);
+
+  if (total) {
+    return { desc: total[1].trim(), parcelas: Number(total[3]), valor: parseMoney(total[2]) };
+  }
+
+  const each = text.match(INSTALLMENTS_OF);
+
+  return each
+    ? { desc: each[1].trim(), parcelas: Number(each[2]), valor: Math.round(parseMoney(each[3]) * 100) * Number(each[2]) / 100 }
+    : null;
+}
+
 function parsearParcelamento(texto) {
+  const natural = naturalInstallment(String(texto || '').trim());
+
+  if (natural) {
+    return natural;
+  }
+
   let m = String(texto || '').match(
     /(?:parcelei|comprei parcelado?)\s+([\d.,]+)\s+(.+?)\s+em\s+(\d+)\s*[xX]/i
   );

@@ -41,6 +41,7 @@ function paymentLabel(payment, cycle) {
 
 function createSplitService({
   cardService,
+  categoryFor = async (session, description) => detectarCategoria(description),
   dateUtils,
   db,
   features = {},
@@ -321,6 +322,7 @@ function createSplitService({
     const phone = String(session.phone || creditor?.phone || '').replace(/\D/g, '');
 
     if (draft.kind === 'split' && draft.payerCents > 0) {
+      const category = await categoryFor(session, draft.description);
       const payerParts = splitAcrossInstallments(draft.payerCents, count);
       const grossParts = splitAcrossInstallments(draft.totalCents, count);
 
@@ -329,7 +331,7 @@ function createSplitService({
         const monthKey = dateUtils.monthKey(new Date(`${date}T12:00:00.000Z`));
         const expenseId = `${splitId}_p${index + 1}`;
         const expense = {
-          cat: detectarCategoria(draft.description) || 'Outros',
+          cat: category || 'Outros',
           compartilhado: true,
           createdAt: timestamp,
           date,

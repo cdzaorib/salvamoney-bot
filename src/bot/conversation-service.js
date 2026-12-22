@@ -266,10 +266,9 @@ function createConversationService({
       }
 
       const desc = String(localDescription(text)).slice(0, 60);
-      const customCategories = expenseService?.getCategoriasPersonalizadas
-        ? await expenseService.getCategoriasPersonalizadas(session)
-        : [];
-      const category = categoriaFinal(desc, action.categoria, customCategories);
+      const category = expenseService?.categoryFor
+        ? await expenseService.categoryFor(session, desc, action.categoria)
+        : categoriaFinal(desc, action.categoria);
       const value = roundMoney(action.valor);
 
       conversationContext?.add(tag, 'assistant', 'prévia de registro de gasto');

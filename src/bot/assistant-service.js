@@ -81,6 +81,7 @@ function createAssistantService({
   });
   const splitService = createSplitService({
     cardService,
+    categoryFor: expenseService?.categoryFor,
     dateUtils,
     db,
     features,

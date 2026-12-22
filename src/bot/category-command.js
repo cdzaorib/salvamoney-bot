@@ -1,0 +1,163 @@
+'use strict';
+
+const { sameMerchant } = require('../bank/merchant');
+const { addDaysIso } = require('./card-cycle');
+const { validCategories } = require('./categories');
+const { normalizedCommand, parsePositiveMoney } = require('./finance-utils');
+const { SAVINGS_PLACE } = require('./savings-advice-service');
+const { normalizeText } = require('./text-utils');
+
+const VERB = '(mov(?:er|a|e)|mud(?:ar|a|e)|troc(?:ar|a)|troque|coloc(?:ar|a)|coloque|bot(?:ar|a|e)|classific(?:ar|a)|classifique|corrig(?:ir|e)|corrija|pass(?:ar|a|e))';
+const CATEGORY_WORD = '(?:(?:n?a |o )?categoria )?';
+const MOVE = [
+  new RegExp(`^${VERB} ${CATEGORY_WORD}(?:(.+) )?(?:para|pra|pro) ${CATEGORY_WORD}(.+)$`, 'i'),
+  new RegExp(`^${VERB} ${CATEGORY_WORD}(.+) (?:em|como|na categoria) ${CATEGORY_WORD}(.+)$`, 'i'),
+];
+const CATEGORY_OF = /^(?:a )?categoria d[aeo]s? (.+?) (?:é|eh|deve ser|devia ser|deveria ser) (.+)$/i;
+// "sempre que for no uber, coloca em trabalho" e "uber é sempre trabalho".
+const ALWAYS = [
+  new RegExp(`^(?:que \\S+ (?:em |no |na |com |o |a )?)?(.+?),? ${VERB}(?: isso)? (?:em|como|para|pra) ${CATEGORY_WORD}(.+)$`, 'i'),
+  /^(?:que \S+ )?(.+?),? (é|eh|em|vai para|vai pra) (.+)$/i,
+];
+const THIS_ONE = /^(?:(?:isso|isto|ess[ae]|est[ae]|[ao] ([uú]ltim[ao]))(?: (?:compra|gasto|lan[cç]amento|a[ií]|aqui))? )?(?:é|eh|foi|era) (?:d[aeo] |uma? |em |n[ao] |a |o )?(?:categoria )?(.+)$/i;
+const LIST_RULES = /^(?:(?:ver |quais (?:sao )?(?:as )?)?minhas regras|(?:ver |listar )?regras(?: de categorias?)?|o que voce (?:ja )?aprendeu(?: comigo)?)$/;
+const FORGET_RULE = /^(?:esquecer|esqueca|esquece|apagar|apaga|apague|remover|remova|excluir|tirar|cancelar) (?:a |minha )?regra (?:d[aeo]s? |n[oº]? ?|numero )?(.+)$/;
+const ORGANIZE = /^(?:(?:organizar|arrumar|revisar|corrigir|ajustar) (?:as |minhas )?categorias?|(?:ver |quais )?(?:compras|gastos) (?:sem categoria|em outros)|o que (?:esta|ta|tem) em outros)$/;
+
+const NOISE = new Set([
+  'a', 'anteontem', 'aquela', 'aquele', 'as', 'com', 'compra', 'compras', 'da', 'das', 'de', 'despesa', 'despesas', 'do',
+  'dos', 'em', 'essa', 'esse', 'esta', 'este', 'eu', 'fiz', 'foi', 'gasto', 'gastos', 'hoje', 'isso', 'isto', 'lancamento',
+  'lancamentos', 'meu', 'meus', 'minha', 'minhas', 'na', 'nas', 'no', 'nos', 'o', 'ontem', 'os', 'que', 'reais', 'toda',
+  'todas', 'todo', 'todos', 'ultima', 'ultimas', 'ultimo', 'ultimos', 'um', 'uma', 'valor',
+]);
+// "mudar o uber para débito" fala da forma de pagamento, não da categoria.
+const NOT_A_CATEGORY = /^(?:.*\d.*|(?:a )?vista|amanha|boleto|cartao.*|credito|debito|dinheiro|ela|ele|especie|fixos?|hoje|mim|nada|nos|ontem|pag[ao]|parcelad[ao]|pendente|pix|quitad[ao]|tod[ao]s?|voces?|segunda.*|terca.*|quarta.*|quinta.*|sexta.*|sabado|domingo)$/;
+const SAME_AS = { casa: 'Moradia', comida: 'Alimentação', diversao: 'Lazer', estudo: 'Educação' };
+
+function editDistance(a, b) {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+
+  [...a].forEach((letter, row) => {
+    const current = [row + 1];
+
+    [...b].forEach((other, column) => {
+      current.push(Math.min(previous[column + 1] + 1, current[column] + 1, previous[column] + (letter === other ? 0 : 1)));
+    });
+    previous = current;
+  });
+
+  return previous[b.length];
+}
+
+function comparable(name) {
+  return normalizeText(name).trim().replace(/s\b/g, '');
+}
+
+// Aceita plural, falta de acento e erro de digitação: "transprote" é Transporte.
+function findCategory(name, customCategories) {
+  const wanted = comparable(name);
+  const labels = validCategories(customCategories);
+  const slack = wanted.length >= 8 ? 2 : Number(wanted.length >= 5);
+
+  return labels.find((label) => comparable(label) === wanted) || SAME_AS[wanted] ||
+    labels.find((label) => slack && editDistance(comparable(label), wanted) <= slack) || null;
+}
+
+function canBeCategory(name) {
+  const plain = normalizeText(name).trim();
+
+  return /^\p{L}[\p{L} &-]{1,39}$/u.test(name) && plain.split(' ').length <= 3 && !NOT_A_CATEGORY.test(plain) && !SAVINGS_PLACE.test(plain);
+}
+
+function parseTarget(raw, today) {
+  const text = normalizeText(raw || '');
+  const day = text.match(/\bdia (\d{1,2})(?:\/(\d{1,2}))?\b/);
+  const relative = text.match(/\b(anteontem|ontem|hoje)\b/)?.[1];
+  const words = text.replace(/\bdia \d{1,2}(?:\/\d{1,2})?\b|r\$/g, ' ').split(/\s+/).map((word) => word.replace(/[,;]+$/, ''))
+    .filter((word) => word && !NOISE.has(word));
+  const date = relative && addDaysIso(today, -{ anteontem: 2, hoje: 0, ontem: 1 }[relative]);
+
+  return {
+    all: /\btod[ao]s\b/.test(text),
+    hasDay: Boolean(day || relative),
+    names: words.filter((word) => !/^\d/.test(word)),
+    numbers: words.filter((word) => /^\d/.test(word)),
+    onDay: (iso) => (!date || iso === date) &&
+      (!day || (iso.slice(8) === day[1].padStart(2, '0') && (!day[2] || iso.slice(5, 7) === day[2].padStart(2, '0')))),
+  };
+}
+
+function parseCategoryCommand(value) {
+  const original = String(value || '').normalize('NFC').trim().replace(/[?!.]+$/g, '').replace(/\s+/g, ' ').replace(/,? por favor$/i, '');
+  const command = normalizedCommand(original);
+
+  if (LIST_RULES.test(command)) {
+    return { action: 'rules' };
+  }
+
+  if (ORGANIZE.test(command)) {
+    return { action: 'organize' };
+  }
+
+  if (FORGET_RULE.test(command)) {
+    return { action: 'forget', name: command.match(FORGET_RULE)[1] };
+  }
+
+  if (original.length > 120 || /\n/.test(String(value))) {
+    return null;
+  }
+
+  const always = /\bsempre\b/i.test(original);
+  const text = always ? original.replace(/\bsempre\b,?/i, ' ').replace(/\s+/g, ' ').trim() : original;
+  const cleanName = (name) => name.replace(/^(?:as?|os?|minhas?|meus?) /i, '').trim();
+  const moved = MOVE.map((pattern) => text.match(pattern)).find(Boolean);
+
+  if (moved) {
+    const [, verb, target = '', name] = moved;
+
+    return {
+      action: 'move',
+      always,
+      // "passa o almoço para a Ana" não é uma categoria nova.
+      canCreate: !/^pass/i.test(verb),
+      explicit: /^(?:mov|classifi)/i.test(verb) || /\bcategoria\b/i.test(text),
+      name: cleanName(name),
+      target,
+    };
+  }
+
+  const direct = text.match(CATEGORY_OF);
+
+  if (direct) {
+    return { action: 'move', always, canCreate: true, explicit: true, name: cleanName(direct[2]), target: direct[1] };
+  }
+
+  const rule = always && ALWAYS.map((pattern) => text.match(pattern)).find(Boolean);
+
+  if (rule) {
+    const [, target, link, name] = rule;
+
+    // "eu sempre gasto muito em lazer" é um comentário, não um pedido.
+    return {
+      action: 'move', always, canCreate: false, explicit: !/^em$/i.test(link) && !/^eu /i.test(target) && target.split(' ').length <= 3,
+      name: cleanName(name), target,
+    };
+  }
+
+  const current = text.match(THIS_ONE);
+
+  return current
+    ? { action: 'move', always: false, canCreate: false, explicit: false, justNow: !current[1], known: true, name: cleanName(current[2]), target: '' }
+    : null;
+}
+
+function matchesTarget(description, { names, numbers }, valueMatches) {
+  const text = normalizeText(description);
+  const words = text.split(/[^a-z0-9]+/);
+  const has = (word) => words.includes(word) || (word.length >= 4 && text.includes(word));
+
+  return numbers.every((word) => has(word) || valueMatches(parsePositiveMoney(word))) &&
+    (names.every(has) || sameMerchant(description, names.join(' ')));
+}
+
+module.exports = { canBeCategory, comparable, findCategory, matchesTarget, parseCategoryCommand, parseTarget };

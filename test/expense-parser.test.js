@@ -49,3 +49,14 @@ test('parsearParcelamento handles amount before and after description', () => {
   });
   assert.equal(parsearParcelamento('paguei notebook a vista'), null);
 });
+
+test('parsearParcelamento entende a frase do dia a dia, com o total ou o valor da parcela', () => {
+  assert.deepEqual(parsearParcelamento('comprei um tênis de 300 em 3x'), { desc: 'tênis', parcelas: 3, valor: 300 });
+  assert.deepEqual(parsearParcelamento('comprei um celular por R$ 1.200,00 parcelado em 12 vezes'), { desc: 'celular', parcelas: 12, valor: 1200 });
+  assert.deepEqual(parsearParcelamento('comprei uma TV em 10x de 199,90'), { desc: 'TV', parcelas: 10, valor: 1999 });
+});
+
+test('parsearGasto tira o artigo e a preposição do nome da compra', () => {
+  assert.deepEqual(parsearGasto('comprei um tênis de 300'), { desc: 'tênis', valor: 300 });
+  assert.deepEqual(parsearGasto('comprei uma bolsa por 89,90'), { desc: 'bolsa', valor: 89.9 });
+});

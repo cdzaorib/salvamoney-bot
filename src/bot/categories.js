@@ -197,6 +197,13 @@ function normalizeCategoryName(value) {
     .slice(0, 40);
 }
 
+function customCategoryId(name) {
+  return normalizeText(name)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 50);
+}
+
 function normalizeCustomCategories(value) {
   const entries = Array.isArray(value)
     ? value
@@ -289,6 +296,7 @@ function categoriaFinal(desc, categoriaSugerida, customCategories = []) {
 
 module.exports = {
   categoriaFinal,
+  customCategoryId,
   detectarCategoria,
   normalizeCategoryName,
   normalizeCustomCategories,

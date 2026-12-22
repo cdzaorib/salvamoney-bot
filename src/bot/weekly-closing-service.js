@@ -75,6 +75,12 @@ function bankLines(sync) {
   ];
 }
 
+function uncategorizedLine(places) {
+  const count = places.reduce((total, { expenses }) => total + expenses.length, 0);
+
+  return count ? `📂 ${count === 1 ? 'Uma compra está' : `${count} compras estão`} sem categoria. Para organizar: *organizar categorias*.` : '';
+}
+
 function doubtText(issues) {
   const one = issues.length === 1;
 
@@ -86,13 +92,13 @@ function doubtText(issues) {
 }
 
 // Junta banco, fatura e lançamentos manuais e mostra o que pede atenção antes do salário.
-function createWeeklyClosingService({ balances, bankSync, dateUtils, financeData, now = () => new Date(), review }) {
+function createWeeklyClosingService({ balances, bankSync, categories, dateUtils, financeData, now = () => new Date(), review }) {
   // `canAsk` diz se a resposta "SIM" da pessoa vai mesmo chegar a esta pergunta.
   async function compose(session, phone, { canAsk = true, suggestWeekly = false } = {}) {
     const tag = sessionTag(session);
     const sync = await bankSync.refresh(session, phone);
     const { balance, bankFailed, expenses } = await balances.calculate(session, phone, { sync });
-    const issues = await review.list(tag);
+    const [issues, uncategorized] = await Promise.all([review.list(tag), categories.uncategorized(tag)]);
     const periods = weeklyPeriods(dateUtils, now());
     const isEmpty = !balance && !issues.length && !expensesInPeriod(expenses, { ...periods.current, start: periods.previous.start }).length;
 
@@ -106,7 +112,7 @@ function createWeeklyClosingService({ balances, bankSync, dateUtils, financeData
       [`📊 *Fechamento da semana* · ${day(periods.current.start)} a ${day(periods.current.end)}`],
       balance ? [headline(balance), setAsideLine(balance), paceLine(balance)] : [missingData(bankFailed)],
       bills.length ? ['🧾 *O que vence até lá*', ...bills] : [],
-      weekLines(expenses, periods),
+      [...weekLines(expenses, periods), uncategorizedLine(uncategorized)],
       [...bankLines(sync), ...(balance ? [sourceLine(balance), ...hintLines(balance)] : [])],
       suggestWeekly ? ['Para receber isto toda semana: *ativar fechamento semanal*.'] : [],
       issues.length ? [`${doubtText(issues)} ${canAsk ? 'Quer revisar? Responda *SIM*.' : 'Para revisar, envie *revisar*.'}`] : [],

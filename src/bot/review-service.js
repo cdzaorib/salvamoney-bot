@@ -557,6 +557,7 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
 }
 
 module.exports = {
+  expenseLine,
   createReviewService,
   isReviewCommand,
   isUndoReviewCommand,

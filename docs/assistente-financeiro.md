@@ -40,6 +40,24 @@ Com o banco conectado, o bot também avisa quando uma conta fixa venceu e o paga
 
 **A taxa não é inventada.** A simulação consulta a meta da Selic na [série 432 do Banco Central](https://dadosabertos.bcb.gov.br/dataset/432-taxa-de-juros---meta-selic-definida-pelo-copom). Se a consulta falhar, o bot pede a taxa. O imposto segue a tabela da renda fixa da [Lei 11.033/2004](https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2004/lei/l11033.htm), pelo tempo de cada depósito.
 
+## Aprender com as correções
+
+| Mensagem | O que acontece |
+| --- | --- |
+| `mover uber para Trabalho` | Muda a compra mais recente em Uber e pergunta se vale para as próximas |
+| `isso é lazer` | Muda o gasto que acabou de ser anotado (até 2 horas depois) |
+| `mover mercado do dia 17 para casa` | O dia ou o valor ajudam a escolher a compra |
+| `sempre coloca uber em trabalho` | Guarda a regra direto e pergunta sobre as compras deste mês |
+| `organizar categorias` | Mostra um lugar por vez entre as compras que ficaram em “Outros” |
+| `minhas regras` · `esquecer regra 1` | Lista ou apaga o que foi aprendido |
+| `mudar uber para 30` | Corrige o valor de um gasto anotado à mão |
+
+- Se a categoria não existir, `mover` cria uma nova. Formas de pagamento, datas e lugares de guardar dinheiro não viram categoria.
+- A regra é do estabelecimento e fica só no perfil da pessoa, em `regrasEstabelecimento`. “Uber” não vale para “Uber Eats”.
+- Ela vale para gasto por texto, áudio, foto, IA, divisão, fatura em CSV e banco. Passa na frente das palavras conhecidas e da sugestão da IA.
+- Nada é aprendido sem um SIM, exceto com “sempre” e em `organizar categorias`, que avisam antes.
+- Mudar uma parcela muda o parcelamento inteiro. Apagar uma categoria apaga as regras dela.
+
 ## Outros comandos
 
 - `salário líquido 2026 3000 dependentes 0` estima a remuneração CLT mensal para um vínculo em 2026. A simulação mostra INSS e IRRF em separado, com as faixas da [Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026) e do [INSS](https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal/). A renda cadastrada permanece como foi informada.

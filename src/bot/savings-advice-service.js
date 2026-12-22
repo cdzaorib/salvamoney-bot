@@ -322,4 +322,4 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
   return { advise, process, reply };
 }
 
-module.exports = { createSavingsAdviceService, parseSavingsCommand };
+module.exports = { SAVINGS_PLACE, createSavingsAdviceService, parseSavingsCommand };

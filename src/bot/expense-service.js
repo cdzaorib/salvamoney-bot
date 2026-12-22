@@ -5,7 +5,7 @@ const { parseMoney } = require('../expense-parser');
 const { createTransactionStore, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const {
   categoriaFinal,
-  detectarCategoria,
+  customCategoryId,
   normalizeCategoryName,
   normalizeCustomCategories,
 } = require('./categories');
@@ -173,13 +173,6 @@ function installmentConfirmationMessage(installment) {
   ].join('\n');
 }
 
-function customCategoryId(name) {
-  return normalizeText(name)
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 50);
-}
-
 function customCategoriesPath(group, user) {
   return `grupos/${group}/usuarios/${user}/categorias`;
 }
@@ -274,7 +267,9 @@ function createExpenseService({
   dateUtils,
   db,
   firebaseOps,
+  learnedCategory = async () => null,
   now = () => new Date(),
+  onCategoryRemoved = async () => {},
   siteUrl,
   transactionStore: providedTransactionStore,
 }) {
@@ -292,6 +287,12 @@ function createExpenseService({
     const snap = await get(ref(db, customCategoriesPath(session.group, session.user)));
 
     return normalizeCustomCategories(snap.val() || {});
+  }
+
+  // O que a pessoa ensinou vale mais do que as palavras conhecidas e do que a sugestão da IA.
+  async function categoryFor(session, description, suggested) {
+    return await learnedCategory(session, description) ||
+      categoriaFinal(description, suggested, await getCategoriasPersonalizadas(session));
   }
 
   async function processarCategoriaPersonalizada(session, text) {
@@ -317,6 +318,7 @@ function createExpenseService({
 
     if (command.action === 'remove') {
       await remove(ref(db, customCategoryPath(session.group, session.user, id)));
+      await onCategoryRemoved(session, command.name);
 
       return `Categoria ${command.name} removida.`;
     }
@@ -484,8 +486,7 @@ ${siteUrl}`;
       return 'Parcelas devem ser entre 2 e 60.';
     }
 
-    const customCategories = await getCategoriasPersonalizadas(session);
-    const category = detectarCategoria(desc, customCategories);
+    const category = await categoryFor(session, desc);
     if (totalCents < parcelas) {
       return 'Cada parcela precisa ter pelo menos R$ 0,01.';
     }
@@ -548,8 +549,7 @@ ${siteUrl}`;
       return 'Qual foi o valor? 💸';
     }
 
-    const customCategories = await getCategoriasPersonalizadas(session);
-    const category = categoriaFinal(description, expense.cat, customCategories);
+    const category = await categoryFor(session, description, expense.cat);
 
     const recordedAt = now();
     await transactionStore.saveExpense({
@@ -571,7 +571,7 @@ ${siteUrl}`;
 
     return `✅ *${description}* registrado!
 💸 Valor: ${formatMoney(value)}
-📂 Categoria: ${category}
+📂 Categoria: ${category}${category === 'Outros' ? '\nPara mudar, responda assim: _isso é lazer_' : ''}
 
 🌐 Ver no site:
 ${siteUrl}
@@ -736,6 +736,7 @@ Se foi errado: _apagar último_`;
     apagarGastoPorTexto,
     apagarParcelamentoSelecionado,
     buscarParcelamentosParaApagar,
+    categoryFor,
     installmentConfirmationMessage,
     getGastosMesComIds,
     getCategoriasPersonalizadas,
