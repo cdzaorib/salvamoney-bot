@@ -58,6 +58,25 @@ Com o banco conectado, o bot também avisa quando uma conta fixa venceu e o paga
 - Nada é aprendido sem um SIM, exceto com “sempre” e em `organizar categorias`, que avisam antes.
 - Mudar uma parcela muda o parcelamento inteiro. Apagar uma categoria apaga as regras dela.
 
+## Assinaturas, aumentos e despesas anuais
+
+| Mensagem | O que acontece |
+| --- | --- |
+| `minhas assinaturas` | Lista as mensalidades e as contas que se repetem, com o total por mês e por ano |
+| `ignorar assinatura 2` · `acompanhar assinatura Netflix` | Tira da lista ou volta a acompanhar |
+| `despesa anual IPVA 1800 em janeiro` | Cadastra e diz quanto guardar por mês até lá |
+| `despesas anuais` · `apagar despesa anual IPVA` | Lista ou apaga |
+| `guardei 150 para o IPVA` · `usei 150 do IPVA` | Põe ou tira dinheiro da reserva dessa despesa |
+| `paguei o IPVA` · `IPVA foi à vista` | Registra o pagamento ou corrige um que parecia parcela |
+
+- Uma cobrança vira mensalidade depois de três meses seguidos com valor parecido. Para marcas conhecidas, como Netflix e Spotify, bastam dois. Parcelas, faturas e compras comuns ficam de fora.
+- Conta de luz, água ou escola pode variar: aparece com a média das três últimas.
+- Quando o valor muda pelo menos R$ 1 e 2%, o aviso sai na hora (se a pessoa anotou o gasto) e no fechamento da semana. Se houver conta fixa cadastrada com o valor antigo, o bot oferece atualizar.
+- O que vence até o próximo salário já sai do valor livre. Conta fixa cadastrada não é contada duas vezes.
+- A despesa anual é dividida pelos salários que faltam. O pagamento é reconhecido pelo nome, de 75 dias antes a 45 dias depois do vencimento, vindo do banco, da fatura ou de uma mensagem. Ele usa a reserva e passa para o ano seguinte com o valor novo.
+- Um pagamento que cabe de 2 a 12 vezes no valor cadastrado é tratado como carnê: 600 de um IPVA de 1.800 é a primeira de três. As próximas entram nas contas do mês, menos o que a reserva cobre.
+- Apagar o lançamento do pagamento devolve o dinheiro à reserva.
+
 ## Outros comandos
 
 - `salário líquido 2026 3000 dependentes 0` estima a remuneração CLT mensal para um vínculo em 2026. A simulação mostra INSS e IRRF em separado, com as faixas da [Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026) e do [INSS](https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal/). A renda cadastrada permanece como foi informada.

@@ -1,6 +1,7 @@
 'use strict';
 
 const { createSelicClient } = require('../research/selic-client');
+const { createAnnualExpenseService } = require('./annual-expense-service');
 const { createBankSyncService } = require('./bank-sync-service');
 const { createCategoryLearningService } = require('./category-learning-service');
 const { createExpenseGuard } = require('./expense-guard');
@@ -14,6 +15,7 @@ const { createMoneySituation } = require('./money-situation');
 const { createReviewService, isReviewCommand, isUndoReviewCommand } = require('./review-service');
 const { createSavingsAdviceService } = require('./savings-advice-service');
 const { createSerialQueue } = require('./serial-queue');
+const { createSubscriptionService } = require('./subscription-service');
 const { hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyClosingService } = require('./weekly-closing-service');
 
@@ -43,11 +45,23 @@ function createCopilotService({
   const review = createReviewService({ dateUtils, financeData, now, rules });
   const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, rules });
   const expenseGuard = createExpenseGuard({ dateUtils, financeData, now, registerExpense });
-  const balances = createFreeBalanceService({ bankSync, dateUtils, financeData, now });
+  const annual = createAnnualExpenseService({ dateUtils, financeData, now, registerExpense });
+  const subscriptions = createSubscriptionService({ dateUtils, financeData, now });
+  const balances = createFreeBalanceService({
+    bankSync,
+    dateUtils,
+    extrasFor: async (tag, period) => {
+      const sources = [await subscriptions.upcoming(tag, period), await annual.commitments(tag, period)];
+
+      return Object.fromEntries(['items', 'labels', 'notes'].map((key) => [key, sources.flatMap((source) => source[key] || [])]));
+    },
+    financeData,
+    now,
+  });
   const categories = createCategoryLearningService({ dateUtils, financeData, logger, now, rules });
-  const closing = createWeeklyClosingService({ balances, bankSync, categories, dateUtils, financeData, now, review });
+  const closing = createWeeklyClosingService({ balances, bankSync, categories, dateUtils, financeData, now, review, subscriptions });
   const loadSituation = createMoneySituation({ dateUtils, financeData, now });
-  const savings = createSavingsAdviceService({ financeData, loadSituation, now });
+  const savings = createSavingsAdviceService({ destinations: [annual.deposit], financeData, loadSituation, now });
   const investments = createInvestmentGuideService({
     canResearch: features.investmentResearch === true,
     currentSelic: createSelicClient({ fetchImpl, logger, now }),
@@ -93,6 +107,8 @@ function createCopilotService({
   }
 
   const replies = {
+    anual: async (phone, session, pending, answer) => await annual.reply(session, pending, answer),
+    assinaturas: async (phone, session, pending, answer) => await subscriptions.reply(session, pending, answer),
     categoria: async (phone, session, pending, answer) => await categories.reply(session, pending, answer),
     async conciliar(phone, session, pending, { no, yes }) {
       if (no) {
@@ -153,6 +169,8 @@ function createCopilotService({
     (session, phone, text) => balances.process(session, phone, text),
     (session, phone, text) => savings.process(session, text),
     (session, phone, text) => investments.process(session, text),
+    (session, phone, text) => subscriptions.process(session, text),
+    (session, phone, text) => annual.process(session, text),
     (session, phone, text) => categories.process(session, text),
   ];
 
@@ -211,13 +229,18 @@ function createCopilotService({
       : null;
   }
 
+  // Repetição, despesa anual paga e aumento de assinatura. Uma falha aqui não desfaz o registro.
   async function afterExpense(session, expense) {
-    try {
-      return await expenseGuard.duplicateWarning(session, expense);
-    } catch {
-      logger.error?.('[gastos] falha ao conferir repetição.');
-      return '';
-    }
+    const notes = await Promise.all([expenseGuard.duplicateWarning, annual.afterExpense, subscriptions.afterExpense].map(async (check) => {
+      try {
+        return await check(session, expense);
+      } catch {
+        logger.error?.('[gastos] falha ao conferir o que foi registrado.');
+        return '';
+      }
+    }));
+
+    return notes.filter(Boolean).join('\n\n');
   }
 
   // Depois que a pessoa conta quanto ganha: quanto é bom, muito bom e excelente guardar.

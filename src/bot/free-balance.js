@@ -235,12 +235,12 @@ function overdueFixed(fixed, expenses, { isFromBank, today }) {
 }
 
 // ─── RITMO ────────────────────────────────────────────────
-// Gasto médio por dia nas últimas semanas, sem contas fixas, parcelas e a compra que foge do padrão.
-function dailyPace(expenses, fixed, today) {
+// Gasto médio por dia nas últimas semanas, sem o que se repete, parcelas e a compra que foge do padrão.
+function dailyPace(expenses, recurring, today) {
   const start = addDaysIso(today, 1 - PACE_DAYS);
   const values = expenses.filter((expense) => expense.date >= start && expense.date <= today && !expense.parcelaId &&
     !isPendingChargeCommitment(expense) && !isBillDescription(expense.desc) &&
-    !Object.values(fixed).some((item) => item?.desc && sameMerchant(item.desc, expense.desc)));
+    !recurring.some((name) => name && sameMerchant(name, expense.desc)));
   const first = values.map(({ date }) => date).sort()[0];
   const days = first ? daysBetween(first, today) + 1 : 0;
 
@@ -300,10 +300,11 @@ function availableBase({ bank, expenses, incomeCents, informed, isFromBank, move
 // Quanto dá para gastar até o próximo salário sem faltar para o que já está comprometido.
 // Com saldo (do banco ou informado), conta o dinheiro que ainda vai sair. Sem saldo, parte
 // da renda e desconta o que já foi gasto desde o último pagamento. `savings` é o que a pessoa
-// anotou que guardou no período; `movedCents`, o que o banco mostrou indo para a poupança.
+// anotou que guardou no período; `movedCents`, o que o banco mostrou indo para a poupança;
+// `extras`, o que não está cadastrado como conta fixa; `recurring`, os nomes do que se repete.
 function freeBalance({
   bank = null, cards = [], dueDay = null, expenses = [], extras = [], fixed = {}, goalCents = 0, incomeCents = 0,
-  informed = null, linked = new Set(), movedCents = 0, payday, payments = [], previousPayday, savings = [], today,
+  informed = null, linked = new Set(), movedCents = 0, payday, payments = [], previousPayday, recurring = [], savings = [], today,
 }) {
   const isFromBank = (expense) => Boolean(expense.bancoId || expense.contaId || linked.has(expense.path));
   const base = availableBase({
@@ -342,7 +343,8 @@ function freeBalance({
     ...pending.filter(({ date }) => date >= today).map(commitment('conta')),
     ...scheduled.map(expenseItem()),
     ...charges.map(expenseItem('cobranca')),
-    ...extras.filter(({ date }) => date < payday),
+    // A mensalidade no cartão entra na próxima fatura, não sai do saldo de agora.
+    ...extras.filter(({ date, noCartao }) => date < payday && (fromIncome || !noCartao)),
   ].filter(({ cents }) => cents > 0).sort((a, b) => a.date.localeCompare(b.date) || b.cents - a.cents);
   // Conta do ciclo que já venceu e não foi anotada: a renda estimada precisa descontar.
   const baseCents = base.cents - sumCents(pending.filter(({ date }) => date < today));
@@ -362,7 +364,7 @@ function freeBalance({
     metaCents,
     pagamento: payday,
     porDiaCents: Math.max(Math.floor(livreCents / dias), 0),
-    ritmoCents: dailyPace(expenses, fixed, today),
+    ritmoCents: dailyPace(expenses, [...Object.values(fixed).map((item) => item?.desc), ...recurring], today),
     semVencimento: billSources.flatMap(({ unknown }) => unknown),
   };
 }

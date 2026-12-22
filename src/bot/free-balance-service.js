@@ -115,8 +115,8 @@ function paceLine({ dias, livreCents, porDiaCents, ritmoCents }) {
     : `⚠️ Seu ritmo é de ${wholeReais(ritmoCents)} por dia. Para não faltar, fique em até ${wholeReais(porDiaCents)}.`;
 }
 
-function billLine({ atrasada, cents, date, desc }) {
-  return `• ${formatDateBr(date).slice(0, 5)} · ${desc} · ${formatCents(cents)}${atrasada ? ' · ⚠️ venceu e não achei o pagamento' : ''}`;
+function billLine({ atrasada, cents, date, desc, guardar }) {
+  return guardar ? `• Guardar para ${desc} · ${formatCents(cents)}` : `• ${formatDateBr(date).slice(0, 5)} · ${desc} · ${formatCents(cents)}${atrasada ? ' · ⚠️ venceu e não achei o pagamento' : ''}`;
 }
 
 function billLines({ contas }, limit = BILLS_SHOWN) {
@@ -158,7 +158,9 @@ function missingData(bankFailed) {
 }
 
 // Reúne perfil, contas, metas e banco e entrega o valor livre até o próximo salário.
-function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () => [], financeData, now = () => new Date() }) {
+function createFreeBalanceService({
+  bankSync, dateUtils, extrasFor = async () => ({ items: [], labels: [], notes: [] }), financeData, now = () => new Date(),
+}) {
   const today = () => dateUtils.todayIso(now());
 
   // Quem não informou o dia, mas tem o salário no banco, não precisa informar.
@@ -230,6 +232,7 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
     const { esperandoSalario, payday, semDia, since } = salaryPeriod(profile || {}, movements);
     // Quem recebe dia 5 ainda está usando o salário de dezembro no dia 2 de janeiro: vale a meta de dezembro.
     const goalMonth = financeData.monthKeyOf(addDaysIso(since, HALF_CYCLE_DAYS));
+    const extras = await extrasFor(tag, { expenses, fixed: fixed || {}, payday, since, today: today() });
     const balance = freeBalance({
       bank: snapshot && {
         accounts: snapshot.accounts,
@@ -242,7 +245,7 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
         .map(([id, card]) => ({ ...card, id })),
       dueDay: validDay(profile?.vencimentoCartao),
       expenses,
-      extras: await extrasFor(tag, { expenses, fixed: fixed || {}, payday, since, today: today() }),
+      extras: extras.items,
       fixed: fixed || {},
       goalCents: goalCents(profile, goals?.[goalMonth]),
       incomeCents: toCents(incomeInfo(profile).conservadora),
@@ -253,6 +256,7 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
       payments: Object.values(payments || {}).filter((payment) => payment?.data)
         .map((payment) => ({ cents: toCents(payment.valor), date: payment.data, desc: payment.desc, em: payment.criadoEm })),
       previousPayday: since,
+      recurring: extras.labels,
       savings: listSavings(savings).filter(({ date }) => date >= since && date <= today()),
       today: today(),
     });
@@ -261,11 +265,12 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
       balance: balance && { ...balance, bankFailed: Boolean(bank && !plan), esperandoSalario, semDia },
       bankFailed: Boolean(bank && !plan),
       expenses,
+      notes: extras.notes,
     };
   }
 
   async function view(session, phone) {
-    const { balance, bankFailed } = await calculate(session, phone);
+    const { balance, bankFailed, notes } = await calculate(session, phone);
 
     if (!balance) {
       return missingData(bankFailed);
@@ -278,6 +283,7 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
       setAsideLine(balance),
       paceLine(balance),
       ...(bills.length ? ['', '🧾 *O que vence até lá*', ...bills] : []),
+      ...notes.flatMap((note) => ['', note]),
       '',
       sourceLine(balance),
       ...hintLines(balance),

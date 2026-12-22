@@ -55,6 +55,9 @@ const CATEGORIAS = {
     'pedagio',
     'pedágio',
     'transporte',
+    'ipva',
+    'licenciamento',
+    'seguro do carro',
   ],
   Saude: [
     'farmacia',

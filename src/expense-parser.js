@@ -19,6 +19,9 @@ function parseMoney(raw) {
   return isFinite(v) ? v : null;
 }
 
+// "paguei 600 de IPVA" e "gastei 50 com uber" falam do IPVA e do uber.
+const LINK_WORDS = /^(?:(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[ao]|para) )+(?:(?:os?|as?|uma?s?|uns) )?/i;
+
 function parsearGasto(texto) {
   const t = String(texto || '')
     .trim()
@@ -33,7 +36,7 @@ function parsearGasto(texto) {
 
   if (m) {
     const v = parseMoney(m[1]);
-    const d = m[2].replace(/^(no|na|em)\s+/i, '').trim();
+    const d = (m[2].replace(LINK_WORDS, '') || m[2]).trim();
 
     if (v && v > 0 && d) {
       return { valor: v, desc: d };

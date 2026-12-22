@@ -20,7 +20,7 @@ const PROVIDER_CATEGORIES = [
 // Nomes como aparecem no extrato, inclusive cortados ("SUPERMERC", "REST DO ZE").
 const STATEMENT_WORDS = [
   ['Alimentação', /\b(?:(?:super|hiper|mini)?merc(?:ado|ados)?|superm\w*|supermerc\w*|mercearia|atacad\w*|assai|carrefour|sacolao|hortifruti|acougue|panif\w*|padaria|confeitaria|doceria|rest|restaurante|lanch\w*|burg\w*|hamburg\w*|pizz\w*|sushi|churrasc\w*|cafe\w*|sorvet\w*|acai|rappi|espetinho|pastel\w*|mc ?donald\w*|bk brasil|subway|habibs)\b/],
-  ['Transporte', /\b(?:posto|combusti\w*|estacion\w*|estapar|pedagio|sem parar|semparar|veloe|conectcar|metro|cptm|bilhete unico|shell|ipiranga|petrobras|buser|clickbus)\b/],
+  ['Transporte', /\b(?:posto|combusti\w*|estacion\w*|estapar|pedagio|sem parar|semparar|veloe|conectcar|metro|cptm|bilhete unico|ipva|licenciamento|detran|shell|ipiranga|petrobras|buser|clickbus)\b/],
   ['Saúde', /\b(?:farma\w*|drog\w*|raia|pague menos|panvel|clinic\w*|laborat\w*|hospital\w*|odonto\w*|dentista|unimed|hapvida|otica)\b/],
   ['Moradia', /\b(?:enel|cemig|copel|light|sabesp|copasa|celpe|coelba|energisa|cpfl|equatorial|neoenergia|edp|comgas|condominio|aluguel|imobiliaria|iptu|claro|vivo|tim|oi|leroy\w*)\b/],
   ['Educação', /\b(?:udemy|alura|escola|colegio|faculdade|univers\w*|cursos?|livraria)\b/],

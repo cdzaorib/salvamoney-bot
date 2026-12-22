@@ -2,7 +2,7 @@
 
 const { MONEY_TEXT, formatShort, fromCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { debtLabel } = require('./financial-planner');
-const { savedTowardsGoal } = require('./month-goal');
+const { newSaving, savedTowardsGoal } = require('./month-goal');
 const { roundFriendly, savingsLadder } = require('./savings-ladder');
 const { sessionTag } = require('./user-data');
 
@@ -19,6 +19,7 @@ const GOAL = [
 ];
 const SAVED = new RegExp(`^(?:eu )?(?:ja )?(guardei|poupei|juntei|economizei|separei|investi|apliquei|depositei|coloquei|transferi) (?:mais )?(${MONEY_TEXT})(?: reais)?(?: (?:hoje|agora|ontem|(?:n?esse|n?este) (?:mes|ano)|(?:em|para|pra|pro|n[oa]s?|d[oa]s?) (.{1,60})))?$`, 'i');
 const TAKEN = new RegExp(`^(?:eu )?(?:tirei|usei|resgatei|saquei|retirei|peguei) (${MONEY_TEXT})(?: reais)? (?:d[oae]s?|que) (?:minhas? |meus? |que )?(?:(reserva)(?: de emergencia)?|poupanca|guardad[oa]|guardei|caixinha|cofrinho|cofre|investimentos?|economias?)$`, 'i');
+const TAKEN_FROM = new RegExp(`^(?:eu )?(?:tirei|usei|resgatei|retirei|peguei) (${MONEY_TEXT})(?: reais)? (?:d[oae]s?|que guardei para) (.{2,60})$`, 'i');
 const UNDO = /^(?:desfazer|apagar|cancelar) (?:o |a )?(?:ultim[oa] )?(?:guardado|guardei|valor guardado|economia)$/;
 const SUMMARY = /^(?:quanto (?:eu )?(?:ja )?(?:guardei|poupei|juntei|tenho guardado|consegui guardar)|minhas economias|meu guardado)(?: (?:(?:n?esse|n?este) (?:mes|ano)|ate agora))?$/;
 const SAVINGS_PLACE = /\b(?:poupanca|caixinha|cofrinho|cofre|reserva|tesouro|cdb|lc[ia]|fundos?|ac(?:ao|oes)|etfs?|fiis?|bolsa|cripto\w*|bitcoin|renda fixa|corretora|previdencia|investimentos?|banco)\b/;
@@ -64,11 +65,16 @@ function parseSavingsCommand(text) {
   }
 
   const taken = command.match(TAKEN);
-  const takenValue = taken && parsePositiveMoney(taken[1]);
+  const takenFrom = !taken && command.match(TAKEN_FROM);
+  const takenValue = (taken || takenFrom) && parsePositiveMoney((taken || takenFrom)[1]);
 
-  return takenValue && takenValue <= MAX_VALUE
-    ? { action: 'taken', reserve: Boolean(taken[2]), value: takenValue }
-    : parseSaved(command);
+  if (takenValue && takenValue <= MAX_VALUE) {
+    return taken
+      ? { action: 'taken', reserve: Boolean(taken[2]), value: takenValue }
+      : { action: 'takenFrom', target: takenFrom[2], value: takenValue };
+  }
+
+  return parseSaved(command);
 }
 
 function monthsText({ months }) {
@@ -195,35 +201,38 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
   async function record(session, { cents, reserve, target }) {
     const tag = sessionTag(session);
     const situation = await loadSituation(tag);
-    const time = now();
-    const id = `e${time.getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const entry = {
-      criadoEm: time.toISOString(),
-      data: situation.today,
-      destino: reserve ? 'reserva' : 'geral',
-      valor: fromCents(cents),
-      ...(target ? { para: target.slice(0, 40) } : {}),
-    };
+    const destino = reserve ? 'reserva' : 'geral';
     const reserveCents = Math.max(toCents(situation.profile.reservaAtual) + cents, 0);
 
     await financeData.commit(tag, {
-      [`economias/${id}`]: entry,
+      ...newSaving({ cents, destino, now: now(), para: target, today: situation.today }),
       ...(reserve ? { 'perfilFinanceiro/reservaAtual': fromCents(reserveCents) } : {}),
     });
 
     return {
-      progress: progressLine({ ...situation, savings: [...situation.savings, { cents, date: entry.data, destino: entry.destino }] }),
+      progress: progressLine({ ...situation, savings: [...situation.savings, { cents, date: situation.today, destino }] }),
       reserveLine: reserve ? `Sua reserva agora tem ${formatShort(reserveCents)}.` : '',
     };
   }
 
-  async function save(session, { target, value, verb }) {
+  // Despesa anual e meta com nome têm a própria conta. Valor negativo tira dela.
+  async function toDestination(session, { target, value }) {
     for (const destination of target ? destinations : []) {
       const result = await destination(session, { target, value });
 
       if (result) {
         return result;
       }
+    }
+
+    return null;
+  }
+
+  async function save(session, { target, value, verb }) {
+    const result = await toDestination(session, { target, value });
+
+    if (result) {
+      return result;
     }
 
     // "separei 200 para o aluguel" não é guardar.
@@ -247,7 +256,8 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
   async function undo(session) {
     const tag = sessionTag(session);
     const { profile, savings } = await loadSituation(tag);
-    const last = savings.filter(({ destino }) => destino === 'geral' || destino === 'reserva')
+    // O uso da reserva anual é desfeito quando o pagamento é apagado; a meta de casal tem o próprio histórico.
+    const last = savings.filter(({ destino, pagamento }) => destino !== 'casal' && !pagamento)
       .sort((a, b) => String(b.em).localeCompare(String(a.em)))[0];
 
     if (!last) {
@@ -269,12 +279,14 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
     const year = situation.today.slice(0, 4);
     const inYear = savedTowardsGoal(situation.savings, { from: `${year}-01-01` });
     const reserve = toCents(situation.profile.reservaAtual);
+    const annual = situation.savings.filter(({ destino }) => destino === 'anual').reduce((total, { cents }) => total + cents, 0);
 
     return [
       '🐷 *O que você já guardou*',
       progressLine(situation),
       `Em ${year}: ${formatShort(inYear)}.`,
       ...(reserve > 0 ? [`Reserva de emergência: ${formatShort(reserve)}.`] : []),
+      ...(annual > 0 ? [`Para despesas anuais: ${formatShort(annual)}.`] : []),
     ].join('\n');
   }
 
@@ -313,6 +325,7 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
       saved: () => save(session, command),
       summary: () => summary(session),
       taken: () => take(session, command),
+      takenFrom: () => toDestination(session, { target: command.target, value: -command.value }),
       undo: () => undo(session),
     };
 
