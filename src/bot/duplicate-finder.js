@@ -4,7 +4,7 @@ const { daysBetween, isBillDescription } = require('../bank/classify');
 const { LATE_DAYS, installmentOf, isLateEntry, purchaseDate } = require('../bank/match');
 const { merchantSimilarity, parseInstallment, sameMerchant } = require('../bank/merchant');
 const { shortHash } = require('../bank/pluggy-client');
-const { isPendingChargeCommitment } = require('../services/transaction-store');
+const { isCardPurchase, isPendingChargeCommitment } = require('../services/transaction-store');
 const { toCents } = require('./finance-utils');
 
 const SAME_PLAN_DAYS = 35;
@@ -169,8 +169,7 @@ function repeatedExpenses(singles, used) {
 }
 
 function paidBills(singles, expenses, used) {
-  const cardPurchases = expenses.filter((expense) => expense.conta === 'cartao' || expense.origem === 'fatura_csv' ||
-    expense.cartaoId || expense.parcelaId);
+  const cardPurchases = expenses.filter(isCardPurchase);
 
   return singles.filter((expense) => !used.has(expense) && expense.origem !== 'banco' && expense.contarComoGasto !== true &&
     isBillDescription(expense.desc) &&

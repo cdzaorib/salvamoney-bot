@@ -1,6 +1,8 @@
 'use strict';
 
 const { daysBetween, isBillDescription } = require('../bank/classify');
+const { isCardPurchase } = require('../services/transaction-store');
+const { addDaysIso } = require('./card-cycle');
 const { looksRepeated } = require('./duplicate-finder');
 const { formatDateBr, formatMoney, normalizedCommand, toCents } = require('./finance-utils');
 const { sessionTag } = require('./user-data');
@@ -9,10 +11,6 @@ const CARD_HISTORY_DAYS = 45;
 const TWIN_DAYS = 10;
 const REVERT_MS = 60 * 60 * 1000;
 const PREFERENCE = 'preferencias/faturaComoGasto';
-
-function shiftDays(iso, days) {
-  return new Date(Date.parse(iso) + days * 86400000).toISOString().slice(0, 10);
-}
 
 function parseBillPreference(text) {
   const match = normalizedCommand(text).match(/^(nao )?(?:contar|somar|conte|some) (?:a )?fatura (?:como gasto|nos gastos)$/);
@@ -38,10 +36,10 @@ function createExpenseGuard({ dateUtils, financeData, now = () => new Date(), re
   }
 
   async function hasCardPurchases(tag, date) {
-    const expenses = await financeData.listExpenses(tag, { from: shiftDays(date, -CARD_HISTORY_DAYS), to: date });
+    const expenses = await financeData.listExpenses(tag, { from: addDaysIso(date, -CARD_HISTORY_DAYS), to: date });
 
-    return expenses.some((expense) => (expense.conta === 'cartao' || expense.origem === 'fatura_csv' || expense.cartaoId ||
-      expense.parcelaId) && expense.date <= date && daysBetween(expense.date, date) <= CARD_HISTORY_DAYS);
+    return expenses.some((expense) => isCardPurchase(expense) && expense.date <= date &&
+      daysBetween(expense.date, date) <= CARD_HISTORY_DAYS);
   }
 
   async function beforeExpense(session, expense) {
@@ -141,7 +139,7 @@ function createExpenseGuard({ dateUtils, financeData, now = () => new Date(), re
       desc: expense.desc || expense.descricao || '', origem: 'texto', value: expense.valor || expense.value,
     };
     const expenses = await financeData.listExpenses(sessionTag(session), {
-      from: shiftDays(manual.date, -TWIN_DAYS), to: manual.date,
+      from: addDaysIso(manual.date, -TWIN_DAYS), to: manual.date,
     });
     const twin = expenses.find((other) => ['banco', 'fatura_csv'].includes(other.origem) && !other.previsto &&
       toCents(other.value) === toCents(manual.value) && looksRepeated(manual, other));

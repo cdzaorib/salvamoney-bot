@@ -186,7 +186,8 @@ function createAssistantService({
   async function handlePending(phone, session, text) {
     const pending = session?.pendingAction;
 
-    if (!pending?.tipo) {
+    // As perguntas do copiloto são dele, mesmo quando a resposta não serve para nenhuma.
+    if (!pending?.tipo || pending.tipo === 'copiloto') {
       return null;
     }
 

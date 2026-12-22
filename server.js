@@ -78,7 +78,7 @@ const weeklyReportScheduler = createWeeklyReportScheduler({
   notificationSender: sendMessage,
   timeZone: config.timeZone,
   weeklyReportService: {
-    gerarRelatorioSemanal: botService.gerarRelatorioSemanal,
+    gerarRelatorioSemanal: botService.gerarFechamentoSemanal,
   },
 });
 const proactiveScheduler = createProactiveScheduler({

@@ -5,7 +5,7 @@ const { TIPOS, classifyMovements } = require('../bank/classify');
 const { findConnection, parseConnections } = require('../bank/connections');
 const { createPluggyClient } = require('../bank/pluggy-client');
 const { buildSyncPlan } = require('../bank/sync-plan');
-const { addMonthsIso } = require('./card-cycle');
+const { addDaysIso, addMonthsIso } = require('./card-cycle');
 const { formatCents, formatDateBr, formatMoney, normalizedCommand, toCents } = require('./finance-utils');
 const { sessionTag } = require('./user-data');
 
@@ -27,6 +27,14 @@ function plural(count, one, many) {
 
 function shortDate(iso) {
   return formatDateBr(iso).slice(0, 5);
+}
+
+function bankWarnings({ missingValue, partial, problems }) {
+  return [
+    ...new Set(problems.map((problem) => `${PROBLEMS[problem]} Os números não incluem esse banco.`)),
+    missingValue ? `⚠️ ${plural(missingValue, 'compra em outra moeda veio', 'compras em outra moeda vieram')} sem o valor em reais e não entrou na conta.` : '',
+    partial && !problems.length ? '⚠️ O banco ainda está atualizando e pode faltar alguma movimentação.' : '',
+  ].filter(Boolean);
 }
 
 function parseSyncCommand(text) {
@@ -67,7 +75,7 @@ function createBankSyncService({
   function defaultStart(days) {
     // Mês passado inteiro: cobre a fatura que fechou e compras lançadas com atraso.
     return days
-      ? new Date(Date.parse(today()) - (days - 1) * 86400000).toISOString().slice(0, 10)
+      ? addDaysIso(today(), 1 - days)
       : `${addMonthsIso(today(), -1).slice(0, 7)}-01`;
   }
 
@@ -146,14 +154,6 @@ function createBankSyncService({
     ].join('\n');
   }
 
-  function warnings(snapshot) {
-    return [
-      ...new Set(snapshot.problems.map((problem) => `${PROBLEMS[problem]} Os números abaixo não incluem esse banco.`)),
-      snapshot.missingValue ? `⚠️ ${plural(snapshot.missingValue, 'compra em outra moeda veio', 'compras em outra moeda vieram')} sem o valor em reais e não entrou na conta.` : '',
-      snapshot.partial && !snapshot.problems.length ? '⚠️ O banco ainda está atualizando e pode faltar alguma movimentação.' : '',
-    ].filter(Boolean);
-  }
-
   function sumCents(expenses) {
     return expenses.reduce((total, expense) => total + toCents(expense.value), 0);
   }
@@ -208,7 +208,7 @@ function createBankSyncService({
 
     return [
       `🏦 *Conferi seus bancos* de ${shortDate(snapshot.from)} a ${shortDate(snapshot.to)}`,
-      ...warnings(snapshot),
+      ...bankWarnings(snapshot),
       '',
       ...(plan.conhecidas ? [`✅ ${plural(plan.conhecidas, 'compra já estava', 'compras já estavam')} no SalvaMoney.`] : []),
       ...installmentLine(plan),
@@ -272,7 +272,7 @@ function createBankSyncService({
     };
   }
 
-  // Usado pelo fechamento: só grava para quem ligou o modo automático.
+  // Usado pelo fechamento e pelo saldo livre: só lança para quem ligou o modo automático.
   async function refresh(session, phone) {
     if (!isConnected(session, phone)) {
       return null;
@@ -290,6 +290,10 @@ function createBankSyncService({
 
       if (plan.state.automatica) {
         await apply(tag, snapshot, plan);
+      } else {
+        // Nada é lançado, mas as dúvidas já podem ser respondidas na revisão.
+        await financeData.commit(tag, Object.fromEntries(
+          Object.entries(plan.changes).filter(([path]) => path.startsWith('revisao/pendentes/'))));
       }
 
       return { applied: Boolean(plan.state.automatica), plan, snapshot };
@@ -323,7 +327,7 @@ function createBankSyncService({
 
     return [
       `🏦 *Seu mês no banco* até ${shortDate(snapshot.to)}`,
-      ...warnings(snapshot),
+      ...bankWarnings(snapshot),
       '',
       ...snapshot.accounts.map((account) => {
         const mine = spending.filter((row) => row.account === account.key);
@@ -404,6 +408,7 @@ function createBankSyncService({
 }
 
 module.exports = {
+  bankWarnings,
   createBankSyncService,
   parseSyncCommand,
 };

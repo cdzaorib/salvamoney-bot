@@ -37,6 +37,11 @@ function formatCents(cents) {
   return formatMoney(fromCents(cents));
 }
 
+// Valor redondo sem os centavos: "R$ 620" em vez de "R$ 620,00".
+function formatShort(cents) {
+  return formatCents(cents).replace(/,00$/, '');
+}
+
 function parseMoneyToken(raw) {
   const clean = String(raw || '')
     .replace(/R\$/gi, '')
@@ -93,6 +98,7 @@ module.exports = {
   formatDateBr,
   formatMoney,
   formatPercent,
+  formatShort,
   fromCents,
   limitLines,
   normalizedCommand,

@@ -980,7 +980,9 @@ function createBotService({
         '- minhas parcelas',
         '- prévia fatura (CSV)',
         '- simular compra 1200 em 6x gastos 1800',
-        '- quanto posso gastar saldo 1000',
+        '- quanto posso gastar?',
+        '- posso gastar 300?',
+        '- meu saldo é 1000',
         '- apagar mercado',
         '- quanto gastei com delivery esse mês?',
         '- adicionar categoria Pets com ração, veterinário, petshop',
@@ -1002,8 +1004,9 @@ function createBotService({
         '- resumo do mês',
         '- onde posso economizar?',
         '- estou gastando muito com delivery?',
-        '- gastos do banco',
-        '- fechamento financeiro',
+        '- fechamento semanal · ativar fechamento semanal',
+        '- conciliar banco · gastos do banco',
+        '- revisar duplicadas',
         '- acompanhar PETR4 · minha lista de ações',
         '',
         'Alertas:',
@@ -1388,10 +1391,24 @@ Ou *ajuda* para ver os comandos.`;
     return await runWithContext(context, () => assistantService.composeWeeklyReport(session, text));
   }
 
+  // Envio automático da semana. Sem dados para o fechamento, segue o relatório de sempre.
+  async function gerarFechamentoSemanal(session, text, { phone } = {}) {
+    let closing = null;
+
+    try {
+      closing = await copilot.weeklyClosing(session, phone);
+    } catch (err) {
+      console.error('Erro ao montar o fechamento semanal:', errorSummary(err));
+    }
+
+    return closing || await gerarRelatorioSemanal(session, text);
+  }
+
   return {
     MESES,
     apagarGastoPorId,
     dateParts,
+    gerarFechamentoSemanal,
     gerarRelatorioSemanal,
     getGastosMesComIds,
     obligationService: assistantService.obligationService,

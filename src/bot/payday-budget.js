@@ -1,8 +1,9 @@
 'use strict';
 
 const { BRL_AMOUNT, formatBrlCents, parseBrlCents } = require('./brl-cents');
-const { isoFrom, parseIso, validDay } = require('./card-cycle');
+const { validDay } = require('./card-cycle');
 const { formatDateBr, normalizedCommand } = require('./finance-utils');
+const { fixedOccurrences, nextPayday } = require('./payday');
 const { hasValidAccessSession, sessionTag } = require('./user-data');
 
 const DAY_MS = 86400000;
@@ -17,23 +18,6 @@ function positiveCents(value) {
   return Number.isSafeInteger(amount) && amount > 0 ? amount : 0;
 }
 
-function nextPayday(today, day) {
-  const { year, monthIndex } = parseIso(today);
-  const currentPayday = isoFrom(year, monthIndex, day);
-  return today < currentPayday ? currentPayday : isoFrom(year, monthIndex + 1, day);
-}
-
-function plannedFixedItems(fixed, today, payday) {
-  const { year, monthIndex } = parseIso(today);
-  return [0, 1].flatMap((offset) => Object.values(fixed).flatMap((item) => {
-    const day = validDay(item?.dia);
-    const amount = positiveCents(item?.value);
-    if (!day || !amount || !item.desc) return [];
-    const date = isoFrom(year, monthIndex + offset, day);
-    return date >= today && date < payday ? [{ date, amount, desc: item.desc }] : [];
-  }));
-}
-
 function commitmentCents(items, fixed, today) {
   const matched = new Set();
   let total = 0n;
@@ -41,10 +25,10 @@ function commitmentCents(items, fixed, today) {
     const idx = items.findIndex((expense, index) =>
       !matched.has(index) && !expense.parcelaId && entry.date === today && expense.date === entry.date &&
       normalizedCommand(expense.desc) === normalizedCommand(entry.desc) &&
-      positiveCents(expense.value) === entry.amount);
+      positiveCents(expense.value) === entry.cents);
     if (idx >= 0) matched.add(idx);
     // Um fixo lançado até hoje já deve estar refletido no saldo informado.
-    if (idx < 0) total += BigInt(entry.amount);
+    if (idx < 0) total += BigInt(entry.cents);
   }
   for (const expense of items) {
     if (expense.parcelaId) total += BigInt(positiveCents(expense.value));
@@ -77,7 +61,7 @@ function createPaydayBudget({ dateUtils, listExpenses, now, userData }) {
     if (today.slice(0, 7) !== payday.slice(0, 7)) dates.push(new Date(payday + 'T12:00:00Z'));
     const months = await Promise.all(dates.map((date) => listExpenses({ date, group: session.group, user: session.user })));
     const items = months.flat().filter((expense) => expense.date >= today && expense.date < payday);
-    const scheduled = commitmentCents(items, plannedFixedItems(fixed || {}, today, payday), today);
+    const scheduled = commitmentCents(items, fixedOccurrences(fixed, today, payday), today);
     const remaining = BigInt(balance) - scheduled - BigInt(extra) - BigInt(toSave);
     const window = Math.min(days, 7);
     const detail = remaining < 0

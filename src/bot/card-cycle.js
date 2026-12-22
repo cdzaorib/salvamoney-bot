@@ -62,7 +62,12 @@ function addMonthsIso(iso, months) {
   return parsed ? isoFrom(parsed.year, parsed.monthIndex + months, parsed.day) : null;
 }
 
+function addDaysIso(iso, days) {
+  return new Date(Date.parse(String(iso).slice(0, 10)) + days * 86400000).toISOString().slice(0, 10);
+}
+
 module.exports = {
+  addDaysIso,
   addMonthsIso,
   computeCycle,
   daysInMonth,

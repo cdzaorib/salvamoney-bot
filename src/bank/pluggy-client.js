@@ -1,7 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { addMonthsIso } = require('../bot/card-cycle');
+const { addDaysIso, addMonthsIso } = require('../bot/card-cycle');
 const { MAX_INSTALLMENTS, merchantKey, parseInstallment } = require('./merchant');
 
 const PLUGGY_URL = 'https://api.pluggy.ai';
@@ -326,7 +326,7 @@ function createPluggyClient({ fetchImpl = fetch, now = () => new Date(), timeout
       partial: item.status === 'UPDATING' || item.executionStatus === 'PARTIAL_SUCCESS' ||
         accounts.length > MAX_ACCOUNTS || loaded.some(({ movements }) => movements.partial),
       rows: loaded.flatMap(({ movements }) => movements.rows),
-      updatedAt: calendarDate(item.lastUpdatedAt),
+      syncedAt: Number.isFinite(Date.parse(item.lastUpdatedAt)) ? new Date(item.lastUpdatedAt).toISOString() : null,
     };
   }
 
@@ -344,11 +344,10 @@ function createPluggyClient({ fetchImpl = fetch, now = () => new Date(), timeout
 
     const read = (path) => request(path, { headers: { 'X-API-KEY': apiKey }, signal });
     // O filtro final é por dia no Brasil; pedir um dia a mais evita perder a noite de hoje.
-    const period = { from, queryTo: new Date(Date.parse(to) + 86400000).toISOString().slice(0, 10), to };
+    const period = { from, queryTo: addDaysIso(to, 1), to };
     const items = await Promise.all(connection.itemIds.map((itemId) => readItem(itemId, period, read)
       .catch(() => ({ problem: 'indisponivel' }))));
     const loaded = items.filter((item) => !item.problem);
-    const updated = loaded.map((item) => item.updatedAt).filter(Boolean).sort();
 
     return {
       accounts: loaded.flatMap((item) => item.accounts),
@@ -359,8 +358,9 @@ function createPluggyClient({ fetchImpl = fetch, now = () => new Date(), timeout
       partial: items.some((item) => item.problem || item.partial),
       problems: items.map((item) => item.problem).filter(Boolean),
       rows: loaded.flatMap((item) => item.rows).sort((a, b) => a.date.localeCompare(b.date)),
+      // O banco mais atrasado diz até quando os saldos estão certos.
+      syncedAt: loaded.map((item) => item.syncedAt).filter(Boolean).sort()[0] || null,
       to,
-      updatedAt: updated[0] || null,
     };
   }
 

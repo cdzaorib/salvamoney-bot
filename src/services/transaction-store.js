@@ -25,6 +25,11 @@ function isPendingChargeCommitment(item) {
     );
 }
 
+// Compra no cartão conta quando é feita, mas o dinheiro só sai quando a fatura vence.
+function isCardPurchase(item) {
+  return Boolean(item && (item.conta === 'cartao' || item.origem === 'fatura_csv' || item.cartaoId || item.parcelaId));
+}
+
 function splitExpensesByPaymentStatus(expenses = []) {
   return expenses.reduce((result, expense) => {
     const target = isPendingChargeCommitment(expense)
@@ -267,6 +272,7 @@ function createTransactionStore({
 
 module.exports = {
   createTransactionStore,
+  isCardPurchase,
   isCountableExpense,
   isPendingChargeCommitment,
   splitExpensesByPaymentStatus,

@@ -4,11 +4,13 @@ const { createBankSyncService } = require('./bank-sync-service');
 const { createExpenseGuard } = require('./expense-guard');
 const { createFinanceData } = require('./finance-data');
 const { normalizedCommand } = require('./finance-utils');
+const { createFreeBalanceService } = require('./free-balance-service');
 const { createInvoiceImportService } = require('./invoice-import-service');
 const { createMerchantRulesService } = require('./merchant-rules-service');
 const { createReviewService, isReviewCommand, isUndoReviewCommand } = require('./review-service');
 const { createSerialQueue } = require('./serial-queue');
 const { hasValidAccessSession, sessionTag } = require('./user-data');
+const { createWeeklyClosingService } = require('./weekly-closing-service');
 
 const PENDING_TYPE = 'copiloto';
 const PENDING_MINUTES = 30;
@@ -35,6 +37,8 @@ function createCopilotService({
   const review = createReviewService({ dateUtils, financeData, now, rules });
   const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, rules });
   const expenseGuard = createExpenseGuard({ dateUtils, financeData, now, registerExpense });
+  const balances = createFreeBalanceService({ bankSync, dateUtils, financeData, now });
+  const closing = createWeeklyClosingService({ balances, bankSync, dateUtils, financeData, now, review });
   const inOrder = createSerialQueue();
 
   async function writePending(phone, session, pending) {
@@ -85,6 +89,13 @@ function createCopilotService({
         : null;
     },
     fatura_manual: async (phone, session, pending, { text }) => await expenseGuard.replyBill(session, pending, text),
+    async fechamento(phone, session, pending, { no, yes }) {
+      if (no) {
+        return { clear: true, message: 'Tudo bem. Quando quiser, envie *revisar*.' };
+      }
+
+      return yes ? { clear: true, ...await review.start(session) } : null;
+    },
     revisar: async (phone, session, pending, { text }) => await review.reply(session, pending, text),
   };
 
@@ -118,6 +129,8 @@ function createCopilotService({
     },
     (session, phone, text) => bankSync.process(session, phone, text),
     (session, phone, text) => expenseGuard.process(session, text),
+    (session, phone, text) => closing.process(session, phone, text),
+    (session, phone, text) => balances.process(session, phone, text),
   ];
 
   async function process(phone, session, text) {
@@ -150,6 +163,24 @@ function createCopilotService({
       await respond(phone, session, await invoices.process(session, phone, text, media)));
   }
 
+  function isBusy(session) {
+    const { pendingAction, pendingDelete, signupStep } = session || {};
+
+    return Boolean(signupStep || pendingDelete || Date.parse(pendingAction?.expiresAt) > now().getTime());
+  }
+
+  // Mensagem automática da semana. Só pergunta se a resposta não for confundida com outra
+  // conversa em andamento, e só na sessão da própria conta.
+  async function weeklyClosing(session, phone) {
+    return await inOrder(sessionTag(session), async () => {
+      const current = await getSession(phone);
+      const canAsk = hasValidAccessSession(current) && sessionTag(current) === sessionTag(session) && !isBusy(current);
+      const result = await closing.compose(session, phone, { canAsk });
+
+      return result && await respond(phone, current, result);
+    });
+  }
+
   // Resposta que substitui o registro do gasto, ou null para registrar normalmente.
   async function beforeExpense(session, expense) {
     return hasValidAccessSession(session)
@@ -166,7 +197,7 @@ function createCopilotService({
     }
   }
 
-  return { afterExpense, beforeExpense, process, processInvoice };
+  return { afterExpense, beforeExpense, process, processInvoice, weeklyClosing };
 }
 
 module.exports = { createCopilotService };

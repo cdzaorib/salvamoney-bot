@@ -1,5 +1,6 @@
 'use strict';
 
+const { addDaysIso } = require('../bot/card-cycle');
 const { classifyMovements, daysBetween } = require('./classify');
 const { createImporter, movementItem, record } = require('./importer');
 const { reconcile } = require('./match');
@@ -7,10 +8,6 @@ const { reconcile } = require('./match');
 const KEEP_DAYS = 200;
 const VANISHED_DAYS = 4;
 const LATE_FORECAST_DAYS = 12;
-
-function daysBefore(iso, days) {
-  return new Date(Date.parse(iso) - days * 86400000).toISOString().slice(0, 10);
-}
 
 // Decide tudo sem gravar nada: `changes` são os caminhos a escrever dentro do usuário.
 function buildSyncPlan({
@@ -119,7 +116,7 @@ function buildSyncPlan({
   const charged = new Set(result.ligacoes.map(({ expense }) => expense.path));
 
   expenses.filter((expense) => !snapshot.partial && expense.previsto && expense.origem === 'banco' && !charged.has(expense.path) &&
-    expense.date >= snapshot.from && expense.date <= daysBefore(today, LATE_FORECAST_DAYS)).forEach((expense) => doubts.push({
+    expense.date >= snapshot.from && expense.date <= addDaysIso(today, -LATE_FORECAST_DAYS)).forEach((expense) => doubts.push({
     candidatos: [expense.path], cat: expense.cat, conta: expense.conta, data: expense.date, desc: expense.desc, key: expense.id,
     tipo: 'parcela_sumiu', valor: expense.value,
   }));
@@ -136,7 +133,7 @@ function buildSyncPlan({
     };
   });
 
-  const oldest = daysBefore(today, KEEP_DAYS);
+  const oldest = addDaysIso(today, -KEEP_DAYS);
 
   Object.entries(records).filter(([key, saved]) => !(saved?.d >= oldest) && !seen.has(key)).forEach(([key]) => {
     delete changes[`banco/movimentos/${key}/sumiu`];
@@ -154,6 +151,8 @@ function buildSyncPlan({
     inteiras: result.inteiras,
     investimentos: result.investimentos,
     ligadas: result.ligacoes.length,
+    ligados: result.ligacoes.map(({ expense }) => expense.path),
+    movimentos: rows,
     parcelamentos: newPlans,
     rendas: result.rendas,
     transferencias: result.transferencias,
