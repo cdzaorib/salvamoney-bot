@@ -26,6 +26,7 @@ const { createCopilotService } = require('./bot/copilot-service');
 const { MESES, createDateUtils } = require('./bot/date-utils');
 const { createExpenseService } = require('./bot/expense-service');
 const { createExpenseQueryService } = require('./bot/expense-query-service');
+const { expandThousands } = require('./bot/finance-utils');
 const { createFinancialAdvisorService } = require('./bot/financial-advisor-service');
 const { createFinancialProfileService } = require('./bot/financial-profile-service');
 const { createFixedExpenseService } = require('./bot/fixed-expense-service');
@@ -396,6 +397,7 @@ function createBotService({
     firebaseOps: { get, ref },
   });
   const financialProfileService = createFinancialProfileService({
+    afterIncome: async (session) => await copilot.afterIncome(session),
     db,
     firebaseOps: { get, ref, update },
   });
@@ -472,6 +474,7 @@ function createBotService({
     dateUtils,
     db,
     env,
+    features,
     fetchImpl,
     firebaseOps: { get, ref, update },
     getSession,
@@ -493,6 +496,7 @@ function createBotService({
     todayIso,
   });
   const assistantService = createAssistantService({
+    afterIncome: copilot.afterIncome,
     aiGateway,
     braveClient,
     config,
@@ -958,7 +962,7 @@ function createBotService({
   }
 
   async function processarMensagemInterna(phone, texto, mediaInfo = null, options = {}) {
-    const msg = String(texto || '').trim();
+    const msg = expandThousands(String(texto || '').trim());
     const msgMin = msg.toLowerCase();
     let sessao = await getSession(phone);
 
@@ -994,11 +998,17 @@ function createBotService({
         'Perfil:',
         '- recebo 3000 todo dia 5',
         '- salário líquido 2026 3000',
-        '- simular economia gastos 2000',
-        '- definir faixas de economia 10 17 33',
         '- meu cartão vence dia 12',
         '- definir orçamento 2000',
-        '- simular economia 4000 gastos 3500',
+        '',
+        'Guardar e investir:',
+        '- quanto devo guardar?',
+        '- guardar 500 por mês · minha meta',
+        '- guardei 300 · quanto já guardei?',
+        '- como investir',
+        '- simular investimento 500 por mês por 12 meses',
+        '- simular economia gastos 2000',
+        '- definir faixas de economia 10 17 33',
         '',
         'Inteligência:',
         '- resumo do mês',

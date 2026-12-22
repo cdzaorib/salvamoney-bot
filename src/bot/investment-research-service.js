@@ -358,6 +358,8 @@ module.exports = {
   RESEARCH_FIELDS,
   analyzeSources,
   createInvestmentResearchService,
+  educationMessage,
   isExplicitResearchRequest,
   missingResearchField,
+  prohibitedMessage,
 };

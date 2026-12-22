@@ -7,9 +7,11 @@ const {
 } = require('./finance-utils');
 const { incomeInfo } = require('./financial-planner');
 const { freeBalance } = require('./free-balance');
+const { goalCents, listSavings } = require('./month-goal');
 const { nextPayday, previousPayday } = require('./payday');
 const { sessionTag } = require('./user-data');
 
+const HALF_CYCLE_DAYS = 15;
 const INFORMED_DAYS = 7;
 const LATE_SALARY_DAYS = 5;
 const BILLS_SHOWN = 6;
@@ -21,8 +23,8 @@ const BALANCE = [
   new RegExp(`^(?:tenho|estou com|to com) (${MONEY_TEXT})(?: reais)? (?:na|no|em) (?:minha )?(?:conta|banco|carteira)(?: (?:hoje|agora))?$`, 'i'),
 ];
 const CHECK = [
-  new RegExp(`^(?:posso|(?:da|daria) (?:pra|para)|consigo|devo|cabe) (?:eu )?gastar (?:mais )?(${MONEY_TEXT})(?: reais)?(?: (?:com|em|no|na|num|numa|nesse|nessa|hoje|agora)\\b.{0,60})?$`, 'i'),
-  new RegExp(`^(?:posso|(?:da|daria) (?:pra|para)|consigo|devo) comprar (?:.{1,50} )?(?:de |por )(${MONEY_TEXT})(?: reais)?$`, 'i'),
+  new RegExp(`^(?:posso|(?:da|daria) (?:pra|para)|consigo|devo|cabe) (?:eu )?(gastar|guardar|investir|separar) (?:mais )?(${MONEY_TEXT})(?: reais)?(?: (?:com|em|no|na|num|numa|nesse|nessa|hoje|agora)\\b.{0,60})?$`, 'i'),
+  new RegExp(`^(?:posso|(?:da|daria) (?:pra|para)|consigo|devo) comprar()(?: .{1,50})? (?:de |por )(${MONEY_TEXT})(?: reais)?$`, 'i'),
 ];
 
 const GROUPS = [
@@ -46,9 +48,9 @@ function parseFreeBalanceCommand(text) {
   }
 
   const check = !/\b\d{1,2} ?x\b/.test(command) && CHECK.map((pattern) => command.match(pattern)).find(Boolean);
-  const value = check ? parsePositiveMoney(check[1]) : null;
+  const value = check ? parsePositiveMoney(check[2]) : null;
 
-  return value ? { action: 'check', value } : null;
+  return value ? { action: 'check', value, verb: check[1] || 'gastar' } : null;
 }
 
 function joinPt(items) {
@@ -173,17 +175,17 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
     return salary ? Number(salary.date.slice(8)) : null;
   }
 
-  function savedInCycle(goal, { accounts = [] } = {}, movements, since) {
+  // O que o banco mostrou indo para a poupança ou para investimentos no período.
+  function movedToSavings({ accounts = [] }, movements, since) {
     const savings = new Set(accounts.filter((account) => account.savings).map(({ key }) => key));
-    const moved = movements.filter(({ date }) => date >= since).reduce((total, row) => {
+
+    return Math.max(movements.filter(({ date }) => date >= since).reduce((total, row) => {
       if (row.tipo === TIPOS.INVESTIMENTO || (row.tipo === TIPOS.PROPRIA && row.flow === 'entrada' && savings.has(row.account))) {
         return total + row.cents;
       }
 
       return row.tipo === TIPOS.RESGATE && !isYield(row) ? total - row.cents : total;
-    }, 0);
-
-    return Math.max(toCents(goal?.guardado), moved, 0);
+    }, 0), 0);
   }
 
   function validInformed(informed, since) {
@@ -217,15 +219,17 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
     const bank = sync || await bankSync.refresh(session, phone);
     const { plan = null, snapshot = null } = bank?.plan ? bank : {};
     const movements = plan?.movimentos || [];
-    const [saved, [profile, fixed, cards, goal, informed, payments]] = await Promise.all([
+    const [saved, [profile, fixed, cards, goals, informed, payments, savings]] = await Promise.all([
       financeData.listExpenses(tag, { from: addMonthsIso(today(), -2), to: addMonthsIso(today(), 2) }),
       financeData.readAll(tag, [
-        'perfilFinanceiro', 'fixos', 'cartoes', `metasEconomia/${financeData.monthKeyOf(today())}`, 'saldoInformado', 'pagamentosFatura',
+        'perfilFinanceiro', 'fixos', 'cartoes', 'metasEconomia', 'saldoInformado', 'pagamentosFatura', 'economias',
       ]),
     ]);
     // O que o banco mostrou e ainda não foi lançado também conta: já saiu ou já está na fatura.
     const expenses = plan && !bank.applied ? [...saved, ...plan.importadas] : saved;
     const { esperandoSalario, payday, semDia, since } = salaryPeriod(profile || {}, movements);
+    // Quem recebe dia 5 ainda está usando o salário de dezembro no dia 2 de janeiro: vale a meta de dezembro.
+    const goalMonth = financeData.monthKeyOf(addDaysIso(since, HALF_CYCLE_DAYS));
     const balance = freeBalance({
       bank: snapshot && {
         accounts: snapshot.accounts,
@@ -240,15 +244,16 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
       expenses,
       extras: await extrasFor(tag, { expenses, fixed: fixed || {}, payday, since, today: today() }),
       fixed: fixed || {},
-      goalCents: goal && goal.ativo !== false ? toCents(goal.valorMeta) : 0,
+      goalCents: goalCents(profile, goals?.[goalMonth]),
       incomeCents: toCents(incomeInfo(profile).conservadora),
       informed: validInformed(informed, since),
       linked: new Set(bank?.applied ? [] : plan?.ligados),
+      movedCents: movedToSavings(snapshot || {}, movements, since),
       payday,
       payments: Object.values(payments || {}).filter((payment) => payment?.data)
         .map((payment) => ({ cents: toCents(payment.valor), date: payment.data, desc: payment.desc, em: payment.criadoEm })),
       previousPayday: since,
-      savedCents: savedInCycle(goal, snapshot || {}, movements, since),
+      savings: listSavings(savings).filter(({ date }) => date >= since && date <= today()),
       today: today(),
     });
 
@@ -288,7 +293,7 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
     return `Saldo anotado ✅\n\n${await view(session, phone)}`;
   }
 
-  async function check(session, phone, value) {
+  async function check(session, phone, { value, verb }) {
     const { balance, bankFailed } = await calculate(session, phone);
 
     if (!balance) {
@@ -303,7 +308,7 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
     if (left < 0) {
       return [
         `🚫 *Não cabe agora.* ${headline(balance)}`,
-        `Com esse gasto de ${formatShort(cents)}, faltariam ${formatShort(-left)}.`,
+        `Se ${verb} ${formatShort(cents)}, vão faltar ${formatShort(-left)}.`,
         balance.semDia || balance.esperandoSalario ? '' : `Se der para esperar, veja de novo no dia ${Number(balance.pagamento.slice(8))}.`,
       ].filter(Boolean).join('\n');
     }
@@ -311,7 +316,7 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
     const tight = balance.ritmoCents && perDay < balance.ritmoCents;
 
     return [
-      `${tight ? '⚠️ *Cabe, mas aperta.*' : '✅ *Cabe.*'} Depois de gastar ${formatShort(cents)}, sobram ${wholeReais(left)} ${until}.`,
+      `${tight ? '⚠️ *Cabe, mas aperta.*' : '✅ *Cabe.*'} Depois de ${verb} ${formatShort(cents)}, sobram ${wholeReais(left)} ${until}.`,
       tight
         ? `São ${wholeReais(perDay)} por dia, e você costuma gastar ${wholeReais(balance.ritmoCents)}.`
         : `São ${wholeReais(perDay)} por dia, com as contas já separadas.`,
@@ -330,7 +335,7 @@ function createFreeBalanceService({ bankSync, dateUtils, extrasFor = async () =>
       return await inform(session, phone, command.value);
     }
 
-    return command.action === 'check' ? await check(session, phone, command.value) : await view(session, phone);
+    return command.action === 'check' ? await check(session, phone, command) : await view(session, phone);
   }
 
   return { calculate, process };

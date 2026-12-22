@@ -11,6 +11,7 @@ const { createConversationService } = require('./conversation-service');
 const { normalizedCommand } = require('./finance-utils');
 const { createFriendService } = require('./friend-service');
 const { createInvestmentResearchService } = require('./investment-research-service');
+const { monthGoal } = require('./month-goal');
 const { createObligationService } = require('./obligation-service');
 const { createPersonalityService, economicoComment, frame } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
@@ -26,6 +27,7 @@ const DUPLICATE_MESSAGE = 'Essa ação já foi registrada ✅ Nada foi duplicado
 // Orquestra os recursos novos. Cada subsistema respeita a própria feature flag
 // e devolve null quando a mensagem não é dele, preservando o fluxo existente.
 function createAssistantService({
+  afterIncome,
   aiGateway,
   braveClient,
   config,
@@ -90,7 +92,12 @@ function createAssistantService({
     userData,
   });
   const balanceService = createBalanceReportService({ dateUtils, db, firebaseOps, now, obligationService, transactionStore });
-  const advisorService = createAdvisorService({ now, personalityService: features.personalities ? personalityService : null, userData });
+  const advisorService = createAdvisorService({
+    afterIncome,
+    now,
+    personalityService: features.personalities ? personalityService : null,
+    userData,
+  });
   const researchService = createInvestmentResearchService({
     advisorService,
     braveClient,
@@ -412,7 +419,7 @@ function createAssistantService({
     }
 
     const tag = sessionTag(session);
-    const [profile, expenses, goal] = await Promise.all([
+    const [profile, expenses, savedGoal] = await Promise.all([
       userData.readChild(tag, 'perfilFinanceiro'),
       transactionStore.listMonthlyExpensesWithIds({ date: now(), group: 'SALVAMONEY', user: tag }),
       userData.readChild(tag, `metasEconomia/${dateUtils.monthKey(now())}`),
@@ -420,6 +427,7 @@ function createAssistantService({
     const { paidExpenses } = splitExpensesByPaymentStatus(expenses);
     const total = paidExpenses.reduce((sum, expense) => sum + Number(expense.value || 0), 0);
     const renda = Number(profile?.rendaMensal) || null;
+    const goal = monthGoal(profile, savedGoal);
 
     return economicoComment(personality, {
       economiaProjetada: renda ? renda - total : null,

@@ -1555,10 +1555,12 @@ test('recebo 3000 por mes saves monthly income in the financial profile', async 
   });
   const resposta = await service.processarMensagem('5511999999999', 'recebo 3000 por mês');
 
-  assert.equal(resposta, [
+  assert.ok(resposta.startsWith([
     'Perfil atualizado ✅',
     'Renda mensal: R$ 3.000,00',
-  ].join('\n'));
+    '',
+    '💰 Com R$ 3.000 por mês:',
+  ].join('\n')));
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro/rendaMensal'), 3000);
   assert.equal(typeof firebase.getValue('grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro/updatedAt'), 'string');
   assert.deepEqual(firebase.updates.map((write) => write.path), [
@@ -1651,11 +1653,11 @@ test('financial profile update does not overwrite existing financial children', 
   });
   const resposta = await service.processarMensagem('5511999999999', 'recebo 3000 todo dia 5');
 
-  assert.equal(resposta, [
+  assert.ok(resposta.startsWith([
     'Perfil atualizado ✅',
     'Renda mensal: R$ 3.000,00',
     'Dia de recebimento: 5',
-  ].join('\n'));
+  ].join('\n')));
   assertProtectedFinancialData(firebase);
   assert.equal(firebase.sets.some((write) => write.path === 'grupos/SALVAMONEY/usuarios/482913'), false);
   assert.deepEqual(firebase.updates.map((write) => write.path), [

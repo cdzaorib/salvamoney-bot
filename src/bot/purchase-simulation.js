@@ -4,6 +4,7 @@ const { BRL_AMOUNT, formatBrlCents, parseBrlCents } = require('./brl-cents');
 const { MESES } = require('./date-utils');
 const { normalizedCommand } = require('./finance-utils');
 const { incomeInfo } = require('./financial-planner');
+const { goalCents } = require('./month-goal');
 const { hasValidAccessSession, sessionTag } = require('./user-data');
 
 const MAX_INSTALLMENTS = 12;
@@ -111,7 +112,7 @@ function createPurchaseSimulation({ dateUtils, listExpenses, now, userData }) {
         list(date),
         command.goal === undefined ? userData.readChild(tag, `metasEconomia/${dateUtils.monthKey(date)}`) : null,
       ]);
-      const goal = command.goal ?? (savedGoal?.ativo === false ? 0 : cents(savedGoal?.valorMeta));
+      const goal = command.goal ?? goalCents(profile, savedGoal);
       return { income, budget, baseline, entries: summarizeExpenses(items), goal };
     }
 

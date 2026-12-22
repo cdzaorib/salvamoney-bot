@@ -2,6 +2,7 @@
 
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { monthGoal } = require('./month-goal');
 const { normalizeText } = require('./text-utils');
 
 const WEEKLY_PLANNER_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -295,7 +296,7 @@ function createWeeklyPlannerService({
       dateUtils,
       expenses,
       fixedExpenses,
-      goal,
+      goal: monthGoal(profile, goal),
       profile,
       question: text,
       referenceDate,

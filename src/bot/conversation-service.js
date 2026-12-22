@@ -5,6 +5,7 @@ const { validateSchema } = require('../ai/schema');
 const { validCategories, categoriaFinal } = require('./categories');
 const { formatMoney, limitLines, roundMoney } = require('./finance-utils');
 const { buildPlan, incomeInfo } = require('./financial-planner');
+const { goalCents } = require('./month-goal');
 const { containsForbiddenWord, promptStyle } = require('./personality-service');
 const { sessionTag } = require('./user-data');
 const { parsearGasto } = require('../expense-parser');
@@ -149,7 +150,7 @@ function createConversationService({
         aReceber: balances.aReceberCents / 100,
       } : null,
       mes: {
-        metaEconomia: goal?.ativo !== false ? Number(goal?.valorMeta) || null : null,
+        metaEconomia: goalCents(profile, goal) / 100 || null,
         orcamentoMensal: Number(profile.orcamentoMensal) || null,
         percentualOrcamento: Number(profile.orcamentoMensal) > 0 ? Math.round((total / Number(profile.orcamentoMensal)) * 100) : null,
         topCategorias: Object.entries(byCategory)

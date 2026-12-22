@@ -37,7 +37,7 @@ test('com saldo do banco desconta contas, parcelas e a meta que falta', () => {
     expenses: [spent('2026-12-28', 'Curso (2/3x)', 50, { parcelaId: 'p', parcelaNum: 2, parcelaTotal: 3 })],
     fixed: { a: { cat: 'Moradia', desc: 'Internet', dia: 28, value: 100 } },
     goalCents: 30000,
-    savedCents: 10000,
+    movedCents: 10000,
   });
 
   assert.equal(result.base.tipo, 'banco');
@@ -202,7 +202,8 @@ test('comandos de saldo livre não roubam os que já existiam', () => {
   ].forEach((text) => assert.deepEqual(parseFreeBalanceCommand(text), { action: 'view' }, text));
   assert.deepEqual(parseFreeBalanceCommand('meu saldo é R$ 1.234,56'), { action: 'inform', value: 1234.56 });
   assert.deepEqual(parseFreeBalanceCommand('meu saldo está em -200'), { action: 'inform', value: -200 });
-  assert.deepEqual(parseFreeBalanceCommand('posso comprar um tênis de R$ 300?'), { action: 'check', value: 300 });
+  assert.deepEqual(parseFreeBalanceCommand('posso comprar um tênis de R$ 300?'), { action: 'check', value: 300, verb: 'gastar' });
+  assert.deepEqual(parseFreeBalanceCommand('posso guardar 500?'), { action: 'check', value: 500, verb: 'guardar' });
   [
     'meu saldo', 'quanto posso gastar por dia?', 'quanto posso gastar saldo 1000 extras 150', 'posso comprar 1200 em 6x', 'gastei 30 no mercado',
     'saldo até o pagamento saldo 1000', 'devo comprar petr4',
@@ -229,7 +230,7 @@ test('conversa: informar o saldo, ver o livre e perguntar se uma compra cabe', a
   assert.equal(userValue(ana, 'saldoInformado/valor'), 900);
 
   assert.match(await say(ana, 'posso gastar 300?'), /\*Cabe\.\* Depois de gastar R\$ 300, sobram R\$ 320 até o dia 5/);
-  assert.match(await say(ana, 'posso comprar um celular de 1500?'), /Não cabe agora[\s\S]*faltariam R\$ 880/);
+  assert.match(await say(ana, 'posso comprar um celular de 1500?'), /Não cabe agora[\s\S]*vão faltar R\$ 880/);
 
   clock.now = new Date('2026-12-22T16:00:00.000Z');
   await say(ana, 'gastei 120 no mercado');

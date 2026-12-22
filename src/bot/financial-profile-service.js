@@ -247,6 +247,7 @@ function profileMessage(profile) {
 }
 
 function createFinancialProfileService({
+  afterIncome = async () => '',
   db,
   firebaseOps,
   now = () => new Date().toISOString(),
@@ -293,7 +294,8 @@ function createFinancialProfileService({
 
     await updateFinancialProfile(session, parsed.fields);
 
-    return updatedProfileMessage(parsed.fields);
+    return [updatedProfileMessage(parsed.fields), parsed.fields.rendaMensal ? await afterIncome(session) : '']
+      .filter(Boolean).join('\n\n');
   }
 
   return {

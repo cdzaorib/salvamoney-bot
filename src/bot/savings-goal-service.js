@@ -5,6 +5,7 @@ const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { normalizeText } = require('./text-utils');
 const { BRL_AMOUNT, formatBrlCents, parseBrlCents } = require('./brl-cents');
+const { listSavings, monthGoal, savedTowardsGoal } = require('./month-goal');
 const { savingsScenarios, validRates } = require('./savings-scenarios');
 
 const SAVINGS_GOAL_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -281,9 +282,10 @@ function goalStatusLine(analysis) {
   return `Ainda faltam ${formatMoney(Math.abs(analysis.diferencaMeta))} para bater a meta.`;
 }
 
-function goalProgressMessage({ analysis, goal, tip }) {
+function goalProgressMessage({ analysis, goal, savedCents = 0, tip }) {
   const lines = [
     `Sua meta de economia este mês é ${formatMoney(goal.valorMeta)}.`,
+    ...(savedCents > 0 ? [`Você já guardou ${formatBrlCents(savedCents)}.`] : []),
     '',
   ];
 
@@ -329,17 +331,27 @@ function createSavingsGoalService({
     return `grupos/${DEFAULT_GROUP}/usuarios/${tag}/metasEconomia/${dateUtils.monthKey(date)}`;
   }
 
-  async function readCurrentGoal(session, date) {
-    const snap = await get(ref(db, currentGoalPath(session, date)));
+  function userRef(session, child) {
+    const tag = normalizeAccessTag(session?.tag || session?.user);
 
-    return snap.val() || null;
+    return ref(db, `grupos/${DEFAULT_GROUP}/usuarios/${tag}/${child}`);
   }
 
   async function readProfile(session) {
-    const tag = normalizeAccessTag(session?.tag || session?.user);
-    const snap = await get(ref(db, `grupos/${DEFAULT_GROUP}/usuarios/${tag}/perfilFinanceiro`));
+    return (await get(userRef(session, 'perfilFinanceiro'))).val() || {};
+  }
 
-    return snap.val() || {};
+  // A meta deste mês ou, sem uma, a que se repete todo mês.
+  async function readCurrentGoal(session, date) {
+    const [saved, profile] = await Promise.all([get(ref(db, currentGoalPath(session, date))), readProfile(session)]);
+
+    return monthGoal(profile, saved.val()) || null;
+  }
+
+  async function readSavedCents(session) {
+    const month = `${dateUtils.todayIso(new Date(now())).slice(0, 7)}-01`;
+
+    return savedTowardsGoal(listSavings((await get(userRef(session, 'economias'))).val()), { from: month });
   }
 
   async function installmentGoalImpact(session, date) {
@@ -388,9 +400,10 @@ function createSavingsGoalService({
       return noActiveGoalMessage();
     }
 
-    const [expenses, profile] = await Promise.all([
+    const [expenses, profile, savedCents] = await Promise.all([
       transactionStore.listMonthlyExpensesWithIds({ group: DEFAULT_GROUP, user: session.user }),
       readProfile(session),
+      readSavedCents(session),
     ]);
     const analysis = buildGoalAnalysis({ expenses, goal, profile });
     const fallbackTip = deterministicTip(analysis);
@@ -407,7 +420,7 @@ function createSavingsGoalService({
       },
     });
 
-    return goalProgressMessage({ analysis, goal, tip });
+    return goalProgressMessage({ analysis, goal, savedCents, tip });
   }
 
   async function cancelGoal(session) {
@@ -421,6 +434,10 @@ function createSavingsGoalService({
       ativo: false,
       updatedAt: now(),
     });
+
+    if (Number((await readProfile(session)).metaMensal) > 0) {
+      await update(userRef(session, 'perfilFinanceiro'), { metaMensal: null });
+    }
 
     return cancelGoalMessage(goal);
   }

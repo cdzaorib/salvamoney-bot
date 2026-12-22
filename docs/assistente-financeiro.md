@@ -20,10 +20,30 @@ Desse valor saem a fatura do cartão que vence antes do salário, as contas fixa
 
 Com o banco conectado, o bot também avisa quando uma conta fixa venceu e o pagamento não apareceu, e espera o salário por até cinco dias se ele atrasar.
 
+## Quanto guardar e como investir
+
+| Mensagem | O que acontece |
+| --- | --- |
+| `recebo 10 mil todo dia 5` | Salva a renda e diz quanto é bom, muito bom e excelente guardar |
+| `quanto devo guardar?` | As mesmas faixas, comparadas com os gastos dos últimos meses |
+| `guardar 1000 por mês` | Define a meta, que vale todo mês até ser trocada ou cancelada com `cancelar meta` |
+| `guardei 300` ou `guardei 300 na reserva` | Registra o valor guardado. Não é gasto |
+| `quanto já guardei?` · `desfazer guardado` | Mostra o total ou tira o último registro |
+| `como investir` | Pergunta só o que falta saber e explica o próximo passo |
+| `simular investimento 500 por mês por 12 meses` | Rendimento e imposto. Aceita `a 10% ao ano`, `a 1% ao mês` e `a 110% do CDI` |
+
+**As faixas sobem com a renda.** São de 3%, 5% e 10% para quem recebe até R$ 1.500 e chegam a 15%, 25% e 40% a partir de R$ 20.000. Com R$ 10.000, por exemplo, são R$ 1.000, R$ 2.000 e R$ 3.000. Entre um ponto e outro a porcentagem muda aos poucos. Com `definir faixas de economia`, valem as da pessoa.
+
+**O que cabe vem dos gastos reais.** O bot usa a média de até três meses fechados, sem contar o mês em que a pessoa começou a anotar pela metade, e soma as contas fixas que não foram anotadas. Quem tem pouca folga recebe um valor menor para começar.
+
+**A ordem dos investimentos é fixa:** quitar dívida cara, montar a reserva de emergência e só então escolher pelo prazo. O bot fala de tipos de produto e não de um título específico. Quem tem menos de 18 anos recebe só educação financeira.
+
+**A taxa não é inventada.** A simulação consulta a meta da Selic na [série 432 do Banco Central](https://dadosabertos.bcb.gov.br/dataset/432-taxa-de-juros---meta-selic-definida-pelo-copom). Se a consulta falhar, o bot pede a taxa. O imposto segue a tabela da renda fixa da [Lei 11.033/2004](https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2004/lei/l11033.htm), pelo tempo de cada depósito.
+
 ## Outros comandos
 
 - `salário líquido 2026 3000 dependentes 0` estima a remuneração CLT mensal para um vínculo em 2026. A simulação mostra INSS e IRRF em separado, com as faixas da [Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026) e do [INSS](https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal/). A renda cadastrada permanece como foi informada.
-- `recebo 3000 todo dia 5` cadastra a renda líquida. Em seguida, `simular economia gastos 2000` sugere guardar R$ 300, R$ 500 ou R$ 1.000 (30%, 50% e 100% da sobra). Informe os gastos já comprometidos, com contas e parcelas incluídas uma vez. Também dá para informar a renda na hora com `simular economia 3000 gastos 2000`.
+- `simular economia gastos 2000`, com a renda cadastrada, sugere guardar R$ 300, R$ 500 ou R$ 1.000 (30%, 50% e 100% da sobra). Informe os gastos já comprometidos, com contas e parcelas incluídas uma vez. Também dá para informar a renda na hora com `simular economia 3000 gastos 2000`.
 - `definir faixas de economia 10 17 33` salva três percentuais da renda líquida por usuário. A simulação informa se cada faixa cabe e quanto falta para alcançá-la.
 - `parcelei 100 compra em 3x` registra as parcelas em centavos, informa o último mês e confere o impacto sobre uma meta cadastrada. `minhas parcelas` mostra os lançamentos parcelados para o mês atual e os próximos cinco, incluindo parcelas registradas que já foram pagas.
 - `simular compra 1200 em 6x gastos 1800 guardando 500 ou à vista 1100` compara o custo total e a folga mês a mês. Inclua gastos habituais sem as parcelas já cadastradas, que já entram na projeção. Sem `gastos`, o bot usa a média de dois ou três meses fechados com lançamentos. Sem `guardando`, usa a meta cadastrada em cada mês. Acrescente `mês que vem` após `6x` para deslocar a primeira parcela. O orçamento cadastrado vira um segundo limite da simulação.

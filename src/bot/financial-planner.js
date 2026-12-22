@@ -8,6 +8,12 @@ const DEFAULT_RESERVE_MONTHS = 6;
 const VARIABLE_INCOME_SAFETY = 0.8;
 const PROFILE_REVIEW_MS = 182 * 24 * 60 * 60 * 1000;
 
+const DEBT_LABELS = { cartao: 'cartão', cheque_especial: 'cheque especial', emprestimo: 'empréstimo', outra: 'dívida' };
+
+function debtLabel(type) {
+  return DEBT_LABELS[type] || type;
+}
+
 function positive(value) {
   const number = Number(value);
 
@@ -248,6 +254,7 @@ module.exports = {
   PROFILE_REVIEW_MS,
   allocation,
   buildPlan,
+  debtLabel,
   incomeInfo,
   missingForPlan,
   normalizeDebts,

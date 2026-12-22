@@ -1,0 +1,325 @@
+'use strict';
+
+const { MONEY_TEXT, formatShort, fromCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
+const { debtLabel } = require('./financial-planner');
+const { savedTowardsGoal } = require('./month-goal');
+const { roundFriendly, savingsLadder } = require('./savings-ladder');
+const { sessionTag } = require('./user-data');
+
+const MIN_INCOME_CENTS = 10000;
+const MAX_VALUE = 10000000;
+const LEVEL_ANSWERS = [/^(?:o |a )?(?:bom|1|primeir[oa])$/, /^(?:o |a )?(?:muito bom|2|segund[oa])$/, /^(?:o |a )?(?:excelente|3|terceir[oa])$/];
+
+const EVERY_MONTH = '(?:(?:por|ao|todo|todos os|cada) (?:mes|meses)|mensal|mensais|mensalmente)';
+const ADVICE = /^(?:quanto (?:eu )?(?:devo|deveria|posso|preciso|e bom|e ideal|consigo|da (?:pra|para)) (?:guardar|economizar|poupar|juntar)|quanto (?:guardar|economizar|poupar)|como (?:eu )?(?:guardar|economizar|poupar|juntar) dinheiro|me ajud[ae] a (?:guardar|poupar|juntar)(?: dinheiro)?|quero (?:comecar a )?(?:guardar|economizar|poupar|juntar)(?: dinheiro)?)(?: (?:por|todo|ao|esse|este|no) mes)?$/;
+const GOAL = [
+  new RegExp(`^(?:(?:eu )?(?:quero|vou|pretendo|preciso) )?(?:guardar|economizar|poupar|juntar) (${MONEY_TEXT})(?: reais)? ${EVERY_MONTH}$`, 'i'),
+  new RegExp(`^(?:minha )?meta (?:mensal )?(?:e |de )?(?:guardar |economizar |poupar )?(${MONEY_TEXT})(?: reais)? ${EVERY_MONTH}$`, 'i'),
+  new RegExp(`^(?:(?:eu )?(?:quero|vou|pretendo|preciso) )?(?:guardar|poupar|juntar) (${MONEY_TEXT})(?: reais)?$`, 'i'),
+];
+const SAVED = new RegExp(`^(?:eu )?(?:ja )?(guardei|poupei|juntei|economizei|separei|investi|apliquei|depositei|coloquei|transferi) (?:mais )?(${MONEY_TEXT})(?: reais)?(?: (?:hoje|agora|ontem|(?:n?esse|n?este) (?:mes|ano)|(?:em|para|pra|pro|n[oa]s?|d[oa]s?) (.{1,60})))?$`, 'i');
+const TAKEN = new RegExp(`^(?:eu )?(?:tirei|usei|resgatei|saquei|retirei|peguei) (${MONEY_TEXT})(?: reais)? (?:d[oae]s?|que) (?:minhas? |meus? |que )?(?:(reserva)(?: de emergencia)?|poupanca|guardad[oa]|guardei|caixinha|cofrinho|cofre|investimentos?|economias?)$`, 'i');
+const UNDO = /^(?:desfazer|apagar|cancelar) (?:o |a )?(?:ultim[oa] )?(?:guardado|guardei|valor guardado|economia)$/;
+const SUMMARY = /^(?:quanto (?:eu )?(?:ja )?(?:guardei|poupei|juntei|tenho guardado|consegui guardar)|minhas economias|meu guardado)(?: (?:(?:n?esse|n?este) (?:mes|ano)|ate agora))?$/;
+const SAVINGS_PLACE = /\b(?:poupanca|caixinha|cofrinho|cofre|reserva|tesouro|cdb|lc[ia]|fundos?|ac(?:ao|oes)|etfs?|fiis?|bolsa|cripto\w*|bitcoin|renda fixa|corretora|previdencia|investimentos?|banco)\b/;
+// "economizei 50 no mercado" é ter gasto menos; "investi 500 em um curso" é gasto.
+const NEEDS_PLACE = new Set(['apliquei', 'coloquei', 'depositei', 'economizei', 'investi', 'transferi']);
+const MOVES = new Set(['coloquei', 'depositei', 'transferi']);
+
+function parseSaved(command) {
+  const match = command.match(SAVED);
+  const value = match && parsePositiveMoney(match[2]);
+
+  if (!value || value > MAX_VALUE) {
+    return null;
+  }
+
+  const [, verb, , rest] = match;
+  const target = rest ? rest.replace(/^(?:minha |meu |a |o |um |uma )/, '') : '';
+  const isSaving = target ? !NEEDS_PLACE.has(verb) || SAVINGS_PLACE.test(target) : !MOVES.has(verb);
+
+  return isSaving ? { action: 'saved', target, value, verb } : null;
+}
+
+function parseSavingsCommand(text) {
+  const command = normalizedCommand(text);
+
+  if (ADVICE.test(command)) {
+    return { action: 'advice' };
+  }
+
+  if (SUMMARY.test(command)) {
+    return { action: 'summary' };
+  }
+
+  if (UNDO.test(command)) {
+    return { action: 'undo' };
+  }
+
+  const goal = GOAL.map((pattern) => command.match(pattern)).find(Boolean);
+  const goalValue = goal && parsePositiveMoney(goal[1]);
+
+  if (goalValue && goalValue <= MAX_VALUE) {
+    return { action: 'goal', value: goalValue };
+  }
+
+  const taken = command.match(TAKEN);
+  const takenValue = taken && parsePositiveMoney(taken[1]);
+
+  return takenValue && takenValue <= MAX_VALUE
+    ? { action: 'taken', reserve: Boolean(taken[2]), value: takenValue }
+    : parseSaved(command);
+}
+
+function monthsText({ months }) {
+  return months === 1 ? 'No último mês' : `Nos últimos ${months} meses`;
+}
+
+function cutLine({ flexible }) {
+  return flexible ? ` Onde dá para mexer: ${flexible.nome}, com ${formatShort(roundFriendly(flexible.cents))} por mês.` : '';
+}
+
+// Compara os níveis com o que a pessoa realmente gasta.
+function habitLines(levels, { habit, surplusCents }) {
+  if (surplusCents === null) {
+    return ['Quando você tiver um mês de gastos anotados, eu digo qual deles cabe no seu bolso.'];
+  }
+
+  const spent = `${monthsText(habit)} você gastou uns ${formatShort(roundFriendly(habit.cents))} por mês`;
+
+  if (surplusCents <= 0) {
+    return [`${spent}, ${surplusCents < 0
+      ? `uns ${formatShort(roundFriendly(-surplusCents))} a mais do que recebe. Antes de guardar, o primeiro passo é zerar essa diferença.`
+      : 'tudo o que recebe. Antes de guardar, o primeiro passo é abrir uma folga.'}${cutLine(habit)}`];
+  }
+
+  const left = `${spent}, então sobram uns ${formatShort(roundFriendly(surplusCents, Math.floor))}.`;
+  const fits = levels.filter(({ cents }) => cents <= surplusCents).pop();
+  const next = levels[levels.indexOf(fits) + 1];
+
+  if (!fits) {
+    return [`${left} Comece guardando ${formatShort(roundFriendly(surplusCents / 2, Math.floor))} e aumente aos poucos.${cutLine(habit)}`];
+  }
+
+  return [
+    `${left} O *${fits.nivel}* já cabe no seu mês. 👏`,
+    ...(next ? [`Para chegar ao *${next.nivel}*, faltam uns ${formatShort(roundFriendly(next.cents - surplusCents))}.${cutLine(habit)}`] : []),
+  ];
+}
+
+function questionLine(currentGoal, { habit, surplusCents }) {
+  if (surplusCents !== null && surplusCents <= 0) {
+    return `Se quiser começar pequeno, envie: *guardar 50 por mês*.${habit ? ' Para ver onde cortar: *onde posso economizar?*' : ''}`;
+  }
+
+  return currentGoal > 0
+    ? `Sua meta hoje é guardar ${formatShort(currentGoal)} por mês. Para mudar, responda *bom*, *muito bom* ou *excelente*.`
+    : 'Qual você quer como meta? Responda *bom*, *muito bom* ou *excelente*, ou mande outro valor: *guardar 800 por mês*.';
+}
+
+function debtLine([debt]) {
+  return debt
+    ? [`⚠️ Você tem dívida com juros altos (${debtLabel(debt.tipo)}, ${formatShort(toCents(debt.saldo))}). Use esse valor primeiro para quitá-la: ela cresce mais rápido do que qualquer aplicação rende.`]
+    : [];
+}
+
+// Conversa sobre guardar dinheiro: quanto é bom para esta renda, a meta do mês e o que já foi guardado.
+function createSavingsAdviceService({ destinations = [], financeData, loadSituation, now = () => new Date() }) {
+  async function advise(session) {
+    const situation = await loadSituation(sessionTag(session));
+
+    if (situation.incomeCents < MIN_INCOME_CENTS) {
+      return { message: 'Quanto você recebe por mês? Envie, por exemplo: *recebo 3000 todo dia 5*.\nCom isso eu digo quanto é bom, muito bom e excelente guardar.' };
+    }
+
+    const levels = savingsLadder(situation.incomeCents, situation.profile.faixasEconomia);
+    const canChoose = situation.surplusCents === null || situation.surplusCents > 0;
+
+    return {
+      message: [
+        [
+          `💰 Com ${formatShort(situation.incomeCents)} por mês:`,
+          ...levels.map(({ cents, nivel }) => `• guardar ${formatShort(cents)} é *${nivel}*`),
+        ],
+        habitLines(levels, situation),
+        debtLine(situation.expensiveDebts),
+        [questionLine(situation.goalCents, situation)],
+      ].filter((lines) => lines.length).map((lines) => lines.join('\n')).join('\n\n'),
+      ...(canChoose ? { pending: { acao: 'guardar', valores: levels.map(({ cents }) => cents) } } : {}),
+    };
+  }
+
+  async function setGoal(session, cents) {
+    const tag = sessionTag(session);
+    const { month, surplusCents } = await loadSituation(tag);
+    const path = `metasEconomia/${financeData.monthKeyOf(month)}`;
+    const timestamp = now().toISOString();
+    const value = fromCents(cents);
+
+    await financeData.commit(tag, {
+      'perfilFinanceiro/metaMensal': value,
+      [`${path}/ativo`]: true,
+      [`${path}/createdAt`]: (await financeData.read(tag, `${path}/createdAt`)) || timestamp,
+      [`${path}/descricao`]: 'Economia mensal',
+      [`${path}/updatedAt`]: timestamp,
+      [`${path}/valorMeta`]: value,
+    });
+
+    return {
+      clear: true,
+      message: [
+        `Meta definida ✅ Guardar *${formatShort(cents)} por mês*. Em um ano, são ${formatShort(cents * 12)}.`,
+        ...(surplusCents !== null && surplusCents < cents
+          ? [`⚠️ Pelos seus gastos recentes, vai precisar gastar uns ${formatShort(roundFriendly(cents - Math.max(surplusCents, 0)))} a menos por mês.`]
+          : []),
+        '',
+        'Esse valor já fica separado quando você perguntar *quanto posso gastar?*.',
+        'Quando guardar, me avise: *guardei 500*. Para saber onde deixar o dinheiro: *como investir*.',
+      ].join('\n'),
+    };
+  }
+
+  function progressLine({ goalCents: goal, month, savings }) {
+    const saved = savedTowardsGoal(savings, { from: month });
+
+    if (!goal) {
+      return `Neste mês você já guardou ${formatShort(saved)}. Para ter uma meta: *quanto devo guardar?*`;
+    }
+
+    return saved >= goal
+      ? `Neste mês já são ${formatShort(saved)}. Meta de ${formatShort(goal)} batida! 🎉`
+      : `Neste mês: ${formatShort(saved)} de ${formatShort(goal)}. Faltam ${formatShort(goal - saved)}.`;
+  }
+
+  // Grava o que foi guardado (ou retirado, com valor negativo) e atualiza a reserva junto.
+  async function record(session, { cents, reserve, target }) {
+    const tag = sessionTag(session);
+    const situation = await loadSituation(tag);
+    const time = now();
+    const id = `e${time.getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const entry = {
+      criadoEm: time.toISOString(),
+      data: situation.today,
+      destino: reserve ? 'reserva' : 'geral',
+      valor: fromCents(cents),
+      ...(target ? { para: target.slice(0, 40) } : {}),
+    };
+    const reserveCents = Math.max(toCents(situation.profile.reservaAtual) + cents, 0);
+
+    await financeData.commit(tag, {
+      [`economias/${id}`]: entry,
+      ...(reserve ? { 'perfilFinanceiro/reservaAtual': fromCents(reserveCents) } : {}),
+    });
+
+    return {
+      progress: progressLine({ ...situation, savings: [...situation.savings, { cents, date: entry.data, destino: entry.destino }] }),
+      reserveLine: reserve ? `Sua reserva agora tem ${formatShort(reserveCents)}.` : '',
+    };
+  }
+
+  async function save(session, { target, value, verb }) {
+    for (const destination of target ? destinations : []) {
+      const result = await destination(session, { target, value });
+
+      if (result) {
+        return result;
+      }
+    }
+
+    // "separei 200 para o aluguel" não é guardar.
+    if (verb === 'separei' && target && !SAVINGS_PLACE.test(target)) {
+      return null;
+    }
+
+    const cents = toCents(value);
+    const { progress, reserveLine } = await record(session, { cents, reserve: /\breserva\b/.test(target), target });
+
+    return [`Anotado ✅ Você guardou *${formatShort(cents)}*.`, progress, reserveLine].filter(Boolean).join('\n');
+  }
+
+  async function take(session, { reserve, value }) {
+    const cents = toCents(value);
+    const { progress, reserveLine } = await record(session, { cents: -cents, reserve, target: '' });
+
+    return [`Anotado. Você tirou *${formatShort(cents)}* do que tinha guardado.`, reserveLine || progress].join('\n');
+  }
+
+  async function undo(session) {
+    const tag = sessionTag(session);
+    const { profile, savings } = await loadSituation(tag);
+    const last = savings.filter(({ destino }) => destino === 'geral' || destino === 'reserva')
+      .sort((a, b) => String(b.em).localeCompare(String(a.em)))[0];
+
+    if (!last) {
+      return 'Não há nada guardado para desfazer.';
+    }
+
+    await financeData.commit(tag, {
+      [`economias/${last.id}`]: null,
+      ...(last.destino === 'reserva'
+        ? { 'perfilFinanceiro/reservaAtual': fromCents(Math.max(toCents(profile.reservaAtual) - last.cents, 0)) }
+        : {}),
+    });
+
+    return `Desfeito ✅ Tirei o registro de ${formatShort(Math.abs(last.cents))}.`;
+  }
+
+  async function summary(session) {
+    const situation = await loadSituation(sessionTag(session));
+    const year = situation.today.slice(0, 4);
+    const inYear = savedTowardsGoal(situation.savings, { from: `${year}-01-01` });
+    const reserve = toCents(situation.profile.reservaAtual);
+
+    return [
+      '🐷 *O que você já guardou*',
+      progressLine(situation),
+      `Em ${year}: ${formatShort(inYear)}.`,
+      ...(reserve > 0 ? [`Reserva de emergência: ${formatShort(reserve)}.`] : []),
+    ].join('\n');
+  }
+
+  async function reply(session, pending, { no, text, yes }) {
+    const command = normalizedCommand(text);
+    const chosen = LEVEL_ANSWERS.findIndex((pattern) => pattern.test(command));
+    const values = Object.values(pending.valores || {});
+
+    if (chosen >= 0 && values[chosen] > 0) {
+      return await setGoal(session, values[chosen]);
+    }
+
+    const value = new RegExp(`^${MONEY_TEXT}(?: reais)?$`, 'i').test(command) ? parsePositiveMoney(command.replace(/ reais$/, '')) : null;
+
+    if (value && value <= MAX_VALUE) {
+      return await setGoal(session, toCents(value));
+    }
+
+    if (no) {
+      return { clear: true, message: 'Tudo bem. Quando quiser, pergunte *quanto devo guardar?*' };
+    }
+
+    return yes ? { message: 'Qual deles? Responda *bom*, *muito bom* ou *excelente*.' } : null;
+  }
+
+  async function process(session, text) {
+    const command = parseSavingsCommand(text);
+
+    if (!command) {
+      return null;
+    }
+
+    const actions = {
+      advice: () => advise(session),
+      goal: () => setGoal(session, toCents(command.value)),
+      saved: () => save(session, command),
+      summary: () => summary(session),
+      taken: () => take(session, command),
+      undo: () => undo(session),
+    };
+
+    return await actions[command.action]();
+  }
+
+  return { advise, process, reply };
+}
+
+module.exports = { createSavingsAdviceService, parseSavingsCommand };

@@ -368,7 +368,13 @@ function profileView(profile) {
   ].join('\n');
 }
 
+// Id determinístico: repetir a mesma mensagem não duplica a dívida.
+function debtPath({ saldo, tipo }) {
+  return `perfilFinanceiro/dividas/d_${String(tipo).replace(/\W+/g, '_')}_${Math.round(saldo * 100)}`;
+}
+
 function createAdvisorService({
+  afterIncome = async () => '',
   now = () => new Date(),
   personalityService,
   userData,
@@ -400,10 +406,7 @@ function createAdvisorService({
     }
 
     if (update.divida) {
-      // Id determinístico: repetir a mesma mensagem não duplica a dívida.
-      const id = `d_${String(update.divida.tipo).replace(/\W+/g, '_')}_${Math.round(update.divida.saldo * 100)}`;
-
-      await userData.updateChild(tag, `perfilFinanceiro/dividas/${id}`, update.divida);
+      await userData.updateChild(tag, debtPath(update.divida), update.divida);
       fields.dividasInformadas = true;
     }
 
@@ -519,8 +522,10 @@ function createAdvisorService({
     }
 
     const error = await applyUpdate(tag, update);
+    const { rendaMedia, rendaMensal, rendaMinima } = update.fields || {};
 
-    return error || confirmation(update);
+    return error || [confirmation(update), rendaMedia || rendaMensal || rendaMinima ? await afterIncome(session) : '']
+      .filter(Boolean).join('\n\n');
   }
 
   return {
@@ -536,6 +541,7 @@ function createAdvisorService({
 module.exports = {
   QUESTIONS,
   createAdvisorService,
+  debtPath,
   isPlanCommand,
   parseAnswer,
   parseProfileUpdate,

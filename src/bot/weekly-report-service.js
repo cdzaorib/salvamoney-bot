@@ -2,6 +2,7 @@
 
 const { createTransactionStore, isCountableExpense } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { monthGoal } = require('./month-goal');
 const { normalizeText } = require('./text-utils');
 
 const WEEKLY_REPORT_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -361,7 +362,7 @@ function createWeeklyReportService({
       alerts,
       currentMonthExpenses,
       expenses,
-      goal,
+      goal: monthGoal(profile, goal),
       periods,
       profile,
       question: text,

@@ -1,13 +1,17 @@
 'use strict';
 
+const { createSelicClient } = require('../research/selic-client');
 const { createBankSyncService } = require('./bank-sync-service');
 const { createExpenseGuard } = require('./expense-guard');
 const { createFinanceData } = require('./finance-data');
 const { normalizedCommand } = require('./finance-utils');
 const { createFreeBalanceService } = require('./free-balance-service');
+const { createInvestmentGuideService } = require('./investment-guide-service');
 const { createInvoiceImportService } = require('./invoice-import-service');
 const { createMerchantRulesService } = require('./merchant-rules-service');
+const { createMoneySituation } = require('./money-situation');
 const { createReviewService, isReviewCommand, isUndoReviewCommand } = require('./review-service');
+const { createSavingsAdviceService } = require('./savings-advice-service');
 const { createSerialQueue } = require('./serial-queue');
 const { hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyClosingService } = require('./weekly-closing-service');
@@ -23,6 +27,7 @@ function createCopilotService({
   dateUtils,
   db,
   env,
+  features = {},
   fetchImpl,
   firebaseOps,
   getSession,
@@ -39,6 +44,16 @@ function createCopilotService({
   const expenseGuard = createExpenseGuard({ dateUtils, financeData, now, registerExpense });
   const balances = createFreeBalanceService({ bankSync, dateUtils, financeData, now });
   const closing = createWeeklyClosingService({ balances, bankSync, dateUtils, financeData, now, review });
+  const loadSituation = createMoneySituation({ dateUtils, financeData, now });
+  const savings = createSavingsAdviceService({ financeData, loadSituation, now });
+  const investments = createInvestmentGuideService({
+    canResearch: features.investmentResearch === true,
+    currentSelic: createSelicClient({ fetchImpl, logger, now }),
+    dateUtils,
+    financeData,
+    loadSituation,
+    now,
+  });
   const inOrder = createSerialQueue();
 
   async function writePending(phone, session, pending) {
@@ -96,6 +111,8 @@ function createCopilotService({
 
       return yes ? { clear: true, ...await review.start(session) } : null;
     },
+    guardar: async (phone, session, pending, answer) => await savings.reply(session, pending, answer),
+    investir: async (phone, session, pending, answer) => await investments.reply(session, pending, answer),
     revisar: async (phone, session, pending, { text }) => await review.reply(session, pending, text),
   };
 
@@ -131,6 +148,8 @@ function createCopilotService({
     (session, phone, text) => expenseGuard.process(session, text),
     (session, phone, text) => closing.process(session, phone, text),
     (session, phone, text) => balances.process(session, phone, text),
+    (session, phone, text) => savings.process(session, text),
+    (session, phone, text) => investments.process(session, text),
   ];
 
   async function process(phone, session, text) {
@@ -197,7 +216,17 @@ function createCopilotService({
     }
   }
 
-  return { afterExpense, beforeExpense, process, processInvoice, weeklyClosing };
+  // Depois que a pessoa conta quanto ganha: quanto é bom, muito bom e excelente guardar.
+  async function afterIncome(session) {
+    try {
+      return await respond(session.phone, session, await savings.advise(session)) || '';
+    } catch {
+      logger.error?.('[economia] falha ao sugerir quanto guardar.');
+      return '';
+    }
+  }
+
+  return { afterExpense, afterIncome, beforeExpense, process, processInvoice, weeklyClosing };
 }
 
 module.exports = { createCopilotService };

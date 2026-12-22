@@ -67,6 +67,14 @@ function parsePositiveMoney(raw) {
   return value !== null && value > 0 ? roundMoney(value) : null;
 }
 
+// "10 mil" vira "10000" e "2 mil e 500" vira "2500". Texto com várias linhas é fatura colada.
+function expandThousands(text) {
+  return String(text).includes('\n') ? text : String(text).replace(
+    /(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:mil|k)\b(?:\s+e\s+(\d{1,3})(?![\d.,]|\s*(?:x|vezes|parcelas|%)))?/gi,
+    (_, thousands, rest) => String(Math.round(Number(thousands.replace(',', '.')) * 1000) + Number(rest || 0))
+  );
+}
+
 function firstName(value) {
   return String(value || '').trim().split(/\s+/)[0] || '';
 }
@@ -93,6 +101,7 @@ function limitLines(text, maxLines = 6, maxChars = 700) {
 
 module.exports = {
   MONEY_TEXT,
+  expandThousands,
   firstName,
   formatCents,
   formatDateBr,
