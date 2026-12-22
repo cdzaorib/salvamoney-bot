@@ -1,5 +1,6 @@
 'use strict';
 
+const { createPanelAccess } = require('../panel/panel-access');
 const { createSelicClient } = require('../research/selic-client');
 const { createAnnualExpenseService } = require('./annual-expense-service');
 const { createBankSyncService } = require('./bank-sync-service');
@@ -14,6 +15,7 @@ const { createInvoiceImportService } = require('./invoice-import-service');
 const { createMerchantRulesService } = require('./merchant-rules-service');
 const { createMoneySituation } = require('./money-situation');
 const { createNotifier } = require('./notifier');
+const { createPanelService } = require('./panel-service');
 const { createReviewService, isReviewCommand, isUndoReviewCommand } = require('./review-service');
 const { createSavingsAdviceService } = require('./savings-advice-service');
 const { createSerialQueue } = require('./serial-queue');
@@ -39,6 +41,7 @@ function createCopilotService({
   logger = console,
   notificationSender,
   now = () => new Date(),
+  panelUrl = '',
   registerExpense,
   saveSession,
 }) {
@@ -83,6 +86,10 @@ function createCopilotService({
     financeData,
     loadSituation,
     now,
+  });
+  const panelAccess = createPanelAccess({ baseUrl: panelUrl, db, firebaseOps, getSession, now });
+  const panel = createPanelService({
+    annual, balances, categories, dateUtils, financeData, goals, loadSituation, now, review, subscriptions,
   });
   const inOrder = createSerialQueue();
 
@@ -187,6 +194,7 @@ function createCopilotService({
     (session, phone, text) => subscriptions.process(session, text),
     (session, phone, text) => annual.process(session, text),
     (session, phone, text) => goals.process(session, text),
+    (session, phone, text) => (features.webPanel === true ? panelAccess.process(session, phone, text) : null),
     (session, phone, text) => categories.process(session, text),
   ];
 
@@ -275,6 +283,13 @@ function createCopilotService({
     beforeExpense,
     forgetCategory: categories.forgetCategory,
     learnedCategory: categories.learnedCategory,
+    // O painel entra na mesma fila da conversa: as duas telas nunca mudam a mesma coisa ao mesmo tempo.
+    panel: {
+      act: async (session, phone, action) => await inOrder(sessionTag(session), async () => await panel.act(session, phone, action)),
+      close: panelAccess.close,
+      sessionFor: panelAccess.sessionFor,
+      snapshot: async (session, phone) => await inOrder(sessionTag(session), async () => await panel.snapshot(session, phone)),
+    },
     process,
     processInvoice,
     weeklyClosing,

@@ -14,6 +14,7 @@ const ALL_FEATURES = {
   proactive: true,
   sharedGoals: true,
   splits: true,
+  webPanel: true,
 };
 
 const USERS = {

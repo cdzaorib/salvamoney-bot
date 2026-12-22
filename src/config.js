@@ -12,6 +12,7 @@ const FEATURE_FLAG_ENV = {
   investmentResearch: 'FEATURE_INVESTMENT_RESEARCH',
   proactive: 'FEATURE_PROACTIVE_MESSAGES',
   sharedGoals: 'FEATURE_SHARED_GOALS',
+  webPanel: 'FEATURE_WEB_PANEL',
 };
 
 // Em produção (e sempre que NODE_ENV não for "development") cada flag exige
@@ -51,12 +52,20 @@ function resolveFeatureFlags(env = process.env, currentNodeEnv = nodeEnv) {
   );
 }
 
+// O Railway informa sozinho o endereço público do serviço, sem o "https://".
+function resolvePanelUrl(env = process.env) {
+  const railway = String(env.RAILWAY_PUBLIC_DOMAIN || '').trim();
+
+  return (String(env.PANEL_URL || '').trim() || (railway && `https://${railway}`)).replace(/\/+$/, '');
+}
+
 const config = {
   nodeEnv,
   jsonLimit: process.env.JSON_LIMIT || '25mb',
   siteUrl: process.env.SITE_URL || 'https://cdzaorib.github.io/Salvamoney-site/',
   webhookToken: String(process.env.WEBHOOK_TOKEN || ''),
   dashboardToken: String(process.env.DASHBOARD_TOKEN || ''),
+  panelUrl: resolvePanelUrl(),
   logSensitiveData: process.env.LOG_SENSITIVE_DATA === 'true',
   groqApiKey: process.env.GROQ_API_KEY,
   groqChatUrl: 'https://api.groq.com/openai/v1/chat/completions',
@@ -219,6 +228,10 @@ function featureWarnings(currentConfig = config) {
     warnings.push('⚠️ Configure FEATURE_CONVERSATIONAL_AI=true para ativar o Ollama.');
   }
 
+  if (features.webPanel && !currentConfig.panelUrl) {
+    warnings.push('⚠️ FEATURE_WEB_PANEL ativa sem PANEL_URL. O bot não consegue enviar o link do painel.');
+  }
+
   if (features.conversationalAi && !ollama.baseUrl && !deepseek.apiKey) {
     warnings.push('⚠️ FEATURE_CONVERSATIONAL_AI ativa sem DEEPSEEK_API_KEY. A IA conversacional usará somente regras locais.');
   }
@@ -265,5 +278,6 @@ module.exports = {
   envFlag,
   featureWarnings,
   resolveFeatureFlags,
+  resolvePanelUrl,
   validateEnv,
 };

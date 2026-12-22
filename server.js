@@ -14,6 +14,7 @@ const { createWeeklyReportScheduler } = require('./src/bot/weekly-report-schedul
 const { config, validateEnv } = require('./src/config');
 const { createFirebaseDb, getFirebaseOps } = require('./src/firebase-db');
 const { createMessageDedupe } = require('./src/message-dedupe');
+const { registerPanelRoutes } = require('./src/panel/panel-routes');
 const { createPool, createPostgresDb } = require('./src/postgres-db');
 const { createGroqClient } = require('./src/providers/groq');
 const { createSendMessage } = require('./src/providers/whatsapp');
@@ -102,6 +103,10 @@ registerRoutes({
   sessionStore,
   webhookParser,
 });
+
+if (config.features.webPanel) {
+  registerPanelRoutes({ app, panel: botService.panel });
+}
 
 // ─── GRACEFUL SHUTDOWN ────────────────────────────────────
 async function shutdown() {

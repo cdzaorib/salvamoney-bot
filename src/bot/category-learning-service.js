@@ -7,7 +7,7 @@ const { customCategoryId, detectarCategoria, normalizeCategoryName, validCategor
 const { canBeCategory, comparable, findCategory, matchesTarget, parseCategoryCommand, parseTarget } = require('./category-command');
 const { formatCents, formatDateBr, formatMoney, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { RULES_PATH } = require('./merchant-rules-service');
-const { expenseLine } = require('./review-service');
+const { expenseLine, planName } = require('./review-service');
 const { normalizeText } = require('./text-utils');
 const { sessionTag } = require('./user-data');
 
@@ -43,10 +43,6 @@ function samePlace(expenses, { desc }) {
 
 function countText(count) {
   return count === 1 ? '1 compra' : `${count} compras`;
-}
-
-function planName(expense) {
-  return String(expense.desc || 'Compra').replace(/\s*\(\d+\/\d+x?\)$/i, '');
 }
 
 function movedLine(expenses, category, alreadyThere) {
@@ -102,14 +98,14 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
   }
 
   // Muda a categoria das compras (com todas as parcelas) e, se pedido, guarda a regra junto.
-  async function apply(tag, expenses, category, { extra = {}, learnFrom = '' } = {}) {
+  async function apply(tag, expenses, category, { extra = {}, learnFrom = '', undoPath = null } = {}) {
     const items = (await Promise.all(expenses.map((expense) => installmentsOf(tag, expense)))).flat();
 
     await financeData.commit(tag, {
       ...extra,
       ...(learnFrom ? rules.changesFor(learnFrom, { cat: category }) : {}),
       ...Object.fromEntries(items.map(({ path }) => [`${path}/cat`, category])),
-    });
+    }, { undoPath });
   }
 
   function newCategory(name) {
@@ -342,7 +338,7 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
   }
 
   // Resolve um lugar inteiro de uma vez. A conversa e o painel usam o mesmo caminho.
-  async function categorize(tag, key, name, { create = false } = {}) {
+  async function categorize(tag, key, name, { create = false, undoPath = null } = {}) {
     const place = (await uncategorized(tag)).find((item) => item.key === key);
     const existing = place && findCategory(name, await customCategories(tag));
 
@@ -353,7 +349,7 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
     const creation = existing ? null : newCategory(name);
     const category = existing || creation.nome;
 
-    await apply(tag, category === OTHERS ? [] : place.expenses, category, { extra: creation?.changes, learnFrom: place.desc });
+    await apply(tag, category === OTHERS ? [] : place.expenses, category, { extra: creation?.changes, learnFrom: place.desc, undoPath });
 
     return { category, count: place.expenses.length, label: place.label };
   }

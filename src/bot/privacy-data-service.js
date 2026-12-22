@@ -1,5 +1,6 @@
 'use strict';
 
+const { ROOT: PANEL_ROOT } = require('../panel/panel-access');
 const { normalizedCommand } = require('./finance-utils');
 const { ROOT: GOALS_ROOT, leaveChanges } = require('./goal-service');
 const { sessionTag, userPath } = require('./user-data');
@@ -186,6 +187,10 @@ function createPrivacyDataService({
       [userPath(tag)]: null,
       [`shareTags/${tag}`]: null,
     };
+
+    if (data.record.painel?.acesso) {
+      multipath[`${PANEL_ROOT}/${data.record.painel.acesso}`] = null;
+    }
 
     if (data.phone) {
       multipath[`users/${data.phone}`] = null;

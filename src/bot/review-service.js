@@ -561,4 +561,5 @@ module.exports = {
   createReviewService,
   isReviewCommand,
   isUndoReviewCommand,
+  planName,
 };

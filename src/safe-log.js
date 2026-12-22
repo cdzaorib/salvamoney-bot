@@ -14,7 +14,8 @@ function createSafeLog(logSensitiveData) {
   }
 
   function logText(value, limit = 120) {
-    const text = String(value || '');
+    // O segredo do link do painel não vai para o log nem com o log detalhado ligado.
+    const text = String(value || '').replace(/(\/painel)#[\w-]+/g, '$1#[oculto]');
 
     if (!text) {
       return '';

@@ -348,6 +348,7 @@ function createFreeBalanceService({
 }
 
 module.exports = {
+  GROUPS,
   billLines,
   createFreeBalanceService,
   headline,

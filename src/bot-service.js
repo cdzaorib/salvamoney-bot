@@ -482,6 +482,7 @@ function createBotService({
     logger,
     notificationSender,
     now,
+    panelUrl: config.panelUrl,
     registerExpense: registrarGastoComAlertas,
     saveSession,
   });
@@ -1020,6 +1021,7 @@ function createBotService({
         '- definir faixas de economia 10 17 33',
         '',
         'Inteligência:',
+        ...(config.features?.webPanel ? ['- painel (abre no navegador)'] : []),
         '- resumo do mês',
         '- onde posso economizar?',
         '- estou gastando muito com delivery?',
@@ -1431,6 +1433,7 @@ Ou *ajuda* para ver os comandos.`;
     gerarRelatorioSemanal,
     getGastosMesComIds,
     obligationService: assistantService.obligationService,
+    panel: copilot.panel,
     processarMensagem,
   };
 }

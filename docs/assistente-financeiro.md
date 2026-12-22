@@ -97,6 +97,23 @@ Com o banco conectado, o bot também avisa quando uma conta fixa venceu e o paga
 - Convites e avisos dependem de `FEATURE_SHARED_GOALS=true`. Com ela desligada, as metas continuam, mas cada pessoa vê só a própria parte.
 - `criar meta de economizar 500 esse mês`, `guardar 500 por mês` e `minha meta` continuam sendo a meta do mês. O que vai para uma meta com nome também conta nela.
 
+## Painel no navegador
+
+| Mensagem | O que acontece |
+| --- | --- |
+| `painel` ou `abrir painel` | Envia um link pessoal, que vale por 2 horas |
+| `fechar painel` | Cancela o link antes disso |
+
+O painel mostra quanto está livre até o salário e para onde vai o resto, as compras para revisar, as parcelas dos próximos seis meses, as metas, as assinaturas e os gastos do mês por categoria. Dá para resolver uma compra repetida, escolher a categoria do que ficou em “Outros” e desfazer, sem voltar à conversa.
+
+- **Os números são os mesmos do WhatsApp.** O painel usa os mesmos cálculos e a mesma fila de gravação. O que é resolvido em um lugar já aparece resolvido no outro.
+- **O link é o acesso.** Ele leva um segredo sorteado depois do `#`, parte do endereço que o navegador não envia ao servidor. O banco guarda só o resumo (SHA-256) em `painelAcessos`, com a validade.
+- Cada pessoa tem um link por vez: pedir outro cancela o anterior. `sair da conta` e `apagar meus dados` no WhatsApp também cancelam.
+- O painel não mostra tag, telefone nem gastos de outra pessoa. Nas metas em dupla, aparece só o que cada uma escolheu mostrar.
+- A página não usa cookie nem carrega nada de outros sites. O segredo não vai para o log, mesmo com `LOG_SENSITIVE_DATA=true`.
+
+Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domínio público do serviço (variável [`RAILWAY_PUBLIC_DOMAIN`](https://docs.railway.com/variables/reference)). Em outro lugar, preencha `PANEL_URL`. O `/dashboard` antigo continua funcionando com o `DASHBOARD_TOKEN`.
+
 ## Outros comandos
 
 - `salário líquido 2026 3000 dependentes 0` estima a remuneração CLT mensal para um vínculo em 2026. A simulação mostra INSS e IRRF em separado, com as faixas da [Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026) e do [INSS](https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal/). A renda cadastrada permanece como foi informada.
