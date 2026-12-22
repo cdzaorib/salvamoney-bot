@@ -1,6 +1,7 @@
 'use strict';
 
 const { normalizedCommand } = require('./finance-utils');
+const { ROOT: GOALS_ROOT, leaveChanges } = require('./goal-service');
 const { sessionTag, userPath } = require('./user-data');
 
 const DELETE_CONFIRMATION_TTL_MS = 10 * 60 * 1000;
@@ -86,7 +87,9 @@ function createPrivacyDataService({
       `Gastos: ${countExpenses(record.gastos)} · Fixos: ${countEntries(record.fixos)} · Parcelamentos incluídos nos gastos`,
       `Cobranças enviadas: ${countEntries(record.cobrancasEnviadas)} · recebidas: ${countEntries(record.cobrancasRecebidas)}`,
       `Divisões: ${countEntries(record.divisoes)} · Amigos: ${countEntries(record.amigos)} · Cartões: ${countEntries(record.cartoes)}`,
-      `Metas: ${countEntries(record.metasEconomia)} · Alertas: ${countEntries(record.alertas)} · Pesquisas: ${countEntries(record.pesquisas)}`,
+      `Metas: ${countEntries(record.metasEconomia) + countEntries(record.metas)} · Valores guardados: ${countEntries(record.economias)} · Despesas anuais: ${countEntries(record.despesasAnuais)}`,
+      `Banco: ${countEntries(record.banco?.movimentos)} lançamentos conferidos · Regras de categoria: ${countEntries(record.regrasEstabelecimento)}`,
+      `Alertas: ${countEntries(record.alertas)} · Pesquisas: ${countEntries(record.pesquisas)}`,
       `Perfil financeiro: ${Object.keys(perfil).length ? 'preenchido' : 'vazio'} · Preferências: ${Object.keys(record.preferencias || {}).join(', ') || 'padrão'}`,
       `IA externa: ${privacidade.ia?.estado || 'não perguntado'} · Pesquisa externa: ${privacidade.pesquisaExterna?.ativo ? 'ativa' : 'desativada'}`,
       '',
@@ -145,7 +148,7 @@ function createPrivacyDataService({
 
     return [
       '⚠️ Isso apaga de forma definitiva sua conta, gastos, fixos, metas, alertas, cartões, amigos, divisões, preferências e o vínculo deste WhatsApp.',
-      'Cópias de cobranças que estão com outras pessoas continuam com elas.',
+      'Cópias de cobranças que estão com outras pessoas continuam com elas. Metas em dupla continuam com a outra pessoa, sem o que você guardou.',
       '',
       'Para confirmar, envie exatamente:',
       deletionPhrase(tag),
@@ -195,6 +198,10 @@ function createPrivacyDataService({
       multipath[`${userPath(friendTag)}/amigos/${tag}/contaExcluida`] = true;
       multipath[`${userPath(friendTag)}/amigos/${tag}/atualizadoEm`] = timestamp;
     });
+
+    // Metas em dupla continuam com quem fica.
+    await Promise.all(Object.keys(data.record.metas || {}).map(async (id) =>
+      Object.assign(multipath, leaveChanges(id, await userData.read(`${GOALS_ROOT}/${id}`), tag))));
 
     await update(ref(db), multipath);
     await saveSession(phone, null);

@@ -8,15 +8,17 @@ const { createExpenseGuard } = require('./expense-guard');
 const { createFinanceData } = require('./finance-data');
 const { normalizedCommand } = require('./finance-utils');
 const { createFreeBalanceService } = require('./free-balance-service');
+const { createGoalService } = require('./goal-service');
 const { createInvestmentGuideService } = require('./investment-guide-service');
 const { createInvoiceImportService } = require('./invoice-import-service');
 const { createMerchantRulesService } = require('./merchant-rules-service');
 const { createMoneySituation } = require('./money-situation');
+const { createNotifier } = require('./notifier');
 const { createReviewService, isReviewCommand, isUndoReviewCommand } = require('./review-service');
 const { createSavingsAdviceService } = require('./savings-advice-service');
 const { createSerialQueue } = require('./serial-queue');
 const { createSubscriptionService } = require('./subscription-service');
-const { hasValidAccessSession, sessionTag } = require('./user-data');
+const { createUserDataStore, hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyClosingService } = require('./weekly-closing-service');
 
 const PENDING_TYPE = 'copiloto';
@@ -35,6 +37,7 @@ function createCopilotService({
   firebaseOps,
   getSession,
   logger = console,
+  notificationSender,
   now = () => new Date(),
   registerExpense,
   saveSession,
@@ -61,7 +64,18 @@ function createCopilotService({
   const categories = createCategoryLearningService({ dateUtils, financeData, logger, now, rules });
   const closing = createWeeklyClosingService({ balances, bankSync, categories, dateUtils, financeData, now, review, subscriptions });
   const loadSituation = createMoneySituation({ dateUtils, financeData, now });
-  const savings = createSavingsAdviceService({ destinations: [annual.deposit], financeData, loadSituation, now });
+  const goals = createGoalService({
+    canShare: features.sharedGoals === true,
+    dateUtils,
+    db,
+    financeData,
+    firebaseOps,
+    loadSituation,
+    notify: createNotifier({ logger, notificationSender }),
+    now,
+    userData: createUserDataStore({ db, firebaseOps }),
+  });
+  const savings = createSavingsAdviceService({ destinations: [annual.deposit, goals.deposit], financeData, loadSituation, now });
   const investments = createInvestmentGuideService({
     canResearch: features.investmentResearch === true,
     currentSelic: createSelicClient({ fetchImpl, logger, now }),
@@ -132,6 +146,7 @@ function createCopilotService({
     },
     guardar: async (phone, session, pending, answer) => await savings.reply(session, pending, answer),
     investir: async (phone, session, pending, answer) => await investments.reply(session, pending, answer),
+    meta: async (phone, session, pending, answer) => await goals.reply(session, pending, answer),
     revisar: async (phone, session, pending, { text }) => await review.reply(session, pending, text),
   };
 
@@ -171,6 +186,7 @@ function createCopilotService({
     (session, phone, text) => investments.process(session, text),
     (session, phone, text) => subscriptions.process(session, text),
     (session, phone, text) => annual.process(session, text),
+    (session, phone, text) => goals.process(session, text),
     (session, phone, text) => categories.process(session, text),
   ];
 

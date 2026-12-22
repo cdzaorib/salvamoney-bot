@@ -234,12 +234,12 @@ test('feature flags: cada subsistema liga e desliga de forma independente', asyn
 test('config: em produção as flags exigem "true" explícito; em desenvolvimento ficam ligadas por padrão', () => {
   const allTrue = Object.fromEntries(Object.values(FEATURE_FLAG_ENV).map((name) => [name, 'true']));
 
-  assert.deepEqual(Object.values(resolveFeatureFlags({}, 'production')), Array(8).fill(false));
-  assert.deepEqual(Object.values(resolveFeatureFlags({ FEATURE_SPLITS: '1' }, 'production')), Array(8).fill(false));
-  assert.deepEqual(Object.values(resolveFeatureFlags(allTrue, 'production')), Array(8).fill(true));
+  assert.deepEqual(Object.values(resolveFeatureFlags({}, 'production')), Array(9).fill(false));
+  assert.deepEqual(Object.values(resolveFeatureFlags({ FEATURE_SPLITS: '1' }, 'production')), Array(9).fill(false));
+  assert.deepEqual(Object.values(resolveFeatureFlags(allTrue, 'production')), Array(9).fill(true));
   assert.equal(resolveFeatureFlags({}, 'development').splits, true);
   assert.equal(resolveFeatureFlags({ FEATURE_SPLITS: 'false' }, 'development').splits, false);
-  assert.equal(Object.keys(FEATURE_FLAG_ENV).length, 8);
+  assert.equal(Object.keys(FEATURE_FLAG_ENV).length, 9);
 });
 
 test('config: avisos de configuração não expõem segredos', () => {

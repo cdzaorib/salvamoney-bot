@@ -11,6 +11,7 @@ const FEATURE_FLAG_ENV = {
   advisor: 'FEATURE_FINANCIAL_ADVISOR',
   investmentResearch: 'FEATURE_INVESTMENT_RESEARCH',
   proactive: 'FEATURE_PROACTIVE_MESSAGES',
+  sharedGoals: 'FEATURE_SHARED_GOALS',
 };
 
 // Em produção (e sempre que NODE_ENV não for "development") cada flag exige

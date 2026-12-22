@@ -242,6 +242,7 @@ Pesquisa: exige idade, perfil de risco, objetivo, prazo, liquidez, reserva e dí
 | `FEATURE_FINANCIAL_ADVISOR` | Consultoria financeira |
 | `FEATURE_INVESTMENT_RESEARCH` | Pesquisa de investimentos |
 | `FEATURE_PROACTIVE_MESSAGES` | Lembretes automáticos (requer divisões) |
+| `FEATURE_SHARED_GOALS` | Convites e avisos de metas em dupla |
 
 Em produção cada flag só liga com o valor `true`. Em `NODE_ENV=development`, flags sem valor ficam ligadas.
 

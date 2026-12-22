@@ -16,6 +16,7 @@ const GOAL = [
   new RegExp(`^(?:(?:eu )?(?:quero|vou|pretendo|preciso) )?(?:guardar|economizar|poupar|juntar) (${MONEY_TEXT})(?: reais)? ${EVERY_MONTH}$`, 'i'),
   new RegExp(`^(?:minha )?meta (?:mensal )?(?:e |de )?(?:guardar |economizar |poupar )?(${MONEY_TEXT})(?: reais)? ${EVERY_MONTH}$`, 'i'),
   new RegExp(`^(?:(?:eu )?(?:quero|vou|pretendo|preciso) )?(?:guardar|poupar|juntar) (${MONEY_TEXT})(?: reais)?$`, 'i'),
+  new RegExp(`^(?:mudar?|alterar?|aumentar?|diminuir|trocar?|atualizar?) (?:o valor d)?(?:a )?minha meta(?: (?:do mes|mensal|de economia))? (?:para|pra) (${MONEY_TEXT})(?: reais)?(?: ${EVERY_MONTH})?$`, 'i'),
 ];
 const SAVED = new RegExp(`^(?:eu )?(?:ja )?(guardei|poupei|juntei|economizei|separei|investi|apliquei|depositei|coloquei|transferi) (?:mais )?(${MONEY_TEXT})(?: reais)?(?: (?:hoje|agora|ontem|(?:n?esse|n?este) (?:mes|ano)|(?:em|para|pra|pro|n[oa]s?|d[oa]s?) (.{1,60})))?$`, 'i');
 const TAKEN = new RegExp(`^(?:eu )?(?:tirei|usei|resgatei|saquei|retirei|peguei) (${MONEY_TEXT})(?: reais)? (?:d[oae]s?|que) (?:minhas? |meus? |que )?(?:(reserva)(?: de emergencia)?|poupanca|guardad[oa]|guardei|caixinha|cofrinho|cofre|investimentos?|economias?)$`, 'i');
@@ -256,8 +257,8 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
   async function undo(session) {
     const tag = sessionTag(session);
     const { profile, savings } = await loadSituation(tag);
-    // O uso da reserva anual é desfeito quando o pagamento é apagado; a meta de casal tem o próprio histórico.
-    const last = savings.filter(({ destino, pagamento }) => destino !== 'casal' && !pagamento)
+    // O uso da reserva anual é desfeito quando o pagamento é apagado.
+    const last = savings.filter(({ pagamento }) => !pagamento)
       .sort((a, b) => String(b.em).localeCompare(String(a.em)))[0];
 
     if (!last) {
@@ -279,14 +280,15 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
     const year = situation.today.slice(0, 4);
     const inYear = savedTowardsGoal(situation.savings, { from: `${year}-01-01` });
     const reserve = toCents(situation.profile.reservaAtual);
-    const annual = situation.savings.filter(({ destino }) => destino === 'anual').reduce((total, { cents }) => total + cents, 0);
+    const savedFor = (wanted) => situation.savings.filter(({ destino }) => destino === wanted).reduce((total, { cents }) => total + cents, 0);
 
     return [
       '🐷 *O que você já guardou*',
       progressLine(situation),
       `Em ${year}: ${formatShort(inYear)}.`,
       ...(reserve > 0 ? [`Reserva de emergência: ${formatShort(reserve)}.`] : []),
-      ...(annual > 0 ? [`Para despesas anuais: ${formatShort(annual)}.`] : []),
+      ...(savedFor('anual') > 0 ? [`Para despesas anuais: ${formatShort(savedFor('anual'))}.`] : []),
+      ...(savedFor('meta') > 0 ? [`Nas suas metas: ${formatShort(savedFor('meta'))}. Para ver: *minhas metas*.`] : []),
     ].join('\n');
   }
 

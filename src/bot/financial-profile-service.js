@@ -114,7 +114,9 @@ function isCardDueCommand(command) {
 function isBudgetCommand(command) {
   return /^definir orcamento\b/.test(command) ||
     /^meu orcamento mensal\b/.test(command) ||
-    /^orcamento mensal\b/.test(command);
+    /^orcamento mensal\b/.test(command) ||
+    /^(?:(?:minha|meu) )?(?:meta|limite) (?:mensal )?de gastos?\b/.test(command) ||
+    /^quero gastar (?:no maximo|ate) .+ (?:por|no|ao) mes$/.test(command);
 }
 
 function parseFinancialProfileCommand(text) {

@@ -3,9 +3,10 @@
 const { daysBetween } = require('../bank/classify');
 const { sameMerchant } = require('../bank/merchant');
 const { isPendingChargeCommitment } = require('../services/transaction-store');
-const { addDaysIso, addMonthsIso, isoFrom, parseIso } = require('./card-cycle');
+const { addDaysIso, addMonthsIso, isoFrom, monthsBetween, parseIso } = require('./card-cycle');
+const { MONTH, monthNumber } = require('./date-text');
 const { MONEY_TEXT, fromCents, parsePositiveMoney, toCents } = require('./finance-utils');
-const { normalizeText } = require('./text-utils');
+const { cleanLabel, normalizeText } = require('./text-utils');
 
 const DEFAULT_DAY = 10;
 const OVERDUE_DAYS = 30;
@@ -14,9 +15,6 @@ const PAID_LATE_DAYS = 45;
 const MAX_INSTALLMENTS = 12;
 const INSTALLMENT_SLACK_DAYS = 20;
 const HALF_MONTH_DAYS = 15;
-const MAX_NAME = 40;
-const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
-const MONTH = '(jan(?:eiro)?|fev(?:ereiro)?|mar(?:[cç]o)?|abr(?:il)?|maio?|jun(?:ho)?|jul(?:ho)?|ago(?:sto)?|set(?:embro)?|out(?:ubro)?|nov(?:embro)?|dez(?:embro)?)';
 const DATES = [
   /(?:\b(?:em|dia|todo dia|no dia) )?\b(\d{1,2})[/-](\d{1,2})(?:[/-]\d{2,4})?\b/i,
   new RegExp(`(?:\\b(?:em|dia|todo dia|no dia) )?\\b(\\d{1,2})º? de ${MONTH}\\b`, 'i'),
@@ -25,8 +23,6 @@ const DATES = [
 const EVERY_YEAR = /\b(?:todo ano|todos os anos|por ano|ao ano|cada ano|anualmente|anual|uma vez (?:por|ao) ano)\b/i;
 const START = /^(?:(?:cadastrar|adicionar|anotar|registrar|criar|nova?) )?(?:despesa|conta|gasto) anual\b[:,]?/i;
 const FILLER = /\b(?:no valor de|reais|que vence|vence|vencimento|eu pago|pago|pagar|gasto)\b/gi;
-const EDGES = /^(?:(?:de|do|da|o|a|em|por|e|com|meu|minha)\s+|[\s,.:;-]+)+|(?:\s+(?:de|do|da|o|a|em|por|e|com|dia)|[\s,.:;-]+)+$/gi;
-const ACRONYM = /^(?:ipva|iptu|irpf|dpvat|crea|oab|crm|coren)$/i;
 
 function dateIn(text) {
   const match = DATES.map((pattern) => text.match(pattern)).find(Boolean);
@@ -35,16 +31,10 @@ function dateIn(text) {
     return null;
   }
 
-  const month = /^\d+$/.test(match[2]) ? Number(match[2]) : MONTHS.indexOf(normalizeText(match[2]).slice(0, 3)) + 1;
+  const month = /^\d+$/.test(match[2]) ? Number(match[2]) : monthNumber(match[2]);
   const day = match[1] ? Number(match[1]) : DEFAULT_DAY;
 
   return month >= 1 && month <= 12 && day >= 1 && day <= 31 ? { day, exact: Boolean(match[1]), month, text: match[0] } : null;
-}
-
-function cleanName(text) {
-  const name = text.replace(EVERY_YEAR, ' ').replace(FILLER, ' ').replace(/\s+/g, ' ').trim().replace(EDGES, '').slice(0, MAX_NAME).trim();
-
-  return name.split(' ').map((word) => (ACRONYM.test(word) ? word.toUpperCase() : word)).join(' ').replace(/^\p{L}/u, (letter) => letter.toUpperCase());
 }
 
 // "despesa anual IPVA 1800 em janeiro" ou "pago 900 de IPTU todo ano dia 10/02".
@@ -62,7 +52,7 @@ function parseAnnualExpense(value) {
   const withoutDate = date ? body.replace(date.text, ' ') : body;
   const money = withoutDate.match(new RegExp(MONEY_TEXT, 'i'))?.[0];
   const amount = money ? parsePositiveMoney(money) : null;
-  const nome = cleanName(money ? withoutDate.replace(money, ' ') : withoutDate);
+  const nome = cleanLabel((money ? withoutDate.replace(money, ' ') : withoutDate).replace(EVERY_YEAR, ' ').replace(FILLER, ' '));
 
   if (date && amount && /\p{L}{2}/u.test(nome)) {
     return { dia: date.day, exato: date.exact, mes: date.month, nome, valor: amount };
@@ -224,13 +214,6 @@ function installmentsDue(item, expenses, { payday, today }) {
 
       return { atrasada: date < today, cents: cents - covered, date, desc: `${nome} (${number} de ${pagamento.parcelas})`, tipo: 'anual' };
     });
-}
-
-function monthsBetween(from, to) {
-  const start = parseIso(from);
-  const end = parseIso(to);
-
-  return (end.year - start.year) * 12 + end.monthIndex - start.monthIndex;
 }
 
 // Quanto guardar em cada salário para ter o valor inteiro no vencimento.

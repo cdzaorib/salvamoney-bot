@@ -77,6 +77,26 @@ Com o banco conectado, o bot também avisa quando uma conta fixa venceu e o paga
 - Um pagamento que cabe de 2 a 12 vezes no valor cadastrado é tratado como carnê: 600 de um IPVA de 1.800 é a primeira de três. As próximas entram nas contas do mês, menos o que a reserva cobre.
 - Apagar o lançamento do pagamento devolve o dinheiro à reserva.
 
+## Metas com nome, para uma pessoa ou para o casal
+
+| Mensagem | O que acontece |
+| --- | --- |
+| `criar meta viagem 5000 até dezembro com Bia` | Cria a meta, diz quanto dá por mês e convida a pessoa |
+| `convidar 123456 para a meta viagem` | Convida pela tag, ou pelo apelido de quem já é amigo |
+| `aceitar meta viagem` · `recusar meta viagem` | Responde ao convite |
+| `guardei 200 para a viagem` · `tirei 50 da viagem` | Anota no que a própria pessoa guardou |
+| `minhas metas` · `meta viagem` | Mostra o progresso, quanto falta e quanto dá por mês para cada um |
+| `mostrar só o total na meta viagem` · `mostrar cada valor na meta viagem` | Muda o que a outra pessoa vê |
+| `mudar meta viagem para 6000` · `meta viagem até março` | Muda o valor ou o prazo e avisa a outra pessoa |
+| `sair da meta viagem` · `apagar meta viagem` | Sai da meta, com confirmação |
+
+- **Cada um mantém o próprio orçamento.** O que a pessoa guarda fica no perfil dela, em `economias`, e só desconta do valor livre dela. Em `metasCompartilhadas` ficam o nome, o valor, o prazo e quem participa.
+- **Cada um escolhe o que mostrar:** só o total guardado (padrão) ou cada valor com a data e um aviso. Gastos, renda e outras metas nunca aparecem para a outra pessoa.
+- A meta batida avisa todo mundo. Quem sai leva o que guardou, e a meta continua com quem fica.
+- São até 5 pessoas por meta e 20 metas por pessoa. Quem não é amigo nem divide outra meta recebe no máximo um convite por dia da mesma pessoa.
+- Convites e avisos dependem de `FEATURE_SHARED_GOALS=true`. Com ela desligada, as metas continuam, mas cada pessoa vê só a própria parte.
+- `criar meta de economizar 500 esse mês`, `guardar 500 por mês` e `minha meta` continuam sendo a meta do mês. O que vai para uma meta com nome também conta nela.
+
 ## Outros comandos
 
 - `salário líquido 2026 3000 dependentes 0` estima a remuneração CLT mensal para um vínculo em 2026. A simulação mostra INSS e IRRF em separado, com as faixas da [Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026) e do [INSS](https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal/). A renda cadastrada permanece como foi informada.

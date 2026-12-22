@@ -12,6 +12,7 @@ const { normalizedCommand } = require('./finance-utils');
 const { createFriendService } = require('./friend-service');
 const { createInvestmentResearchService } = require('./investment-research-service');
 const { monthGoal } = require('./month-goal');
+const { createNotifier } = require('./notifier');
 const { createObligationService } = require('./obligation-service');
 const { createPersonalityService, economicoComment, frame } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
@@ -51,19 +52,7 @@ function createAssistantService({
   const anyEnabled = Object.values(features).some(Boolean);
   const userData = createUserDataStore({ db, firebaseOps });
 
-  async function notify(phone, message) {
-    if (!phone || !message || typeof notificationSender !== 'function') {
-      return false;
-    }
-
-    try {
-      return (await notificationSender(phone, message)) !== false;
-    } catch (_) {
-      logger.warn?.('[notificacao] falha ao enviar notificação.');
-      return false;
-    }
-  }
-
+  const notify = createNotifier({ logger, notificationSender });
   const consentService = createConsentService({ config, conversationContext, now, userData });
   const personalityService = createPersonalityService({ now, userData });
   const privacyDataService = createPrivacyDataService({ conversationContext, db, firebaseOps, now, saveSession, userData });
