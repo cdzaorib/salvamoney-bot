@@ -14,6 +14,7 @@ const { createInvestmentResearchService } = require('./investment-research-servi
 const { monthGoal } = require('./month-goal');
 const { createNotifier } = require('./notifier');
 const { createObligationService } = require('./obligation-service');
+const { questionOf } = require('./open-question');
 const { createPersonalityService, economicoComment, frame } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
 const { createSplitService } = require('./split-service');
@@ -21,8 +22,6 @@ const { createUserDataStore, hasValidAccessSession, sessionTag } = require('./us
 const { createWeeklyReportComposer } = require('./weekly-report-composer');
 
 const PENDING_TTL_MS = 15 * 60 * 1000;
-const YES = /^(sim|s|confirmar|confirmo|ok|pode|pode sim|isso|certo|claro|yes|pode gravar|pode salvar)$/;
-const NO = /^(nao|n|cancelar|cancela|desistir|deixa|deixa pra la)$/;
 const DUPLICATE_MESSAGE = 'Essa ação já foi registrada ✅ Nada foi duplicado.';
 
 // Orquestra os recursos novos. Cada subsistema respeita a própria feature flag
@@ -44,6 +43,7 @@ function createAssistantService({
   logger = console,
   notificationSender,
   now = () => new Date(),
+  questions,
   registrarGasto,
   runCommand,
   saveSession,
@@ -165,7 +165,7 @@ function createAssistantService({
     }
 
     if (result.pendingAction) {
-      await savePending(phone, session, result.pendingAction);
+      await savePending(phone, session, { ...result.pendingAction, pergunta: questionOf(result.message) });
     } else if (result.clearPending) {
       await clearPending(phone, session);
     }
@@ -196,11 +196,11 @@ function createAssistantService({
       return null;
     }
 
-    const command = normalizedCommand(text);
     const expired = !pending.expiresAt || new Date(pending.expiresAt).getTime() < now().getTime();
+    const answer = questions.read(phone, pending, text, { noSaves: pending.tipo === 'advisor_question' });
 
     if (pending.tipo === 'data_deletion') {
-      if (/^apagar meus dados\s+\d{6}$/.test(command) || NO.test(command)) {
+      if (/^apagar meus dados\s+\d{6}$/.test(normalizedCommand(text)) || answer.no) {
         return await privacyDataService.confirmDeletion(phone, session, text);
       }
 
@@ -213,8 +213,22 @@ function createAssistantService({
       return null;
     }
 
+    if (answer.unclear) {
+      return await questions.repeat(phone);
+    }
+
+    const reply = await answerPending(phone, session, pending, answer);
+
+    if (reply) {
+      questions.keep(phone, pending);
+    }
+
+    return reply;
+  }
+
+  async function answerPending(phone, session, pending, { no, text, yes }) {
     if (pending.tipo === 'split') {
-      const reply = await splitService.handleReply(session, pending, text);
+      const reply = await splitService.handleReply(session, pending, { no, text, yes });
 
       if (!reply) {
         return null;
@@ -261,11 +275,11 @@ function createAssistantService({
       return await respond(phone, cleanSession, await advisorService.planOrAsk(cleanSession));
     }
 
-    if (!YES.test(command) && !NO.test(command)) {
+    if (!yes && !no) {
       return null;
     }
 
-    if (NO.test(command)) {
+    if (no) {
       await clearPending(phone, session);
 
       return 'Tudo bem, cancelado. Nada foi alterado.';

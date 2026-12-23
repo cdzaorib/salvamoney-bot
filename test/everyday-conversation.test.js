@@ -132,6 +132,8 @@ test('uma palavra só recebe um exemplo do que falta', async () => {
 
   assert.match(await chat.say(ana, 'recebi'), /recebi 500 de freela[^]*recebo 3000 todo dia 5/);
   assert.match(await chat.say(ana, 'isso é lazer'), /Não achei um gasto anotado agora há pouco/);
+  assert.match(await chat.say(ana, 'guardei'), /Quanto você guardou\?/);
+  assert.match(await chat.say(ana, '300'), /Você guardou \*R\$ 300\*/);
   assert.equal(expenses(chat).length, 0);
 });
 

@@ -411,13 +411,13 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
     };
   }
 
-  async function organizeReply(session, pending, text) {
+  async function organizeReply(session, pending, { no, text }) {
     const tag = sessionTag(session);
     const command = normalizedCommand(text);
     const skipped = Object.values(pending.puladas || {});
     const done = Number(pending.feitas) || 0;
 
-    if (/^(?:parar|para|sair|cancelar|chega|nao|depois)$/.test(command)) {
+    if (no || /^(?:parar|para|sair|chega)$/.test(command)) {
       return { clear: true, message: 'Tudo bem. Para continuar: *organizar categorias*.' };
     }
 
@@ -451,7 +451,7 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
     const others = Object.values(pending.outras || {});
 
     if (pending.passo === 'organizar') {
-      return await organizeReply(session, pending, text);
+      return await organizeReply(session, pending, { no, text });
     }
 
     if (pending.passo === 'qual') {

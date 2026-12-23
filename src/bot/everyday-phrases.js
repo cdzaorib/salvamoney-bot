@@ -3,6 +3,7 @@
 const { findBrand } = require('../bank/brands');
 const { MONEY_TEXT, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
 const { topicOf } = require('./help');
+const { readAnswer } = require('./open-question');
 
 const MAX_LENGTH = 140;
 
@@ -360,7 +361,6 @@ function everydayCommand(text) {
 const THANKS = /^(?:(?:muito |mt |mto )?(?:obrigad[oa]|obg|brigad[oa]|agradecid[oa]|valeu|vlw|tmj|gratidao)|(?:show|top|perfeito|otimo|excelente|legal|massa|maravilha|sensacional|amei|adorei|incrivel)(?: demais)?)(?: .{1,20})?$/;
 const LAUGH = /^(?:(?:k{2,}|(?:ha|he|rs|hue){2,}h?|rs)[ !]*)+$/;
 const FINE = /^(?:ok|okay|blz|beleza|certo|entendi|combinado|ta bom|ta certo|esta bem|tudo bem|tudo certo|pode ser|fechou|joia|tranquilo|bom|bem)$/;
-const ANSWER = /^(?:sim|s|nao|n|confirmo|confirmar|pode|isso|claro)$/;
 
 // Não pede nada, então não precisa de conta nem de IA.
 function thanksReply(text) {
@@ -381,7 +381,9 @@ function smallTalkReply(text) {
     return 'Combinado! 👍 Quando quiser, é só escrever.';
   }
 
-  if (ANSWER.test(command)) {
+  const { no, sure } = readAnswer(text);
+
+  if (no || sure || /^\d$/.test(command)) {
     return 'Não tenho nenhuma pergunta em aberto agora. Perguntas antigas perdem a validade depois de um tempo. Pode mandar o pedido de novo.';
   }
 

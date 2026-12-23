@@ -162,8 +162,8 @@ test('parcela prevista que o banco não cobrou pode sair junto com as próximas'
   clock.now = new Date('2027-01-10T15:00:00.000Z');
   assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
   clock.now = new Date('2027-01-20T15:00:00.000Z');
-  assert.match(await say(ana, 'conciliar banco'), /Essa parcela ainda existe\?\n🏦 05\/01 · Magalu \(4\/6x\)/);
-  assert.match(await say(ana, '1'), /Tirei 3 parcelas previstas de \*Magalu\*/);
+  assert.match(await say(ana, 'conciliar banco'), /Essa parcela foi cancelada ou antecipada\?\n🏦 05\/01 · Magalu \(4\/6x\)/);
+  assert.match(await say(ana, 'sim'), /Tirei 3 parcelas previstas de \*Magalu\*/);
   assert.deepEqual(summary(expenses()), [['2026-12-05', 'Magalu (3/6x)', 120]]);
 });
 

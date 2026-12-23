@@ -38,6 +38,7 @@ const { createHelp } = require('./bot/help');
 const { createIntentRouterService } = require('./bot/intent-router-service');
 const { glossaryReply } = require('./bot/money-glossary');
 const { createMonthlySummaryService, isMonthlySummaryCommand } = require('./bot/monthly-summary-service');
+const { createOpenQuestion, isShortAnswer } = require('./bot/open-question');
 const { createPaydayBudget } = require('./bot/payday-budget');
 const { payrollReply } = require('./bot/payroll-service');
 const { createPurchaseSimulation } = require('./bot/purchase-simulation');
@@ -490,6 +491,7 @@ function createBotService({
     todayIso,
     userService,
   });
+  const questions = createOpenQuestion({ getSession, now, saveSession });
   const copilot = createCopilotService({
     dateUtils,
     db,
@@ -502,6 +504,7 @@ function createBotService({
     notificationSender,
     now,
     panelUrl: config.panelUrl,
+    questions,
     registerExpense: registrarGastoComAlertas,
     runElsewhere: async (session, command) => await financialProfileService.processarPerfilFinanceiro(session, command) ||
       await fixedExpenseService.processarComandoFixo(session, command) || await alertService.processarComandoAlerta(session, command),
@@ -536,6 +539,7 @@ function createBotService({
     logger,
     notificationSender,
     now,
+    questions,
     registrarGasto: registrarGastoComAlertas,
     // Comando montado pelo bot a partir do que a IA entendeu. Ele não volta para a IA.
     runCommand: async (session, command) => await processarMensagemInterna(session.phone, command, null, { understood: true }),
@@ -981,11 +985,29 @@ function createBotService({
     return null;
   }
 
+  // Uma falha aqui não pode custar a resposta que a pessoa já tem.
+  async function acompanharPergunta(phone, pergunta) {
+    try {
+      await questions.afterMessage(phone, pergunta);
+    } catch {
+      logger.error?.('[conversa] falha ao atualizar a pergunta em aberto.');
+    }
+  }
+
   // ─── MENSAGEM PRINCIPAL ───────────────────────────────────
   async function processarMensagem(phone, texto, mediaInfo = null, options = {}) {
     const sessaoAtual = await getSession(phone);
     const context = await assistantService.requestContext(sessaoAtual, options);
-    const run = () => runWithContext(context, () => processarMensagemInterna(phone, texto, mediaInfo, options));
+    const run = () => runWithContext(context, async () => {
+      const resposta = await processarMensagemInterna(phone, texto, mediaInfo, options);
+
+      // O áudio já chega aqui transcrito por dentro de outra mensagem: conta uma vez só.
+      if (!options.nested) {
+        await acompanharPergunta(phone, sessaoAtual?.pendingAction);
+      }
+
+      return resposta;
+    });
 
     // Webhook repetido (mesmo após reinício) não reprocessa a mensagem.
     if (!options.messageId || options.nested || !idempotencyStore) {
@@ -1406,6 +1428,13 @@ ${SITE_URL}`;
       return conversa;
     }
 
+    // "Talvez" logo depois de uma pergunta é resposta para ela, não assunto novo para a IA.
+    const perguntaDeNovo = isShortAnswer(typed) ? await questions.repeat(phone, { onlyIfLast: true }) : null;
+
+    if (perguntaDeNovo) {
+      return perguntaDeNovo;
+    }
+
     // ── IA CONVERSACIONAL (DeepSeek com consentimento) ──
     const respostaConversa = options.understood ? null : await assistantService.processFallback(phone, sessaoComPhone, msg);
 
@@ -1422,7 +1451,7 @@ ${SITE_URL}`;
       return respostaIA;
     }
 
-    return smallTalkReply(typed) || `🤔 Não entendi. Tente:
+    return await questions.repeat(phone, { onlyIfLast: true }) || smallTalkReply(typed) || `🤔 Não entendi. Tente:
 _gastei 50 almoço_
 _35 uber_
 _apagar último_

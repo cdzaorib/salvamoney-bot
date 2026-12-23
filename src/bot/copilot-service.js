@@ -21,6 +21,7 @@ const { createMoneyFacts } = require('./money-facts');
 const { createMoneySituation } = require('./money-situation');
 const { createMonthlyBills } = require('./monthly-bills');
 const { createNotifier } = require('./notifier');
+const { createOpenQuestion, questionOf } = require('./open-question');
 const { createPanelService } = require('./panel-service');
 const { createReviewService, isReviewCommand, isUndoReviewCommand } = require('./review-service');
 const { createSavingsAdviceService } = require('./savings-advice-service');
@@ -34,13 +35,14 @@ const { createWeeklyClosingService } = require('./weekly-closing-service');
 
 const PENDING_TYPE = 'copiloto';
 const PENDING_MINUTES = 30;
+const SAVED_ALONE = /^(?:guardei|economizei|poupei|juntei)(?: (?:um |uma )?(?:dinheir\w+|pouco|grana|valor|algo))?$/;
+// Nestas perguntas o "não" também grava: a fatura vira gasto, as compras ficam separadas, a pessoa não tem dívida.
+const NO_SAVES = new Set(['fatura_manual', 'investir', 'revisar']);
 // Uma palavra só: falta o valor e o resto.
 const ALONE = [
   [/^(?:gastei|comprei|paguei|gasto|novo gasto|anot(?:ar|a|e)|registr(?:ar|a|e)|lancar)(?: (?:um |uma )?(?:gasto|compra|conta|coisa))?$/, 'Quanto foi, e com o quê? Exemplo: *50 no mercado*.'],
   [/^(?:recebi|ganhei|entrou|caiu)(?: (?:um )?(?:dinheiro|pix|deposito))?$/, 'Quanto entrou? Exemplo: *recebi 500 de freela*.\nSe foi o salário, conte assim: *recebo 3000 todo dia 5*.'],
 ];
-const YES = /^(?:sim|s|pode|pode sim|pode ser|confirmo|confirmar|ok|isso|claro|quero|bora|vamos)$/;
-const NO = /^(?:nao|n|nao quero|cancelar|cancela|deixa|deixa pra la|agora nao|depois)$/;
 
 // Conduz as conversas de várias etapas do assistente financeiro: conciliação,
 // revisão, fechamento e o que ele aprende. Sessão guarda só a pergunta em aberto.
@@ -56,6 +58,7 @@ function createCopilotService({
   notificationSender,
   now = () => new Date(),
   panelUrl = '',
+  questions,
   registerExpense,
   runElsewhere = async () => null,
   saveSession,
@@ -115,6 +118,7 @@ function createCopilotService({
   });
   const loadFacts = createMoneyFacts({ annual, balances, dateUtils, financeData, goals, loadSituation, now, review, subscriptions });
   const inOrder = createSerialQueue();
+  const openQuestion = questions || createOpenQuestion({ getSession, now, saveSession });
 
   async function writePending(phone, session, pending) {
     // O telefone vem junto da sessão durante a mensagem, mas não é gravado nela.
@@ -140,14 +144,15 @@ function createCopilotService({
 
     const next = result.review ? await review.start(session) : null;
     const pending = next?.pending || result.pending;
+    const message = [result.message, next?.pending ? next.message : ''].filter(Boolean).join('\n\n');
 
     if (pending) {
-      await writePending(phone, session, pending);
+      await writePending(phone, session, { ...pending, pergunta: questionOf(message) });
     } else if (result.clear) {
       await writePending(phone, session, null);
     }
 
-    return [result.message, next?.pending ? next.message : ''].filter(Boolean).join('\n\n');
+    return message;
   }
 
   const replies = {
@@ -197,7 +202,7 @@ function createCopilotService({
         ? await invoices.process(session, phone, `${yes ? 'confirmar' : 'cancelar'} fatura ${pending.codigo}`)
         : null;
     },
-    fatura_manual: async (phone, session, pending, { text }) => await expenseGuard.replyBill(session, pending, text),
+    fatura_manual: async (phone, session, pending, answer) => await expenseGuard.replyBill(session, pending, answer),
     async fechamento(phone, session, pending, { no, yes }) {
       if (no) {
         return { clear: true, message: 'Tudo bem. Quando quiser, envie *revisar*.' };
@@ -224,7 +229,7 @@ function createCopilotService({
     investir: async (phone, session, pending, answer) => await investments.reply(session, pending, answer),
     meta: async (phone, session, pending, answer) => await goals.reply(session, pending, answer),
     renda: async (phone, session, pending, answer) => await savings.replyIncome(session, pending, answer),
-    revisar: async (phone, session, pending, { text }) => await review.reply(session, pending, text),
+    revisar: async (phone, session, pending, answer) => await review.reply(session, pending, answer),
   };
 
   async function handlePending(phone, session, text) {
@@ -240,11 +245,19 @@ function createCopilotService({
       return null;
     }
 
-    const command = normalizedCommand(text);
+    const answer = openQuestion.read(phone, pending, text, { noSaves: NO_SAVES.has(pending.acao) });
 
-    return await respond(phone, session, await replies[pending.acao](phone, session, pending, {
-      no: NO.test(command), text, yes: YES.test(command),
-    }));
+    if (answer.unclear) {
+      return await openQuestion.repeat(phone);
+    }
+
+    const reply = await respond(phone, session, await replies[pending.acao](phone, session, pending, answer));
+
+    if (reply) {
+      openQuestion.keep(phone, pending);
+    }
+
+    return reply;
   }
 
   const handlers = [
@@ -316,7 +329,12 @@ function createCopilotService({
   }
 
   async function askMissing(session, text) {
-    const [, reply] = ALONE.find(([pattern]) => pattern.test(normalizedCommand(text))) || [];
+    const command = normalizedCommand(text);
+    const [, reply] = ALONE.find(([pattern]) => pattern.test(command)) || [];
+
+    if (SAVED_ALONE.test(command) && hasValidAccessSession(session)) {
+      return await suggest(session, { message: 'Boa! 👏 Quanto você guardou?', template: `guardei ${VALUE_SLOT}` });
+    }
 
     return reply || await askExpense(session, parsearGastoIncompleto(text, dateUtils.todayIso(now())));
   }

@@ -210,17 +210,17 @@ function createSplitService({
     return lines.join('\n');
   }
 
-  async function handleReply(session, pending, text) {
+  async function handleReply(session, pending, { no, text, yes }) {
     const command = normalizedCommand(text);
     const draft = { ...pending.draft, payment: { ...(pending.draft.payment || {}) } };
     const tag = sessionTag(session);
 
-    if (['cancelar', 'cancela', 'nao', 'não'].includes(command)) {
+    if (no) {
       return { clearPending: true, message: 'Divisão cancelada. Nada foi gravado.' };
     }
 
     // "sim" numa etapa de escolha: pede a opção em vez de seguir outro fluxo.
-    if (pending.step !== 'confirmar' && ['sim', 's', 'ok', 'confirmar', 'confirmo'].includes(command)) {
+    if (pending.step !== 'confirmar' && yes) {
       return {
         message: pending.step === 'parcelamento'
           ? 'Responda 1 (por parcela) ou 2 (pelo total), ou CANCELAR.'
@@ -289,11 +289,7 @@ function createSplitService({
     }
 
     if (pending.step === 'confirmar') {
-      if (!['sim', 's', 'confirmar', 'confirmo', 'ok', 'pode gravar', 'pode salvar'].includes(command)) {
-        return null;
-      }
-
-      return { execute: true };
+      return yes ? { execute: true } : null;
     }
 
     return null;

@@ -44,7 +44,7 @@ function takeCard({ conta, desc }, cards) {
 const AMOUNT_ANSWER = new RegExp(`^(?:(?:foi|foram|deu|custou|paguei|gastei|uns|umas|mais ou menos|cerca de|e|so) )*(${MONEY_TEXT})(?: reais)?$`, 'i');
 const NAME_START = /^(?:(?:foi|gastei|paguei|comprei) )?(?:(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[ao]|para) )?(?:(?:os?|as?|uma?) )?/i;
 // Outro pedido no lugar da resposta: "ajuda", "meus gastos", "quanto posso gastar".
-const NOT_A_NAME = /[\d?]|^(?:ajuda|menu|comandos|ver|meus?|minhas?|quant[oa]s?|qua(?:l|is)|como|onde|quando|resumo|relatorio|fechamento|revisar|painel|metas?|perfil|gastos?|list\w+|hoje|apagar|desfazer|conciliar|assinaturas|simular|investir|guard\w+|receb\w+|ganh\w+|ativar|desativar|sair|oi|ola|bom|boa|obrigad[oa]|valeu|ok|sim|nao)\b/;
+const NOT_A_NAME = /[\d?]|^(?:ajuda|menu|comandos|ver|meus?|minhas?|quant[oa]s?|qua(?:l|is)|como|onde|quando|resumo|relatorio|fechamento|revisar|painel|metas?|perfil|gastos?|list\w+|hoje|apagar|desfazer|conciliar|assinaturas|simular|investir|guard\w+|receb\w+|ganh\w+|ativar|desativar|sair|oi|ola|bom|boa|obrigad[oa]|valeu|ok|sim|nao|talvez|acho|sei la|depende|tanto faz)\b/;
 
 function answeredName(text) {
   const answer = String(text || '').trim().replace(/[.!]+$/, '');
@@ -135,17 +135,21 @@ function createExpenseGuard({ dateUtils, financeData, findBillPayment = async ()
     };
   }
 
-  async function replyBill(session, pending, text) {
+  async function replyBill(session, pending, { later, leave, no, sure, text }) {
     const command = normalizedCommand(text);
     const tag = sessionTag(session);
 
-    if (/^(?:1|sim|s)$/.test(command)) {
+    if (leave || later) {
+      return { clear: true, message: 'Tudo bem, não anotei nada.' };
+    }
+
+    if (sure || command === '1') {
       await financeData.commit(tag, { ...paymentChanges(pending), [PREFERENCE]: false });
 
       return { clear: true, message: savedMessage(pending) };
     }
 
-    if (/^(?:2|nao|n)$/.test(command)) {
+    if (no || command === '2') {
       await financeData.commit(tag, { [PREFERENCE]: true });
 
       return {

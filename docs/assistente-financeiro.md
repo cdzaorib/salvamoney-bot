@@ -42,7 +42,7 @@ O valor livre só fica certo se o bot conhece as contas. Dá para contar do jeit
 
 | Mensagem | O que acontece |
 | --- | --- |
-| `revisar` ou `tem parcela duplicada?` | Pergunta sobre um caso por vez, com as opções numeradas |
+| `revisar` ou `tem parcela duplicada?` | Pergunta sobre um caso por vez, com as opções numeradas. Também aceita `sim` e `não` |
 | `desfazer revisão` | Desfaz a última resposta |
 
 O bot procura nos três últimos meses, com ou sem banco conectado:
@@ -166,6 +166,8 @@ Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domíni
 
 - Valor por extenso funciona: “cinquenta reais”, “dois mil e quinhentos”, “40 conto”.
 - Quando falta o valor, o bot pergunta e a resposta completa o pedido.
+- “Isso mesmo”, “pode lançar” e 👍 valem como sim. Se a resposta não der para entender, o bot repete a pergunta, e `cancelar` encerra.
+- Um “sim” enviado depois de outro assunto não executa nada: o bot mostra a pergunta antes. Depois de três mensagens sobre outra coisa, ela deixa de valer.
 - Dinheiro que entra não vira gasto: “caiu o 13º, 3000” recebe uma orientação do que fazer com ele.
 - Isso tudo funciona sem IA.
 

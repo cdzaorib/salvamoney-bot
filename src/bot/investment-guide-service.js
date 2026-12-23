@@ -238,28 +238,28 @@ function createInvestmentGuideService({ canResearch = false, currentSelic, dateU
     };
   }
 
-  async function reply(session, pending, { no, text, yes }) {
+  async function reply(session, pending, { later, leave, no, sure, text }) {
     const { campo: field, opcoes: options = {} } = pending;
     const skipped = Object.values(pending.pulados || {});
     const command = normalizedCommand(text);
 
-    if (/^(?:pular|depois|nao sei|prefiro nao (?:dizer|falar|responder))$/.test(command)) {
+    if (later || /^(?:pular|nao sei|(?:prefiro nao|nao quero) (?:dizer|falar|responder))$/.test(command)) {
       return await askOrGuide(session, options, { skipped: [...skipped, field] });
     }
 
-    if (/^(?:cancelar|cancela|deixa|deixa pra la)$/.test(command)) {
+    if (leave) {
       return { clear: true, message: 'Tudo bem. Quando quiser, envie *como investir*.' };
     }
 
-    if (field === 'dividas' && yes) {
+    if (field === 'dividas' && sure) {
       return { message: 'Qual é a dívida e quanto falta pagar? Por exemplo: *cartão 2000 juros 12% ao mês*.' };
     }
 
-    if (!ANSWERS[field]?.test(command)) {
+    if (!ANSWERS[field]?.test(sure ? 'sim' : command)) {
       return null;
     }
 
-    const answer = field === 'reservaAtual' && no ? { reservaAtual: 0 } : parseAnswer(field, text);
+    const answer = field === 'reservaAtual' && no ? { reservaAtual: 0 } : parseAnswer(field, sure ? 'sim' : text);
 
     if (!answer) {
       return { message: QUESTIONS[field] };

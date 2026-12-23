@@ -3,6 +3,7 @@
 const { ROOT: PANEL_ROOT } = require('../panel/panel-access');
 const { normalizedCommand } = require('./finance-utils');
 const { ROOT: GOALS_ROOT, leaveChanges } = require('./goal-service');
+const { readAnswer } = require('./open-question');
 const { sessionTag, userPath } = require('./user-data');
 
 const DELETE_CONFIRMATION_TTL_MS = 10 * 60 * 1000;
@@ -171,7 +172,7 @@ function createPrivacyDataService({
     }
 
     if (String(text || '').trim() !== deletionPhrase(tag)) {
-      if (['cancelar', 'cancela', 'nao', 'desistir'].includes(normalizedCommand(text))) {
+      if (readAnswer(text).no) {
         await saveSession(phone, cleanSession);
 
         return 'Exclusão cancelada. Nenhum dado foi apagado.';

@@ -9,7 +9,7 @@ const { sessionTag } = require('./user-data');
 
 const UNDO_PATH = 'revisao/ultimo';
 const MAX_PLAN_MONTHS = 60;
-const STOP = /^(?:parar|para|sair|cancelar|chega|encerrar|depois eu vejo|agora nao|nao)$/;
+const STOP = /^(?:parar|para|sair|chega|encerrar)$/;
 const LATER = { acao: 'depois', texto: 'Deixar para depois' };
 
 const THINGS = '(?:compras?|gastos?|parcelas?|parcelamentos?|cobrancas?|lancamentos?|transacoes|pendencias)';
@@ -116,12 +116,12 @@ function describeIssue(issue) {
       };
     case 'parcela_sumiu':
       return {
-        linhas: [`🏦 ${expenseLine(first)}`, 'Ela estava prevista, mas o banco não cobrou. Pode ter sido antecipada ou cancelada.'],
+        linhas: [`🏦 ${expenseLine(first)}`, 'Ela estava prevista, mas o banco não cobrou.'],
         opcoes: [
           { acao: 'remover', alvo: first.id, texto: 'Tirar esta parcela e as próximas' },
           { acao: 'manter', texto: 'Manter nos gastos' },
         ],
-        titulo: 'Essa parcela ainda existe?',
+        titulo: 'Essa parcela foi cancelada ou antecipada?',
       };
     case 'parcelamento_repetido':
       return {
@@ -488,7 +488,8 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
     };
   }
 
-  function chosenOption(issue, text) {
+  // Toda pergunta da revisão é feita para o "sim" tirar o que sobra e o "não" manter como está.
+  function chosenOption(issue, { later, no, sure, text }) {
     const command = normalizedCommand(text);
     const number = command.match(/^(?:opcao )?(\d)$/);
 
@@ -496,34 +497,37 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
       return issue.opcoes[Number(number[1]) - 1] || null;
     }
 
-    const wanted = [
-      [/^(?:sim|e a mesma|a mesma|mesma|mesma compra|repetid[ao]|duplicad[ao])$/, ['mesma', 'fatura', 'remover']],
-      [/^(?:diferentes?|sao diferentes|outra|outra compra)$/, ['diferente', 'gasto', 'manter']],
-      [/^(?:depois|pular|proxim[ao])$/, ['depois']],
-    ].find(([pattern]) => pattern.test(command))?.[1];
+    const [, wanted] = [
+      [later || /^(?:pular|proxim[ao])$/.test(command), ['depois']],
+      [sure || /^(?:e a mesma|a mesma|mesma|mesma compra|repetid[ao]|duplicad[ao])$/.test(command), ['mesma', 'fatura', 'remover']],
+      [no || /^(?:diferentes?|sao diferentes|outra|outra compra)$/.test(command), ['diferente', 'gasto', 'manter']],
+    ].find(([matched]) => matched) || [];
     const matches = wanted ? issue.opcoes.filter(({ acao }) => wanted.includes(acao)) : [];
 
     return matches.length === 1 ? matches[0] : null;
   }
 
-  async function reply(session, pending, text) {
+  async function reply(session, pending, answer) {
+    const { later, leave, text } = answer;
+    const command = normalizedCommand(text);
     const tag = sessionTag(session);
     const state = { done: pending.feitos || 0, removed: pending.retirado || 0, skipped: Object.values(pending.pulados || {}) };
 
-    if (STOP.test(normalizedCommand(text))) {
+    // "Depois" pula só esta pergunta. "Agora não" para a revisão.
+    if (leave || STOP.test(command) || (later && command !== 'depois')) {
       return { clear: true, message: 'Parei por aqui. O que você já respondeu ficou salvo. Para continuar: *revisar*.' };
     }
 
     const issue = (await list(tag)).find(({ id }) => id === pending.atual);
 
     if (!issue) {
-      return /^\d$/.test(text.trim()) ? ask(await list(tag), state) || { clear: true, message: closingMessage(state) } : null;
+      return /^\d$/.test(command) || answer.sure || answer.no ? ask(await list(tag), state) || { clear: true, message: closingMessage(state) } : null;
     }
 
-    const option = chosenOption(issue, text);
+    const option = chosenOption(issue, answer);
 
     if (!option) {
-      return /^\d+$/.test(text.trim()) ? { message: `Responda com um número de 1 a ${issue.opcoes.length} ou *parar*.` } : null;
+      return /^\d+$/.test(command) ? { message: `Responda com um número de 1 a ${issue.opcoes.length} ou *parar*.` } : null;
     }
 
     let message = 'Ok, deixei para depois.';
