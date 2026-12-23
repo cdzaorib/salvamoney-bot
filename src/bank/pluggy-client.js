@@ -174,6 +174,8 @@ function normalizeAccount(raw, item) {
 
   return {
     balanceCents: kind === 'BANK' && (raw.currencyCode ?? 'BRL') === 'BRL' ? moneyCents(raw.balance) : null,
+    closingDate: calendarDate(raw.creditData?.balanceCloseDate),
+    dueDate: calendarDate(raw.creditData?.balanceDueDate),
     holder: person(raw.owner, raw.taxNumber),
     id: raw.id,
     // Item e conta ganham novo id quando a autorização anual é renovada; o número não muda.

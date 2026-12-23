@@ -93,6 +93,16 @@ test('sem fatura publicada usa o vencimento cadastrado ou diz que não sabe', ()
 
   assert.equal(unknown.contasCents, 0);
   assert.deepEqual(unknown.semVencimento, [{ cents: 20000, nome: 'Nubank' }]);
+
+  // O próprio banco costuma dizer quando a fatura atual fecha e vence.
+  const fromBank = freeBalance({
+    ...PERIOD,
+    bank: bankWith({ accounts: [checking, { ...nubank, closingDate: '2026-11-25', dueDate: '2026-12-02' }], rows: [...rows, row({ cents: 5000, date: '2026-12-26' })] }),
+    dueDay: 28,
+  });
+
+  assert.equal(item(fromBank, 'Fatura Nubank').date, '2027-01-02');
+  assert.equal(item(fromBank, 'Fatura Nubank').cents, 20000, 'a compra depois do fechamento fica para a próxima');
 });
 
 test('conta fixa já paga não é separada de novo, mesmo com valor diferente', () => {
@@ -158,6 +168,23 @@ test('pagamento de fatura anotado à mão baixa a fatura e o saldo', () => {
 
   assert.equal(after.contasCents, 0);
   assert.equal(after.livreCents, 70000, 'pagar o que já estava separado não muda o que sobra');
+});
+
+test('pagamento de fatura que o banco já mostrou não sai do saldo outra vez', () => {
+  const late = { cents: 85000, date: TODAY, desc: 'fatura', em: '2026-12-22T18:00:00.000Z' };
+  const paid = (fields) => row({ cents: 85000, date: '2026-12-12', tipo: TIPOS.FATURA, ...fields });
+  const fromAccount = [paid({ account: 'conta', kind: 'BANK' })];
+  const livre = (options) => freeBalance({ ...PERIOD, payments: [late], ...options }).livreCents;
+
+  assert.equal(livre({ bank: bankWith({ rows: fromAccount }) }), 100000);
+  assert.equal(livre({ bank: bankWith({ rows: [paid({ account: 'conta', cents: 84000, kind: 'BANK' })] }) }), 15000, 'outro valor é outro pagamento');
+  assert.equal(livre({ bank: bankWith({ rows: [paid({ account: 'conta', date: '2026-11-20', kind: 'BANK' })] }) }), 15000, 'o do mês passado também');
+
+  // Só o cartão está conectado: o saldo informado depois do pagamento já veio sem esse dinheiro.
+  const onlyCard = bankWith({ accounts: [nubank], rows: [paid({ flow: 'entrada' })] });
+
+  assert.equal(livre({ bank: onlyCard, informed: { cents: 100000, data: '2026-12-20', em: '2026-12-20T12:00:00.000Z' } }), 100000);
+  assert.equal(livre({ bank: onlyCard, informed: { cents: 185000, data: '2026-12-10', em: '2026-12-10T12:00:00.000Z' } }), 100000, 'saldo de antes do pagamento');
 });
 
 test('sem saldo parte da renda e desconta o ciclo inteiro', () => {

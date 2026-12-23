@@ -65,7 +65,7 @@ function createCopilotService({
   const bankSync = createBankSyncService({ dateUtils, env, fetchImpl, financeData, logger, now, rules });
   const review = createReviewService({ dateUtils, financeData, now, rules });
   const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, rules });
-  const expenseGuard = createExpenseGuard({ dateUtils, financeData, now, registerExpense });
+  const expenseGuard = createExpenseGuard({ dateUtils, financeData, findBillPayment: bankSync.findBillPayment, now, registerExpense });
   const annual = createAnnualExpenseService({ dateUtils, financeData, now, registerExpense });
   const subscriptions = createSubscriptionService({ dateUtils, financeData, now });
   const balances = createFreeBalanceService({

@@ -54,6 +54,31 @@ test('mostra a prévia e só lança depois do SIM', async () => {
   assert.equal(expenses()[0].cat, 'Alimentação');
 });
 
+test('avisar depois que pagou a fatura não repete o que o banco já mostrou', async () => {
+  const { expenses, say, userValue, world } = setup([
+    onCard('a', 'PADARIA DO ZE', 18.5, '2026-12-20'),
+    fromBank('f', 'PAGAMENTO DE FATURA NUBANK', -850, '2026-12-12', { category: 'Credit card payment' }),
+  ]);
+
+  await say(ana, 'recebo 4000 todo dia 5');
+  await say(ana, 'conciliar banco');
+  await say(ana, 'sim');
+
+  const before = await say(ana, 'quanto posso gastar?');
+
+  assert.match(await say(ana, 'paguei a fatura 850'), /O banco já mostrou esse pagamento em 12\/12: R\$ 850,00\. Não precisa anotar\./);
+  assert.equal(userValue(ana, 'pagamentosFatura'), undefined);
+  assert.equal(await say(ana, 'quanto posso gastar?'), before);
+  // Outro valor ainda não apareceu no banco: fica anotado e sai do saldo.
+  assert.match(await say(ana, 'paguei a fatura 300'), /Anotei o pagamento/);
+  assert.equal(Object.values(userValue(ana, 'pagamentosFatura'))[0].valor, 300);
+
+  // Com o banco fora do ar, o pagamento é anotado como sempre.
+  world.fail = () => true;
+  assert.match(await say(ana, 'paguei a fatura 120 dia 21'), /Anotei o pagamento/);
+  assert.deepEqual(summary(expenses()), [['2026-12-20', 'Padaria do Ze', 18.5]]);
+});
+
 test('fatura paga, transferência própria e investimento não viram gasto', async () => {
   const { expenses, say } = setup([
     onCard('compra', 'RESTAURANTE SABOR', 80, '2026-12-03'),

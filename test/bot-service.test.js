@@ -76,6 +76,12 @@ function todayIso() {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+function firstDayOfLastMonth() {
+  const parts = utcDateParts();
+
+  return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 2, 1)).toISOString().slice(0, 10);
+}
+
 function isoDayOffset(offset) {
   const parts = utcDateParts();
   const date = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + offset, 12));
@@ -1761,7 +1767,17 @@ test('monthly summary reports totals, categories, profile usage, card and previo
                   onibus: {
                     cat: 'Transporte',
                     desc: 'Ônibus',
-                    value: 100,
+                    value: 40,
+                  },
+                  metro: {
+                    cat: 'Transporte',
+                    desc: 'Metrô',
+                    value: 30,
+                  },
+                  taxi: {
+                    cat: 'Transporte',
+                    desc: 'Táxi',
+                    value: 30,
                   },
                   jogo: {
                     cat: 'Lazer',
@@ -1790,7 +1806,7 @@ test('monthly summary reports totals, categories, profile usage, card and previo
   assert.match(resposta, /2\. Transporte - R\$ 50,00/);
   assert.match(resposta, /3\. Lazer - R\$ 25,00/);
   assert.match(resposta, /Você usou 18% da sua renda mensal e 60% do seu orçamento\./);
-  assert.match(resposta, /Comparado ao mês passado, seus gastos subiram 3%\./);
+  assert.match(resposta, /Comparado ao mesmo período do mês passado, seus gastos subiram 3%\./);
   assert.match(resposta, /Alimentação foi a categoria que mais cresceu: subiu 100%/);
   assert.match(resposta, /Seu cartão vence dia 12\./);
   assert.match(resposta, /Dica: acompanhe Alimentação/);
@@ -1943,7 +1959,15 @@ test('monthly summary sends structured calculated data to AI', async () => {
                   },
                   onibus: {
                     cat: 'Transporte',
-                    value: 100,
+                    value: 40,
+                  },
+                  metro: {
+                    cat: 'Transporte',
+                    value: 30,
+                  },
+                  taxi: {
+                    cat: 'Transporte',
+                    value: 30,
                   },
                   jogo: {
                     cat: 'Lazer',
@@ -2128,16 +2152,16 @@ test('financial advisor answers open questions with Groq and structured data', a
       [monthKeyOffset(-1)]: {
         delivery_antigo: {
           cat: 'Alimentação',
-          date: isoDayOffset(-30),
+          date: firstDayOfLastMonth(),
           desc: 'Delivery antigo',
           value: 100,
         },
-        uber_antigo: {
+        ...Object.fromEntries([1, 2, 3, 4].map((ride) => [`uber_antigo_${ride}`, {
           cat: 'Transporte',
-          date: isoDayOffset(-30),
+          date: firstDayOfLastMonth(),
           desc: 'Uber antigo',
-          value: 200,
-        },
+          value: 50,
+        }])),
       },
     }, {
       alertas: {

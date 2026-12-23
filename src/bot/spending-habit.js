@@ -29,10 +29,17 @@ function matchingExpenses(expenses, name) {
 }
 
 // Mês em que a pessoa começou a anotar no meio não mostra quanto ela gasta de verdade.
+// Lançamento antigo, sem data, não diz quando ela começou.
 function isComplete(expenses) {
-  const first = expenses.map(({ date }) => String(date)).sort()[0];
+  const [first] = expenses.map(({ date }) => String(date || '')).filter(Boolean).sort();
 
-  return expenses.length >= MIN_EXPENSES && Number(first.slice(8, 10)) <= LAST_START_DAY;
+  return expenses.length >= MIN_EXPENSES && (!first || Number(first.slice(8, 10)) <= LAST_START_DAY);
+}
+
+// Os gastos do mês passado até o mesmo dia de hoje. Comparar dez dias com um mês inteiro sempre
+// parece economia. Volta vazio quando o mês passado foi anotado pela metade.
+function sameStretch(previous, today) {
+  return isComplete(previous) ? previous.filter(({ date }) => !date || String(date).slice(8, 10) <= today.slice(8, 10)) : [];
 }
 
 function monthSpending(expenses, fixed, month) {
@@ -75,4 +82,4 @@ function monthlyHabit({ expenses, fixed = {}, today }) {
   };
 }
 
-module.exports = { HARD_TO_CUT, MONTHS, matchingExpenses, monthlyHabit, paidExpenses };
+module.exports = { HARD_TO_CUT, MONTHS, matchingExpenses, monthlyHabit, paidExpenses, sameStretch };

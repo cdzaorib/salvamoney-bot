@@ -1,6 +1,6 @@
 'use strict';
 
-const { TIPOS, daysBetween, isBillDescription } = require('../bank/classify');
+const { TIPOS, daysBetween, isBillDescription, isSameBillPayment } = require('../bank/classify');
 const { sameMerchant } = require('../bank/merchant');
 const { isCardPurchase, isPendingChargeCommitment } = require('../services/transaction-store');
 const { addDaysIso, addMonthsIso, computeCycle } = require('./card-cycle');
@@ -43,9 +43,16 @@ function mentions(text, nickname) {
   return Boolean(name) && normalizeText(text).includes(name);
 }
 
-function settingsByName(name, cards, dueDay) {
-  return cards.find(({ apelido }) => mentions(name, apelido) || mentions(apelido, name)) ||
-    (cards.length === 1 ? cards[0] : settingsFromDue(dueDay));
+// Sem fatura publicada, o banco ainda costuma dizer quando a atual fecha e vence.
+function settingsFromBank({ closingDate, dueDate }) {
+  const settings = settingsFromDue(dueDate ? Number(dueDate.slice(8)) : null);
+
+  return settings && closingDate ? { ...settings, diaFechamento: Number(closingDate.slice(8)) } : settings;
+}
+
+function settingsOf(account, { cards, dueDay }) {
+  return cards.find(({ apelido }) => mentions(account.name, apelido) || mentions(apelido, account.name)) ||
+    settingsFromBank(account) || (cards.length === 1 ? cards[0] : settingsFromDue(dueDay));
 }
 
 function signedCents(row) {
@@ -120,7 +127,7 @@ function connectedBills({ accounts, bills = [], rows }, options) {
     const movements = rows.filter((row) => row.account === account.key);
     const published = bills.filter((bill) => bill.account === account.key).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
     const last = published[published.length - 1];
-    const settings = settingsByName(account.name, options.cards, options.dueDay);
+    const settings = settingsOf(account, options);
     let due = published.filter(({ dueDate }) => dueDate >= options.today && dueDate < options.payday)
       .map((bill) => ({ cents: unpaidCents(bill, movements, rows), date: bill.dueDate, fechamento: bill.closingDate }));
 
@@ -272,6 +279,11 @@ function savedAfter(reading, savings) {
   return sumCents(savings.filter(({ date, em }) => isAfterReading(reading, date, em)));
 }
 
+// "Paguei a fatura 850", dito dias depois: se o banco já mostrou esse pagamento, ele já saiu do saldo.
+function unseenPayments(payments, rows = []) {
+  return payments.filter((payment) => !rows.some((row) => isSameBillPayment(row, payment)));
+}
+
 function availableBase({ bank, expenses, incomeCents, informed, isFromBank, movedCents, payments, previousPayday, savings, today }) {
   const settled = expenses.filter((expense) => !isPendingChargeCommitment(expense) && expense.date <= today);
   const accounts = (bank?.accounts || []).filter(({ balanceCents, kind, savings }) =>
@@ -282,12 +294,14 @@ function availableBase({ bank, expenses, incomeCents, informed, isFromBank, move
     // Se o banco já mostrou a transferência para a poupança, ela não sai duas vezes.
     const saved = Math.min(savedAfter(bank, savings), Math.max(sumCents(savings) - movedCents, 0));
 
-    return { cents: balance - spentAfter(bank, settled, payments, isFromBank) - saved, saldoCents: balance, tipo: 'banco' };
+    return { cents: balance - spentAfter(bank, settled, unseenPayments(payments, bank.rows), isFromBank) - saved, saldoCents: balance, tipo: 'banco' };
   }
 
   if (informed) {
+    const later = unseenPayments(payments, (bank?.rows || []).filter(({ date }) => date < informed.data));
+
     return {
-      cents: informed.cents - spentAfter(informed, settled, payments, isFromBank) - savedAfter(informed, savings),
+      cents: informed.cents - spentAfter(informed, settled, later, isFromBank) - savedAfter(informed, savings),
       data: informed.data,
       saldoCents: informed.cents,
       tipo: 'informado',

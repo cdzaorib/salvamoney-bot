@@ -20,7 +20,7 @@ O valor livre parte do melhor dado disponível, nesta ordem:
 
 Desse valor saem a fatura do cartão que vence antes do salário, as contas fixas que ainda não foram pagas, as parcelas, as cobranças de amigos aceitas e o que falta para a meta do mês. A compra no cartão conta na semana em que foi feita; no saldo, ela só pesa quando a fatura vence. Assim, compra e fatura não são descontadas duas vezes.
 
-Com o banco conectado, o bot também avisa quando uma conta fixa venceu e o pagamento não apareceu, e espera o salário por até cinco dias se ele atrasar.
+Com o banco conectado, o bot também avisa quando uma conta fixa venceu e o pagamento não apareceu, e espera o salário por até cinco dias se ele atrasar. O vencimento da fatura vem do cartão cadastrado ou, na falta dele, do próprio banco.
 
 ### Contas de todo mês
 
@@ -56,7 +56,7 @@ O bot procura nos três últimos meses, com ou sem banco conectado:
 
 Nada é apagado sem resposta. Duas corridas iguais no mesmo dia são comuns e não viram pergunta. Quando a pessoa diz que são compras diferentes, o par não volta a aparecer.
 
-**A fatura não soma duas vezes.** Com `paguei a fatura 850`, o bot confere se as compras do cartão já foram anotadas. Se foram, o pagamento só baixa o saldo. Se não foram, ele pergunta se a pessoa anota as compras aqui e guarda a resposta.
+**A fatura não soma duas vezes.** Com `paguei a fatura 850`, o bot confere se as compras do cartão já foram anotadas. Se foram, o pagamento só baixa o saldo. Se não foram, ele pergunta se a pessoa anota as compras aqui e guarda a resposta. Quando o banco conectado já mostrou o mesmo pagamento, o bot avisa e não anota de novo.
 
 ## Quanto guardar e como investir
 

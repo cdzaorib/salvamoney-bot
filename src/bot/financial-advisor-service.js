@@ -3,6 +3,7 @@
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { rewriteWithAi } = require('./reply-check');
+const { sameStretch } = require('./spending-habit');
 const { normalizeText } = require('./text-utils');
 
 const FINANCIAL_ADVISOR_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -190,6 +191,7 @@ function buildAdvisorPrompt(advisorData) {
         'Você é uma camada segura de análise financeira do SalvaMoney.',
         'Responda em português brasileiro, de forma direta, prática e amigável.',
         'Use somente os números recebidos nos dados calculados.',
+        'totalMesAnterior é o que foi gasto no mês passado até este mesmo dia, não o mês inteiro.',
         'Não invente valores, categorias, percentuais ou datas.',
         'Se faltarem dados, diga que a análise é limitada.',
         'Dê no máximo 3 recomendações práticas.',
@@ -230,12 +232,12 @@ function comparisonLine(data) {
   }
 
   if (data.variacaoPercentual === 0) {
-    return 'Seus gastos estão praticamente iguais aos do mês passado.';
+    return 'Seus gastos estão praticamente iguais aos do mesmo período do mês passado.';
   }
 
   return data.variacaoPercentual > 0
-    ? `Seus gastos estão ${Math.abs(data.variacaoPercentual)}% acima do mês passado.`
-    : `Seus gastos estão ${Math.abs(data.variacaoPercentual)}% abaixo do mês passado.`;
+    ? `Seus gastos estão ${Math.abs(data.variacaoPercentual)}% acima do mesmo período do mês passado.`
+    : `Seus gastos estão ${Math.abs(data.variacaoPercentual)}% abaixo do mesmo período do mês passado.`;
 }
 
 function buildDeterministicAdvice(data) {
@@ -333,7 +335,7 @@ function createFinancialAdvisorService({
         activeAlerts,
         currentExpenses,
         fixedExpenses,
-        previousExpenses,
+        previousExpenses: sameStretch(previousExpenses, dateUtils.todayIso()),
         profile,
         question: text,
       }),

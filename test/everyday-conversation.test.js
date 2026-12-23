@@ -176,3 +176,17 @@ test('perguntar o saldo mostra de onde veio o número', async () => {
   }
 });
 
+test('o resumo compara com o mesmo período do mês passado, e só quando ele foi anotado', async () => {
+  const today = { a: spent('2026-12-10', 'mercado', 300, 'Alimentação') };
+  const november = Object.fromEntries([['03', 60], ['09', 50], ['15', 50], ['20', 40], ['28', 900]].map(([day, value]) => [`n${day}`, spent(`2026-11-${day}`, 'mercado', value, 'Alimentação')]));
+  const full = harness({ gastos: { '2026_10': november, '2026_11': today } });
+
+  // Até o dia 22 de novembro foram R$ 200. Os R$ 900 do dia 28 não entram na conta.
+  assert.match(await full.say(ana, 'resumo do mês'), /Comparado ao mesmo período do mês passado, seus gastos subiram 50%\./);
+
+  // Uma compra que o banco trouxe não é um mês de gastos.
+  const single = harness({ gastos: { '2026_10': { n15: november.n15 }, '2026_11': today } });
+
+  assert.match(await single.say(ana, 'resumo do mês'), /Ainda não tenho histórico suficiente para comparar/);
+});
+

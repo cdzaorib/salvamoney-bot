@@ -17,6 +17,7 @@ const TIPOS = {
 };
 
 const DAY_MS = 86400000;
+const SAME_PAYMENT_DAYS = 20;
 const UTILITIES = /\b(?:energia|luz|agua|gas|internet|telefone|telefonia|celular|movel|claro|vivo|tim|oi|net|sky|enel|cemig|copel|light|sabesp|copasa|condominio|escola|faculdade|plano de saude)\b/;
 const ISSUERS = /\b(?:nubank|nu pagamentos|nu financeira|itau|itaucard|bradesco|bradescard|santander|c6|inter|xp|btg|caixa|ourocard|bb|neon|next|pan|will|digio|credicard|porto|carrefour|picpay|mercado pago|renner|riachuelo|cea|latam|visa|master|mastercard|elo|amex|hipercard)\b/;
 const PAYMENT = '(?:pagamento|pagto|pgto|pag|paga|debito|deb|quitacao)';
@@ -166,6 +167,12 @@ function looksLikeBill(row) {
 // Segunda passada: usa os dois lados da operação quando a descrição não ajuda.
 // É o que pega o boleto "NU PAGAMENTOS SA" ou o Pix para a própria conta em outro banco.
 // `natureOf` traz o que o usuário já respondeu sobre aquele estabelecimento.
+// A fatura vence uma vez por mês: o mesmo valor em até 20 dias é o mesmo pagamento, mesmo que a
+// pessoa só avise depois.
+function isSameBillPayment(row, { cents, date }) {
+  return row.tipo === TIPOS.FATURA && row.cents === cents && Math.abs(daysBetween(row.date, date)) <= SAME_PAYMENT_DAYS;
+}
+
 function classifyMovements(rows, bills = [], natureOf = () => null) {
   const typed = rows.map((row) => {
     const tipo = classifyMovement(row);
@@ -211,4 +218,5 @@ module.exports = {
   classifyMovements,
   daysBetween,
   isBillDescription,
+  isSameBillPayment,
 };

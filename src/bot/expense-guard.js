@@ -55,7 +55,7 @@ function answeredName(text) {
 
 // Cuida do gasto digitado: pagar a fatura não é gastar de novo e o que já veio do
 // banco não deve entrar outra vez.
-function createExpenseGuard({ dateUtils, financeData, now = () => new Date(), registerExpense }) {
+function createExpenseGuard({ dateUtils, financeData, findBillPayment = async () => null, now = () => new Date(), registerExpense }) {
   function paymentChanges({ data, desc, valor }) {
     const id = `m${now().getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -108,6 +108,14 @@ function createExpenseGuard({ dateUtils, financeData, now = () => new Date(), re
     }
 
     const payment = { data: expense.data || dateUtils.todayIso(now()), desc, valor };
+    const seen = await findBillPayment(session, session.phone, { cents: toCents(valor), date: payment.data });
+
+    if (seen) {
+      return [
+        `💳 O banco já mostrou esse pagamento em ${formatDateBr(seen.date).slice(0, 5)}: ${formatMoney(valor)}. Não precisa anotar.`,
+        'Ele não soma nos gastos, porque as compras do cartão já contam quando são feitas.',
+      ].join('\n');
+    }
 
     if (preference === false || await hasCardPurchases(tag, payment.data)) {
       await financeData.commit(tag, paymentChanges(payment));

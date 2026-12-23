@@ -1,7 +1,7 @@
 'use strict';
 
 const { createCategorizer } = require('../bank/category-map');
-const { TIPOS, classifyMovements } = require('../bank/classify');
+const { TIPOS, classifyMovements, isSameBillPayment } = require('../bank/classify');
 const { findConnection, parseConnections } = require('../bank/connections');
 const { createPluggyClient } = require('../bank/pluggy-client');
 const { buildSyncPlan } = require('../bank/sync-plan');
@@ -314,6 +314,15 @@ function createBankSyncService({
     }
   }
 
+  // Pagamento de fatura que o banco já mostrou. Só consulta: não lança nada.
+  async function findBillPayment(session, phone, payment) {
+    const snapshot = await getSnapshot(session, phone).catch(() => null);
+
+    return snapshot?.available
+      ? classifyMovements(snapshot.rows, snapshot.bills).find((row) => isSameBillPayment(row, payment)) || null
+      : null;
+  }
+
   function sumRows(rows) {
     return rows.reduce((total, row) => total + row.cents, 0);
   }
@@ -415,7 +424,7 @@ function createBankSyncService({
     }
   }
 
-  return { confirm, getSnapshot, isConnected, process, refresh };
+  return { confirm, findBillPayment, getSnapshot, isConnected, process, refresh };
 }
 
 module.exports = {
