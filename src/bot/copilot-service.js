@@ -1,5 +1,6 @@
 'use strict';
 
+const { parsearGastoIncompleto } = require('../expense-parser');
 const { createPanelAccess } = require('../panel/panel-access');
 const { createSelicClient } = require('../research/selic-client');
 const { createAnnualExpenseService } = require('./annual-expense-service');
@@ -43,6 +44,7 @@ function createCopilotService({
   now = () => new Date(),
   panelUrl = '',
   registerExpense,
+  runElsewhere = async () => null,
   saveSession,
 }) {
   const financeData = createFinanceData({ dateUtils, db, firebaseOps, now });
@@ -131,6 +133,20 @@ function createCopilotService({
     anual: async (phone, session, pending, answer) => await annual.reply(session, pending, answer),
     assinaturas: async (phone, session, pending, answer) => await subscriptions.reply(session, pending, answer),
     categoria: async (phone, session, pending, answer) => await categories.reply(session, pending, answer),
+    // Um comando que o bot sugeriu. A pergunta fecha antes, porque ele pode abrir outra.
+    async comando(phone, session, { comando }, { no, yes }) {
+      if (no) {
+        return { clear: true, message: 'Tudo bem, não mudei nada.' };
+      }
+
+      if (!yes) {
+        return null;
+      }
+
+      await writePending(phone, session, null);
+
+      return await runHandlers(phone, session, comando) || await runElsewhere(session, comando);
+    },
     async conciliar(phone, session, pending, { no, yes }) {
       if (no) {
         return { clear: true, message: 'Tudo bem, não lancei nada. Quando quiser, envie *conciliar banco*.' };
@@ -151,9 +167,25 @@ function createCopilotService({
 
       return yes ? { clear: true, ...await review.start(session) } : null;
     },
+    async gasto(phone, session, pending, answer) {
+      if (answer.no) {
+        return { clear: true, message: 'Tudo bem, não anotei nada.' };
+      }
+
+      const completed = expenseGuard.completeExpense(pending, answer.text, answer);
+
+      if (!completed?.expense) {
+        return completed;
+      }
+
+      await writePending(phone, session, null);
+
+      return await registerExpense(session, completed.expense);
+    },
     guardar: async (phone, session, pending, answer) => await savings.reply(session, pending, answer),
     investir: async (phone, session, pending, answer) => await investments.reply(session, pending, answer),
     meta: async (phone, session, pending, answer) => await goals.reply(session, pending, answer),
+    renda: async (phone, session, pending, answer) => await savings.replyIncome(session, pending, answer),
     revisar: async (phone, session, pending, { text }) => await review.reply(session, pending, text),
   };
 
@@ -198,28 +230,39 @@ function createCopilotService({
     (session, phone, text) => categories.process(session, text),
   ];
 
+  async function runHandlers(phone, session, text) {
+    for (const handler of handlers) {
+      const result = await handler(session, phone, text);
+
+      if (result) {
+        return await respond(phone, session, result);
+      }
+    }
+
+    return null;
+  }
+
   async function process(phone, session, text) {
     if (!hasValidAccessSession(session)) {
       return null;
     }
 
-    return await inOrder(sessionTag(session), async () => {
-      const reply = await handlePending(phone, session, text);
+    return await inOrder(sessionTag(session), async () =>
+      await handlePending(phone, session, text) || await runHandlers(phone, session, text));
+  }
 
-      if (reply) {
-        return reply;
-      }
+  // Mostra o que vai fazer e espera o SIM. O comando é sempre montado aqui dentro, nunca texto da IA.
+  async function suggest(session, { command, message }) {
+    return await inOrder(sessionTag(session), async () =>
+      await respond(session.phone, session, { message, pending: { acao: 'comando', comando: command } }));
+  }
 
-      for (const handler of handlers) {
-        const result = await handler(session, phone, text);
+  async function askMissing(session, text) {
+    const known = parsearGastoIncompleto(text, dateUtils.todayIso(now()));
 
-        if (result) {
-          return await respond(phone, session, result);
-        }
-      }
-
-      return null;
-    });
+    return known && hasValidAccessSession(session)
+      ? await inOrder(sessionTag(session), async () => await respond(session.phone, session, await expenseGuard.askMissing(session, known)))
+      : null;
   }
 
   // A fatura em CSV chega com quebras de linha ou anexo, antes dos comandos comuns.
@@ -246,6 +289,10 @@ function createCopilotService({
     });
   }
 
+  async function withCard(session, expense) {
+    return hasValidAccessSession(session) ? await expenseGuard.withCard(session, expense) : expense;
+  }
+
   // Resposta que substitui o registro do gasto, ou null para registrar normalmente.
   async function beforeExpense(session, expense) {
     return hasValidAccessSession(session)
@@ -268,9 +315,9 @@ function createCopilotService({
   }
 
   // Depois que a pessoa conta quanto ganha: quanto é bom, muito bom e excelente guardar.
-  async function afterIncome(session) {
+  async function afterIncome(session, { received = false } = {}) {
     try {
-      return await respond(session.phone, session, await savings.advise(session)) || '';
+      return await respond(session.phone, session, await savings.advise(session, { justPaid: received })) || '';
     } catch {
       logger.error?.('[economia] falha ao sugerir quanto guardar.');
       return '';
@@ -280,6 +327,7 @@ function createCopilotService({
   return {
     afterExpense,
     afterIncome,
+    askMissing,
     beforeExpense,
     forgetCategory: categories.forgetCategory,
     learnedCategory: categories.learnedCategory,
@@ -292,7 +340,9 @@ function createCopilotService({
     },
     process,
     processInvoice,
+    suggest,
     weeklyClosing,
+    withCard,
   };
 }
 

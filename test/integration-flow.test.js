@@ -117,7 +117,7 @@ test('integração: IA conversacional com DeepSeek simulada registra gasto só a
       usage: { inputTokens: 400, outputTokens: 40 },
     }),
   });
-  const preview = await harness.say(USERS.ana, 'ontem torrei uns 55 conto no boliche com a galera');
+  const preview = await harness.say(USERS.ana, 'ontem lá se foram uns 55 conto no boliche com a galera');
 
   assert.match(preview, /Registrar este gasto\? boliche galera — R\$ 55,00 \(Lazer\) em 24\/09\/2026/);
   assert.equal(Object.keys(harness.userValue(USERS.ana, 'gastos') || {}).length, 0);

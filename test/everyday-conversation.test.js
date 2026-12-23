@@ -1,0 +1,124 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { ALL_FEATURES, USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
+
+const { ana } = USERS;
+const NOW = new Date('2026-12-22T15:00:00.000Z');
+
+function spent(date, desc, value, cat = 'Outros') {
+  return { cat, createdAt: `${date}T15:00:00.000Z`, date, desc, user: ana.tag, value };
+}
+
+function harness(user = {}, options = {}) {
+  return createHarness({ features: ALL_FEATURES, now: NOW, seed: baseSeed({ [ana.tag]: user }), ...options });
+}
+
+function expenses({ userValue }, month = '2026_11') {
+  return Object.values(userValue(ana, `gastos/${month}`) || {}).filter(Boolean);
+}
+
+test('vários gastos em uma mensagem viram um registro para cada um', async () => {
+  const chat = harness({ cartoes: { c1: { apelido: 'Nubank', ativo: true, diaFechamento: 3, diaVencimento: 10 } } });
+  const reply = await chat.say(ana, 'mercado 50, uber 20 no nubank e farmácia 35,90');
+
+  assert.match(reply, /Anotei 3 gastos/);
+  assert.match(reply, /• uber · R\$ 20,00 · Transporte · 💳 Nubank/);
+  assert.match(reply, /Total: R\$ 105,90/);
+  assert.deepEqual(expenses(chat).map(({ cartaoId, desc, value }) => [desc, value, cartaoId].filter(Boolean)), [['mercado', 50], ['uber', 20, 'c1'], ['farmácia', 35.9]]);
+  assert.match(await chat.say(ana, Array(16).fill('uber 10').join('\n')), /até 15 gastos/);
+  assert.equal(expenses(chat).length, 3);
+});
+
+test('mensagem repetida pelo WhatsApp não duplica a lista de gastos', async () => {
+  const chat = harness();
+
+  await chat.say(ana, 'mercado 50 e uber 20', { messageId: 'WAMID-1' });
+  await chat.say(ana, 'mercado 50 e uber 20', { messageId: 'WAMID-1' });
+  assert.equal(expenses(chat).length, 2);
+});
+
+test('gasto pela metade vira uma pergunta curta', async () => {
+  const chat = harness({ fixos: { f1: { cat: 'Moradia', desc: 'Luz', dia: 10, value: 120 } } });
+
+  assert.match(await chat.say(ana, 'gastei 50'), /R\$ 50,00 com o quê\?/);
+  assert.match(await chat.say(ana, 'no mercado'), /mercado\* registrado/);
+  assert.match(await chat.say(ana, 'ontem paguei a internet'), /Quanto foi \*internet\*\?/);
+  assert.match(await chat.say(ana, '99,90'), /R\$ 99,90[^]*21\/12\/2026/);
+  assert.match(await chat.say(ana, 'paguei a luz'), /Se foi R\$ 120,00, como no gasto fixo, responda \*sim\*/);
+  assert.match(await chat.say(ana, 'sim'), /luz\* registrado[^]*R\$ 120,00/);
+  assert.match(await chat.say(ana, 'comprei pão'), /Quanto foi \*pão\*/);
+  assert.match(await chat.say(ana, 'não'), /não anotei nada/);
+  assert.match(await chat.say(ana, 'gastei 80'), /com o quê/);
+  assert.match(await chat.say(ana, 'resumo do mês'), /Resumo de dezembro/, 'outro pedido no lugar da resposta não vira nome de gasto');
+  assert.deepEqual(expenses(chat).map(({ desc, value }) => [desc, value]), [['mercado', 50], ['internet', 99.9], ['luz', 120]]);
+});
+
+test('gasto de ontem no dia 1º entra no mês passado', async () => {
+  const chat = harness({}, { now: new Date('2026-12-01T15:00:00.000Z') });
+
+  assert.match(await chat.say(ana, 'ontem gastei 40 no cinema'), /30\/11\/2026/);
+  assert.equal(expenses(chat, '2026_10').length, 1);
+  assert.equal(expenses(chat).length, 0);
+  assert.match(await chat.say(ana, 'apagar último'), /cinema/);
+  assert.equal(expenses(chat, '2026_10').length, 0);
+});
+
+test('parcelamento usa o cartão citado e "apagar último" desfaz todas as parcelas depois do SIM', async () => {
+  const chat = harness({ cartoes: { c1: { apelido: 'Nubank', ativo: true, diaFechamento: 3, diaVencimento: 10 } } });
+
+  assert.match(await chat.say(ana, 'comprei um fone de 300 em 3x no nubank'), /fone\* parcelado no cartão Nubank/);
+  assert.deepEqual(expenses(chat).map(({ cartaoId, value }) => [cartaoId, value]), [['c1', 100]]);
+  assert.match(await chat.say(ana, 'apagar último'), /foi parcelado: \*fone\* em 3x[^]*Apago todas as parcelas\?/);
+  assert.equal(expenses(chat).length, 1, 'nada muda antes da confirmação');
+  assert.match(await chat.say(ana, 'sim'), /Apaguei as 3 parcelas de \*fone\*/);
+  assert.equal(['2026_11', '2027_0', '2027_1'].flatMap((month) => expenses(chat, month)).length, 0);
+  assert.match(await chat.say(ana, 'parcelei em 3x'), /valor total e em quantas vezes/);
+});
+
+test('"apagar o uber de ontem" não mexe no uber de hoje', async () => {
+  const chat = harness({ gastos: { '2026_11': { a: spent('2026-12-21', 'uber', 30), b: spent('2026-12-22', 'uber', 18) } } });
+  const reply = await chat.say(ana, 'apagar o uber de ontem');
+
+  assert.match(reply, /1\. uber — R\$ 30,00/);
+  assert.doesNotMatch(reply, /18,00/);
+  await chat.say(ana, '1');
+  assert.deepEqual(expenses(chat).map(({ value }) => value), [18]);
+});
+
+test('"cancelar" fora de uma pergunta não apaga nada', async () => {
+  const chat = harness({ gastos: { '2026_11': { a: spent('2026-12-22', 'mercado', 80) } } });
+
+  assert.match(await chat.say(ana, 'cancelar'), /Não há nenhuma pergunta em aberto/);
+  await chat.say(ana, 'tem algo errado nos meus gastos?');
+  await chat.say(ana, 'fui cobrado duas vezes no mercado');
+  assert.equal(expenses(chat).length, 1);
+});
+
+test('contar o salário nunca vira gasto e já traz a sugestão de quanto guardar', async () => {
+  const chat = harness();
+  const reply = await chat.say(ana, 'agora tô ganhando 10 mil');
+
+  assert.match(reply, /Renda mensal: R\$ 10\.000,00/);
+  assert.match(reply, /guardar R\$ 1\.000 é \*bom\*[^]*R\$ 2\.000 é \*muito bom\*[^]*R\$ 3\.000 é \*excelente\*/);
+  assert.equal(expenses(chat).length, 0);
+  assert.equal(chat.userValue(ana, 'perfilFinanceiro').rendaMensal, 10000);
+});
+
+test('quando o salário cai, o bot lembra da meta antes de a pessoa gastar', async () => {
+  const chat = harness({ perfilFinanceiro: { diaRecebimento: 20, metaMensal: 300, rendaMensal: 3000 } });
+
+  assert.match(await chat.say(ana, 'caiu meu salário'), /Separe \*R\$ 300\* para a meta deste mês/);
+  await chat.say(ana, 'guardei 300');
+  assert.match(await chat.say(ana, 'caiu meu salário'), /A meta deste mês já está guardada/);
+  assert.equal(expenses(chat).length, 0);
+});
+
+test('"recebi 3000" é dinheiro que entrou, e "recebi 1" continua confirmando a cobrança', async () => {
+  const chat = harness();
+
+  assert.match(await chat.say(ana, 'recebi 3000'), /R\$ 3\.000/);
+  assert.match(await chat.say(ana, 'recebi 1'), /cobrança/i);
+  assert.equal(expenses(chat).length, 0);
+});

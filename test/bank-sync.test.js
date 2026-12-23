@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { parseSyncCommand } = require('../src/bot/bank-sync-service');
 const { createHarness, USERS } = require('./helpers/assistant-harness');
 const { BANK, CARD, connectedEnv, connection, fakePluggy, fromBank, installment, onCard } = require('./helpers/fake-pluggy');
 
@@ -25,6 +26,18 @@ function setup(movements, { accounts = [CARD, BANK], env = connectedEnv(ana), no
 }
 
 const summary = (expenses) => expenses.map(({ date, desc, value }) => [date, desc, value]);
+
+test('a conciliação aceita o jeito comum de pedir', () => {
+  for (const text of ['conciliar banco', 'sincroniza com meu banco', 'puxa minhas compras do nubank', 'importa meus gastos do banco inter', 'atualizar cartão', 'puxa o extrato da caixa']) {
+    assert.deepEqual(parseSyncCommand(text), { action: 'sync', days: null }, text);
+  }
+
+  assert.equal(parseSyncCommand('conciliar banco dos últimos 60 dias').days, 60);
+
+  for (const text of ['atualizar minha renda', 'importar fatura', 'sincronizar cobranças', 'atualizar conta de luz', 'revisar gastos']) {
+    assert.equal(parseSyncCommand(text), null, text);
+  }
+});
 
 test('mostra a prévia e só lança depois do SIM', async () => {
   const { expenses, say } = setup([onCard('a', 'PADARIA DO ZE', 18.5, '2026-12-20')]);

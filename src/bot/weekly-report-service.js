@@ -40,7 +40,7 @@ function validPositiveNumber(value) {
   return Number.isFinite(number) && number > 0 ? number : null;
 }
 
-function calendarDate(dateUtils, date = new Date()) {
+function calendarDate(dateUtils, date) {
   const parts = dateUtils.dateParts(date);
 
   return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), 12));
@@ -62,7 +62,7 @@ function formatCalendarIso(date) {
   ].join('-');
 }
 
-function weeklyPeriods(dateUtils, date = new Date()) {
+function weeklyPeriods(dateUtils, date) {
   const currentEnd = calendarDate(dateUtils, date);
 
   return {

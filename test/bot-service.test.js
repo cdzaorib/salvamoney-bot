@@ -5555,9 +5555,21 @@ test('AI delete action does not remove expenses directly', async () => {
     seed: deleteSelectionSeed(),
     session: { group: 'SALVAMONEY', user: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'desfaz aquele gasto do mercado');
+  const resposta = await service.processarMensagem('5511999999999', 'aquele gasto do mercado não existiu, some com ele');
 
   assert.match(resposta, /Para apagar com segurança/);
+  assert.deepEqual(firebase.removals, []);
+});
+
+test('"desfaz aquele gasto do mercado" mostra os gastos parecidos e não apaga nada sem confirmação', async () => {
+  const { firebase, service } = createStatefulService({
+    initialSession: { group: 'SALVAMONEY', user: '482913' },
+    seed: deleteSelectionSeed(),
+  });
+  const resposta = await service.processarMensagem('5511999999999', 'desfaz aquele gasto do mercado');
+
+  assert.match(resposta, /Encontrei estes gastos parecidos/);
+  assert.match(resposta, /1\. .*mercado/i);
   assert.deepEqual(firebase.removals, []);
 });
 
@@ -5750,7 +5762,7 @@ test('AI action can register an expense when the simple parser has no expense', 
     seed: expenseSeed(),
     session: { group: 'SALVAMONEY', user: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'gasto do curso');
+  const resposta = await service.processarMensagem('5511999999999', 'lá se foram 80 do curso');
 
   assert.match(resposta, /curso/);
   assert.match(resposta, /registrado/);

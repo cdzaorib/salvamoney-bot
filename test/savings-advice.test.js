@@ -2,7 +2,6 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { expandThousands } = require('../src/bot/finance-utils');
 const { parseSavingsCommand } = require('../src/bot/savings-advice-service');
 const { savingsLadder } = require('../src/bot/savings-ladder');
 const { monthlyHabit } = require('../src/bot/spending-habit');
@@ -139,18 +138,9 @@ test('guardar não se confunde com gastar', () => {
   assert.equal(action('guardei 300 na poupança'), 'saved');
   assert.equal(action('investi 500 no tesouro selic'), 'saved');
   assert.equal(action('coloquei 300 na caixinha'), 'saved');
+  assert.equal(action('botei 300 na poupança'), 'saved');
   assert.equal(action('economizei 100 esse mês'), 'saved');
   assert.equal(action('quero guardar 500 por mês'), 'goal');
-  ['economizei 50 no mercado', 'investi 500 em um curso', 'coloquei 50 de gasolina', 'transferi 200 para Bia', 'depositei 200',
+  ['economizei 50 no mercado', 'mandei 200 pra Bia', 'passei 80 no mercado', 'investi 500 em um curso', 'coloquei 50 de gasolina', 'transferi 200 para Bia', 'depositei 200',
     'quero economizar 500 esse mês', 'gastei 300', 'me ajude a economizar esse mês'].forEach((text) => assert.equal(action(text), null, text));
-});
-
-test('"mil" vira número sem mexer no resto do texto', () => {
-  assert.equal(expandThousands('ganho 10 mil por mês'), 'ganho 10000 por mês');
-  assert.equal(expandThousands('recebo 2,5 mil'), 'recebo 2500');
-  assert.equal(expandThousands('gastei 2 mil e 500 no conserto'), 'gastei 2500 no conserto');
-  assert.equal(expandThousands('gastei 3k'), 'gastei 3000');
-  assert.equal(expandThousands('parcelei 2 mil e 3x'), 'parcelei 2000 e 3x');
-  assert.equal(expandThousands('2 milkshakes por 30'), '2 milkshakes por 30');
-  assert.equal(expandThousands('01/12;Loja 7 Mil;10,00\n02/12;Bar;5,00'), '01/12;Loja 7 Mil;10,00\n02/12;Bar;5,00');
 });

@@ -1,0 +1,159 @@
+'use strict';
+
+const { MONEY_TEXT, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
+
+const FIFTH_WORKDAY = 7;
+const EXAMPLE = '*recebo 3000 todo dia 5*';
+const ASK_MONTHLY = `Quanto cai na sua conta por mês, mais ou menos? Envie em reais, por exemplo: ${EXAMPLE}.`;
+const ASK_TOTAL = 'Some tudo o que entra por mês e me mande o total, para eu não esquecer nenhuma parte. Exemplo: *recebo 3800*.';
+const ASK_RAISE = 'Parabéns pelo aumento! 🎉 Quanto você recebe por mês agora? Envie, por exemplo: *recebo 3500*.';
+
+const OPENING = '(?:(?:oi|ola|opa|entao|olha|bom|agora|hoje|atualmente|finalmente|eu|ja|e|ai|que)[,!]? )*';
+const ABOUT = '(?:(?:uns|umas|cerca de|mais ou menos|em torno de|por volta de|quase|so|apenas|em media|na media|de|e|no valor de|agora|hoje) )*';
+// Número solto que não é valor: "2 vezes", "13º", "10%", "2 salários".
+const VALUE = `${MONEY_TEXT}(?![\\d%ºª]|[oa]\\b| ?(?:x|vezes|dias?|horas?|anos?|meses|salarios?|filh[oa]s?)\\b)`;
+const PERIOD = '(?:(?:por|todo|ao|no|cada) mes|mensa(?:l|is|lmente)|(?:por|toda|cada|a cada) (?:quinzena|semana)|a cada 15 dias|quinzena(?:l|is)|semana(?:l|is)|por ano|ao ano|anua(?:l|is))';
+// Depois do valor só pode vir o que ainda fala do salário: "to ganhando 50 reais de desconto" não fala.
+const TAIL = `(?: (?:reais|contos?))?(?=$|,| (?:${PERIOD}|limpos?|liquid[oa]s?|brut[oa]s?|fix[oa]s?|livres?|agora|em media|mais|e|mas|de salario|de renda|na|como|com|dia|todo dia|todos os|pel[oa])\\b)`;
+const MONTHLY = `${ABOUT}${VALUE}${TAIL}`;
+
+const NOUN = '(?:salario|ordenado|remuneracao|pro ?labore|renda(?: mensal)?|aposentadoria|mesada|bolsa (?:de estudos?|do estagio|auxilio|familia))';
+const LINK = '(?:(?:e|de|em|agora|hoje|mensal|atual|novo|nova|liquid[oa]|brut[oa]|fix[oa]|foi|vai ser|ta|esta|fica|ficou|por mes|uns|umas|cerca de|mais ou menos|no valor de|na conta) )*';
+const WORKPLACE = '(?:trabalho|emprego|empresa|patrao|patroa|chefe|trampo|estagio)';
+const GOT_JOB = `${OPENING}(?:consegui|arrumei|arranjei|comecei|entrei|achei)\\b.{0,30}\\b`;
+
+const INCOME = [
+  `^${OPENING}(?:to|tou|estou|venho) (?:recebendo|ganhando) ${MONTHLY}`,
+  `^${OPENING}(?:passei|comecei|vou passar|vou comecar) a (?:receber|ganhar) ${MONTHLY}`,
+  `^${OPENING}(?:o |a )?(?:meu |minha )(?:novo |nova )?${NOUN} ${LINK}${VALUE}${TAIL}`,
+  `^${OPENING}(?:novo )?salario ${LINK}${VALUE}${TAIL}`,
+  `^${OPENING}(?:o |a )?(?:meu|minha) ${WORKPLACE}(?: novo| nova| atual)? (?:me )?(?:paga|pagam|ta pagando|esta pagando) ${MONTHLY}`,
+  `^${GOT_JOB}${WORKPLACE}\\b.{0,30}?\\b(?:ganhando|recebendo|paga|pagando|(?:pra|para) (?:ganhar|receber)|(?:salario|renda) de) ${MONTHLY}`,
+  `^${GOT_JOB}(?:emprego|estagio|vaga)(?: novo| nova)? (?:de|por) ${MONTHLY}`,
+  `\\bpromovid[oa]\\b.{0,40}\\b(?:receber|ganhar|ganho|recebo|ganhando|recebendo|pra|para|salario de) ${MONTHLY}`,
+  `^${OPENING}(?:(?:sou|trabalho|vivo)\\b.{0,40}? e )?(?:eu )?(?:tiro|faco|faturo|vou (?:receber|ganhar)|consigo (?:tirar|fazer)) ${ABOUT}${VALUE}(?: reais)? ${PERIOD}(?! (?:pra|para|d[aeo])\\b)`,
+].map((pattern) => new RegExp(pattern));
+// "Meu salário subiu para 5000", "tive um aumento para 5000". Sem o "para", o número é só a diferença.
+const CHANGED = `(?:(?:o )?(?:meu )?salario .{0,20}?\\b(?:subiu|aumentou|passou|mudou|foi|caiu|baixou|diminuiu)|(?:tive|ganhei|recebi|consegui) (?:um |o )?aumento)\\b`;
+const NEW_VALUE = new RegExp(`^${OPENING}${CHANGED}.{0,30}? (?:para|pra) ${ABOUT}(${VALUE})`);
+const RAISE = new RegExp(`^${OPENING}(?:(?:tive|ganhei|recebi|consegui|me deram) (?:um |o )?aumento|(?:o )?(?:meu )?salario .{0,20}?\\b(?:subiu|aumentou))\\b`);
+
+const WHEN = '(?:hoje|agora|ontem|na conta|deste mes|desse mes|do mes|finalmente)';
+const ARRIVED = '(?:caiu|entrou|pingou|chegou|saiu)';
+const REST = `(?: ${WHEN}| (?:de|no valor de|foi)| ${VALUE}(?: reais)?)*`;
+const RECEIVED = [
+  `^${OPENING}(?:recebi|${ARRIVED})(?: ${WHEN})? (?:o |a )?(?:meu |minha )?(?:salario|ordenado|pro ?labore|aposentadoria)${REST}$`,
+  `^${OPENING}(?:recebi (?:o )?meu|${ARRIVED}(?: ${WHEN})? (?:o )?(?:meu )?) ?pagamento${REST}$`,
+  `^${OPENING}(?:o |a )?(?:meu |minha )?(?:salario|pagamento|ordenado|aposentadoria) (?:ja )?${ARRIVED}${REST}$`,
+  `^${OPENING}(?:recebi|${ARRIVED})(?: ${WHEN})? ${ABOUT}${VALUE}(?: reais)? d[eo] (?:meu )?(?:salario|pagamento|ordenado|aposentadoria)(?: ${WHEN})*$`,
+].map((pattern) => new RegExp(pattern));
+const EXTRA = new RegExp(`^${OPENING}(?:recebi|ganhei|entrou|entraram|caiu|pingou|me (?:deram|pagaram)|vendi .{1,40} (?:por|de))(?: ${WHEN})? (?:(?:um|uma) (?:pix|transferencia|deposito|bonus|extra|comissao) de )?${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: ${WHEN})?(?: (?!de desconto)(?:d[aeo]s?|com|n[oa]) .{1,40})?$`);
+
+// Frases que já eram aceitas. Se falta o número, vale mostrar um exemplo.
+const DIRECT = new RegExp(`^${OPENING}(?:(?:recebo|ganho)|(?:o |a )?(?:meu salario|minha renda)|renda mensal)\\b`);
+// Uma parte da renda não pode apagar o salário que a pessoa já contou.
+const ONE_PART = new RegExp(`${VALUE}(?: reais)? (?:de|com) (?:alugue(?:l|is)|pensao|dividendos?|comissao|bicos?|freelas?|horas? extras?)\\b`);
+const TOLD_AGAIN = /\b(?:nao|ainda|atras\w+|gast\w+|pag(?:o|uei|ar)|compr\w+|sobr\w+|falt\w+|dev\w+|quero|queria|acab\w+)\b/;
+
+function findValue(command) {
+  const withoutDay = command.replace(/\b(?:todo )?dia \d{1,3}\b/g, ' ');
+  const match = withoutDay.match(new RegExp(`(?<![\\d.,/-])(${VALUE})`));
+
+  return match ? { before: withoutDay.slice(0, match.index), value: parsePositiveMoney(match[1]) } : null;
+}
+
+function findDay(command) {
+  const match = command.match(/\bdia (\d{1,3})\b/);
+
+  if (match) {
+    return { value: Number(match[1]) };
+  }
+
+  if (/\b(?:quinto|5[oº°]?) dia util\b/.test(command)) {
+    return { note: `O quinto dia útil muda de mês para mês, então uso o dia ${FIFTH_WORKDAY}.`, value: FIFTH_WORKDAY };
+  }
+
+  return /\b(?:ultimo dia|(?:fim|final) do mes)\b/.test(command) ? { value: 30 } : null;
+}
+
+// A renda é guardada por mês. Diária e hora mudam demais para adivinhar.
+function perMonth(command, value) {
+  const several = command.match(/\b(\d|dois|duas|tres) salarios? de \D{0,12}?\d/);
+
+  if (/\bsalarios? minimos?\b|\b(?:por|ao) dia\b|\b(?:por|a) (?:hora|diaria)\b|\bpor (?:plantao|corrida|aula|evento)\b/.test(command)) {
+    return null;
+  }
+
+  if (several) {
+    return { value: value * ({ dois: 2, duas: 2, tres: 3 }[several[1]] || Number(several[1])) };
+  }
+
+  if (/\b(?:por|toda|cada) quinzena\b|\bquinzena(?:l|is)\b|\ba cada 15 dias\b/.test(command)) {
+    return { note: 'Contei duas quinzenas por mês.', value: value * 2 };
+  }
+
+  if (/\b(?:por|toda|cada) semana\b|\bsemana(?:l|is)\b/.test(command)) {
+    return { note: 'Contei quatro semanas por mês.', value: value * 4 };
+  }
+
+  return /\b(?:por|ao) ano\b|\banua(?:l|is)\b/.test(command) ? { note: 'Dividi o valor do ano por 12.', value: Math.round(value * 100 / 12) / 100 } : { value };
+}
+
+function build({ day, note, value }, received) {
+  return {
+    ...(day ? { day: day.value } : {}),
+    notes: [note, day?.note].filter(Boolean),
+    ...(received ? { received: true } : {}),
+    ...(value ? { value } : {}),
+  };
+}
+
+// Entende quando a pessoa conta quanto e quando recebe. Devolve null se a frase fala de outra coisa,
+// { ask } quando falta um dado e { extra } para dinheiro que não é o salário.
+function parseIncome(text) {
+  const command = normalizedCommand(text);
+  const changed = command.match(NEW_VALUE);
+
+  if (changed) {
+    return build({ value: parsePositiveMoney(changed[1]) });
+  }
+
+  if (RAISE.test(command)) {
+    return { ask: ASK_RAISE };
+  }
+
+  const received = RECEIVED.some((pattern) => pattern.test(command));
+  const direct = DIRECT.test(command);
+
+  if (!received && !direct && !INCOME.some((pattern) => pattern.test(command))) {
+    const extra = command.match(EXTRA);
+
+    return extra ? { extra: parsePositiveMoney(extra[1]) } : null;
+  }
+
+  const found = findValue(command);
+  const day = findDay(command);
+
+  // "Meu salário ainda não caiu" e "meu salário acabou, gastei 500" não dizem quanto a pessoa ganha.
+  if (direct && TOLD_AGAIN.test(found ? found.before : command)) {
+    return null;
+  }
+
+  if (!found && /\bsalarios? minimos?\b/.test(command)) {
+    return { ask: ASK_MONTHLY };
+  }
+
+  if (!found?.value) {
+    return received || day ? build({ day }, received) : { ask: `Não consegui identificar a renda ou o dia de recebimento. Exemplo: ${EXAMPLE.replace(/\*/g, '')}` };
+  }
+
+  if (ONE_PART.test(command) && !/\bsalario\b/.test(command)) {
+    return { ask: ASK_TOTAL };
+  }
+
+  const monthly = perMonth(command, found.value);
+
+  return monthly ? build({ day, ...monthly }, received) : { ask: ASK_MONTHLY };
+}
+
+module.exports = { parseIncome };

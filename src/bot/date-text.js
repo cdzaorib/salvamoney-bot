@@ -23,7 +23,7 @@ const RULES = [
   [/\bat[ée] (?:(?:o )?(?:fim|final) de )?(\d{4})\b/i, ([, year]) => isoFrom(Number(year), 11, 31)],
   [/\bat[ée] (\d{1,2})[/-](\d{4})\b/i, ([, month, year]) => (Number(month) <= 12 ? isoFrom(Number(year), month - 1, 31) : null)],
   [/\bat[ée] (?:o )?(?:dia )?(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}|\d{2}))?\b/i, ([, day, month, year], now) => datedBy(day, month, year, now)],
-  [new RegExp(`\\b(?:at[ée]|para|pra) (?:(?:o )?(?:fim|final|m[eê]s) de )?(?:(?:o )?(?:dia )?(\\d{1,2}) de )?${MONTH}(?:(?: de| do)? (\\d{4}|(?:ano )?que vem))?\\b`, 'i'),
+  [new RegExp(`\\b(?:at[ée]|para|pra|em) (?:(?:o )?(?:fim|final|m[eê]s) de )?(?:(?:o )?(?:dia )?(\\d{1,2}) de )?${MONTH}(?:(?: de| do)? (\\d{4}|(?:ano )?que vem))?\\b`, 'i'),
     ([, day, month, year], now) => datedBy(day || 31, monthNumber(month), /vem/i.test(year || '') ? now.year + 1 : year, now)],
   [/\bem (\d{1,3}|cinco|dez|dois|doze|duas|oito|quatro|seis|tr[eê]s|uma?) (m[eê]s|meses|anos?)\b/i,
     ([, count, unit], { today }) => addMonthsIso(today, (NUMBERS[normalizeText(count)] || Number(count)) * (/^a/i.test(unit) ? 12 : 1))],
@@ -39,7 +39,7 @@ function datedBy(day, month, year, { today, year: thisYear }) {
   return year || date >= today ? date : isoFrom(thisYear + 1, month - 1, Number(day));
 }
 
-// "até dezembro", "até 15/03/2027", "em 10 meses", "até o fim do ano". `invalid` marca prazo no passado.
+// "até dezembro", "em julho", "até 15/03/2027", "em 10 meses", "até o fim do ano". `invalid` marca prazo no passado.
 function parseDeadline(text, today) {
   const { year } = parseIso(today);
 

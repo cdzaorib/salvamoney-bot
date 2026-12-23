@@ -1,5 +1,6 @@
 'use strict';
 
+const { validDay } = require('./card-cycle');
 const { MONEY_TEXT, formatShort, fromCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { debtLabel } = require('./financial-planner');
 const { newSaving, savedTowardsGoal } = require('./month-goal');
@@ -8,6 +9,7 @@ const { sessionTag } = require('./user-data');
 
 const MIN_INCOME_CENTS = 10000;
 const MAX_VALUE = 10000000;
+const INCOME_ANSWER = new RegExp(`^(?:e |eh |uns |umas |cerca de |mais ou menos |recebo |ganho )*(${MONEY_TEXT})(?: reais)?(?: (?:por|todo|ao) mes)?(?: (?:todo )?dia (\\d{1,2}))?$`, 'i');
 const LEVEL_ANSWERS = [/^(?:o |a )?(?:bom|1|primeir[oa])$/, /^(?:o |a )?(?:muito bom|2|segund[oa])$/, /^(?:o |a )?(?:excelente|3|terceir[oa])$/];
 
 const EVERY_MONTH = '(?:(?:por|ao|todo|todos os|cada) (?:mes|meses)|mensal|mensais|mensalmente)';
@@ -18,15 +20,15 @@ const GOAL = [
   new RegExp(`^(?:(?:eu )?(?:quero|vou|pretendo|preciso) )?(?:guardar|poupar|juntar) (${MONEY_TEXT})(?: reais)?$`, 'i'),
   new RegExp(`^(?:mudar?|alterar?|aumentar?|diminuir|trocar?|atualizar?) (?:o valor d)?(?:a )?minha meta(?: (?:do mes|mensal|de economia))? (?:para|pra) (${MONEY_TEXT})(?: reais)?(?: ${EVERY_MONTH})?$`, 'i'),
 ];
-const SAVED = new RegExp(`^(?:eu )?(?:ja )?(guardei|poupei|juntei|economizei|separei|investi|apliquei|depositei|coloquei|transferi) (?:mais )?(${MONEY_TEXT})(?: reais)?(?: (?:hoje|agora|ontem|(?:n?esse|n?este) (?:mes|ano)|(?:em|para|pra|pro|n[oa]s?|d[oa]s?) (.{1,60})))?$`, 'i');
+const SAVED = new RegExp(`^(?:eu )?(?:ja )?(guardei|poupei|juntei|economizei|separei|investi|apliquei|depositei|coloquei|botei|pus|mandei|joguei|passei|transferi) (?:mais )?(${MONEY_TEXT})(?: reais)?(?: (?:hoje|agora|ontem|(?:n?esse|n?este) (?:mes|ano)|(?:em|para|pra|pro|n[oa]s?|d[oa]s?) (.{1,60})))?$`, 'i');
 const TAKEN = new RegExp(`^(?:eu )?(?:tirei|usei|resgatei|saquei|retirei|peguei) (${MONEY_TEXT})(?: reais)? (?:d[oae]s?|que) (?:minhas? |meus? |que )?(?:(reserva)(?: de emergencia)?|poupanca|guardad[oa]|guardei|caixinha|cofrinho|cofre|investimentos?|economias?)$`, 'i');
 const TAKEN_FROM = new RegExp(`^(?:eu )?(?:tirei|usei|resgatei|retirei|peguei) (${MONEY_TEXT})(?: reais)? (?:d[oae]s?|que guardei para) (.{2,60})$`, 'i');
 const UNDO = /^(?:desfazer|apagar|cancelar) (?:o |a )?(?:ultim[oa] )?(?:guardado|guardei|valor guardado|economia)$/;
 const SUMMARY = /^(?:quanto (?:eu )?(?:ja )?(?:guardei|poupei|juntei|tenho guardado|consegui guardar)|minhas economias|meu guardado)(?: (?:(?:n?esse|n?este) (?:mes|ano)|ate agora))?$/;
 const SAVINGS_PLACE = /\b(?:poupanca|caixinha|cofrinho|cofre|reserva|tesouro|cdb|lc[ia]|fundos?|ac(?:ao|oes)|etfs?|fiis?|bolsa|cripto\w*|bitcoin|renda fixa|corretora|previdencia|investimentos?|banco)\b/;
 // "economizei 50 no mercado" é ter gasto menos; "investi 500 em um curso" é gasto.
-const NEEDS_PLACE = new Set(['apliquei', 'coloquei', 'depositei', 'economizei', 'investi', 'transferi']);
-const MOVES = new Set(['coloquei', 'depositei', 'transferi']);
+const MOVES = new Set(['botei', 'coloquei', 'depositei', 'joguei', 'mandei', 'passei', 'pus', 'transferi']);
+const NEEDS_PLACE = new Set(['apliquei', 'economizei', 'investi', ...MOVES]);
 
 function parseSaved(command) {
   const match = command.match(SAVED);
@@ -130,13 +132,35 @@ function debtLine([debt]) {
     : [];
 }
 
+const PAY_ARRIVED = '💰 Salário na conta! O melhor momento de guardar é agora, antes de gastar.';
+
+function payGoalLines({ goalCents: goal, month, savings }) {
+  const missing = goal - savedTowardsGoal(savings, { from: month });
+
+  return [
+    PAY_ARRIVED,
+    missing > 0
+      ? `Separe *${formatShort(missing)}* para a meta deste mês e me avise: *guardei ${formatShort(missing).replace('R$ ', '')}*.`
+      : 'A meta deste mês já está guardada. 👏',
+    'Para ver o que fica livre: *quanto posso gastar?*',
+  ].join('\n');
+}
+
 // Conversa sobre guardar dinheiro: quanto é bom para esta renda, a meta do mês e o que já foi guardado.
 function createSavingsAdviceService({ destinations = [], financeData, loadSituation, now = () => new Date() }) {
-  async function advise(session) {
+  // `justPaid`: a pessoa acabou de contar que o salário caiu.
+  async function advise(session, { justPaid = false } = {}) {
     const situation = await loadSituation(sessionTag(session));
 
     if (situation.incomeCents < MIN_INCOME_CENTS) {
-      return { message: 'Quanto você recebe por mês? Envie, por exemplo: *recebo 3000 todo dia 5*.\nCom isso eu digo quanto é bom, muito bom e excelente guardar.' };
+      return {
+        message: `${justPaid ? 'Boa! 🎉 Quanto caiu' : 'Quanto você recebe por mês'}? Responda só o valor, ou conte também o dia: *recebo 3000 todo dia 5*.\nCom isso eu digo quanto é bom, muito bom e excelente guardar.`,
+        pending: { acao: 'renda' },
+      };
+    }
+
+    if (justPaid && situation.goalCents > 0) {
+      return { clear: true, message: payGoalLines(situation) };
     }
 
     const levels = savingsLadder(situation.incomeCents, situation.profile.faixasEconomia);
@@ -144,16 +168,39 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
 
     return {
       message: [
+        ...(justPaid ? [[PAY_ARRIVED]] : []),
         [
-          `💰 Com ${formatShort(situation.incomeCents)} por mês:`,
+          `💰 Com ${formatShort(situation.incomeCents)} por mês${situation.profile.tipoRenda === 'variavel' ? ', contando um mês mais fraco' : ''}:`,
           ...levels.map(({ cents, nivel }) => `• guardar ${formatShort(cents)} é *${nivel}*`),
         ],
         habitLines(levels, situation),
         debtLine(situation.expensiveDebts),
         [questionLine(situation.goalCents, situation)],
       ].filter((lines) => lines.length).map((lines) => lines.join('\n')).join('\n\n'),
-      ...(canChoose ? { pending: { acao: 'guardar', valores: levels.map(({ cents }) => cents) } } : {}),
+      ...(canChoose ? { pending: { acao: 'guardar', valores: levels.map(({ cents }) => cents) } } : { clear: true }),
     };
+  }
+
+  // Resposta a "quanto você recebe por mês?": só o valor já basta.
+  async function replyIncome(session, pending, { no, text }) {
+    if (no) {
+      return { clear: true, message: 'Tudo bem. Quando quiser, envie *recebo 3000 todo dia 5*.' };
+    }
+
+    const [, amount, day] = normalizedCommand(text).match(INCOME_ANSWER) || [];
+    const value = amount && parsePositiveMoney(amount);
+
+    if (!value || value > MAX_VALUE) {
+      return null;
+    }
+
+    await financeData.commit(sessionTag(session), {
+      'perfilFinanceiro/rendaMensal': value,
+      ...(validDay(day) ? { 'perfilFinanceiro/diaRecebimento': validDay(day) } : {}),
+      'perfilFinanceiro/updatedAt': now().toISOString(),
+    });
+
+    return await advise(session);
   }
 
   async function setGoal(session, cents) {
@@ -188,6 +235,10 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
 
   function progressLine({ goalCents: goal, month, savings }) {
     const saved = savedTowardsGoal(savings, { from: month });
+
+    if (saved < 0) {
+      return `Neste mês você tirou ${formatShort(-saved)} a mais do que guardou.`;
+    }
 
     if (!goal) {
       return `Neste mês você já guardou ${formatShort(saved)}. Para ter uma meta: *quanto devo guardar?*`;
@@ -285,7 +336,7 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
     return [
       '🐷 *O que você já guardou*',
       progressLine(situation),
-      `Em ${year}: ${formatShort(inYear)}.`,
+      ...(inYear > 0 ? [`Em ${year}: ${formatShort(inYear)}.`] : []),
       ...(reserve > 0 ? [`Reserva de emergência: ${formatShort(reserve)}.`] : []),
       ...(savedFor('anual') > 0 ? [`Para despesas anuais: ${formatShort(savedFor('anual'))}.`] : []),
       ...(savedFor('meta') > 0 ? [`Nas suas metas: ${formatShort(savedFor('meta'))}. Para ver: *minhas metas*.`] : []),
@@ -334,7 +385,7 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
     return await actions[command.action]();
   }
 
-  return { advise, process, reply };
+  return { advise, process, reply, replyIncome };
 }
 
 module.exports = { SAVINGS_PLACE, createSavingsAdviceService, parseSavingsCommand };

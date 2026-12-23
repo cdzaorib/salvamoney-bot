@@ -1,5 +1,8 @@
 'use strict';
 
+const { takeDate } = require('./bot/relative-date');
+const { normalizeText } = require('./bot/text-utils');
+
 function parseMoney(raw) {
   const c = String(raw || '')
     .replace(/r\$/gi, '')
@@ -19,114 +22,197 @@ function parseMoney(raw) {
   return isFinite(v) ? v : null;
 }
 
+const MONEY = '(?:R\\$\\s*)?\\d{1,3}(?:\\.\\d{3})*(?:[,.]\\d{1,2})?|(?:R\\$\\s*)?\\d+(?:[,.]\\d{1,2})?';
+const OPENING = /^(?:(?:eu|e|j[aá]|tamb[eé]m|ent[aã]o|a[ií]|agora|olha|opa|oi|acabei de|acabo de)[,:]?\s+)+/i;
+const PLACE = '(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[aoô]|para)';
+// "dei 20 pro flanelinha" e "foi 30 o uber" são gastos; "dei 2 voltas" não é.
+const SPENT = new RegExp(`^(?:(?:gastei|gasto|paguei|comprei|parcelei|lancei|registr(?:ar|e|a)|anot(?:ar|e|a))\\b(?:\\s+a[ií](?=\\s))?(?:\\s+parcelad[oa]\\b)?` +
+  `|(?:passei|torrei|deixei|dei|mandei|desembolsei)(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?${PLACE}\\s)` +
+  `|(?:foi|foram|deu|custou|ficou|saiu)(?:\\s+por)?(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?[oa]s?\\s))\\s*`, 'i');
+const JUST_SPENT = /^(?:gastar|pagar|comprar)\s+/i;
+const ABOUT = /^(?:uns|umas|cerca de|mais ou menos|quase|s[oó]|por volta de|em torno de)\s+(?=(?:R\$\s*)?\d)/i;
+// Sem "gastei" na frente, "35 uber" é um gasto. "Agora ganho 4000", "tenho que pagar 900 de IPTU",
+// "emprestei 50 pro Carlos" e "50 reais é muito?" têm valor, mas falam de outra coisa.
+const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|\\b(?:${[
+  'ganh(?:o|a|ei|ar|ando)', 'receb(?:o|e|i|er|endo)', 'salarios?', 'emprego', 'promovid[oa]', 'entrou', 'sobrou', 'sobra',
+  'tenho', 'tem que', 'preciso', 'precisa', 'vou', 'vai', 'vamos', 'quero', 'queria', 'pretendo', 'devo', 'posso', 'consigo', 'amanha',
+  'lembr(?:a|ar|e|ete)', 'avis(?:a|ar|e)', 'guard(?:ei|ar|ando)', 'junt(?:ei|ar|ando)', 'economiz(?:ei|ar|ando)', 'poup(?:ei|ar)',
+  'invest(?:i|ir|indo)', '(?:mov|pag|pass|tir|bot|coloc|cobr|compr|envi|mand|mud|troc|transfer)[aei]r', 'divid\\w+', 'rach\\w+',
+  'emprestei', 'joguei', 'botei', 'coloquei', 'pus', 'vendi', 'perdi', 'achei', 'cobrei', 'devolv\\w+', 'falt(?:a|ou)',
+  'sera', 'quanto', 'quando', 'quais', 'qual', 'onde', 'como', 'por ?que', 'saldo', 'limite', 'custam?',
+  'e (?:de )?(?:r\\$ ?)?\\d[\\d.,]*',
+].join('|')})\\b`);
 // "paguei 600 de IPVA" e "gastei 50 com uber" falam do IPVA e do uber.
 const LINK_WORDS = /^(?:(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[ao]|para) )+(?:(?:os?|as?|uma?s?|uns) )?/i;
+const UNIT = /^(?:dias?|m[eê]s|meses|anos?|horas?|vezes|parcelas?|por cento)\b/i;
+const ANOTHER_AMOUNT = /(?:^|\s)(?:e|mais|\+)\s+(?:R\$\s*)?\d|,\s+(?:R\$\s*)?\d/i;
+// "mercado 50, uber 20 e feira" é uma lista, não o nome de um lugar.
+const LIST_LEFTOVER = /\D\d.*(?:,| e ).|(?:,| e ).*\d/i;
+// "No débito" e "no pix" dizem como foi pago, não onde. No cartão, o dinheiro só sai na fatura.
+const PAYMENT = /(?:^|\s)(?:(?:n[oa]|em|com o|pelo|via)\s+(?:(cart[aã]o\s+de\s+d[eé]bito|d[eé]bito|pix|dinheiro|esp[eé]cie)|(cart[aã]o(?:\s+de\s+cr[eé]dito)?|cr[eé]dito(?!\s+d[eoa]\b)))(?=\s|$)|(?<!\bd[eoa]\s)(?:(d[eé]bito|pix)|(cr[eé]dito))$|[aà]\s+vista(?=\s|$))/i;
 
-function parsearGasto(texto) {
-  const t = String(texto || '')
-    .trim()
-    .replace(/^(gastei|gasto|paguei|comprei|lancei|registrar|registre)\s*/i, '')
-    .replace(/\b(reais?|conto|contos)\b/gi, '')
+function cleanText(text) {
+  return text
+    .replace(/(\d)\s*(?:reais|real|contos?|pilas?|mangos?)\b/gi, '$1')
+    .replace(/\b(?:reais?|contos?)\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
-
-  const mp = '(?:R\\$\\s*)?\\d{1,3}(?:\\.\\d{3})*(?:[,.]\\d{1,2})?|(?:R\\$\\s*)?\\d+(?:[,.]\\d{1,2})?';
-
-  let m = t.match(new RegExp(`^(${mp})\\s+(.+)$`, 'i'));
-
-  if (m) {
-    const v = parseMoney(m[1]);
-    const d = (m[2].replace(LINK_WORDS, '') || m[2]).trim();
-
-    if (v && v > 0 && d) {
-      return { valor: v, desc: d };
-    }
-  }
-
-  m = t.match(new RegExp(`^(.+?)\\s+(${mp})$`, 'i'));
-
-  if (m) {
-    const v = parseMoney(m[2]);
-    // "comprei um tênis de 300" fala do tênis, não de "um tênis de".
-    const d = m[1].replace(/^(no|na|em|um|uma|uns|umas)\s+/i, '').replace(/\s+(?:de|por|no valor de|custou|deu)$/i, '').trim();
-
-    if (v && v > 0 && d) {
-      return { valor: v, desc: d };
-    }
-  }
-
-  return null;
 }
 
-// "comprei um tênis de 300 em 3x" traz o total; "comprei uma TV em 10x de 200", o valor de cada parcela.
-const BOUGHT = '^(?:gastei|paguei|comprei|parcelei)\\s+(?:(?:um|uma|uns|umas|o|a)\\s+)?';
-const AMOUNT = '(?:R\\$\\s*)?(\\d[\\d.,]*)(?:\\s+reais)?';
-const TIMES = '(?:parcelad[oa]\\s+)?em\\s+(\\d{1,2})\\s*(?:x|vezes)';
-const TOTAL_IN_INSTALLMENTS = new RegExp(`${BOUGHT}(\\D+?)\\s+(?:de|por|no valor de)\\s+${AMOUNT},?\\s+${TIMES}\\b`, 'i');
-const INSTALLMENTS_OF = new RegExp(`${BOUGHT}(\\D+?),?\\s+${TIMES}\\s+de\\s+${AMOUNT}$`, 'i');
+function takePayment(text) {
+  const match = text.match(PAYMENT);
+  const rest = match ? text.replace(match[0], ' ').replace(/\s+/g, ' ').trim() : text;
 
-function naturalInstallment(text) {
-  const total = text.match(TOTAL_IN_INSTALLMENTS);
+  return { conta: match?.[2] || match?.[4] ? 'cartao' : null, rest };
+}
 
-  if (total) {
-    return { desc: total[1].trim(), parcelas: Number(total[3]), valor: parseMoney(total[2]) };
+function placeName(text) {
+  return (text.replace(LINK_WORDS, '') || text).replace(/[\s,.;:]+$/, '').trim();
+}
+
+// "comprei um tênis de 300" fala do tênis, não de "um tênis de".
+function itemName(text) {
+  return text.replace(/^(?:n?[oa]s?|em|um|uma|uns|umas|meu|minha)\s+/i, '').replace(/[\s,:]*(?:\s(?:de|por|no valor de|custou|deu|foi|ficou|saiu(?: por)?))?[\s,:]*$/i, '').trim();
+}
+
+// "Dia 10" é uma data e "em 2027" é um ano.
+function isDate(before, amount) {
+  return /\bdia$/i.test(before) || (/\b(?:em|at[eé]|desde|pa?ra)$/i.test(before) && /^(?:19|20)\d{2}$/.test(amount));
+}
+
+// "2 pizzas por 80", "3 camisetas 90" e "1 kg de carne 45": o primeiro número é a quantidade.
+const QUANTITY = '(?:1\\s|\\d{1,3}\\s+(?=\\p{L}+s\\s)|\\d+(?:[.,]\\d+)?\\s*(?=(?:kg|g|ml|l|un|lt)\\s))\\s*(?!(?:[dn]?[oa]s?|de|pr[ao]s?|para|com|em|uns|umas)\\s)';
+const SEVERAL = new RegExp(`^(${QUANTITY}.+?)\\s+(?:(de|por|deu|custou|custaram)\\s+)?(${MONEY})(?:\\s+(${PLACE}\\s+.+))?$`, 'iu');
+
+function amountAndName(text, isExplicit) {
+  const several = text.match(SEVERAL);
+
+  if (several) {
+    // Em "2 livros de 40", não dá para saber se 40 é o total.
+    return several[2]?.toLowerCase() === 'de' && !/^1\s/.test(several[1]) ? null : { desc: [several[1], several[4]].filter(Boolean).join(' '), valor: parseMoney(several[3]) };
   }
 
-  const each = text.match(INSTALLMENTS_OF);
+  const first = text.match(new RegExp(`^(${MONEY})\\s+(.+)$`, 'i'));
 
-  return each
-    ? { desc: each[1].trim(), parcelas: Number(each[2]), valor: Math.round(parseMoney(each[3]) * 100) * Number(each[2]) / 100 }
+  if (first && !UNIT.test(first[2])) {
+    return { desc: placeName(first[2]).replace(/^[oa]s?\s+/i, ''), valor: parseMoney(first[1]) };
+  }
+
+  const last = text.match(new RegExp(`^(.+?)\\s+(${MONEY})$`, 'i'));
+
+  if (last) {
+    return isDate(last[1], last[2]) ? null : { desc: itemName(last[1]), valor: parseMoney(last[2]) };
+  }
+
+  // "comprei pão 8 na padaria". Sem o verbo, só vale um nome curto: "uber 20 no inter".
+  const middle = text.match(new RegExp(`^(${isExplicit ? '\\D+?' : '(?!(?:l[aá]|hoje|se|foi|foram|deu|eu|n[oó]s|me) )\\p{L}+(?:\\s\\p{L}+)?'})\\s+(${MONEY})\\s+(${PLACE}\\s+.+)$`, 'iu'));
+
+  return middle ? { desc: `${itemName(middle[1])} ${middle[3]}`, valor: parseMoney(middle[2]) } : null;
+}
+
+// Lê um gasto escrito do jeito de cada pessoa. Com `hoje`, entende também "ontem" e "dia 20".
+function parsearGasto(texto, hoje = '') {
+  const { ahead, date, rest } = hoje ? takeDate(texto, hoje) : { rest: String(texto || '').trim() };
+  const opened = rest.replace(OPENING, '');
+  const verb = opened.match(SPENT) || (opened !== rest && /acab[eo]i? de/i.test(rest) && opened.match(JUST_SPENT));
+
+  if (!verb && (ahead || NOT_SPENT.test(normalizeText(texto)))) {
+    return null;
+  }
+
+  const text = cleanText(verb ? opened.slice(verb[0].length) : opened).replace(ABOUT, '');
+  const paid = takePayment(text);
+  // "gastei 120 no cartão": sem o lugar, o jeito de pagar é tudo o que a pessoa contou.
+  const found = [paid.rest, text].map((option) => amountAndName(option, Boolean(verb))).find((option) => option?.desc && option.valor > 0);
+
+  if (!found || ANOTHER_AMOUNT.test(found.desc) || LIST_LEFTOVER.test(found.desc)) {
+    return null;
+  }
+
+  return { ...found, ...(date && date !== hoje ? { data: date } : {}), ...(paid.conta ? { conta: paid.conta } : {}) };
+}
+
+const VAGUE = /\b(?:muito|demais|pouco|tudo|nada|menos|mais|bastante|tanto|besteiras?|gastos?|despesas?|compras?|cobrancas?|dinheiro|errado|algo|algum\w*|coisas?|isso|isto|aqui)\b/;
+
+// "Gastei 50" e "paguei a luz": devolve o que já se sabe, para perguntar só o que falta.
+function parsearGastoIncompleto(texto, hoje = '') {
+  const { date, rest } = hoje ? takeDate(texto, hoje) : { rest: String(texto || '').trim() };
+  const opened = rest.replace(OPENING, '');
+  const verb = opened.match(SPENT);
+
+  if (!verb || /\?\s*$/.test(texto)) {
+    return null;
+  }
+
+  const paid = takePayment(cleanText(opened.slice(verb[0].length)).replace(ABOUT, ''));
+  const known = { ...(date && date !== hoje ? { data: date } : {}), ...(paid.conta ? { conta: paid.conta } : {}) };
+
+  if (new RegExp(`^(?:${MONEY})$`, 'i').test(paid.rest)) {
+    return parseMoney(paid.rest) > 0 ? { ...known, valor: parseMoney(paid.rest) } : null;
+  }
+
+  const desc = placeName(itemName(paid.rest));
+
+  return desc && !/\d/.test(desc) && desc.split(' ').length <= 4 && !VAGUE.test(normalizeText(desc)) ? { ...known, desc } : null;
+}
+
+// "20 no uber", "uber 20" e "35 uber". Em "2 pizzas", o número é a quantidade.
+const CLEAR_AMOUNT = new RegExp([
+  '^R\\$\\s*\\d', `^(?:${MONEY})\\s+(?:reais|real|contos?|${PLACE})\\s`, '^(?:\\d{2,}|\\d+[.,]\\d{2})\\s+\\p{L}+(?<!s)$',
+  `^\\D+\\s(?:${MONEY})(?:\\s+(?:reais|contos?))?(?:\\s+${PLACE}\\s.+)?$`,
+].join('|'), 'iu');
+const NEXT_EXPENSE = /\s*(?:\n|;|,(?!\d)|\s(?:e|mais|\+)\s(?:mais\s)?)\s*/i;
+
+// "gastei 20 no uber e 30 no almoço" ou uma lista com um gasto por linha. Se uma parte não for
+// clara, nada é lido: anotar metade seria pior do que perguntar.
+function parsearVariosGastos(texto, hoje = '') {
+  const list = String(texto || '').trim().replace(/^[^\n\d]*:\s*\n/, '');
+  const { date, rest } = hoje && !list.includes('\n') ? takeDate(list, hoje) : { rest: list };
+  const opened = rest.replace(OPENING, '');
+  const verb = opened.match(SPENT)?.[0] || '';
+  const parts = opened.slice(verb.length).split(NEXT_EXPENSE).map((part) => part.replace(/^[-•*]\s*/, '').trim()).filter(Boolean);
+  const expenses = parts.map((part) => {
+    const said = part.replace(SPENT, '');
+    const isClear = CLEAR_AMOUNT.test(hoje ? takeDate(said, hoje).rest : said);
+
+    return isClear ? parsearGasto(verb || part !== said ? `gastei ${said}` : said, hoje) : null;
+  });
+
+  return expenses.length > 1 && expenses.every(Boolean)
+    ? expenses.map((expense) => ({ ...(date && date !== hoje ? { data: date } : {}), ...expense }))
     : null;
 }
 
-function parsearParcelamento(texto) {
-  const natural = naturalInstallment(String(texto || '').trim());
+// "em 10x", "em 10 vezes" ou "em 10x de 200", que traz o valor de cada parcela.
+const PLAN = new RegExp(`(?:,?\\s*parcelad[oa])?,?\\s*\\b(?:em\\s+)?(\\d{1,2})\\s*(?:x|vezes|parcelas)\\b(?:\\s+(?:iguais\\s+)?de\\s+(${MONEY})(?:\\s+reais)?)?(?:\\s+sem juros)?`, 'i');
 
-  if (natural) {
-    return natural;
+function parsearParcelamento(texto, hoje = '') {
+  const text = String(texto || '').trim();
+  const plan = text.match(PLAN);
+
+  if (!plan) {
+    return null;
   }
 
-  let m = String(texto || '').match(
-    /(?:parcelei|comprei parcelado?)\s+([\d.,]+)\s+(.+?)\s+em\s+(\d+)\s*[xX]/i
-  );
+  const parcelas = Number(plan[1]);
+  const rest = text.replace(plan[0], ' ').replace(/\s+/g, ' ').trim();
+  // Sem o total na frase, um valor simbólico só para ler o nome e a data.
+  const gasto = parsearGasto(plan[2] ? `${rest} 1` : rest, hoje);
 
-  if (m) {
-    return {
-      valor: parseMoney(m[1]),
-      desc: m[2].trim(),
-      parcelas: parseInt(m[3], 10),
-    };
+  if (!gasto) {
+    return null;
   }
 
-  m = String(texto || '').match(
-    /(?:parcelei|comprei parcelado?)\s+(.+?)\s+([\d.,]+)\s+em\s+(\d+)\s*[xX]/i
-  );
+  const { data, desc } = gasto;
+  const valor = plan[2] ? Math.round(parseMoney(plan[2]) * 100) * parcelas / 100 : gasto.valor;
 
-  if (m) {
-    return {
-      valor: parseMoney(m[2]),
-      desc: m[1].trim(),
-      parcelas: parseInt(m[3], 10),
-    };
-  }
-
-  m = String(texto || '').match(
-    /(?:gastei|paguei|comprei)\s+([\d.,]+)\s+em\s+(\d+)\s*[xX]\s+(?:no|na|em)\s+(.+)/i
-  );
-
-  if (m) {
-    return {
-      valor: parseMoney(m[1]),
-      desc: m[3].trim(),
-      parcelas: parseInt(m[2], 10),
-    };
-  }
-
-  return null;
+  return { desc, parcelas, valor, ...(data ? { data } : {}) };
 }
 
 module.exports = {
   parseMoney,
   parsearGasto,
+  parsearGastoIncompleto,
   parsearParcelamento,
+  parsearVariosGastos,
 };

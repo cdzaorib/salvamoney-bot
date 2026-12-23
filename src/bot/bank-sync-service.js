@@ -37,10 +37,14 @@ function bankWarnings({ missingValue, partial, problems }) {
   ].filter(Boolean);
 }
 
+const OWN = '(?:(?:com |d[oa]s? |n[oa]s? |de )?(?:[oa]s? )?(?:meus? |minhas? )?)';
+const BANK = '(?:bancos?|contas?(?: do banco)?|cart(?:ao|oes)|pluggy|banco do brasil|bradesco|c6|caixa|inter|itau|mercado pago|neon|nubank|picpay|santander|sicoob|sicredi)';
+// "conciliar banco", "sincroniza com meu banco", "puxa minhas compras do nubank".
+const SYNC = new RegExp(`^(?:me )?(?:(?:concili|sincroniz|atualiz|import|pux|busc)a[r]?|revisar) (?:${OWN}(?:gastos?|compras?|extratos?|transacoes|movimentacoes|lancamentos) )?${OWN}${BANK}(?: ${BANK})?(?: (?:dos |de )?(?:ultimos )?(\\d{1,3}) dias)?$`);
+
 function parseSyncCommand(text) {
   const command = normalizedCommand(text);
-  const sync = command.match(/^(?:conciliar|sincronizar|atualizar|importar|revisar)(?: (?:gastos do |extrato do |o |os |meu |meus |minhas |a )?(?:bancos?|contas?|cartao|cartoes|pluggy))(?: (?:dos |de )?(?:ultimos )?(\d{1,3}) dias)?$/) ||
-    command.match(/^(?:conciliar|conciliacao|conciliacao bancaria)$/);
+  const sync = command.match(SYNC) || command.match(/^(?:conciliar|conciliacao|conciliacao bancaria)$/);
 
   if (sync) {
     return { action: 'sync', days: sync[1] ? Math.min(Math.max(Number(sync[1]), 7), MAX_DAYS) : null };

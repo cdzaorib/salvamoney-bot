@@ -2,6 +2,8 @@
 
 const { parseMoney } = require('../expense-parser');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { parseIncome } = require('./income-parser');
+const { takeDate } = require('./relative-date');
 const { normalizeText } = require('./text-utils');
 
 const FINANCIAL_PROFILE_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -99,11 +101,30 @@ function isPositiveMoney(value) {
   return Number.isFinite(Number(value)) && Number(value) > 0;
 }
 
-function isIncomeCommand(command) {
-  return /^(recebo|ganho)\b/.test(command) ||
-    /^meu salario\b/.test(command) ||
-    /^minha renda\b/.test(command) ||
-    /^renda mensal\b/.test(command);
+function parseIncomeCommand(text) {
+  const income = parseIncome(text);
+
+  if (!income || income.ask) {
+    return income && { error: income.ask };
+  }
+
+  if (income.extra) {
+    return { action: 'extra', value: income.extra };
+  }
+
+  if (income.day !== undefined && !isValidDay(income.day)) {
+    return { error: 'Informe um dia de recebimento entre 1 e 31.' };
+  }
+
+  return {
+    action: 'update',
+    fields: {
+      ...(income.value ? { rendaMensal: income.value } : {}),
+      ...(income.day ? { diaRecebimento: income.day } : {}),
+    },
+    notes: income.notes,
+    received: income.received === true,
+  };
 }
 
 function isCardDueCommand(command) {
@@ -128,41 +149,10 @@ function parseFinancialProfileCommand(text) {
     };
   }
 
-  if (isIncomeCommand(command)) {
-    const money = extractMoney(text);
-    const day = extractDay(text);
-    const fields = {};
+  const income = parseIncomeCommand(text);
 
-    if (money.found) {
-      if (!isPositiveMoney(money.value)) {
-        return {
-          error: 'Informe uma renda mensal positiva. Exemplo: recebo 3000 por mês',
-        };
-      }
-
-      fields.rendaMensal = Number(money.value);
-    }
-
-    if (day.found) {
-      if (!isValidDay(day.value)) {
-        return {
-          error: 'Informe um dia de recebimento entre 1 e 31.',
-        };
-      }
-
-      fields.diaRecebimento = day.value;
-    }
-
-    if (!Object.keys(fields).length) {
-      return {
-        error: 'Não consegui identificar a renda ou o dia de recebimento. Exemplo: recebo 3000 todo dia 5',
-      };
-    }
-
-    return {
-      action: 'update',
-      fields,
-    };
+  if (income) {
+    return income;
   }
 
   if (isCardDueCommand(command)) {
@@ -248,11 +238,23 @@ function profileMessage(profile) {
   ].join('\n');
 }
 
+// Dinheiro avulso não é salário, mas muda o que dá para gastar.
+function extraMoneyMessage(value) {
+  const amount = formatMoney(value).replace(/,00$/, '');
+
+  return [
+    `💵 Boa! Para esses ${amount} contarem no que você pode gastar, me diga quanto tem na conta agora: *tenho 1500 na conta*.`,
+    `Se quiser guardar: *guardei ${amount.replace('R$ ', '')}*.`,
+    'Se for seu salário de todo mês: *recebo 3000 todo dia 5*.',
+  ].join('\n');
+}
+
 function createFinancialProfileService({
   afterIncome = async () => '',
   db,
   firebaseOps,
   now = () => new Date().toISOString(),
+  today = () => '',
 }) {
   const { get, ref, update } = firebaseOps;
 
@@ -275,6 +277,29 @@ function createFinancialProfileService({
     });
   }
 
+  async function save(session, { fields, notes = [], received = false }) {
+    await updateFinancialProfile(session, fields);
+
+    return [
+      [updatedProfileMessage(fields), ...notes].join('\n'),
+      fields.rendaMensal || received ? await afterIncome(session, { received }) : '',
+    ].filter(Boolean).join('\n\n');
+  }
+
+  // "Caiu meu salário": é a hora de guardar. Também serve para aprender o dia de quem não contou.
+  async function salaryArrived(session, { fields, notes }, text) {
+    const profile = await getFinancialProfile(session);
+    const day = today() && Number(takeDate(text, today()).date?.slice(8) || today().slice(8));
+    const news = {
+      ...(fields.rendaMensal && fields.rendaMensal !== profile.rendaMensal ? { rendaMensal: fields.rendaMensal } : {}),
+      ...(day && !profile.diaRecebimento ? { diaRecebimento: day } : {}),
+    };
+
+    return Object.keys(news).length
+      ? await save(session, { fields: news, notes, received: true })
+      : await afterIncome(session, { received: true });
+  }
+
   async function processarPerfilFinanceiro(session, text) {
     const parsed = parseFinancialProfileCommand(text);
 
@@ -294,10 +319,11 @@ function createFinancialProfileService({
       return profileMessage(await getFinancialProfile(session));
     }
 
-    await updateFinancialProfile(session, parsed.fields);
+    if (parsed.action === 'extra') {
+      return extraMoneyMessage(parsed.value);
+    }
 
-    return [updatedProfileMessage(parsed.fields), parsed.fields.rendaMensal ? await afterIncome(session) : '']
-      .filter(Boolean).join('\n\n');
+    return parsed.received ? await salaryArrived(session, parsed, text) : await save(session, parsed);
   }
 
   return {

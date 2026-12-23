@@ -2,9 +2,11 @@
 
 const { daysBetween, isBillDescription } = require('../bank/classify');
 const { isCardPurchase } = require('../services/transaction-store');
+const { nameMatches } = require('./annual-expense');
 const { addDaysIso } = require('./card-cycle');
 const { looksRepeated } = require('./duplicate-finder');
-const { formatDateBr, formatMoney, normalizedCommand, toCents } = require('./finance-utils');
+const { MONEY_TEXT, formatDateBr, formatMoney, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
+const { normalizeText } = require('./text-utils');
 const { sessionTag } = require('./user-data');
 
 const CARD_HISTORY_DAYS = 45;
@@ -16,6 +18,39 @@ function parseBillPreference(text) {
   const match = normalizedCommand(text).match(/^(nao )?(?:contar|somar|conte|some) (?:a )?fatura (?:como gasto|nos gastos)$/);
 
   return match ? { count: !match[1] } : null;
+}
+
+// "Uber no nubank" e "lanche no cartão nubank" dizem em qual fatura a compra entra.
+function takeCard({ conta, desc }, cards) {
+  const words = desc.split(' ');
+  const plain = words.map(normalizeText);
+
+  for (const { apelido, id } of cards) {
+    const name = normalizeText(apelido).split(/\s+/);
+    const at = plain.findIndex((_, index) => name.every((part, offset) => plain[index + offset] === part));
+    const isLinked = /^(?:n[oa]|pel[oa]|com)$/.test(plain[at - 1]);
+    const isFirst = at === 0 && /^(?:n?[oa]s?|em|com|d[eoa]s?|uma?|uns|umas)$/.test(plain[name.length]);
+
+    if (at >= 0 && (isLinked || isFirst || (at > 0 && conta === 'cartao'))) {
+      const rest = [...words.slice(0, isLinked ? at - 1 : at), ...words.slice(at + name.length + Number(isFirst))].join(' ');
+
+      return rest ? { cartaoId: id, cartaoNome: apelido, conta: 'cartao', desc: rest } : null;
+    }
+  }
+
+  return null;
+}
+
+const AMOUNT_ANSWER = new RegExp(`^(?:(?:foi|foram|deu|custou|paguei|gastei|uns|umas|mais ou menos|cerca de|e|so) )*(${MONEY_TEXT})(?: reais)?$`, 'i');
+const NAME_START = /^(?:(?:foi|gastei|paguei|comprei) )?(?:(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[ao]|para) )?(?:(?:os?|as?|uma?) )?/i;
+// Outro pedido no lugar da resposta: "ajuda", "meus gastos", "quanto posso gastar".
+const NOT_A_NAME = /[\d?]|^(?:ajuda|menu|comandos|ver|meus?|minhas?|quant[oa]s?|qua(?:l|is)|como|onde|quando|resumo|relatorio|fechamento|revisar|painel|metas?|perfil|gastos?|list\w+|hoje|apagar|desfazer|conciliar|assinaturas|simular|investir|guard\w+|receb\w+|ganh\w+|ativar|desativar|sair|oi|ola|bom|boa|obrigad[oa]|valeu|ok|sim|nao)\b/;
+
+function answeredName(text) {
+  const answer = String(text || '').trim().replace(/[.!]+$/, '');
+  const name = answer.replace(NAME_START, '');
+
+  return name && name.split(/\s+/).length <= 4 && !NOT_A_NAME.test(normalizeText(answer)) ? name : '';
 }
 
 // Cuida do gasto digitado: pagar a fatura não é gastar de novo e o que já veio do
@@ -40,6 +75,21 @@ function createExpenseGuard({ dateUtils, financeData, now = () => new Date(), re
 
     return expenses.some((expense) => isCardPurchase(expense) && expense.date <= date &&
       daysBetween(expense.date, date) <= CARD_HISTORY_DAYS);
+  }
+
+  // Completa o gasto com o cartão que a pessoa citou, entre os que ela cadastrou.
+  async function withCard(session, expense) {
+    const desc = String(expense.desc || expense.descricao || '').trim();
+
+    if (!desc || isBillDescription(desc)) {
+      return expense;
+    }
+
+    const cards = Object.entries((await financeData.read(sessionTag(session), 'cartoes')) || {})
+      .filter(([, card]) => card?.apelido).map(([id, { apelido }]) => ({ apelido, id }))
+      .sort((a, b) => b.apelido.length - a.apelido.length);
+
+    return { ...expense, ...takeCard({ ...expense, desc }, cards) };
   }
 
   async function beforeExpense(session, expense) {
@@ -99,6 +149,39 @@ function createExpenseGuard({ dateUtils, financeData, now = () => new Date(), re
     return /^\d+$/.test(command) ? 'Responda *1* ou *2*.' : null;
   }
 
+  // "Gastei 50" e "paguei a luz": pergunta só o que falta. Conta fixa já tem o valor.
+  async function askMissing(session, known) {
+    const pending = { ...known, acao: 'gasto', validadeMin: 10 };
+
+    if (known.valor) {
+      return { message: `${formatMoney(known.valor)} com o quê? 💸 Responda, por exemplo: *mercado*.`, pending };
+    }
+
+    const fixed = Object.values((await financeData.read(sessionTag(session), 'fixos')) || {})
+      .find((item) => item?.desc && toCents(item.value) > 0 && nameMatches(known.desc, item.desc));
+
+    return {
+      message: `Quanto foi *${known.desc}*? 💸${fixed ? `\nSe foi ${formatMoney(fixed.value)}, como no gasto fixo, responda *sim*.` : ''}`,
+      pending: { ...pending, ...(fixed ? { sugestao: Number(fixed.value) } : {}) },
+    };
+  }
+
+  // Devolve o gasto completo, uma mensagem ou null, se a pessoa mudou de assunto.
+  function completeExpense({ conta, data, desc, sugestao, valor }, text, { yes }) {
+    const known = { ...(conta ? { conta } : {}), ...(data ? { data } : {}) };
+
+    if (valor) {
+      const name = answeredName(text);
+
+      return name ? { expense: { ...known, desc: name, valor } } : null;
+    }
+
+    const typed = normalizedCommand(text).match(AMOUNT_ANSWER);
+    const amount = typed ? parsePositiveMoney(typed[1]) : yes && sugestao;
+
+    return amount ? { expense: { ...known, desc, valor: amount } } : yes && 'Quanto foi? Responda só o valor, como *50*.';
+  }
+
   async function process(session, text) {
     const command = parseBillPreference(text);
 
@@ -149,7 +232,7 @@ function createExpenseGuard({ dateUtils, financeData, now = () => new Date(), re
       : '';
   }
 
-  return { beforeExpense, duplicateWarning, process, replyBill };
+  return { askMissing, beforeExpense, completeExpense, duplicateWarning, process, replyBill, withCard };
 }
 
 module.exports = { createExpenseGuard };

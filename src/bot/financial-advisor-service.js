@@ -27,7 +27,7 @@ function roundMoney(value) {
   return Math.round(Number(value || 0) * 100) / 100;
 }
 
-function previousMonthDate(dateUtils, date = new Date()) {
+function previousMonthDate(dateUtils, date) {
   const parts = dateUtils.dateParts(date);
 
   return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 2, 15, 12));

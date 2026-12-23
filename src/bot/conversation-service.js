@@ -15,7 +15,7 @@ const { relativeDateIso } = require('./relative-date');
 const DESCRIPTION_STOP_WORDS = new Set([
   'a', 'o', 'as', 'os', 'um', 'uma', 'de', 'do', 'da', 'dos', 'das', 'no', 'na', 'nos', 'nas', 'em', 'com', 'pra', 'pro',
   'para', 'por', 'e', 'eu', 'me', 'meu', 'minha', 'hoje', 'ontem', 'anteontem', 'reais', 'real', 'conto', 'contos', 'pila',
-  'gastei', 'gasto', 'torrei', 'paguei', 'comprei', 'foi', 'deu', 'custou', 'saiu', 'rolou', 'mandei', 'dei', 'lancei',
+  'gastei', 'gasto', 'torrei', 'paguei', 'comprei', 'foi', 'foram', 'se', 'deu', 'custou', 'saiu', 'rolou', 'mandei', 'dei', 'lancei',
   'uns', 'umas', 'tipo', 'quase', 'cerca', 'mais', 'menos', 'ai', 'la', 'so', 'tipo', 'mano', 'ne',
 ]);
 

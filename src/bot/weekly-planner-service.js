@@ -71,7 +71,7 @@ function summarizeCategories(expenses) {
     .sort((a, b) => b.total - a.total || a.categoria.localeCompare(b.categoria));
 }
 
-function dateMetrics(dateUtils, date = new Date()) {
+function dateMetrics(dateUtils, date) {
   const parts = dateUtils.dateParts(date);
   const year = Number(parts.year);
   const month = Number(parts.month);

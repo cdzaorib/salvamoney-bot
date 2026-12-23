@@ -15,8 +15,8 @@ const MESES = [
   'Dezembro',
 ];
 
-function createDateUtils({ monthIndexMode, timeZone }) {
-  function dateParts(date = new Date()) {
+function createDateUtils({ monthIndexMode, now = () => new Date(), timeZone }) {
+  function dateParts(date = now()) {
     return Object.fromEntries(
       new Intl.DateTimeFormat('en-CA', {
         timeZone,
@@ -30,14 +30,14 @@ function createDateUtils({ monthIndexMode, timeZone }) {
     );
   }
 
-  function monthKey(date = new Date()) {
+  function monthKey(date = now()) {
     const parts = dateParts(date);
     const month = monthIndexMode === 'one' ? Number(parts.month) : Number(parts.month) - 1;
 
     return `${parts.year}_${month}`;
   }
 
-  function todayIso(date = new Date()) {
+  function todayIso(date = now()) {
     const parts = dateParts(date);
 
     return `${parts.year}-${parts.month}-${parts.day}`;

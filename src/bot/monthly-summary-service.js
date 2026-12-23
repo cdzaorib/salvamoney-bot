@@ -76,13 +76,13 @@ function summarizeExpenses(expenses) {
   };
 }
 
-function monthName(dateUtils, date = new Date()) {
+function monthName(dateUtils, date) {
   const parts = dateUtils.dateParts(date);
 
   return MESES[Number(parts.month) - 1].toLowerCase();
 }
 
-function previousMonthDate(dateUtils, date = new Date()) {
+function previousMonthDate(dateUtils, date) {
   const parts = dateUtils.dateParts(date);
 
   return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 2, 15, 12));

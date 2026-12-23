@@ -360,7 +360,8 @@ function parseChargePaidCommand(command) {
   }
 
   match = command.match(/^recebi(?:\s+o\s+pagamento\s+da)?\s+cobranca\s+(\d+)$/) ||
-    command.match(/^recebi\s+(\d+)$/);
+    // "recebi 2" é a cobrança da lista; "recebi 3000" é dinheiro que entrou.
+    command.match(/^recebi\s+(\d{1,2})$/);
 
   if (match) {
     return {
