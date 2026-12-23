@@ -30,6 +30,16 @@ function isCardPurchase(item) {
   return Boolean(item && (item.conta === 'cartao' || item.origem === 'fatura_csv' || item.cartaoId || item.parcelaId));
 }
 
+// Veio pronta do banco ou da fatura, com o valor exato e o nome do extrato.
+function isImported(item) {
+  return item?.origem === 'banco' || item?.origem === 'fatura_csv';
+}
+
+// Conta dividida ou cobrança: outra pessoa depende deste valor.
+function isShared(item) {
+  return item?.origem === 'cobranca' || item?.origem === 'divisao';
+}
+
 function splitExpensesByPaymentStatus(expenses = []) {
   return expenses.reduce((result, expense) => {
     const target = isPendingChargeCommitment(expense)
@@ -275,7 +285,9 @@ function createTransactionStore({
 module.exports = {
   createTransactionStore,
   isCardPurchase,
+  isImported,
   isCountableExpense,
   isPendingChargeCommitment,
+  isShared,
   splitExpensesByPaymentStatus,
 };

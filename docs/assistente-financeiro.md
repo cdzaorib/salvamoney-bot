@@ -51,7 +51,8 @@ O bot procura nos três últimos meses, com ou sem banco conectado:
 
 - o mesmo parcelamento ou a mesma parcela lançados duas vezes;
 - a compra anotada inteira e também em parcelas;
-- a mesma compra anotada à mão e trazida pelo banco ou pela fatura em CSV;
+- a mesma compra anotada à mão e trazida pelo banco ou pela fatura em CSV, mesmo que a pessoa tenha arredondado o valor;
+- a conta anotada inteira e depois dividida com alguém. Nesse caso, o bot pergunta logo depois da divisão;
 - a mesma mensagem enviada duas vezes em poucos minutos;
 - duas cobranças iguais do mesmo lugar no mesmo dia, para conferir com a loja;
 - o pagamento da fatura anotado como gasto quando as compras do cartão já contaram.

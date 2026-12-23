@@ -368,6 +368,17 @@ function createCopilotService({
       : null;
   }
 
+  // A conta dividida podia já estar nos gastos. Uma falha aqui não desfaz a divisão.
+  async function afterSplit(session, splitId) {
+    try {
+      return await inOrder(sessionTag(session), async () =>
+        await respond(session.phone, session, await review.askAboutSplit(session, splitId)));
+    } catch {
+      logger.error?.('[divisao] falha ao procurar a mesma conta nos gastos.');
+      return null;
+    }
+  }
+
   // Repetição, despesa anual paga e aumento de assinatura. Uma falha aqui não desfaz o registro.
   async function afterExpense(session, expense) {
     const notes = await Promise.all([expenseGuard.duplicateWarning, annual.afterExpense, subscriptions.afterExpense].map(async (check) => {
@@ -402,6 +413,7 @@ function createCopilotService({
   return {
     afterExpense,
     afterIncome,
+    afterSplit,
     askExpense,
     askMissing,
     beforeExpense,

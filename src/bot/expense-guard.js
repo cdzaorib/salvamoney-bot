@@ -1,10 +1,10 @@
 'use strict';
 
 const { daysBetween, isBillDescription } = require('../bank/classify');
-const { isCardPurchase } = require('../services/transaction-store');
+const { isCardPurchase, isImported } = require('../services/transaction-store');
 const { nameMatches } = require('./annual-expense');
 const { addDaysIso } = require('./card-cycle');
-const { looksRepeated } = require('./duplicate-finder');
+const { closeness, looksRepeated } = require('./duplicate-finder');
 const { MONEY_TEXT, formatCents, formatDateBr, formatMoney, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { normalizeText } = require('./text-utils');
 const { sessionTag } = require('./user-data');
@@ -236,11 +236,11 @@ function createExpenseGuard({ dateUtils, financeData, findBillPayment = async ()
     const expenses = await financeData.listExpenses(sessionTag(session), {
       from: addDaysIso(manual.date, -TWIN_DAYS), to: manual.date,
     });
-    const twin = expenses.find((other) => ['banco', 'fatura_csv'].includes(other.origem) && !other.previsto &&
-      toCents(other.value) === toCents(manual.value) && looksRepeated(manual, other));
+    const twins = expenses.filter((other) => isImported(other) && !other.previsto && looksRepeated(manual, other));
+    const twin = twins.find((other) => closeness(manual, other) === 'exact') || twins[0];
 
     return twin
-      ? `⚠️ Esse valor já ${twin.origem === 'banco' ? 'veio do banco' : 'veio da fatura'} em ${formatDateBr(twin.date).slice(0, 5)} como *${twin.desc}*. Se for a mesma compra, envie *revisar*.`
+      ? `⚠️ ${closeness(manual, twin) === 'exact' ? 'Esse valor' : `Uma compra de ${formatMoney(twin.value)}`} já ${twin.origem === 'banco' ? 'veio do banco' : 'veio da fatura'} em ${formatDateBr(twin.date).slice(0, 5)} como *${twin.desc}*. Se for a mesma compra, envie *revisar*.`
       : '';
   }
 

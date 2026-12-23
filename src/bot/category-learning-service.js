@@ -2,6 +2,7 @@
 
 const { TIPOS } = require('../bank/classify');
 const { merchantKey, merchantLabel, sameMerchant } = require('../bank/merchant');
+const { isImported } = require('../services/transaction-store');
 const { addMonthsIso } = require('./card-cycle');
 const { customCategoryId, detectarCategoria, normalizeCategoryName, validCategories } = require('./categories');
 const { canBeCategory, comparable, findCategory, matchesTarget, parseCategoryCommand, parseTarget } = require('./category-command');
@@ -27,10 +28,6 @@ function hasValue(expense, value) {
 
 function placeKey(description) {
   return merchantKey(description) || normalizeText(description);
-}
-
-function isByHand({ origem }) {
-  return origem !== 'banco' && origem !== 'fatura_csv';
 }
 
 function newestFirst(a, b) {
@@ -218,7 +215,7 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
     }
 
     // Sem dizer qual: a última compra anotada pela própria pessoa.
-    return recent.filter((expense) => isByHand(expense) && target.onDay(expense.date) &&
+    return recent.filter((expense) => !isImported(expense) && target.onDay(expense.date) &&
       (!justNow || now().getTime() - Date.parse(expense.createdAt) <= JUST_NOW_MS)).sort(newestFirst).slice(0, 1);
   }
 
@@ -232,13 +229,13 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
       return isLast ? `Qual gasto você quer corrigir? Exemplo: *mudar uber para ${command.name}*.` : null;
     }
 
-    if (expense.parcelaId && isByHand(expense)) {
+    if (expense.parcelaId && !isImported(expense)) {
       const name = expense.desc.replace(/\s*\(\d+\/\d+x?\)$/i, '');
 
       return `*${name}* foi parcelado, então o valor não muda por aqui. Envie *apagar parcelas ${name}* e anote de novo: *${name} ${command.name} em ${expense.parcelaTotal}x*.`;
     }
 
-    if (!isByHand(expense) || expense.divisaoId) {
+    if (isImported(expense) || expense.divisaoId) {
       return `*${expense.desc}* veio ${expense.divisaoId ? 'de uma divisão' : 'do banco'}, então o valor não muda por aqui. Se esse gasto não existe, envie *apagar ${target.names.join(' ') || expense.desc}*.`;
     }
 

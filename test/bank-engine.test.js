@@ -146,6 +146,32 @@ test('sem nome em comum só liga sozinho quando valor e categoria não deixam d�
   assert.equal(run([card('LOJA A1', 3247), card('LOJA B2', 3247)], [expense('presente', 32.47)]).duvidas.length, 2);
 });
 
+test('valor anotado sem os centavos é a mesma compra; na dúvida, pergunta', () => {
+  const outcome = (rows, ...expenses) => {
+    const { duvidas, ligacoes, novas } = run([rows].flat(), expenses);
+
+    return [ligacoes.map(({ row: linked }) => linked.cents), duvidas.map(({ row: doubt }) => doubt.cents), novas.map(({ cents }) => cents)];
+  };
+  const market = (fields) => card('SUPERMERCADO BOM DIA', 9235, fields);
+  const lunch = expense('almoço', 32, { cat: 'Alimentação' });
+
+  // O mesmo nome até o dia seguinte, ou a mesma categoria no mesmo dia.
+  assert.deepEqual(outcome(market({ date: '2026-12-11' }), expense('mercado', 92)), [[9235], [], []]);
+  assert.deepEqual(outcome(card('RESTAURANTE SABOR', 3247), lunch), [[3247], [], []]);
+  assert.deepEqual(outcome(card('UBER *TRIP', 1590), expense('uber', 16)), [[1590], [], []]);
+  // Dias depois, sem nem nome nem categoria em comum, ou arredondado para a dezena.
+  assert.deepEqual(outcome(market({ date: '2026-12-13' }), expense('mercado', 92)), [[], [9235], []]);
+  assert.deepEqual(outcome(card('LOJA XPTO', 7990), expense('presente', 80)), [[], [7990], []]);
+  assert.deepEqual(outcome(market(), expense('mercado', 90)), [[], [9235], []]);
+  assert.deepEqual(outcome(card('RESTAURANTE SABOR', 3247), { ...lunch, value: 30 }), [[], [], [3247]]);
+  // Outro tipo de gasto, valor distante e dois restaurantes parecidos no dia.
+  assert.deepEqual(outcome(card('POSTO SHELL', 3247), lunch), [[], [], [3247]]);
+  assert.deepEqual(outcome(market(), expense('mercado', 80)), [[], [], [9235]]);
+  assert.deepEqual(outcome([card('REST AZUL', 3247), card('REST VERDE', 3190)], lunch), [[], [3247, 3190], []]);
+  // O valor exato fica com quem tem o valor exato.
+  assert.deepEqual(outcome([card('UBER *TRIP', 1540), card('UBER *TRIP', 1500)], expense('uber', 15)), [[1500], [], [1540]]);
+});
+
 test('conta dividida é reconhecida pelo valor cheio que saiu do banco', () => {
   const result = run([card('PIZZARIA NAPOLI', 12000)], [expense('pizza', 40, { origem: 'divisao', valorBruto: 120 })]);
 
@@ -190,6 +216,15 @@ test('compra anotada pelo total e cobrada em parcelas vai para revisão', () => 
 
   assert.equal(doubt.tipo, 'compra_inteira');
   assert.equal(doubt.candidatos[0].desc, 'tv');
+
+  // 10x de 119,90 é a TV de 1200 dita de cabeça. 10x de 99 não é.
+  const rounded = (cents) => run(
+    [card('MAGAZINE LUIZA', cents, { parcela: { compra: '2026-12-08', num: 1, total: 10 } })],
+    [expense('tv', 1200, { date: '2026-12-08' })]
+  );
+
+  assert.equal(rounded(11990).duvidas[0].tipo, 'compra_inteira');
+  assert.equal(rounded(9900).novas.length, 1);
 });
 
 test('estorno anula a compra do período ou pergunta sobre a que já estava lançada', () => {

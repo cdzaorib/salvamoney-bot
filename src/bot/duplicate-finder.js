@@ -1,19 +1,20 @@
 'use strict';
 
 const { daysBetween, isBillDescription } = require('../bank/classify');
-const { LATE_DAYS, installmentOf, isLateEntry, purchaseDate } = require('../bank/match');
-const { merchantSimilarity, parseInstallment, sameMerchant } = require('../bank/merchant');
+const {
+  LATE_DAYS, MAX_DAYS, expenseCents, installmentOf, isLateEntry, isPlausibleRounding, isWholeValue, paidCents, purchaseDate,
+  roundingOf,
+} = require('../bank/match');
+const { SAME_NAME, merchantSimilarity, parseInstallment, sameMerchant } = require('../bank/merchant');
 const { shortHash } = require('../bank/pluggy-client');
-const { isCardPurchase, isPendingChargeCommitment } = require('../services/transaction-store');
+const { isCardPurchase, isImported, isPendingChargeCommitment } = require('../services/transaction-store');
 const { toCents } = require('./finance-utils');
 
 const SAME_PLAN_DAYS = 35;
 const FULL_PURCHASE_DAYS = 5;
-const CROSS_SOURCE_DAYS = 4;
 const RESEND_MS = 15 * 60 * 1000;
 const NOTABLE_CENTS = 3000;
 const CARD_HISTORY_DAYS = 45;
-const IMPORTED = new Set(['banco', 'fatura_csv']);
 
 function gapInDays(a, b) {
   const days = Math.abs(daysBetween(a, b));
@@ -21,13 +22,28 @@ function gapInDays(a, b) {
   return Number.isFinite(days) ? days : Infinity;
 }
 
-function isImported(expense) {
-  return IMPORTED.has(expense.origem);
-}
-
 // Duas cobranças que o banco confirmou são duas cobranças, não um erro de anotação.
 function bothFromBank(a, b) {
   return Boolean(a.bancoId && b.bancoId && a.bancoId !== b.bancoId);
+}
+
+// `exact`, `cents` ou `tens`. Na conta dividida vale a parte da pessoa ou o total que ela pagou.
+function closeness(a, b) {
+  if (expenseCents(a).some((cents) => expenseCents(b).includes(cents))) {
+    return 'exact';
+  }
+
+  // Só o que foi anotado à mão pode ser o arredondado do que veio do banco.
+  if (isImported(a) === isImported(b)) {
+    return null;
+  }
+
+  return isImported(a) ? roundingOf(b, toCents(a.value)) : roundingOf(a, toCents(b.value));
+}
+
+// As parcelas de uma compra variam alguns centavos entre si.
+function isSamePrice(a, b, installments) {
+  return Math.abs(toCents(a.value) - toCents(b.value)) <= installments || Boolean(closeness(a, b));
 }
 
 // Com nome diferente, só vale desconfiar quando um lado veio do banco ou da fatura.
@@ -54,7 +70,7 @@ function plansOf(expenses) {
   expenses.filter((expense) => expense.parcelaId && installmentOf(expense) && expense.date).forEach((expense) => {
     const parcela = installmentOf(expense);
     const plan = plans.get(expense.parcelaId) || {
-      cents: toCents(expense.value), id: expense.parcelaId, itens: [], purchase: purchaseDate({ date: expense.date, parcela }),
+      cents: paidCents(expense), id: expense.parcelaId, itens: [], purchase: purchaseDate({ date: expense.date, parcela }),
       total: parcela.total,
     };
 
@@ -71,11 +87,11 @@ function repeatedPlans(plans) {
   const issues = [];
 
   plans.forEach((plan, index) => plans.slice(index + 1).forEach((other) => {
-    const samePrice = plan.total === other.total && Math.abs(plan.cents - other.cents) <= plan.total;
     const gap = gapInDays(plan.purchase, other.purchase);
     const chargedTwice = plan.itens.some((a) => other.itens.some((b) => a.parcelaNum === b.parcelaNum && bothFromBank(a, b)));
 
-    if (!samePrice || chargedTwice || gap > SAME_PLAN_DAYS || !alike(plan.itens[0], other.itens[0], gap, FULL_PURCHASE_DAYS)) {
+    if (plan.total !== other.total || !isSamePrice(plan.itens[0], other.itens[0], plan.total) || chargedTwice ||
+        gap > SAME_PLAN_DAYS || !alike(plan.itens[0], other.itens[0], gap, FULL_PURCHASE_DAYS)) {
       return;
     }
 
@@ -97,7 +113,7 @@ function repeatedInstallments(expenses, used) {
 
     if (a.num !== b.num || a.total !== b.total || used.has(a.expense) || used.has(b.expense) ||
         (a.expense.parcelaId && b.expense.parcelaId && !samePlan) || bothFromBank(a.expense, b.expense) ||
-        Math.abs(toCents(a.expense.value) - toCents(b.expense.value)) > a.total ||
+        !isSamePrice(a.expense, b.expense, a.total) ||
         gapInDays(a.expense.date, b.expense.date) > SAME_PLAN_DAYS ||
         !(samePlan || alike(a.expense, b.expense, gapInDays(a.expense.date, b.expense.date), 1))) {
       return;
@@ -113,7 +129,8 @@ function repeatedInstallments(expenses, used) {
 function fullPurchases(singles, plans, used) {
   return plans.flatMap((plan) => singles.filter((expense) => {
     const gap = gapInDays(expense.date, plan.purchase);
-    const matches = !used.has(expense) && Math.abs(toCents(expense.value) - plan.total * plan.cents) <= plan.total &&
+    const byHand = !isImported(expense) || !isImported(plan.itens[0]);
+    const matches = !used.has(expense) && isWholeValue(paidCents(expense), plan.total * plan.cents, plan.total, { byHand }) &&
       gap <= FULL_PURCHASE_DAYS && alike(expense, plan.itens[0], gap, 1);
 
     if (matches) {
@@ -124,46 +141,65 @@ function fullPurchases(singles, plans, used) {
   }).map((expense) => issue('compra_e_parcelas', [expense, plan.itens[0]], toCents(expense.value), { planos: [plan.id] })));
 }
 
+// Um lado veio do banco ou da fatura e o outro foi anotado.
+function isSamePurchase(a, b, days, rounding) {
+  const similarity = merchantSimilarity(a.desc, b.desc);
+  const sameCategory = a.cat === b.cat && a.cat !== 'Outros';
+
+  if (rounding !== 'exact') {
+    return days <= MAX_DAYS && isPlausibleRounding({ conflict: !sameCategory, days, rounding, sameCategory, similarity });
+  }
+
+  return (similarity >= SAME_NAME && days <= MAX_DAYS) || (days <= 1 && sameCategory) ||
+    isLateEntry(toCents((isImported(a) ? a : b).value), similarity);
+}
+
 function looksRepeated(a, b) {
-  const cents = toCents(a.value);
-  const gap = gapInDays(a.date, b.date);
-  const sameName = sameMerchant(a.desc, b.desc);
-  const notable = cents >= NOTABLE_CENTS && a.cat !== 'Transporte';
+  const rounding = closeness(a, b);
+  const gap = rounding ? gapInDays(a.date, b.date) : Infinity;
+
+  if (gap > LATE_DAYS) {
+    return null;
+  }
+
+  const notable = toCents(a.value) >= NOTABLE_CENTS && a.cat !== 'Transporte';
 
   if (bothFromBank(a, b)) {
-    return sameName && gap === 0 && notable ? 'cobranca_repetida' : null;
+    return gap === 0 && notable && sameMerchant(a.desc, b.desc) ? 'cobranca_repetida' : null;
   }
 
   if (isImported(a) || isImported(b)) {
-    return a.origem !== b.origem && ((sameName && gap <= CROSS_SOURCE_DAYS) ||
-      (gap <= LATE_DAYS && isLateEntry(cents, merchantSimilarity(a.desc, b.desc))) ||
-      (gap <= 1 && a.cat === b.cat && a.cat !== 'Outros')) ? 'gasto_repetido' : null;
+    return a.origem !== b.origem && isSamePurchase(a, b, gap, rounding) ? 'gasto_repetido' : null;
   }
 
   // Anotados à mão: duas corridas iguais no dia são normais; a mesma mensagem em minutos, não.
   const resent = Math.abs(Date.parse(a.createdAt) - Date.parse(b.createdAt)) <= RESEND_MS;
+  // Anotar a conta e depois dividir com alguém também grava duas vezes.
+  const isSplit = Boolean(a.divisaoId) !== Boolean(b.divisaoId);
 
-  return sameName && gap === 0 && (resent || notable) ? 'gasto_repetido' : null;
+  return (isSplit ? gap <= 1 : gap === 0 && (resent || notable)) && sameMerchant(a.desc, b.desc) ? 'gasto_repetido' : null;
 }
 
 function repeatedExpenses(singles, used) {
   const byValue = new Map();
   const issues = [];
-
-  singles.filter((expense) => !used.has(expense)).forEach((expense) => {
-    const cents = toCents(expense.value);
-
-    byValue.set(cents, [...(byValue.get(cents) || []), expense]);
-  });
-
-  byValue.forEach((group, cents) => group.forEach((a, index) => group.slice(index + 1).forEach((b) => {
-    const tipo = !used.has(a) && !used.has(b) && looksRepeated(a, b);
+  const open = singles.filter((expense) => !used.has(expense));
+  const compare = (a, b) => {
+    const tipo = a !== b && !used.has(a) && !used.has(b) && looksRepeated(a, b);
 
     if (tipo) {
       used.add(a).add(b);
-      issues.push(issue(tipo, [a, b], cents));
+      issues.push(issue(tipo, [a, b], toCents((isImported(a) ? a : b).value)));
     }
-  })));
+  };
+
+  open.forEach((expense) => new Set(expenseCents(expense)).forEach((cents) => {
+    byValue.set(cents, [...(byValue.get(cents) || []), expense]);
+  }));
+
+  // Primeiro os valores iguais; depois o que foi anotado sem os centavos.
+  byValue.forEach((group) => group.forEach((a, index) => group.slice(index + 1).forEach((b) => compare(a, b))));
+  open.filter((a) => !isImported(a)).forEach((a) => open.filter(isImported).forEach((b) => compare(a, b)));
 
   return issues;
 }
@@ -197,8 +233,8 @@ function findDuplicates(expenses, { ignored = {} } = {}) {
 }
 
 module.exports = {
+  closeness,
   findDuplicates,
-  isImported,
   looksRepeated,
   plansOf,
 };

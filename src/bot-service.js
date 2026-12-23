@@ -524,6 +524,7 @@ function createBotService({
   });
   const assistantService = createAssistantService({
     afterIncome: copilot.afterIncome,
+    afterSplit: copilot.afterSplit,
     aiGateway,
     askExpense: copilot.askExpense,
     braveClient,

@@ -189,6 +189,35 @@ test('avisa na hora quando o gasto digitado já veio do banco', async () => {
   assert.doesNotMatch(await say(ana, 'padaria 7'), /veio do banco/);
 });
 
+test('gasto digitado sem os centavos também é comparado com o que já veio do banco', async () => {
+  const fromBankAt = (id, desc, value, cat) => expense(id, desc, value, '2026-12-22', { bancoId: id, cat, origem: 'banco' });
+  const { ids, say } = setup({
+    ...fromBankAt('m', 'Supermercado Bom Dia', 92.35, 'Alimentação'), ...fromBankAt('r', 'Restaurante Sabor', 32.47, 'Alimentação'),
+  });
+
+  assert.match(await say(ana, 'mercado 92'), /Uma compra de R\$ 92,35 já veio do banco em 22\/12 como \*Supermercado Bom Dia\*/);
+  assert.doesNotMatch(await say(ana, 'remédio 32'), /veio do banco/);
+  assert.match(await say(ana, 'revisar'), /1 de 1.*R\$ 92,35 · veio do banco|1 de 1.*R\$ 92,00 · anotado por você/s);
+  assert.match(await say(ana, 'sim'), /tirei R\$ 92,00 repetidos/);
+  assert.equal(ids().length, 3);
+  assert.ok(ids().includes('m'));
+});
+
+test('ao juntar com a fatura em CSV, fica o nome anotado e o valor exato', async () => {
+  const { ids, say, userValue } = setup({
+    ...expense('nota', 'mercado', 92, '2026-12-20'),
+    ...expense('csv', 'Supermercado Bom Dia', 92.35, '2026-12-20', { cat: 'Alimentação', faturaId: 'csv', origem: 'fatura_csv' }),
+  });
+
+  await say(ana, 'revisar');
+  await say(ana, 'sim');
+  assert.deepEqual(ids(), ['nota']);
+
+  const { cat, desc, faturaId, value } = userValue(ana, 'gastos/2026_11/nota');
+
+  assert.deepEqual({ cat, desc, faturaId, value }, { cat: 'Alimentação', desc: 'mercado', faturaId: 'csv', value: 92.35 });
+});
+
 test('fatura em CSV pergunta sobre a possível repetida e reserva as parcelas seguintes', async () => {
   const { ids, say, userValue } = setup({ ...expense('posto', 'gasolina', 150, '2026-12-12', { cat: 'Transporte' }) });
   const preview = await say(ana, [

@@ -34,6 +34,8 @@ Cada número aceita até cinco conexões do mesmo titular. Mantenha `itemId` no 
 ## Como cada movimentação é tratada
 
 - **Compra no cartão ou saída da conta:** é gasto. Se já existe um lançamento igual, o bot só liga os dois. Se parece igual, pergunta.
+- **Valor anotado sem os centavos:** `mercado 92` e R$ 92,35 no banco são a mesma compra. Com o mesmo nome até o dia seguinte, ou a mesma categoria no mesmo dia, o bot liga as duas e acerta os centavos. Na dúvida, pergunta.
+- **Conta dividida:** o banco mostra o valor cheio, e nos gastos fica só a parte da pessoa.
 - **Pagamento da fatura:** não é gasto. As compras do cartão já contaram quando foram feitas. O bot reconhece o pagamento pela descrição e também pelo valor e pela data da fatura, o que cobre boletos sem descrição clara.
 - **Transferência entre contas próprias, aplicação e resgate:** ficam fora dos gastos.
 - **Parcelas:** cada parcela conta no próprio mês. As próximas entram como previstas e são trocadas pela cobrança real quando ela chega. Se o banco também mandar a compra inteira, ela fica de fora.

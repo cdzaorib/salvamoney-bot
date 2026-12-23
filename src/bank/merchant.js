@@ -5,6 +5,7 @@ const { findBrand } = require('./brands');
 
 const MAX_KEY_TOKENS = 4;
 const MAX_INSTALLMENTS = 60;
+const SAME_NAME = 0.6;
 
 // Intermediadores de pagamento: o nome da loja vem depois do asterisco.
 const GATEWAY = /^(?:pag(?:seguro|s)?|mp|mercado ?pago|mercpago|ifd|ifood|pg|pagar ?me|sumup|stone|ton|zp|ec|ebw|htm|hotmart|kiwify|eduzz|picpay|nupay|asaas|iugu|cielo|rede|getnet|payu|paypal|ebanx|dl|dm|google|vindi|pagbank)\s*\*\s*/;
@@ -181,11 +182,12 @@ function merchantSimilarity(a, b) {
 }
 
 function sameMerchant(a, b) {
-  return merchantSimilarity(a, b) >= 0.6;
+  return merchantSimilarity(a, b) >= SAME_NAME;
 }
 
 module.exports = {
   MAX_INSTALLMENTS,
+  SAME_NAME,
   merchantKey,
   merchantLabel,
   merchantSimilarity,

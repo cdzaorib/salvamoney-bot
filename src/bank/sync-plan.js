@@ -78,7 +78,7 @@ function buildSyncPlan({
     }
   });
 
-  const { changes: importedChanges, newPlans, planned } = importer.finish();
+  const { adjusted, changes: importedChanges, newPlans, planned } = importer.finish();
 
   Object.assign(changes, importedChanges);
 
@@ -141,6 +141,7 @@ function buildSyncPlan({
   });
 
   return {
+    acertadas: adjusted,
     changes,
     conhecidas: rows.filter((row) => bank?.movimentos?.[row.key]?.s === 'gasto').length + result.ligacoes.length,
     duvidas: doubts,

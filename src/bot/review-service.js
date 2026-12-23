@@ -2,9 +2,10 @@
 
 const { TIPOS } = require('../bank/classify');
 const { createImporter, record } = require('../bank/importer');
+const { isImported, isShared } = require('../services/transaction-store');
 const { addMonthsIso } = require('./card-cycle');
 const { findDuplicates, plansOf } = require('./duplicate-finder');
-const { formatDateBr, formatMoney, normalizedCommand, toCents } = require('./finance-utils');
+const { formatDateBr, formatMoney, fromCents, normalizedCommand, toCents } = require('./finance-utils');
 const { sessionTag } = require('./user-data');
 
 const UNDO_PATH = 'revisao/ultimo';
@@ -42,8 +43,25 @@ function sourceLabel(expense) {
   return expense.origem === 'fatura_csv' ? 'veio da fatura' : 'anotado por você';
 }
 
+function priceText({ value, valorBruto }) {
+  return `${formatMoney(value)}${valorBruto ? ` (sua parte de ${formatMoney(valorBruto)})` : ''}`;
+}
+
 function expenseLine(expense) {
-  return `${shortDate(expense.date)} · ${expense.desc || 'Gasto'} · ${formatMoney(expense.value)}`;
+  return `${shortDate(expense.date)} · ${expense.desc || 'Gasto'} · ${priceText(expense)}`;
+}
+
+// Uma parcela do banco, contada só pela parte da pessoa na compra dividida.
+function asShare({ id: _id, monthKey: _month, path: _path, ...expense }, { divisaoId, valorBruto, value }) {
+  return {
+    ...expense, compartilhado: true, divisaoId, origem: 'divisao', valorBruto: expense.value,
+    value: fromCents(Math.round(toCents(expense.value) * value / valorBruto)),
+  };
+}
+
+// A conta anotada inteira e depois dividida: só um dos lados tem a parte da pessoa.
+function isSplitPair([first, second]) {
+  return Boolean(first?.valorBruto) !== Boolean(second?.valorBruto);
 }
 
 function planName(expense) {
@@ -51,7 +69,7 @@ function planName(expense) {
 }
 
 function planLine(expense) {
-  return `${planName(expense)} · ${expense.parcelaTotal}x de ${formatMoney(expense.value)} · ${sourceLabel(expense)}`;
+  return `${planName(expense)} · ${expense.parcelaTotal}x de ${priceText(expense)} · ${sourceLabel(expense)}`;
 }
 
 function bankLine(item) {
@@ -127,7 +145,7 @@ function describeIssue(issue) {
       return {
         linhas: [`A) ${planLine(first)}`, `B) ${planLine(second)}`],
         opcoes: [
-          { acao: 'mesma', texto: 'É a mesma compra: deixe só um' },
+          { acao: 'mesma', texto: `É a mesma compra: deixe só ${isSplitPair(itens) ? 'a sua parte' : 'um'}` },
           { acao: 'diferente', texto: 'São compras diferentes' },
         ],
         titulo: 'Esse parcelamento está duas vezes?',
@@ -163,7 +181,7 @@ function describeIssue(issue) {
       return {
         linhas: [`A) ${expenseLine(first)} · ${sourceLabel(first)}`, `B) ${expenseLine(second)} · ${sourceLabel(second)}`],
         opcoes: [
-          { acao: 'mesma', texto: 'É a mesma: deixe só um' },
+          { acao: 'mesma', texto: `É a mesma: deixe só ${isSplitPair(itens) ? 'a sua parte' : 'um'}` },
           { acao: 'diferente', texto: 'São gastos diferentes' },
         ],
         titulo: tipo === 'parcela_repetida' ? 'Essa parcela está duas vezes?' : 'Esse gasto está duas vezes?',
@@ -173,7 +191,7 @@ function describeIssue(issue) {
 
 function keepScore(expense) {
   // Conta dividida e cobrança têm acertos ligados a elas; nunca são as descartadas.
-  return (['cobranca', 'divisao'].includes(expense.origem) ? 100 : 0) + (expense.parcelaId ? 20 : 0) +
+  return (isShared(expense) ? 100 : 0) + (expense.parcelaId ? 20 : 0) +
     (expense.bancoId ? 10 : 0) + (expense.previsto ? -5 : 0);
 }
 
@@ -233,6 +251,11 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
       changes[`${keep.path}/faturaId`] = drop.faturaId;
     }
 
+    // O valor exato é o do banco ou da fatura.
+    if (isImported(drop) && !isImported(keep) && !isShared(keep) && toCents(drop.value) !== toCents(keep.value)) {
+      changes[`${keep.path}/value`] = Number(drop.value);
+    }
+
     if ((!keep.cat || keep.cat === 'Outros') && drop.cat && drop.cat !== 'Outros') {
       changes[`${keep.path}/cat`] = drop.cat;
     }
@@ -260,8 +283,9 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
       return 0;
     }
 
-    const confirmed = (plan) => plan.itens.filter(({ bancoId }) => bancoId).length;
-    const [keep, drop] = confirmed(b) > confirmed(a) ? [b, a] : [a, b];
+    const confirmed = ({ itens }) => itens.filter(({ bancoId }) => bancoId).length;
+    // O parcelamento dividido com alguém fica sempre; sem isso, vale o que o banco mais confirmou.
+    const [keep, drop] = (isShared(b.itens[0]) - isShared(a.itens[0]) || confirmed(b) - confirmed(a)) > 0 ? [b, a] : [a, b];
     let removed = 0;
 
     drop.itens.forEach((expense) => {
@@ -330,12 +354,17 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
     }
 
     if (tipo === 'compra_inteira') {
+      const split = chosen.valorBruto ? chosen : null;
+
       changes[chosen.path] = null;
-      Object.assign(changes, importChanges(tag, { ...item, cat: chosen.cat || item.cat, desc: chosen.desc || item.desc }, expenses));
+      Object.entries(importChanges(tag, { ...item, cat: chosen.cat || item.cat, desc: chosen.desc || item.desc }, expenses))
+        .forEach(([path, value]) => {
+          changes[path] = split && path.startsWith('gastos/') ? asShare(value, split) : value;
+        });
 
       return {
         changes,
-        message: `Troquei *${chosen.desc}* de ${formatMoney(chosen.value)} por ${item.parcela.total}x de ${formatMoney(item.valor)}.`,
+        message: `Troquei *${chosen.desc}* de ${formatMoney(chosen.value)} por ${item.parcela.total}x de ${priceText(split ? asShare({ value: item.valor }, split) : { value: item.valor })}.`,
         removed: toCents(chosen.value),
       };
     }
@@ -378,9 +407,14 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
     const importer = importerFor(tag, item, expenses);
 
     importer.connect(chosen, item);
-    Object.assign(changes, importer.finish().changes);
 
-    return { changes, message: `Certo, *${chosen.desc}* fica uma vez só.`, removed: toCents(item.valor) };
+    const { adjusted, changes: linked } = importer.finish();
+
+    return {
+      changes: { ...changes, ...linked },
+      message: `Certo, *${chosen.desc}* fica uma vez só${adjusted.length ? `, com o valor exato: ${formatMoney(item.valor)}` : ''}.`,
+      removed: toCents(item.valor),
+    };
   }
 
   async function resolveLocal(tag, issue, action) {
@@ -417,7 +451,21 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
         changes[`banco/movimentos/${first.bancoId}`] = record({ data: first.date }, 'fora');
       }
 
-      return { changes, message: `Tirei o valor cheio de *${first.desc}* e deixei as parcelas.`, removed: toCents(first.value) };
+      const split = isSplitPair(issue.itens) && first.valorBruto ? first : null;
+
+      if (split) {
+        const [plan] = await loadPlans(tag, issue.planos, [second.date]);
+
+        plan?.itens.forEach((expense) => {
+          changes[expense.path] = asShare(expense, split);
+        });
+      }
+
+      return {
+        changes,
+        message: `Tirei o valor cheio de *${first.desc}* e deixei as parcelas${split ? ', só com a sua parte' : ''}.`,
+        removed: toCents(first.value),
+      };
     }
 
     const dropped = mergeExpenses(changes, first, second);
@@ -426,7 +474,7 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
       changes,
       message: issue.tipo === 'cobranca_repetida'
         ? 'Contei só uma. Guarde o comprovante e peça o estorno para a loja.'
-        : `Deixei só um e tirei ${formatMoney(dropped.value)} repetidos.`,
+        : `Deixei só ${isSplitPair(issue.itens) ? 'a sua parte' : 'um'} e tirei ${formatMoney(dropped.value)} repetidos.`,
       removed: toCents(dropped.value),
     };
   }
@@ -449,9 +497,9 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
     return { message, removed };
   }
 
-  function questionText(issue, position, total) {
+  function questionText(issue, position) {
     return [
-      `❓ *${position} de ${total}* · ${issue.titulo}`,
+      `❓ ${position ? `*${position}* · ` : ''}${issue.titulo}`,
       ...issue.linhas,
       '',
       ...issue.opcoes.map(({ texto }, index) => `*${index + 1}* - ${texto}`),
@@ -468,7 +516,7 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
     const seen = done + skipped.length;
 
     return {
-      message: questionText(waiting[0], seen + 1, seen + waiting.length),
+      message: questionText(waiting[0], `${seen + 1} de ${seen + waiting.length}`),
       pending: { acao: 'revisar', atual: waiting[0].id, feitos: done, pulados: skipped, retirado: removed },
     };
   }
@@ -486,6 +534,13 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
     return ask(await list(sessionTag(session))) || {
       message: '✅ Não encontrei compra repetida, parcela duplicada nem fatura contada como gasto. Seus números estão limpos.',
     };
+  }
+
+  // Uma pergunta só, logo depois de dividir: a conta já estava nos gastos, anotada ou trazida pelo banco?
+  async function askAboutSplit(session, splitId) {
+    const issue = (await list(sessionTag(session))).find(({ itens }) => itens.some(({ divisaoId }) => divisaoId === splitId));
+
+    return issue ? { message: questionText(issue), pending: { acao: 'revisar', atual: issue.id, avulsa: true } } : null;
   }
 
   // Toda pergunta da revisão é feita para o "sim" tirar o que sobra e o "não" manter como está.
@@ -507,7 +562,28 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
     return matches.length === 1 ? matches[0] : null;
   }
 
+  async function replySingle(tag, pending, answer) {
+    const issue = (await list(tag)).find(({ id }) => id === pending.atual);
+    const option = issue ? chosenOption(issue, answer) : null;
+
+    if (issue && !option && !answer.leave) {
+      return null;
+    }
+
+    if (!issue || !option || option.acao === LATER.acao) {
+      return { clear: true, message: issue ? 'Ok, deixei para depois. Envie *revisar* quando quiser.' : 'Esse caso já tinha sido resolvido.' };
+    }
+
+    const { message } = await resolve(tag, issue.id, option.acao, option.alvo);
+
+    return { clear: true, message: `${message}\nSe mudar de ideia: *desfazer revisão*.` };
+  }
+
   async function reply(session, pending, answer) {
+    if (pending.avulsa) {
+      return await replySingle(sessionTag(session), pending, answer);
+    }
+
     const { later, leave, text } = answer;
     const command = normalizedCommand(text);
     const tag = sessionTag(session);
@@ -557,7 +633,7 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
       : 'Não há revisão recente para desfazer.';
   }
 
-  return { list, reply, resolve, start, undo };
+  return { askAboutSplit, list, reply, resolve, start, undo };
 }
 
 module.exports = {

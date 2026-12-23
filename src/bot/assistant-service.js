@@ -17,7 +17,7 @@ const { createObligationService } = require('./obligation-service');
 const { questionOf } = require('./open-question');
 const { createPersonalityService, economicoComment, frame } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
-const { createSplitService } = require('./split-service');
+const { createSplitService, splitIdOf } = require('./split-service');
 const { createUserDataStore, hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyReportComposer } = require('./weekly-report-composer');
 
@@ -28,6 +28,7 @@ const DUPLICATE_MESSAGE = 'Essa ação já foi registrada ✅ Nada foi duplicado
 // e devolve null quando a mensagem não é dele, preservando o fluxo existente.
 function createAssistantService({
   afterIncome,
+  afterSplit = async () => null,
   aiGateway,
   askExpense,
   braveClient,
@@ -239,7 +240,7 @@ function createAssistantService({
 
         await clearPending(phone, session);
 
-        return message;
+        return [message, await afterSplit({ ...session, phone }, splitIdOf(pending))].filter(Boolean).join('\n\n');
       }
 
       if (reply.pendingAction) {

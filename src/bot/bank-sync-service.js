@@ -6,7 +6,7 @@ const { findConnection, parseConnections } = require('../bank/connections');
 const { createPluggyClient } = require('../bank/pluggy-client');
 const { buildSyncPlan } = require('../bank/sync-plan');
 const { addDaysIso, addMonthsIso } = require('./card-cycle');
-const { formatCents, formatDateBr, formatMoney, normalizedCommand, toCents } = require('./finance-utils');
+const { formatCents, formatDateBr, formatMoney, formatShort, normalizedCommand, toCents } = require('./finance-utils');
 const { sessionTag } = require('./user-data');
 
 const CACHE_MS = 10 * 60 * 1000;
@@ -191,6 +191,14 @@ function createBankSyncService({
     ] : [];
   }
 
+  function exactValueLine({ acertadas }) {
+    const shown = acertadas.slice(0, 3).map(({ antes, desc, valor }) => `${desc} ${formatShort(toCents(antes))} → ${formatMoney(valor)}`);
+
+    return shown.length
+      ? [`✏️ Valor exato pelo banco: ${shown.join(', ')}${acertadas.length > 3 ? ` e mais ${acertadas.length - 3}` : ''}.`]
+      : [];
+  }
+
   function installmentLine(plan) {
     const ongoing = plan.parcelamentos.filter(({ last, total }) => last.parcela.num < total);
     const monthly = ongoing.reduce((total, { last }) => total + toCents(last.valor), 0);
@@ -221,12 +229,13 @@ function createBankSyncService({
       ...bankWarnings(snapshot),
       '',
       ...(plan.conhecidas ? [`✅ ${plural(plan.conhecidas, 'compra já estava', 'compras já estavam')} no SalvaMoney.`] : []),
+      ...exactValueLine(plan),
       ...installmentLine(plan),
       ...refundLine(plan),
       ...newLines(plan),
       ...outsideLines(plan),
       ...(doubts ? ['', `❓ ${plural(doubts, 'caso precisa', 'casos precisam')} da sua resposta.${plan.importadas.length ? ' Pergunto um por um depois.' : ''}`] : []),
-    ].join('\n');
+    ].filter((line, index, lines) => line || lines[index - 1]).join('\n');
   }
 
   // Nenhum gasto novo entra no orçamento antes do SIM, a não ser no modo automático.
@@ -393,7 +402,9 @@ function createBankSyncService({
     }
 
     return [
-      `↩️ Desfiz a última conciliação: ${plural(record.importadas || 0, 'compra saiu', 'compras saíram')} do SalvaMoney. O que você anotou à mão continua lá.`,
+      record.importadas
+        ? `↩️ Desfiz a última conciliação: ${plural(record.importadas, 'compra saiu', 'compras saíram')} do SalvaMoney. O que você anotou à mão continua lá.`
+        : '↩️ Desfiz a última conciliação. O que você anotou voltou a ficar como antes.',
       ...(automatica ? ['Desliguei também a conciliação automática para ela não lançar tudo de novo.'] : []),
     ].join('\n');
   }

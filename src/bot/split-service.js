@@ -23,6 +23,11 @@ function splitAcrossInstallments(cents, count) {
   return Array.from({ length: count }, (_, index) => base + (index < remainder ? 1 : 0));
 }
 
+// O id da ação pendente também identifica a divisão gravada.
+function splitIdOf({ id }) {
+  return String(id || '').replace(/[.#$[\]/]/g, '_');
+}
+
 function paymentLabel(payment, cycle) {
   if (!payment?.tipo) {
     return 'não informado';
@@ -300,7 +305,7 @@ function createSplitService({
   async function execute(session, pending) {
     const tag = sessionTag(session);
     const { draft } = pending;
-    const splitId = String(pending.id || `div_${now().getTime().toString(36)}`).replace(/[.#$[\]/]/g, '_');
+    const splitId = splitIdOf(pending) || `div_${now().getTime().toString(36)}`;
     const friends = await friendService.activeFriends(tag);
     const inactive = draft.participants.filter((person) => !friends.some((friend) => friend.tag === person.tag));
 
@@ -462,4 +467,5 @@ function createSplitService({
 module.exports = {
   createSplitService,
   splitAcrossInstallments,
+  splitIdOf,
 };

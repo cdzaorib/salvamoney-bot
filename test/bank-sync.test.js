@@ -110,6 +110,39 @@ test('liga o que já estava anotado em vez de lançar de novo', async () => {
   assert.ok(expenses()[0].bancoId);
 });
 
+test('valor anotado sem os centavos é ligado e fica com o valor do banco', async () => {
+  const { expenses, say } = setup([
+    onCard('a', 'SUPERMERCADO BOM DIA', 92.35, '2026-12-22'),
+    onCard('b', 'RESTAURANTE SABOR', 32.47, '2026-12-22'),
+    onCard('c', 'LOJA XPTO', 79.9, '2026-12-22'),
+  ]);
+
+  await say(ana, 'gastei 92 no mercado');
+  await say(ana, 'almoço 32');
+  await say(ana, 'presente 80');
+
+  const preview = await say(ana, 'conciliar banco');
+
+  assert.match(preview, /2 compras já estavam no SalvaMoney/);
+  assert.match(preview, /Valor exato pelo banco: mercado R\$ 92 → R\$ 92,35, almoço R\$ 32 → R\$ 32,47\./);
+  // Sem nome nem categoria em comum, pergunta antes de juntar.
+  assert.match(preview, /É a mesma compra\?.*Banco: 22\/12 · Loja Xpto · R\$ 79,90.*Você anotou: 22\/12 · presente · R\$ 80,00/s);
+  assert.match(await say(ana, 'sim'), /\*presente\* fica uma vez só, com o valor exato: R\$ 79,90/);
+  assert.deepEqual(expenses().map(({ desc, value }) => [desc, value]).sort(), [['almoço', 32.47], ['mercado', 92.35], ['presente', 79.9]]);
+  assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
+  assert.equal(expenses().length, 3);
+});
+
+test('desfazer uma conciliação que só ligou compras devolve o valor anotado', async () => {
+  const { expenses, say } = setup([onCard('a', 'SUPERMERCADO BOM DIA', 92.35, '2026-12-22')]);
+
+  await say(ana, 'gastei 92 no mercado');
+  await say(ana, 'conciliar banco');
+  assert.deepEqual(expenses().map(({ bancoId, value }) => [Boolean(bancoId), value]), [[true, 92.35]]);
+  assert.match(await say(ana, 'desfazer conciliação'), /O que você anotou voltou a ficar como antes/);
+  assert.deepEqual(expenses().map(({ bancoId, value }) => [Boolean(bancoId), value]), [[false, 92]]);
+});
+
 test('conferir de novo não duplica nem traz de volta o que o usuário apagou', async () => {
   const { expenses, say } = setup([
     onCard('a', 'PADARIA DO ZE', 18.5, '2026-12-20'), onCard('b', 'LIVRARIA CENTRAL', 70, '2026-12-21'),

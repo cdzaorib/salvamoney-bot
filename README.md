@@ -202,7 +202,7 @@ Prioridade de interpretação: **1)** valor devido explícito, **2)** percentual
 | `dividir 150 no Nubank com Carlos` | Pula perguntas, mas mostra a prévia |
 | `cobrar 80 do Carlos pelo almoço` | Cobrança direta, sem gasto para quem cobra |
 
-Toda divisão mostra prévia com total, participantes, parte de cada um, valores a cobrar, meio de pagamento, cartão/ciclo e o lançamento líquido de quem pagou — e só grava após `sim`, numa única atualização multipath. Mensagens com tag (`cobrar 80 de 123456`) continuam no fluxo antigo.
+Toda divisão mostra prévia com total, participantes, parte de cada um, valores a cobrar, meio de pagamento, cartão/ciclo e o lançamento líquido de quem pagou — e só grava após `sim`, numa única atualização multipath. Se a conta já estava nos gastos, anotada antes ou trazida pelo banco, o bot pergunta na hora se é a mesma e deixa só a parte de quem pagou. Mensagens com tag (`cobrar 80 de 123456`) continuam no fluxo antigo.
 
 Parcelado no cartão (`dividir 1200 em 3x no Nubank com Carlos`): o bot pergunta se o acerto é **por parcela** (padrão, uma cobrança por fatura) ou **pelo total**.
 

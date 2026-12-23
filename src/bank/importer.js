@@ -2,6 +2,7 @@
 
 const { addMonthsIso } = require('../bot/card-cycle');
 const { fromCents, toCents } = require('../bot/finance-utils');
+const { isShared } = require('../services/transaction-store');
 const { daysBetween } = require('./classify');
 const { installmentOf, purchaseDate } = require('./match');
 const { merchantKey, merchantLabel, sameMerchant } = require('./merchant');
@@ -79,6 +80,7 @@ function createImporter({ expenses = [], monthKeyOf, now, source = 'banco', tag 
   const changes = {};
   const plans = existingPlans(expenses);
   const newPlans = [];
+  const adjusted = [];
   const timestamp = now.toISOString();
 
   function baseExpense(item) {
@@ -122,11 +124,18 @@ function createImporter({ expenses = [], monthKeyOf, now, source = 'banco', tag 
     return { desc: `${plan.last.desc} (${num}/${plan.total}x)`, parcelaId: plan.id, parcelaNum: num, parcelaTotal: plan.total };
   }
 
-  // Liga um lançamento que já existia à movimentação, sem mexer em valor, nome ou categoria.
+  // Liga um lançamento que já existia à movimentação, sem mexer em nome ou categoria.
+  // O valor anotado sem os centavos passa a ser o do banco, menos na conta dividida.
   function connect(expense, item) {
     changes[`${expense.path}/${link}`] = item.key;
     changes[`${expense.path}/conta`] = item.conta;
     changes[`${expense.path}/contaId`] = item.contaId || expense.contaId || null;
+
+    if (toCents(expense.value) !== toCents(item.valor) && !isShared(expense)) {
+      changes[`${expense.path}/value`] = item.valor;
+      adjusted.push({ antes: Number(expense.value), desc: expense.desc, valor: item.valor });
+    }
+
     remember(item);
   }
 
@@ -149,12 +158,14 @@ function createImporter({ expenses = [], monthKeyOf, now, source = 'banco', tag 
   }
 
   // O banco confirmou uma parcela prevista: vale a cobrança real, com o nome e a categoria já escolhidos.
+  // Na compra dividida, o valor cobrado é o total e a parte da pessoa continua a mesma.
   function confirm(expense, item) {
     const { id: _id, monthKey: _month, path, previsto: _previsto, ...saved } = expense;
 
     changes[path] = null;
     changes[`gastos/${monthKeyOf(item.data)}/${expenseId(item)}`] = {
       ...saved, ...baseExpense(item), [link]: item.key, cat: saved.cat, desc: saved.desc,
+      ...(isShared(saved) ? { origem: saved.origem, valorBruto: item.valor, value: saved.value } : {}),
     };
     remember(item);
   }
@@ -177,7 +188,7 @@ function createImporter({ expenses = [], monthKeyOf, now, source = 'banco', tag 
       }
     });
 
-    return { changes, newPlans, planned };
+    return { adjusted, changes, newPlans, planned };
   }
 
   return { add, confirm, connect, finish };
