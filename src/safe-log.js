@@ -1,5 +1,19 @@
 'use strict';
 
+const { hasAmount, plainAmounts } = require('./bot/amount-text');
+
+// Nem o log detalhado mostra valor, saldo, fatura, tag ou código. Uma frase curta fica com "•" no lugar dos
+// algarismos, o que ainda explica por que o bot entendeu ou não. Resposta com dinheiro e lista somem inteiras.
+function withoutNumbers(text) {
+  if (!hasAmount(text)) {
+    return text;
+  }
+
+  const masked = plainAmounts(text).replace(/\d/g, '•');
+
+  return /R\$|\n/.test(text) || hasAmount(masked) ? '[dados financeiros]' : masked;
+}
+
 function createSafeLog(logSensitiveData) {
   function maskPhone(value) {
     const phone = String(value || '');
@@ -25,7 +39,7 @@ function createSafeLog(logSensitiveData) {
       return `[${text.length} chars]`;
     }
 
-    return text.slice(0, limit);
+    return withoutNumbers(text).slice(0, limit);
   }
 
   function logMediaUrl(value) {

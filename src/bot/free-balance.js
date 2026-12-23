@@ -282,13 +282,14 @@ function availableBase({ bank, expenses, incomeCents, informed, isFromBank, move
     // Se o banco já mostrou a transferência para a poupança, ela não sai duas vezes.
     const saved = Math.min(savedAfter(bank, savings), Math.max(sumCents(savings) - movedCents, 0));
 
-    return { cents: balance - spentAfter(bank, settled, payments, isFromBank) - saved, tipo: 'banco' };
+    return { cents: balance - spentAfter(bank, settled, payments, isFromBank) - saved, saldoCents: balance, tipo: 'banco' };
   }
 
   if (informed) {
     return {
       cents: informed.cents - spentAfter(informed, settled, payments, isFromBank) - savedAfter(informed, savings),
       data: informed.data,
+      saldoCents: informed.cents,
       tipo: 'informado',
     };
   }

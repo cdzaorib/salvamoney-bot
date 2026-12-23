@@ -117,6 +117,13 @@ test('quando falta só o valor, a resposta da pessoa completa o pedido', async (
   assert.match(await movie.say(ana, '42'), /R\$ 42,00[^]*24\/09\/2026/);
   assert.equal(september(movie).length, 3);
 
+  const bill = chatWith([{ intent: 'fixed_expense', nome: 'internet', valor: 99 }]);
+
+  assert.match(await bill.say(ana, 'a internet leva 99 embora'), /Que dia vence \*Internet\*, R\$ 99\?/);
+  assert.equal(bill.userValue(ana, 'fixos'), undefined);
+  assert.match(await bill.say(ana, 'lá pelo dia 10'), /Gasto fixo cadastrado/);
+  assert.equal(Object.values(bill.userValue(ana, 'fixos'))[0].dia, 10);
+
   const gaveUp = chatWith([{ intent: 'saved_money' }]);
 
   await gaveUp.say(ana, 'botei um dinheirinho no potinho');

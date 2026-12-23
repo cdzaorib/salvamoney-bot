@@ -122,3 +122,57 @@ test('"recebi 3000" é dinheiro que entrou, e "recebi 1" continua confirmando a 
   assert.match(await chat.say(ana, 'recebi 1'), /cobrança/i);
   assert.equal(expenses(chat).length, 0);
 });
+
+test('uma palavra só recebe um exemplo do que falta', async () => {
+  const chat = harness();
+
+  for (const text of ['gastei', 'Paguei', 'comprei', 'anotar um gasto']) {
+    assert.match(await chat.say(ana, text), /^Quanto foi, e com o quê\? Exemplo: \*50 no mercado\*/, text);
+  }
+
+  assert.match(await chat.say(ana, 'recebi'), /recebi 500 de freela[^]*recebo 3000 todo dia 5/);
+  assert.match(await chat.say(ana, 'isso é lazer'), /Não achei um gasto anotado agora há pouco/);
+  assert.equal(expenses(chat).length, 0);
+});
+
+test('meta que não existe vira um convite, e "minha meta" é a do mês', async () => {
+  const chat = harness();
+
+  for (const text of ['meta viagem', 'minha meta de viagem', 'como tá minha meta de viagem?']) {
+    assert.match(await chat.say(ana, text), /ainda não tem a meta \*Viagem\*\. Para criar: \*criar meta viagem 5000/, text);
+  }
+
+  await chat.say(ana, 'guardar 500 por mês');
+
+  for (const text of ['minha meta', 'meta', 'meta do mês', 'qual é a minha meta?', 'minha meta está boa?', 'bati a meta?']) {
+    assert.match(await chat.say(ana, text), /R\$ 500,00/, text);
+  }
+});
+
+test('uma palavra que só diz o assunto recebe a resposta ou a ajuda do assunto', async () => {
+  const chat = harness({ perfilFinanceiro: { diaRecebimento: 5, rendaMensal: 3000 } });
+  const answers = {
+    banco: /Banco e compras repetidas/, 'cartão': /💳 \*Cartão\*/, contas: /luz 120 todo dia 10/, 'dívidas': /Não achei dívida/, duplicadas: /Não encontrei compra repetida/,
+    economias: /O que você já guardou/, gastos: /📝 \*Gastos\*/, guardar: /é \*bom\*/, investir: /investi|perguntas rápidas/i, 'meu cartão': /💳 \*Cartão\*/,
+    'meu orçamento': /para a sua renda de R\$ 3\.000/, reserva: /Reserva de emergência/,
+  };
+
+  for (const [text, answer] of Object.entries(answers)) {
+    assert.match(await chat.say(ana, text), answer, text);
+  }
+
+  assert.equal(expenses(chat).length, 0);
+});
+
+test('perguntar o saldo mostra de onde veio o número', async () => {
+  const chat = harness({ perfilFinanceiro: { diaRecebimento: 5, rendaMensal: 3000 } });
+
+  await chat.say(ana, 'meu saldo é 1000');
+  chat.clock.now = new Date(NOW.getTime() + 60000);
+  await chat.say(ana, 'mercado 50');
+
+  for (const text of ['saldo', 'meu saldo', 'qual é o meu saldo?', 'quanto tenho na conta?', 'saldo do banco']) {
+    assert.match(await chat.say(ana, text), /\*R\$ 950 livres\*[^]*Usei os R\$ 1\.000 que você informou em 22\/12 e descontei o que anotou depois\./, text);
+  }
+});
+

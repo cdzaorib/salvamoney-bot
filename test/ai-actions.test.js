@@ -59,7 +59,10 @@ test('o pedido que grava sempre espera o SIM ou pergunta o que falta', () => {
 
   // Falta só o valor: a resposta da pessoa completa o comando.
   assert.deepEqual(resolve({ intent: 'saved_money' }, 'guardei um dinheirinho'), { message: 'Boa! 👏 Quanto você guardou?', template: `guardei ${VALUE_SLOT}` });
-  assert.equal(resolve({ dia: 10, intent: 'fixed_expense', nome: 'internet' }, 'a internet vem dia 10').template, `gasto fixo Internet ${VALUE_SLOT} dia 10`);
+  // Conta do mês: o próprio comando pergunta o valor ou o dia.
+  assert.deepEqual(resolve({ dia: 10, intent: 'fixed_expense', nome: 'internet' }, 'a internet vem dia 10'), { command: 'gasto fixo Internet dia 10' });
+  assert.deepEqual(resolve({ intent: 'fixed_expense', nome: 'internet', valor: 99 }, 'a internet leva 99'), { command: 'gasto fixo Internet 99' });
+  assert.deepEqual(resolve({ intent: 'fixed_expense', valor: 99 }, 'toda vez vão 99 embora'), { message: 'Qual é a conta? Exemplo: *gasto fixo internet 99 dia 10*.' });
   // Falta mais: um exemplo com o que já se sabe.
   assert.deepEqual(resolve({ intent: 'annual_expense', nome: 'IPVA' }, 'tem o ipva'), {
     message: 'Em que mês você paga, e quanto? Exemplo: *despesa anual IPVA 1800 em janeiro*.',

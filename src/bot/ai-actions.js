@@ -9,6 +9,7 @@ const {
 const { parseWishDeadline } = require('./date-text');
 const { formatShort, plainValue, roundMoney, toCents } = require('./finance-utils');
 const { TOPICS } = require('./help');
+const { billCommand } = require('./monthly-bills');
 const { SIM, annualSuggestion, fixedSuggestion, goalSuggestion, savedSuggestion } = require('./suggestions');
 const { cleanLabel, normalizeText } = require('./text-utils');
 
@@ -60,6 +61,11 @@ function preview(text, command) {
   return command && { command, message: `${text} ${SIM}` };
 }
 
+// Comandos que não gravam nada sem perguntar antes.
+function justRun(command) {
+  return command && { command };
+}
+
 // As sugestões prontas já trazem a pergunta e o comando.
 function ready(suggestion) {
   return suggestion && { command: suggestion.pending.comando, message: suggestion.message };
@@ -96,17 +102,14 @@ const REQUESTS = {
     ask: () => 'Qual gasto? Envie, por exemplo, *apagar mercado*. Eu mostro os parecidos e você escolhe.',
     hint: 'apagar um gasto anotado por engano (nome do gasto)',
     // Nunca apaga direto: lista os parecidos e espera a escolha.
-    prepare: ({ nome }) => {
-      const command = deleteCommand(nome);
-
-      return command && { command };
-    },
+    prepare: ({ nome }) => justRun(deleteCommand(nome)),
   },
   fixed_expense: {
-    ask: ({ nome, valor }) => `Em que dia vence${nome && valor ? '' : ', e quanto é'}? Exemplo: *gasto fixo ${nome || 'internet'} ${plainValue(valor || 99)} dia 10*.`,
+    ask: ({ valor }) => `Qual é a conta${valor ? '' : ', e quanto'}? Exemplo: *gasto fixo internet ${plainValue(valor || 99)} dia 10*.`,
     hint: 'conta que se repete todo mês (nome, valor, dia)',
-    prepare: ({ dia, nome, valor }) => nome && dia && ready(fixedSuggestion({ dia, nome, valor })),
-    question: 'Quanto você paga por mês?',
+    // Sem o dia ou sem o valor, o próprio comando pergunta o que falta.
+    prepare: ({ dia, nome, valor }) => nome && (dia ? ready(fixedSuggestion({ dia, nome, valor })) : justRun(billCommand({ nome, valor }))),
+    withoutValue: ({ dia, nome }) => nome && justRun(billCommand({ dia, nome })),
   },
   monthly_goal: {
     hint: 'definir quanto guardar todo mês (valor)',

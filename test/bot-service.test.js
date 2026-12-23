@@ -4880,14 +4880,8 @@ test('cadastrar fixo without day asks for the day and does not save', async () =
     seed: expenseSeed(),
     session: { group: 'SALVAMONEY', user: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'cadastrar fixo internet 99,90');
 
-  assert.equal(resposta, [
-    'Informe o dia do mês para esse gasto fixo.',
-    '',
-    'Exemplo:',
-    'fixo internet 99,90 dia 10',
-  ].join('\n'));
+  assert.match(await service.processarMensagem('5511999999999', 'cadastrar fixo internet 99,90'), /Que dia vence \*Internet\*, R\$ 99,90\?/);
   assert.deepEqual(firebase.pushes, []);
 });
 

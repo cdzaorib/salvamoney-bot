@@ -19,6 +19,7 @@ const { createInvoiceImportService } = require('./invoice-import-service');
 const { createMerchantRulesService } = require('./merchant-rules-service');
 const { createMoneyFacts } = require('./money-facts');
 const { createMoneySituation } = require('./money-situation');
+const { createMonthlyBills } = require('./monthly-bills');
 const { createNotifier } = require('./notifier');
 const { createPanelService } = require('./panel-service');
 const { createReviewService, isReviewCommand, isUndoReviewCommand } = require('./review-service');
@@ -33,6 +34,11 @@ const { createWeeklyClosingService } = require('./weekly-closing-service');
 
 const PENDING_TYPE = 'copiloto';
 const PENDING_MINUTES = 30;
+// Uma palavra só: falta o valor e o resto.
+const ALONE = [
+  [/^(?:gastei|comprei|paguei|gasto|novo gasto|anot(?:ar|a|e)|registr(?:ar|a|e)|lancar)(?: (?:um |uma )?(?:gasto|compra|conta|coisa))?$/, 'Quanto foi, e com o quê? Exemplo: *50 no mercado*.'],
+  [/^(?:recebi|ganhei|entrou|caiu)(?: (?:um )?(?:dinheiro|pix|deposito))?$/, 'Quanto entrou? Exemplo: *recebi 500 de freela*.\nSe foi o salário, conte assim: *recebo 3000 todo dia 5*.'],
+];
 const YES = /^(?:sim|s|pode|pode sim|pode ser|confirmo|confirmar|ok|isso|claro|quero|bora|vamos)$/;
 const NO = /^(?:nao|n|nao quero|cancelar|cancela|deixa|deixa pra la|agora nao|depois)$/;
 
@@ -99,6 +105,7 @@ function createCopilotService({
   });
   const spending = createSpendingView({ dateUtils, financeData, loadSituation, now });
   const debts = createDebtsView({ canRegister: features.advisor === true, dateUtils, financeData, now });
+  const bills = createMonthlyBills({ dateUtils, financeData, now, register: runElsewhere });
   const suggestions = createSuggestions({
     canCharge: features.splits === true && features.friends === true, canSpend: balances.process, dateUtils, now,
   });
@@ -177,6 +184,7 @@ function createCopilotService({
 
       return await runCommand(phone, session, comando.replace(VALUE_SLOT, plainValue(answer.valor)));
     },
+    contas: async (phone, session, pending, answer) => await bills.reply(session, pending, answer),
     async conciliar(phone, session, pending, { no, yes }) {
       if (no) {
         return { clear: true, message: 'Tudo bem, não lancei nada. Quando quiser, envie *conciliar banco*.' };
@@ -260,6 +268,7 @@ function createCopilotService({
     (session, phone, text) => goals.process(session, text),
     (session, phone, text) => (features.webPanel === true ? panelAccess.process(session, phone, text) : null),
     (session, phone, text) => categories.process(session, text),
+    (session, phone, text) => bills.process(session, text),
     (session, phone, text) => suggestions.process(session, phone, text),
   ];
 
@@ -307,7 +316,9 @@ function createCopilotService({
   }
 
   async function askMissing(session, text) {
-    return await askExpense(session, parsearGastoIncompleto(text, dateUtils.todayIso(now())));
+    const [, reply] = ALONE.find(([pattern]) => pattern.test(normalizedCommand(text))) || [];
+
+    return reply || await askExpense(session, parsearGastoIncompleto(text, dateUtils.todayIso(now())));
   }
 
   // A fatura em CSV chega com quebras de linha ou anexo, antes dos comandos comuns.

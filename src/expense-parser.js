@@ -26,11 +26,13 @@ const MONEY = '(?:R\\$\\s*)?\\d{1,3}(?:\\.\\d{3})*(?:[,.]\\d{1,2})?|(?:R\\$\\s*)
 const OPENING = /^(?:(?:eu|e|j[aá]|tamb[eé]m|ent[aã]o|a[ií]|agora|olha|opa|oi|acabei de|acabo de)[,:]?\s+)+/i;
 const PLACE = '(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[aoô]|para)';
 // "dei 20 pro flanelinha" e "foi 30 o uber" são gastos; "dei 2 voltas" não é.
-const SPENT = new RegExp(`^(?:(?:gastei|gasto|paguei|comprei|parcelei|lancei|registr(?:ar|e|a)|anot(?:ar|e|a))\\b(?:\\s+a[ií](?=\\s))?(?:\\s+parcelad[oa]\\b)?` +
+const SPENT = new RegExp(`^(?:(?:gastei|gasto|paguei|pago|assinei|comprei|parcelei|lancei|registr(?:ar|e|a)|anot(?:ar|e|a))\\b(?:\\s+a[ií](?=\\s))?(?:\\s+parcelad[oa]\\b)?` +
   `|(?:passei|torrei|deixei|dei|mandei|desembolsei)(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?${PLACE}\\s)` +
   `|(?:foi|foram|deu|custou|ficou|saiu)(?:\\s+por)?(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?(?:[oa]s?|n[oa]s?|de)\\s)` +
   '|(?:esqueci de|faltou)\\s+(?:anotar|lan[cç]ar|registrar|colocar|marcar)(?:\\s+(?:que\\s+)?(?:gastei|paguei|comprei))?(?=\\s))\\s*', 'i');
 const JUST_SPENT = /^(?:gastar|pagar|comprar)\s+/i;
+// "aluguel 1200 já pago" conta o que aconteceu com a conta, não o nome dela.
+const ALREADY_PAID = /\s+(?:j[aá]\s+)?(?:foi\s+)?pag[oa]s?$/i;
 const ABOUT = /^(?:uns|umas|cerca de|mais ou menos|quase|s[oó]|por volta de|em torno de)\s+(?=(?:R\$\s*)?\d)/i;
 // Sem "gastei" na frente, "35 uber" é um gasto. "Agora ganho 4000", "tenho que pagar 900 de IPTU",
 // "emprestei 50 pro Carlos" e "50 reais é muito?" têm valor, mas falam de outra coisa.
@@ -122,7 +124,7 @@ function parsearGasto(texto, hoje = '') {
     return null;
   }
 
-  const text = cleanText(verb ? opened.slice(verb[0].length) : opened).replace(ABOUT, '');
+  const text = cleanText(verb ? opened.slice(verb[0].length) : opened).replace(ABOUT, '').replace(ALREADY_PAID, '');
   const paid = takePayment(text);
   // "gastei 120 no cartão": sem o lugar, o jeito de pagar é tudo o que a pessoa contou.
   const found = [paid.rest, text].map((option) => amountAndName(option, Boolean(verb))).find((option) => option?.desc && option.valor > 0);

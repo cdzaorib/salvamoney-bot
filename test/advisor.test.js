@@ -109,4 +109,21 @@ test('perfil ampliado: essenciais, reserva, dependentes, objetivos, liquidez e p
   assert.equal(profile.liquidezNecessaria, 'alta');
   assert.deepEqual(profile.prioridades, ['quitar o carro']);
   assert.match(view, /variável — média R\$ 6\.000,00, base conservadora R\$ 4\.000,00/);
+  assert.match(view, /Reserva: R\$ 8\.000,00 \(meta de 6 meses\)/);
+  assert.match(view, /Prioridades: quitar o carro/);
+});
+
+test('perfil mostra só o que a pessoa contou, com o dia do pagamento e o que falta', async () => {
+  const harness = createHarness();
+
+  assert.match(await harness.say(USERS.ana, 'meu perfil financeiro'), /ainda está vazio\.\n\nPara completar, me conte: \*recebo 3000 todo dia 5\* · /);
+  await harness.say(USERS.ana, 'recebo 3000 todo dia 5');
+  await harness.say(USERS.ana, 'guardar 500 por mês');
+  assert.equal(await harness.say(USERS.ana, 'quando cai meu salário?'), [
+    'Seu perfil financeiro:',
+    'Renda: R$ 3.000,00 por mês, todo dia 5',
+    'Meta de guardar por mês: R$ 500,00',
+    '',
+    'Para completar, me conte: *despesas essenciais 2200* · *tenho reserva de 1000*',
+  ].join('\n'));
 });

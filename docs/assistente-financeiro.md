@@ -1,5 +1,7 @@
 # Assistente financeiro no WhatsApp
 
+Para começar, três mensagens bastam: `recebo 3000 todo dia 5`, os gastos do dia (`mercado 50`) e `quanto posso gastar?`. O resto do guia mostra o que mais dá para pedir. Quem quer juntar o banco segue o [guia do Meu Pluggy](pluggy-preview.md).
+
 ## Fechamento da semana e quanto sobra até o salário
 
 | Mensagem | O que acontece |
@@ -19,6 +21,42 @@ O valor livre parte do melhor dado disponível, nesta ordem:
 Desse valor saem a fatura do cartão que vence antes do salário, as contas fixas que ainda não foram pagas, as parcelas, as cobranças de amigos aceitas e o que falta para a meta do mês. A compra no cartão conta na semana em que foi feita; no saldo, ela só pesa quando a fatura vence. Assim, compra e fatura não são descontadas duas vezes.
 
 Com o banco conectado, o bot também avisa quando uma conta fixa venceu e o pagamento não apareceu, e espera o salário por até cinco dias se ele atrasar.
+
+### Contas de todo mês
+
+O valor livre só fica certo se o bot conhece as contas. Dá para contar do jeito que se fala:
+
+| Mensagem | O que acontece |
+| --- | --- |
+| `aluguel 1200 todo dia 10` | Mostra a conta e grava depois do SIM |
+| `pago 99 de internet` ou `luz vence dia 15` | Pergunta só o que falta: o dia ou o valor |
+| `minhas contas: aluguel 1200 dia 10, luz 150 e netflix 55,90` | Cadastra várias de uma vez |
+| `gasto fixo internet 99 dia 10` | Grava na hora |
+| `contas a pagar` · `listar fixos` · `apagar fixo internet` | Mostra o que falta pagar, a lista completa ou tira uma conta |
+
+- Cadastrar de novo com o mesmo nome corrige o valor e o dia. Não cria uma segunda conta.
+- A conta cadastrada não é um gasto. Quando pagar, anote `paguei aluguel 1200`, e o bot para de separar aquele valor.
+- “Gasto uns 800 de mercado por mês” é um hábito, sem dia para vencer. O bot oferece um aviso se passar desse valor.
+
+## Compras e parcelas repetidas
+
+| Mensagem | O que acontece |
+| --- | --- |
+| `revisar` ou `tem parcela duplicada?` | Pergunta sobre um caso por vez, com as opções numeradas |
+| `desfazer revisão` | Desfaz a última resposta |
+
+O bot procura nos três últimos meses, com ou sem banco conectado:
+
+- o mesmo parcelamento ou a mesma parcela lançados duas vezes;
+- a compra anotada inteira e também em parcelas;
+- a mesma compra anotada à mão e trazida pelo banco ou pela fatura em CSV;
+- a mesma mensagem enviada duas vezes em poucos minutos;
+- duas cobranças iguais do mesmo lugar no mesmo dia, para conferir com a loja;
+- o pagamento da fatura anotado como gasto quando as compras do cartão já contaram.
+
+Nada é apagado sem resposta. Duas corridas iguais no mesmo dia são comuns e não viram pergunta. Quando a pessoa diz que são compras diferentes, o par não volta a aparecer.
+
+**A fatura não soma duas vezes.** Com `paguei a fatura 850`, o bot confere se as compras do cartão já foram anotadas. Se foram, o pagamento só baixa o saldo. Se não foram, ele pergunta se a pessoa anota as compras aqui e guarda a resposta.
 
 ## Quanto guardar e como investir
 
@@ -113,6 +151,32 @@ O painel mostra quanto está livre até o salário e para onde vai o resto, as c
 - A página não usa cookie nem carrega nada de outros sites. O segredo não vai para o log, mesmo com `LOG_SENSITIVE_DATA=true`.
 
 Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domínio público do serviço (variável [`RAILWAY_PUBLIC_DOMAIN`](https://docs.railway.com/variables/reference)). Em outro lugar, preencha `PANEL_URL`. O `/dashboard` antigo continua funcionando com o `DASHBOARD_TOKEN`.
+
+## Escrever do seu jeito
+
+| Mensagem | O que acontece |
+| --- | --- |
+| `ajuda` · `ajuda guardar` | Mostra os assuntos ou os comandos de um deles |
+| “tô gastando muito com delivery?” | Compara com os meses anteriores |
+| “dá pra comprar um celular de 1500 em 10x?” | Simula a compra |
+| “teto de 400 com lazer” | Cria um aviso para esse limite |
+| `o que é CDB?` | Explica o termo em poucas linhas |
+| `300 na poupança` · `quero comprar um notebook de 3000` | Sugere guardar ou criar a meta. Só grava depois do SIM |
+| `apagar mercado` | Mostra os gastos parecidos e pergunta qual. Só `apagar último` apaga na hora |
+
+- Valor por extenso funciona: “cinquenta reais”, “dois mil e quinhentos”, “40 conto”.
+- Quando falta o valor, o bot pergunta e a resposta completa o pedido.
+- Dinheiro que entra não vira gasto: “caiu o 13º, 3000” recebe uma orientação do que fazer com ele.
+- Isso tudo funciona sem IA.
+
+## A IA e os números da pessoa
+
+Com `FEATURE_CONVERSATIONAL_AI=true` e o aceite da pessoa, o que as regras não entendem vai para a IA. Ela faz duas coisas:
+
+1. **Escolhe um pedido da lista do bot.** O bot monta o comando, mostra a prévia e só grava depois do SIM. A IA não grava nem apaga.
+2. **Responde dúvidas abertas**, como “compensa quitar o cartão ou guardar?”. Para isso recebe um resumo em reais inteiros: o que está livre até o salário, a média de gastos, as faixas de economia, o valor e o prazo das metas e o total de parcelas por mês. Nomes, lugares e extrato não vão.
+
+Antes do envio, o bot confere cada valor, porcentagem e taxa do texto. Se algum não existir nos dados nem na pergunta, a pessoa recebe a resposta pronta do bot. A mesma conferência vale para o resumo do mês, as dicas de economia, a meta, o plano e o relatório da semana.
 
 ## Outros comandos
 

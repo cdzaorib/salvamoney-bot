@@ -285,8 +285,14 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
     const recent = await recentExpenses(tag);
     const found = findExpenses(recent, target, command);
 
+    if (!found.length && command.known) {
+      return command.action === 'move' && /^\p{L}+$/u.test(command.name) && existing
+        ? `Não achei um gasto anotado agora há pouco. Diga qual é, por exemplo: *mover uber para ${category}*.`
+        : null;
+    }
+
     if (!found.length) {
-      return command.known ? null : await notFound(tag, command, target, { category, creation });
+      return await notFound(tag, command, target, { category, creation });
     }
 
     const places = new Map();

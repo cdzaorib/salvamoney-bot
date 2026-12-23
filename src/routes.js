@@ -4,10 +4,6 @@ const { errorSummary } = require('./error-summary');
 const { dashboardPage } = require('./dashboard-page');
 const { dashboardAuthorized, webhookAuthorized } = require('./security');
 
-// Fatura, extrato e saldo ficam fora do log mesmo com o log detalhado ligado.
-const SENSITIVE_COMMAND = /^\s*(?:(?:pr[eé]via|revisar|confirmar|cancelar)\s+fatura\b|(?:revisar\s+)?gastos do banco\b|conciliar\b|(?:\S+\s+)?fechamento\b|(?:meu\s+)?saldo\b|(?:quanto\s+)?(?:ainda\s+)?posso\s+(?:gastar|comprar)\b)/i;
-const HIDDEN_TEXT = '[dados financeiros]';
-
 function registerRoutes({
   app,
   botService,
@@ -69,8 +65,7 @@ function registerRoutes({
       const texto = getTextFromWebhook(body);
       const messageId = getMessageId(body);
       const mediaInfo = getMediaInfo(body);
-      const sensitiveFlow = mediaInfo?.type === 'invoice-csv' || SENSITIVE_COMMAND.test(texto);
-      const safeText = sensitiveFlow ? HIDDEN_TEXT : logText(texto);
+      const safeText = logText(texto);
 
       console.log('🔎 Dados extraídos:', JSON.stringify({
         phone: maskPhone(phone),
@@ -106,7 +101,7 @@ function registerRoutes({
 
       const resposta = await botService.processarMensagem(phone, texto, mediaInfo, { messageId });
 
-      console.log('🤖 Resposta gerada:', resposta ? (sensitiveFlow ? HIDDEN_TEXT : logText(resposta, 500)) : 'SEM RESPOSTA');
+      console.log('🤖 Resposta gerada:', resposta ? logText(resposta, 500) : 'SEM RESPOSTA');
 
       if (resposta) {
         console.log('📤 Chamando sendMessage...');

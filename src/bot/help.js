@@ -44,7 +44,8 @@ const TOPICS = [
     ask: '(?:registr|anot|lanc|adicion|coloc|cadastr|cri|acompanh)\\w* (?:.{1,20} )?(?:contas? fixas?|(?:gastos? )?fixos?|despesas? (?:fixas?|anua(?:l|is))|assinaturas?|mensalidades?|boletos?|contas? de .{2,15})',
     lines: [
       'contas a pagar',
-      'gasto fixo internet 99 dia 10',
+      'aluguel 1200 todo dia 10',
+      'minhas contas: luz 150, internet 99 e academia 90',
       'listar fixos · apagar fixo internet',
       'minhas assinaturas',
       'despesa anual IPVA 1800 em janeiro',
@@ -174,7 +175,7 @@ const TOPICS = [
       ['conversationalAi', 'ativar IA · desativar IA'],
     ],
     name: 'conta',
-    names: 'perfil|cadastro|tag|privacidade|meus dados|personalidades?|painel|(?:minha )?conta do salvamoney|criar conta|entrar',
+    names: 'perfil|cadastro|tag|ia|inteligencia artificial|privacidade|meus dados|personalidades?|painel|(?:minha )?conta do salvamoney|criar conta|entrar',
     title: '👤 *Sua conta*',
   },
 ];

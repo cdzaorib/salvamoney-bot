@@ -402,7 +402,7 @@ function createBotService({
   const fixedExpenseService = createFixedExpenseService({
     dateUtils,
     db,
-    firebaseOps: { get, push, ref, remove, set },
+    firebaseOps: { get, push, ref, remove, set, update },
   });
   const expenseQueryService = createExpenseQueryService({
     dateUtils,
@@ -1399,10 +1399,11 @@ ${SITE_URL}`;
       return faltaAlgo;
     }
 
-    const agradecimento = thanksReply(typed);
+    // "Cartão" ou "meu banco", sem dizer o que quer: mostra o que dá para pedir sobre o assunto.
+    const conversa = thanksReply(typed) || helpReply(`ajuda com ${typed}`);
 
-    if (agradecimento) {
-      return agradecimento;
+    if (conversa) {
+      return conversa;
     }
 
     // ── IA CONVERSACIONAL (DeepSeek com consentimento) ──

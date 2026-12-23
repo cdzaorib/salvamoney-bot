@@ -96,6 +96,9 @@ function leaveChanges(id, goal, tag) {
 
 // Metas com nome, de uma pessoa ou de um casal. Cada um guarda na própria conta e mantém o
 // próprio orçamento; aqui só se soma o que cada um marcou para a meta.
+// "Minha meta está boa?" pergunta da meta do mês, não de uma meta chamada "boa".
+const NOT_A_NAME = /\b(?:e|esta|ta|foi|vai|era|boa|bem|ruim|alta|baixa|batida|atingida|certa|atual|mensal|semanal|anual|principal|pessoal|financeira|nova)\b/;
+
 function createGoalService({ canShare = false, dateUtils, db, financeData, firebaseOps, loadSituation, notify, now = () => new Date(), userData }) {
   const today = () => dateUtils.todayIso(now());
 
@@ -379,7 +382,9 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
     const found = findGoals(goals.filter(({ estado }) => estado === 'ativa'), name);
 
     if (!found.length) {
-      return inviteFor(goals, name);
+      const nome = !MONTHLY_NAME.test(name) && /^\p{L}+(?: \p{L}+){0,2}$/u.test(name) && !NOT_A_NAME.test(name) ? cleanLabel(name) : '';
+
+      return inviteFor(goals, name) || (nome ? `Você ainda não tem a meta *${nome}*. Para criar: *criar meta ${nome.toLowerCase()} 5000 até dezembro*.` : null);
     }
 
     return found.length === 1 ? progressText(found[0]) : pick(found, name).error;

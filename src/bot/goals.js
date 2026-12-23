@@ -33,7 +33,7 @@ const PATTERNS = [
   ['invite', /^(?:compartilhar?|dividir) (?:a )?(?:minha )?meta (?:d[aeo] )?(?<goal>.+?) com (?:[ao] )?(?<person>.+)$/],
   ['share', /^mostrar (?<level>so o total|o total|cada valor|todos os valores|os valores|tudo) (?:na|da) meta (?:d[aeo] )?(?<goal>.+)$/],
   ['leave', /^(?:sair da|apagar(?: a)?|excluir(?: a)?|remover(?: a)?|encerrar(?: a)?|cancelar(?: a)?) (?:minha |nossa )?meta (?:d[aeo] )?(?<goal>.+)$/],
-  ['view', /^(?:(?:ver|mostrar|como (?:esta|vai|anda)|quanto falta (?:para|pra)|progresso da) )?(?:a )?(?:(?:minha|nossa) )?meta (?:d[aeo] |para (?:[ao] )?)?(?<goal>.+)$/],
+  ['view', /^(?:(?:ver|mostrar|como (?:(?:es)?ta|vai|anda)|quanto falta (?:para|pra)|progresso da) )?(?:a )?(?:(?:minha|nossa) )?meta (?:d[aeo] |para (?:[ao] )?)?(?<goal>.+)$/],
 ];
 
 function goalName(text) {

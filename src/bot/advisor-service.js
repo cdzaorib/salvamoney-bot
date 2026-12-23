@@ -358,19 +358,41 @@ function isReviewCommand(text) {
   return /^(revisar|atualizar)\s+(meu\s+)?perfil\s+de\s+investidor$/.test(normalizedCommand(text));
 }
 
+// Só o que a pessoa já contou. Uma lista cheia de traços não ajuda a completar o que falta.
 function profileView(profile) {
   const income = incomeInfo(profile);
   const debts = Object.values(profile?.dividas || {}).filter((debt) => debt && !debt.quitada);
+  const day = Number(profile?.diaRecebimento);
+  const payday = day ? `todo dia ${day}` : '';
+  const earned = income.variavel
+    ? `variável — média ${formatMoney(income.media || 0)}, base conservadora ${formatMoney(income.conservadora || 0)}`
+    : income.conservadora && `${formatMoney(income.conservadora)} por mês`;
+  const money = (value) => (Number(value) > 0 ? formatMoney(value) : '');
+  const lines = [
+    ['Renda', [earned, payday].filter(Boolean).join(', ')],
+    ['Orçamento do mês', money(profile?.orcamentoMensal)],
+    ['Meta de guardar por mês', money(profile?.metaMensal)],
+    ['Vencimento do cartão', profile?.vencimentoCartao ? `dia ${profile.vencimentoCartao}` : ''],
+    ['Despesas essenciais', money(profile?.despesasEssenciais)],
+    ['Reserva', profile?.reservaAtual === undefined ? '' : `${formatMoney(profile.reservaAtual)} (meta de ${reserveMonths(profile)} meses)`],
+    ['Dívidas', debts.length ? debts.map((debt) => `${debt.tipo} ${formatMoney(debt.saldo)}`).join(', ') : profile?.dividasInformadas ? 'nenhuma' : ''],
+    ['Dependentes', String(profile?.dependentes ?? '')],
+    ['Perfil de risco', profile?.perfilRisco],
+    ['Objetivo', profile?.objetivoInvestimento],
+    ['Prazo', profile?.prazoMeses ? `${profile.prazoMeses} meses` : ''],
+    ['Liquidez', profile?.liquidezNecessaria],
+    ['Prioridades', (profile?.prioridades || []).join(', ')],
+  ].filter(([, value]) => value);
+  const missing = [
+    !(earned && payday) && '*recebo 3000 todo dia 5*',
+    !profile?.despesasEssenciais && '*despesas essenciais 2200*',
+    profile?.reservaAtual === undefined && '*tenho reserva de 1000*',
+  ].filter(Boolean);
 
   return [
-    'Seu perfil financeiro:',
-    `Renda: ${income.variavel ? `variável — média ${formatMoney(income.media || 0)}, base conservadora ${formatMoney(income.conservadora || 0)}` : formatMoney(income.conservadora || 0)}`,
-    `Essenciais: ${profile?.despesasEssenciais ? formatMoney(profile.despesasEssenciais) : '-'} · Orçamento: ${profile?.orcamentoMensal ? formatMoney(profile.orcamentoMensal) : '-'}`,
-    `Reserva: ${profile?.reservaAtual !== undefined ? formatMoney(profile.reservaAtual) : '-'} (meta de ${reserveMonths(profile)} meses)`,
-    `Dívidas: ${debts.length ? debts.map((debt) => `${debt.tipo} ${formatMoney(debt.saldo)}`).join(', ') : profile?.dividasInformadas ? 'nenhuma' : '-'}`,
-    `Dependentes: ${profile?.dependentes ?? '-'} · Perfil de risco: ${profile?.perfilRisco || '-'}`,
-    `Objetivo: ${profile?.objetivoInvestimento || '-'} · Prazo: ${profile?.prazoMeses ? `${profile.prazoMeses} meses` : '-'} · Liquidez: ${profile?.liquidezNecessaria || '-'}`,
-    `Prioridades: ${(profile?.prioridades || []).join(', ') || '-'}`,
+    lines.length ? 'Seu perfil financeiro:' : 'Seu perfil financeiro ainda está vazio.',
+    ...lines.map(([label, value]) => `${label}: ${value}`),
+    ...(missing.length ? ['', `Para completar, me conte: ${missing.join(' · ')}`] : []),
   ].join('\n');
 }
 

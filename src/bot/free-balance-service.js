@@ -137,11 +137,13 @@ function sourceLine({ base, bankFailed }) {
   const failed = bankFailed ? 'Não consegui falar com o banco agora. ' : '';
 
   if (base.tipo === 'banco') {
-    return 'Usei o saldo das suas contas no banco. Poupança e investimentos não entram.';
+    const later = base.cents === base.saldoCents ? '' : ', e descontei o que você anotou e ainda não apareceu lá';
+
+    return `Usei o saldo das suas contas no banco, ${formatShort(base.saldoCents)}${later}. Poupança e investimentos não entram.`;
   }
 
   return base.tipo === 'informado'
-    ? `${failed}Usei o saldo que você informou em ${formatDateBr(base.data).slice(0, 5)} e descontei o que anotou depois.`
+    ? `${failed}Usei os ${formatShort(base.saldoCents)} que você informou em ${formatDateBr(base.data).slice(0, 5)} e descontei o que anotou depois.`
     : `${failed}Estimei pela sua renda. Com o saldo real fica mais exato: *meu saldo é 1000*.`;
 }
 
@@ -311,7 +313,7 @@ function createFreeBalanceService({
     const until = hasPayday(balance) ? untilText(balance) : `nos próximos ${BILLS_DAYS} dias`;
 
     if (!balance.contas.length) {
-      return `🎉 Não achei nenhuma conta para vencer ${until}.\nPara eu acompanhar uma conta, cadastre: *gasto fixo luz 120 dia 10*.`;
+      return `🎉 Não achei nenhuma conta para vencer ${until}.\nPara eu acompanhar uma conta, conte assim: *luz 120 todo dia 10*.`;
     }
 
     return [

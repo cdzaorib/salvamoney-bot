@@ -86,10 +86,11 @@ const PHRASES = [
   ]],
   ['montar orçamento', [
     '(?:(?:me )?(?:ajuda|ajude|ajudar)(?: a)? |(?:quero|queria|preciso|vamos|como) (?:de )?|(?:voce )?(?:pode|consegue) )?(?:montar?|monta|fazer?|faz|faca|criar?|cria|planejar|planeja|organizar|definir)(?: para mim)? (?:um |o |meu |o meu )?(?:orcamento|planejamento)(?: mensal| do mes| pessoal| financeiro| familiar| para mim| de casa)*',
-    '(?:qual(?: e| seria)?(?: o)? |quero (?:o |um )?)?(?:meu |um )?orcamento (?:ideal|recomendado|sugerido|para mim|para o meu salario)',
+    '(?:qual(?: e| seria)?(?: o)? |quero (?:o |um )?)?(?:meu |um )?orcamento(?: (?:ideal|recomendado|sugerido|para mim|para o meu salario))?',
   ]],
   ['maior gasto do mês', [`(?:qual|quais|onde)(?: foi| foram| e| sao| esta| estao)?(?: o| os)?(?: meus?)? maior(?:es)? (?:gastos?|compras?|despesas?)${MONTH}(?: do mes)?`]],
   ['minha reserva de emergência', [
+    '(?:minha )?reserva',
     `(?:quanto|que valor|qual valor)(?: dinheiro)?(?: (?:devo|deveria|preciso|tenho que|e bom|e ideal|seria bom))?(?: ter| guardar| juntar| deixar)?(?: guardad[oa])? (?:para|na|de|em|como)(?: uma?| a| minha)? (?:emergencias?|imprevistos?|reserva(?: de emergencia)?|fundo de emergencia)`,
     '(?:quero|queria|preciso|vou|como)(?: posso| faco para)? (?:guardar|juntar|poupar|montar|criar|fazer|comecar|ter)(?: dinheiro)?(?: para)?(?: uma?| a| minha)? (?:emergencias?|imprevistos?|reserva(?: de emergencia)?|fundo de emergencia)',
     '(?:de )?quanto (?:e|deve ser|tem que ser|precisa ser|falta para)(?: a)? (?:minha )?reserva(?: de emergencia)?(?: ideal)?',
@@ -108,6 +109,7 @@ const PHRASES = [
     '(?:a |minha )?fatura (?:do |da |de )?(?!.*(?:fech|venc|pag))[a-z ]{2,20}',
   ]],
   ['contas a pagar', [
+    '(?:contas|(?:meus )?boletos)',
     `(?:quais|que|quantas|tem|tenho|existe|ha)(?: sao)?(?: as| minhas| alguma| algum)? (?:contas?|boletos?)(?: que)? ?(?:estao |esta |vao |vai )?${BILL_VERB}${TAIL}`,
     `(?:quais|que) (?:contas|boletos) (?:tenho|faltam?)${TAIL}`,
     `(?:o que|quanto)(?: e que)?(?: esta| de conta)? ?${BILL_VERB}(?! .*fatura)${TAIL}`,
@@ -122,7 +124,7 @@ const PHRASES = [
   ['revisar duplicadas', [
     `(?:acho que )?(?:estou|fui|foi|me|cobraram|paguei|pagaram|pagando)\\b(?!.*\\d{2}).{0,35}\\b${REPEATED}${TAIL}`,
     `(?:tem|ha|existe|verifi\\w+|confer\\w+|chec\\w+|procur\\w+|ve|veja|olh\\w+|busc\\w+|ach\\w+|encontr\\w+)(?: se)?\\b.{0,40}\\b(?:errad[ao]s?|estranh[ao]s?|${REPEATED}|duplicatas?)${TAIL}`,
-    `(?:duplicatas?|duplicidades?|${SPENDING} ${REPEATED})`,
+    `(?:duplicatas?|duplicidades?|duplicad[oa]s?|${SPENDING} ${REPEATED})`,
   ]],
   ['minhas assinaturas', [
     `(?:quais|que|quantas)(?: sao)?(?: as)?(?: minhas)? (?:assinaturas|mensalidades)${TAIL}`,
@@ -132,12 +134,16 @@ const PHRASES = [
     'quanto (?:da|dao|gasto|pago|custam|somam|vai|e|sao)(?: com| de| em| nas)?(?: as)?(?: minhas)? (?:assinaturas|mensalidades|streamings?)(?: (?:por|no|ao|em um|todo) (?:ano|mes))?',
   ]],
   ['quanto já guardei?', [
+    'economias|(?:minha )?poupanca',
     `(?:estou|estamos)(?: indo bem| conseguindo)? ${SAVE} (?:bem|pouco|muito|direito|certo|o suficiente|o bastante|o ideal|dinheiro)${MONTH}`,
     `quanto (?:(?:estou|consegui|tenho) (?:${SAVE}|guardad[oa]|juntad[oa]|poupad[oa])|(?:guardo|junto|poupo|economizo))(?: de dinheiro| ao todo| no total)?${MONTH}`,
     'como (?:esta|estao|anda|andam|vai|vao) (?:a |as )?(?:minhas? )?(?:economias?|poupanca|reserva)',
   ]],
-  ['minha meta', ['quanto (?:falta|resta)(?: para)?(?: bater| chegar(?: n?a)?| completar| fechar| atingir)?(?: a)? (?:minha )?meta(?: d[eo]ste mes| do mes| d[eo]sse mes)?', '(?:bati|estou batendo|vou bater|consegui bater|falta muito para(?: bater)?)(?: a)? (?:minha )?meta(?: d[eo]ste mes| do mes| d[eo]sse mes)?']],
+  ['minha meta', ['quanto (?:falta|resta)(?: para)?(?: bater| chegar(?: n?a)?| completar| fechar| atingir)?(?: a)? (?:minha )?meta(?: d[eo]ste mes| do mes| d[eo]sse mes)?', '(?:bati|estou batendo|vou bater|consegui bater|falta muito para(?: bater)?)(?: a)? (?:minha )?meta(?: d[eo]ste mes| do mes| d[eo]sse mes)?',
+    '(?:ja )?(?:atingi|cumpri|alcancei|estou (?:perto|longe) da)(?: a)? (?:minha )?meta(?: do mes)?|(?:a )?minha meta (?:esta |foi |vai )?(?:boa|bem|batida|atingida|cumprida|alcancada|no caminho)',
+    '(?:qual (?:e )?)?(?:a )?(?:minha )?meta(?: do mes| d[eo]ste mes| atual| mensal)?']],
   ['quanto devo guardar?', [
+    'guardar|economizar|poupar|economia',
     `(?:quanto|que valor|qual valor)(?: dinheiro)? (?:devo|deveria|devia|preciso|tenho que|posso|consigo|poderia|da para|seria bom|e bom|e ideal|e o ideal|e legal|e recomendado)(?: esta| estar)? ${SAVE}(?: (?:por|todo|ao|cada|nesse|neste|esse|este|no|do|desse|deste|com|de)\\b.{0,30})?`,
     `quanto d[eo](?: meu)? (?:salario|dinheiro|que ganho) (?:devo|deveria|posso|preciso|e bom) ${SAVE}${TAIL}`,
     `como (?:faco para |fazer para |consigo |posso |comeco a |comecar a )?${KEEP}(?: (?:dinheiro|grana|mais|mais dinheiro|algum dinheiro))?${MONTH}`,
@@ -171,6 +177,8 @@ const PHRASES = [
     'o que (?:e que )?(?:preciso|tenho que|tenho para|devo|precisa)(?: d[ae] minha)? (?:ver|olhar|fazer|resolver|revisar|atencao)(?: (?:n?ess|n?est)a semana| hoje| agora)?',
   ]],
   ['quanto posso gastar?', [
+    '(?:(?:qual|quanto|como)(?: e| esta)?(?: o)? |ver (?:o )?|mostrar (?:o )?)?(?:meu )?saldo(?: (?:atual|hoje|de hoje|agora|disponivel|(?:na|da)(?: minha)? conta|(?:no|do)(?: meu)? banco))*',
+    'quanto(?: dinheiro)?(?: eu)? (?:tenho|tem|sobrou|resta)(?: de saldo| de dinheiro)? (?:na|em)(?: minha)? conta(?: (?:hoje|agora))?|quanto(?: dinheiro)?(?: eu)? (?:tenho|tem)(?: de saldo)? no (?:meu )?banco(?: (?:hoje|agora))?',
     '(?:o )?(?:meu )?(?:dinheiro|salario|grana|saldo) (?:vai|da|aguenta|dura)(?: dar| durar| aguentar| sobrar| chegar)?(?: (?:ate|para)(?: o)? (?:(?:fim|final) d[eo] mes|proximo (?:salario|pagamento)|dia \\d{1,2}))?',
     '(?:vai|vou) (?:dar|conseguir|chegar|fechar)(?: para)?(?: chegar| fechar)?(?: (?:ate|no|o))?(?: (?:fim|final))?(?: d?[eo])? mes(?: no azul)?',
     `(?:vai|esta) sobra(?:r|ndo)(?: (?:quanto|dinheiro|algum dinheiro|alguma coisa|algo|grana))?${TAIL}`,
@@ -181,11 +189,12 @@ const PHRASES = [
   ]],
   ['quanto eu devo?', [
     `(?:quanto|o que) (?:estou devendo|devo)(?: ao todo| no total| de divida)?`,
-    '(?:quais (?:sao )?)?(?:as )?minhas dividas|estou devendo(?: quanto| muito)?|tenho (?:alguma )?divida|ver dividas',
+    'dividas?|(?:quais (?:sao )?)?(?:as )?minhas dividas|estou devendo(?: quanto| muito)?|tenho (?:alguma )?divida|ver dividas',
     'quanto (?:falta|preciso|resta)(?: para)? (?:quitar|pagar|acabar com|terminar de pagar)(?: o| as?)?(?: minhas?| meu| todas as)? ?(?:cartao|dividas?|emprestimo|financiamento|tudo)',
   ]],
   ['cobranças', ['quem (?:me deve|esta me devendo)|quanto (?:me devem|tenho (?:para|a) receber)|(?:para )?quem (?:estou devendo|devo)']],
   ['como investir', [
+    'investir',
     '(?:onde|aonde)(?: e que)? (?:guardo|deixo|coloco|invisto|aplico|devo deixar|devo guardar|posso deixar|posso guardar|e melhor deixar|e melhor guardar|guardar|deixar|colocar)(?: o| a)?(?: meu| minha)? (?:reserva|dinheiro|grana|economias?)(?: de emergencia)?(?: para render(?: mais)?)?',
     '(?:qual|onde)(?: e)?(?: o)? melhor (?:lugar|investimento|aplicacao)(?: para (?:guardar|deixar|investir|colocar|render)(?: meu| o)?(?: dinheiro)?)?',
     '(?:onde|o que)(?: e que)? (?:(?:o|meu) dinheiro )?rende mais(?: (?:do )?que (?:a )?poupanca)?',
