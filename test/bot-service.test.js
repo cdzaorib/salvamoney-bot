@@ -636,10 +636,7 @@ test('oi returns help without external services', async () => {
   const resposta = await service.processarMensagem('5511999999999', 'oi');
 
   assert.match(resposta, /Olá, eu sou o SalvaMoney/);
-  assert.match(resposta, /- gastei 120 em 3x no cartão/);
-  assert.match(resposta, /- onde posso economizar\?/);
-  assert.match(resposta, /- recebi cobrança 1/);
-  assert.match(resposta, /https:\/\/cdzaorib\.github\.io\/Salvamoney-site\//);
+  assert.match(resposta, /\*criar conta Carlos\*/);
   assert.doesNotMatch(resposta, /Você ainda não vinculou uma conta/);
 });
 
@@ -869,6 +866,9 @@ test('signup flow creates the user after receiving the name', async () => {
     'Sua tag de acesso é: 482913',
     '',
     'Use essa tag para entrar no site e no WhatsApp.',
+    '',
+    'Para começar, me conte quanto você ganha: *recebo 3000 todo dia 5*.',
+    'Com isso eu digo quanto é bom guardar e quanto ainda dá para gastar.',
   ].join('\n'));
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
@@ -949,6 +949,9 @@ test('signup flow creates the user when confirmation is accepted', async () => {
     'Sua tag de acesso é: 482913',
     '',
     'Use essa tag para entrar no site e no WhatsApp.',
+    '',
+    'Para começar, me conte quanto você ganha: *recebo 3000 todo dia 5*.',
+    'Com isso eu digo quanto é bom guardar e quanto ainda dá para gastar.',
   ].join('\n'));
   assert.deepEqual(userService.calls, [{
     method: 'getOrCreateUserByPhone',
@@ -2244,7 +2247,7 @@ test('financial advisor falls back when Groq fails', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'como estou financeiramente?');
 
-  assert.match(resposta, /Ainda não consegui gerar uma análise avançada agora, mas pelo seu resumo atual:/);
+  assert.match(resposta, /Pelo que você anotou neste mês:/);
   assert.match(resposta, /Total do mês: R\$ 180,00/);
   assert.match(resposta, /Maior categoria: Alimentação/);
   assertNoFirebaseWrites(firebase);
@@ -2273,7 +2276,7 @@ test('financial advisor falls back without Groq configuration', async () => {
   const resposta = await service.processarMensagem('5511999999999', 'me ajude a economizar esse mês');
 
   assert.equal(called, false);
-  assert.match(resposta, /Ainda não consegui gerar uma análise avançada agora/);
+  assert.match(resposta, /Pelo que você anotou neste mês:/);
   assert.match(resposta, /Total do mês: R\$ 40,00/);
   assertNoFirebaseWrites(firebase);
 });
@@ -2382,7 +2385,7 @@ test('intent router routes broad financial advice questions to advisor', async (
     }),
     session: { group: 'SALVAMONEY', user: '482913', tag: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'me ajuda a organizar meu dinheiro');
+  const resposta = await service.processarMensagem('5511999999999', 'queria entender melhor minha vida financeira');
 
   assert.equal(resposta, 'Separe seus gastos por categoria e defina um limite simples para o restante do mês.');
   assert.equal(prompts.length, 2);
@@ -2404,7 +2407,7 @@ test('intent router without Groq configuration does not break the bot', async ()
     seed: expenseSeed(),
     session: { group: 'SALVAMONEY', user: '482913', tag: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'me ajuda a organizar meu dinheiro');
+  const resposta = await service.processarMensagem('5511999999999', 'queria entender melhor minha vida financeira');
 
   assert.equal(called, false);
   assert.match(resposta, /Não entendi/);
@@ -2427,7 +2430,7 @@ test('intent router invalid JSON falls back to the old flow without writes', asy
     seed: expenseSeed(),
     session: { group: 'SALVAMONEY', user: '482913', tag: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'me ajuda a organizar meu dinheiro');
+  const resposta = await service.processarMensagem('5511999999999', 'queria entender melhor minha vida financeira');
 
   assert.equal(calls, 2);
   assert.equal(resposta, 'resposta livre sem json');
@@ -2455,7 +2458,7 @@ test('intent router low confidence classification does not trigger advisor', asy
     seed: expenseSeed(),
     session: { group: 'SALVAMONEY', user: '482913', tag: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'me ajuda a organizar meu dinheiro');
+  const resposta = await service.processarMensagem('5511999999999', 'queria entender melhor minha vida financeira');
 
   assert.equal(calls, 2);
   assert.match(resposta, /"confidence":0\.6/);
@@ -3200,6 +3203,7 @@ test('creates a category alert without touching financial data', async () => {
   assert.equal(resposta, [
     'Alerta criado ✅',
     'Vou te avisar quando Alimentação passar de R$ 300,00 no mês.',
+    'Neste mês são R$ 120,00 até agora.',
   ].join('\n'));
   assert.deepEqual(firebase.pushes.map((write) => write.path), [
     'grupos/SALVAMONEY/usuarios/482913/alertas',
@@ -3267,8 +3271,8 @@ test('lists only active alerts', async () => {
 
   assert.equal(resposta, [
     'Seus alertas ativos:',
-    '1. Alimentação acima de R$ 300,00',
-    '2. Orçamento mensal acima de R$ 2.000,00',
+    '1. Alimentação acima de R$ 300,00 · R$ 0,00 até agora',
+    '2. Orçamento mensal acima de R$ 2.000,00 · R$ 0,00 até agora',
   ].join('\n'));
   assertNoFirebaseWrites(firebase);
 });

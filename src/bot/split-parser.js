@@ -9,6 +9,8 @@ const CHARGE_VERB = /^(cobrar|cobra|cobre|cobrei)$/;
 const OWE_VERB = /^(deve|devem|devendo)$/;
 const TOTAL_MARKERS = new Set(['dividir', 'divide', 'dividi', 'divida', 'divido', 'dividimos', 'divdir', 'dvidir', 'divir', 'dividr',
   'rachar', 'racha', 'rachei', 'rachamos', 'rachando', 'deu', 'total', 'gastei', 'paguei', 'foi', 'custou', 'saiu', 'conta']);
+const BEFORE_NOUN = new Set(['a', 'as', 'cada', 'da', 'de', 'em', 'essa', 'esta', 'minha', 'na', 'nossa', 'outra', 'qual', 'que', 'sem', 'sua',
+  'tem', 'tenho', 'toda', 'uma']);
 const EXCLUDE_PAYER_PATTERNS = [
   /\b(somente|so|apenas|soh)\s+entre\b/,
   /\bentre\s+eles\b/,
@@ -268,8 +270,13 @@ function computeShares({ includePayer, people, totalCents }) {
   };
 }
 
+// "Minha dívida" é um nome; "divida 150 com Carlos" é um pedido.
+function isSplitVerb({ norm, original }, index, tokens) {
+  return SPLIT_VERB.test(norm) && (norm !== 'divida' || !(/í/i.test(original) || BEFORE_NOUN.has(tokens[index - 1]?.norm)));
+}
+
 function hasSplitIntent(tokens) {
-  return tokens.some((token) => SPLIT_VERB.test(token.norm));
+  return tokens.some(isSplitVerb);
 }
 
 function parseSplitMessage(text, { cards = [], friends = [] } = {}) {

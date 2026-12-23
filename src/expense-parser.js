@@ -28,18 +28,20 @@ const PLACE = '(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[aoô]|para)';
 // "dei 20 pro flanelinha" e "foi 30 o uber" são gastos; "dei 2 voltas" não é.
 const SPENT = new RegExp(`^(?:(?:gastei|gasto|paguei|comprei|parcelei|lancei|registr(?:ar|e|a)|anot(?:ar|e|a))\\b(?:\\s+a[ií](?=\\s))?(?:\\s+parcelad[oa]\\b)?` +
   `|(?:passei|torrei|deixei|dei|mandei|desembolsei)(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?${PLACE}\\s)` +
-  `|(?:foi|foram|deu|custou|ficou|saiu)(?:\\s+por)?(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?[oa]s?\\s))\\s*`, 'i');
+  `|(?:foi|foram|deu|custou|ficou|saiu)(?:\\s+por)?(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?(?:[oa]s?|n[oa]s?|de)\\s)` +
+  '|(?:esqueci de|faltou)\\s+(?:anotar|lan[cç]ar|registrar|colocar|marcar)(?:\\s+(?:que\\s+)?(?:gastei|paguei|comprei))?(?=\\s))\\s*', 'i');
 const JUST_SPENT = /^(?:gastar|pagar|comprar)\s+/i;
 const ABOUT = /^(?:uns|umas|cerca de|mais ou menos|quase|s[oó]|por volta de|em torno de)\s+(?=(?:R\$\s*)?\d)/i;
 // Sem "gastei" na frente, "35 uber" é um gasto. "Agora ganho 4000", "tenho que pagar 900 de IPTU",
 // "emprestei 50 pro Carlos" e "50 reais é muito?" têm valor, mas falam de outra coisa.
-const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|\\b(?:${[
+const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:mud[ae]|tro(?:ca|que)|corri(?:ge|ja)|alter[ae]|errei|ops|na verdade|quis dizer)\\b(?! d[eoa]\\b)|\\b(?:${[
   'ganh(?:o|a|ei|ar|ando)', 'receb(?:o|e|i|er|endo)', 'salarios?', 'emprego', 'promovid[oa]', 'entrou', 'sobrou', 'sobra',
   'tenho', 'tem que', 'preciso', 'precisa', 'vou', 'vai', 'vamos', 'quero', 'queria', 'pretendo', 'devo', 'posso', 'consigo', 'amanha',
   'lembr(?:a|ar|e|ete)', 'avis(?:a|ar|e)', 'guard(?:ei|ar|ando)', 'junt(?:ei|ar|ando)', 'economiz(?:ei|ar|ando)', 'poup(?:ei|ar)',
   'invest(?:i|ir|indo)', '(?:mov|pag|pass|tir|bot|coloc|cobr|compr|envi|mand|mud|troc|transfer)[aei]r', 'divid\\w+', 'rach\\w+',
   'emprestei', 'joguei', 'botei', 'coloquei', 'pus', 'vendi', 'perdi', 'achei', 'cobrei', 'devolv\\w+', 'falt(?:a|ou)',
   'sera', 'quanto', 'quando', 'quais', 'qual', 'onde', 'como', 'por ?que', 'saldo', 'limite', 'custam?',
+  '(?:me|nos) (?:deu|deram|pag\\w+|mand\\w+|dev\\w+)',
   'e (?:de )?(?:r\\$ ?)?\\d[\\d.,]*',
 ].join('|')})\\b`);
 // "paguei 600 de IPVA" e "gastei 50 com uber" falam do IPVA e do uber.

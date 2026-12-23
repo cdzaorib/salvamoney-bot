@@ -1,7 +1,7 @@
 'use strict';
 
 const { MONEY_TEXT, formatMoney, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
-const { buildPlan, incomeInfo, missingForPlan, planMessage, reserveMonths } = require('./financial-planner');
+const { buildPlan, debtLabel, incomeInfo, missingForPlan, planMessage, reserveMonths } = require('./financial-planner');
 const { frame } = require('./personality-service');
 const { sessionTag } = require('./user-data');
 
@@ -18,6 +18,9 @@ const DEBT_TYPES = [
   { pattern: /\b(emprestimo|consignado)\b/, tipo: 'emprestimo' },
   { pattern: /\b(financiamento|carro|imovel|casa)\b/, tipo: 'financiamento' },
 ];
+const DEBT = /^(?:(?:tenho (?:uma )?)?divida\b|tenho (?:um )?(?:emprestimo|financiamento|consignado)\b|(?:devo|(?:estou|to) devendo) .{0,20}\d.{0,12} (?:no|na|do|da|de|em|ao|para o|pro) (?:meu |um )?(?:cartao|cheque especial|banco|emprestimo|financiamento|consignado|rotativo)\b)/;
+// "Divida 150 com Carlos" pede para dividir a conta. Com acento, ou com o tipo da dívida, é dívida mesmo.
+const SPLIT_ORDER = /^divida\b(?!.*%).*\b(?:com|entre)\b/i;
 const GOAL_TYPES = ['viagem', 'carro', 'casa', 'imovel', 'estudos', 'faculdade', 'aposentadoria', 'casamento', 'reforma', 'emergencia', 'intercambio'];
 
 const QUESTIONS = {
@@ -164,7 +167,7 @@ function parseProfileUpdate(text) {
     return { fields: { dividasInformadas: true } };
   }
 
-  match = command.match(/^quitei\s+(?:a\s+)?divida\s+(?:do\s+|da\s+|de\s+)?(.+)$/);
+  match = command.match(/^quitei (?:a )?divida (?:d[eoa] )?(.+)$/) || command.match(/^quitei (?:o |a |meu |minha )?((?:cheque especial|emprestimo|consignado|financiamento)\b.*)$/);
 
   if (match) {
     const type = DEBT_TYPES.find(({ pattern }) => pattern.test(match[1]))?.tipo || match[1].trim();
@@ -172,14 +175,17 @@ function parseProfileUpdate(text) {
     return { payOffDebt: type };
   }
 
-  if (/^(tenho\s+(uma\s+)?)?divida\b/.test(command)) {
+  const isSplit = SPLIT_ORDER.test(String(text || '').trim()) && !DEBT_TYPES.some(({ pattern }) => pattern.test(command));
+
+  if (DEBT.test(command) && !isSplit) {
     const balance = money(command.replace(/\d{1,3}(?:[,.]\d{1,2})?\s*%/g, ' '));
     const rate = command.match(/(\d{1,3}(?:[,.]\d{1,2})?)\s*%\s*(ao ano|a\.?a\.?|anual)?/);
     const installment = command.match(new RegExp(`parcela\\s+(?:de\\s+)?(${MONEY_TEXT})`, 'i'));
     const tipo = DEBT_TYPES.find(({ pattern }) => pattern.test(command))?.tipo || 'outra';
 
-    if (!balance) {
-      return { message: 'Informe o saldo da dívida. Ex.: dívida cartão 2000 juros 12% ao mês' };
+    // "Tenho um financiamento de 800 por mês" fala da parcela, não do quanto falta.
+    if (!balance || (!rate && /\b(?:por mes|todo mes|mensa(?:l|is))\b/.test(command))) {
+      return { message: 'Quanto falta pagar no total? Ex.: dívida cartão 2000 juros 12% ao mês' };
     }
 
     let monthlyRate = rate ? Number(rate[1].replace(',', '.')) : null;
@@ -439,7 +445,7 @@ function createAdvisorService({
 
   function confirmation(update) {
     if (update.divida) {
-      return `Dívida registrada ✅ ${update.divida.tipo} — ${formatMoney(update.divida.saldo)}${update.divida.jurosMensal !== null ? ` · ${String(update.divida.jurosMensal).replace('.', ',')}% ao mês` : ''}`;
+      return `Dívida registrada ✅ ${debtLabel(update.divida.tipo)} — ${formatMoney(update.divida.saldo)}${update.divida.jurosMensal !== null ? ` · ${String(update.divida.jurosMensal).replace('.', ',')}% ao mês` : ''}`;
     }
 
     if (update.payOffDebt) {

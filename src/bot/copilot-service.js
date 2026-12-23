@@ -6,9 +6,10 @@ const { createSelicClient } = require('../research/selic-client');
 const { createAnnualExpenseService } = require('./annual-expense-service');
 const { createBankSyncService } = require('./bank-sync-service');
 const { createCategoryLearningService } = require('./category-learning-service');
+const { createDebtsView } = require('./debts-view');
 const { createExpenseGuard } = require('./expense-guard');
 const { createFinanceData } = require('./finance-data');
-const { normalizedCommand } = require('./finance-utils');
+const { fromCents, normalizedCommand } = require('./finance-utils');
 const { createFreeBalanceService } = require('./free-balance-service');
 const { createGoalService } = require('./goal-service');
 const { createInvestmentGuideService } = require('./investment-guide-service');
@@ -19,9 +20,12 @@ const { createNotifier } = require('./notifier');
 const { createPanelService } = require('./panel-service');
 const { createReviewService, isReviewCommand, isUndoReviewCommand } = require('./review-service');
 const { createSavingsAdviceService } = require('./savings-advice-service');
+const { createSavingsSpots } = require('./savings-spots');
 const { createSerialQueue } = require('./serial-queue');
+const { createSpendingView } = require('./spending-view');
 const { createSubscriptionService } = require('./subscription-service');
-const { createUserDataStore, hasValidAccessSession, sessionTag } = require('./user-data');
+const { createSuggestions } = require('./suggestions');
+const { createUserDataStore, hasOpenQuestion, hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyClosingService } = require('./weekly-closing-service');
 
 const PENDING_TYPE = 'copiloto';
@@ -81,6 +85,7 @@ function createCopilotService({
     userData: createUserDataStore({ db, firebaseOps }),
   });
   const savings = createSavingsAdviceService({ destinations: [annual.deposit, goals.deposit], financeData, loadSituation, now });
+  const savingSpots = createSavingsSpots({ financeData, loadSituation, subscriptions });
   const investments = createInvestmentGuideService({
     canResearch: features.investmentResearch === true,
     currentSelic: createSelicClient({ fetchImpl, logger, now }),
@@ -88,6 +93,11 @@ function createCopilotService({
     financeData,
     loadSituation,
     now,
+  });
+  const spending = createSpendingView({ dateUtils, financeData, loadSituation, now });
+  const debts = createDebtsView({ canRegister: features.advisor === true, dateUtils, financeData, now });
+  const suggestions = createSuggestions({
+    canCharge: features.splits === true && features.friends === true, canSpend: balances.process, dateUtils, now,
   });
   const panelAccess = createPanelAccess({ baseUrl: panelUrl, db, firebaseOps, getSession, now });
   const panel = createPanelService({
@@ -221,6 +231,8 @@ function createCopilotService({
     (session, phone, text) => expenseGuard.process(session, text),
     (session, phone, text) => closing.process(session, phone, text),
     (session, phone, text) => balances.process(session, phone, text),
+    (session, phone, text) => debts.process(session, text),
+    (session, phone, text) => spending.process(session, text),
     (session, phone, text) => savings.process(session, text),
     (session, phone, text) => investments.process(session, text),
     (session, phone, text) => subscriptions.process(session, text),
@@ -228,6 +240,7 @@ function createCopilotService({
     (session, phone, text) => goals.process(session, text),
     (session, phone, text) => (features.webPanel === true ? panelAccess.process(session, phone, text) : null),
     (session, phone, text) => categories.process(session, text),
+    (session, phone, text) => suggestions.process(session, phone, text),
   ];
 
   async function runHandlers(phone, session, text) {
@@ -247,8 +260,11 @@ function createCopilotService({
       return null;
     }
 
+    // Registrar um gasto pode abrir outra pergunta, e ela precisa saber em qual conversa.
+    const current = { ...session, phone };
+
     return await inOrder(sessionTag(session), async () =>
-      await handlePending(phone, session, text) || await runHandlers(phone, session, text));
+      await handlePending(phone, current, text) || await runHandlers(phone, current, text));
   }
 
   // Mostra o que vai fazer e espera o SIM. O comando é sempre montado aqui dentro, nunca texto da IA.
@@ -271,18 +287,12 @@ function createCopilotService({
       await respond(phone, session, await invoices.process(session, phone, text, media)));
   }
 
-  function isBusy(session) {
-    const { pendingAction, pendingDelete, signupStep } = session || {};
-
-    return Boolean(signupStep || pendingDelete || Date.parse(pendingAction?.expiresAt) > now().getTime());
-  }
-
   // Mensagem automática da semana. Só pergunta se a resposta não for confundida com outra
   // conversa em andamento, e só na sessão da própria conta.
   async function weeklyClosing(session, phone) {
     return await inOrder(sessionTag(session), async () => {
       const current = await getSession(phone);
-      const canAsk = hasValidAccessSession(current) && sessionTag(current) === sessionTag(session) && !isBusy(current);
+      const canAsk = hasValidAccessSession(current) && sessionTag(current) === sessionTag(session) && !hasOpenQuestion(current, now());
       const result = await closing.compose(session, phone, { canAsk });
 
       return result && await respond(phone, current, result);
@@ -324,11 +334,19 @@ function createCopilotService({
     }
   }
 
+  // Quanto dá para gastar por dia até o salário. Null quando falta renda ou saldo para calcular.
+  async function dailyLimit(session) {
+    const { balance } = await balances.calculate(session, session.phone);
+
+    return balance ? fromCents(balance.porDiaCents) : null;
+  }
+
   return {
     afterExpense,
     afterIncome,
     askMissing,
     beforeExpense,
+    dailyLimit,
     forgetCategory: categories.forgetCategory,
     learnedCategory: categories.learnedCategory,
     // O painel entra na mesma fila da conversa: as duas telas nunca mudam a mesma coisa ao mesmo tempo.
@@ -340,6 +358,7 @@ function createCopilotService({
     },
     process,
     processInvoice,
+    savingSpots,
     suggest,
     weeklyClosing,
     withCard,

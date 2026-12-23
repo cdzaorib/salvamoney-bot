@@ -3,6 +3,8 @@
 const { formatMoney, formatPercent, roundMoney } = require('./finance-utils');
 
 const EXPENSIVE_DEBT_MONTHLY_RATE = 2;
+// Sem os juros informados, cartão e cheque especial ainda vêm antes de um empréstimo comum.
+const ASSUMED_MONTHLY_RATE = 8;
 const ALWAYS_EXPENSIVE_DEBTS = new Set(['cartao', 'rotativo', 'cheque especial', 'cheque_especial']);
 const DEFAULT_RESERVE_MONTHS = 6;
 const VARIABLE_INCOME_SAFETY = 0.8;
@@ -20,8 +22,9 @@ function positive(value) {
   return Number.isFinite(number) && number > 0 ? number : null;
 }
 
+// `Number(null)` é zero, mas "não informou" é diferente de "zero".
 function nonNegative(value) {
-  const number = Number(value);
+  const number = Number(value ?? NaN);
 
   return Number.isFinite(number) && number >= 0 ? number : null;
 }
@@ -58,6 +61,10 @@ function incomeInfo(profile) {
   };
 }
 
+function likelyRate({ jurosMensal, tipo }) {
+  return jurosMensal ?? (ALWAYS_EXPENSIVE_DEBTS.has(tipo) ? ASSUMED_MONTHLY_RATE : 0);
+}
+
 function normalizeDebts(profile) {
   return Object.entries(profile?.dividas || {})
     .filter(([, debt]) => debt && positive(debt.saldo) && debt.quitada !== true)
@@ -74,7 +81,7 @@ function normalizeDebts(profile) {
         tipo: type,
       };
     })
-    .sort((a, b) => Number(b.cara) - Number(a.cara) || (b.jurosMensal || 0) - (a.jurosMensal || 0));
+    .sort((a, b) => Number(b.cara) - Number(a.cara) || likelyRate(b) - likelyRate(a));
 }
 
 function shortTermGoals(profile) {

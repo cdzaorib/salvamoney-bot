@@ -1,6 +1,7 @@
 'use strict';
 
 const { validDay } = require('./card-cycle');
+const { plainValue } = require('./command-builder');
 const { MONEY_TEXT, formatShort, fromCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { debtLabel } = require('./financial-planner');
 const { newSaving, savedTowardsGoal } = require('./month-goal');
@@ -14,6 +15,7 @@ const LEVEL_ANSWERS = [/^(?:o |a )?(?:bom|1|primeir[oa])$/, /^(?:o |a )?(?:muito
 
 const EVERY_MONTH = '(?:(?:por|ao|todo|todos os|cada) (?:mes|meses)|mensal|mensais|mensalmente)';
 const ADVICE = /^(?:quanto (?:eu )?(?:devo|deveria|posso|preciso|e bom|e ideal|consigo|da (?:pra|para)) (?:guardar|economizar|poupar|juntar)|quanto (?:guardar|economizar|poupar)|como (?:eu )?(?:guardar|economizar|poupar|juntar) dinheiro|me ajud[ae] a (?:guardar|poupar|juntar)(?: dinheiro)?|quero (?:comecar a )?(?:guardar|economizar|poupar|juntar)(?: dinheiro)?)(?: (?:por|todo|ao|esse|este|no) mes)?$/;
+const EXAMPLE = new RegExp(`^quanto devo guardar ganhando (${MONEY_TEXT})$`, 'i');
 const GOAL = [
   new RegExp(`^(?:(?:eu )?(?:quero|vou|pretendo|preciso) )?(?:guardar|economizar|poupar|juntar) (${MONEY_TEXT})(?: reais)? ${EVERY_MONTH}$`, 'i'),
   new RegExp(`^(?:minha )?meta (?:mensal )?(?:e |de )?(?:guardar |economizar |poupar )?(${MONEY_TEXT})(?: reais)? ${EVERY_MONTH}$`, 'i'),
@@ -52,6 +54,12 @@ function parseSavingsCommand(text) {
     return { action: 'advice' };
   }
 
+  const income = parsePositiveMoney((command.match(EXAMPLE) || [])[1]);
+
+  if (income && income <= MAX_VALUE) {
+    return { action: 'example', value: income };
+  }
+
   if (SUMMARY.test(command)) {
     return { action: 'summary' };
   }
@@ -78,6 +86,13 @@ function parseSavingsCommand(text) {
   }
 
   return parseSaved(command);
+}
+
+function ladderLines(incomeCents, profile, note = '') {
+  return [
+    `💰 Com ${formatShort(incomeCents)} por mês${note}:`,
+    ...savingsLadder(incomeCents, profile.faixasEconomia).map(({ cents, nivel }) => `• guardar ${formatShort(cents)} é *${nivel}*`),
+  ];
 }
 
 function monthsText({ months }) {
@@ -169,15 +184,32 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
     return {
       message: [
         ...(justPaid ? [[PAY_ARRIVED]] : []),
-        [
-          `💰 Com ${formatShort(situation.incomeCents)} por mês${situation.profile.tipoRenda === 'variavel' ? ', contando um mês mais fraco' : ''}:`,
-          ...levels.map(({ cents, nivel }) => `• guardar ${formatShort(cents)} é *${nivel}*`),
-        ],
+        ladderLines(situation.incomeCents, situation.profile, situation.profile.tipoRenda === 'variavel' ? ', contando um mês mais fraco' : ''),
         habitLines(levels, situation),
         debtLine(situation.expensiveDebts),
         [questionLine(situation.goalCents, situation)],
       ].filter((lines) => lines.length).map((lines) => lines.join('\n')).join('\n\n'),
       ...(canChoose ? { pending: { acao: 'guardar', valores: levels.map(({ cents }) => cents) } } : { clear: true }),
+    };
+  }
+
+  // "Quanto guardar ganhando 3000?" pode ser a renda de outra pessoa: mostra sem gravar.
+  async function example(session, value) {
+    const cents = toCents(value);
+    const { incomeCents, profile } = await loadSituation(sessionTag(session));
+
+    if (cents < MIN_INCOME_CENTS) {
+      return await advise(session);
+    }
+
+    return {
+      message: [
+        ladderLines(cents, profile).join('\n'),
+        incomeCents === cents
+          ? 'Para ver o que cabe nos seus gastos: *quanto devo guardar?*'
+          : `Essa é a sua renda? Responda *SIM* e eu anoto${incomeCents ? ` no lugar de ${formatShort(incomeCents)}` : ''}.`,
+      ].join('\n\n'),
+      ...(incomeCents === cents ? {} : { pending: { acao: 'comando', comando: `recebo ${plainValue(value)}` } }),
     };
   }
 
@@ -233,20 +265,36 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
     };
   }
 
-  function progressLine({ goalCents: goal, month, savings }) {
+  // Onde o valor guardado fica entre bom, muito bom e excelente para a renda desta pessoa.
+  function levelLine({ incomeCents, profile }, saved) {
+    if (saved <= 0 || incomeCents < MIN_INCOME_CENTS) {
+      return '';
+    }
+
+    const levels = savingsLadder(incomeCents, profile.faixasEconomia);
+    const reached = levels.filter(({ cents }) => cents <= saved).pop();
+    const next = levels[levels.indexOf(reached) + 1];
+
+    return [
+      ...(reached ? [`Para a sua renda, isso já é *${reached.nivel}*${next ? '.' : '! 🏆'}`] : []),
+      ...(next ? [`Com mais ${formatShort(next.cents - saved)}, fica *${next.nivel}*.`] : []),
+    ].join(' ');
+  }
+
+  function progressLine(situation) {
+    const { goalCents: goal, month, savings } = situation;
     const saved = savedTowardsGoal(savings, { from: month });
 
     if (saved < 0) {
       return `Neste mês você tirou ${formatShort(-saved)} a mais do que guardou.`;
     }
 
-    if (!goal) {
-      return `Neste mês você já guardou ${formatShort(saved)}. Para ter uma meta: *quanto devo guardar?*`;
-    }
-
-    return saved >= goal
+    const progress = goal > 0 && saved < goal ? `Neste mês: ${formatShort(saved)} de ${formatShort(goal)}. Faltam ${formatShort(goal - saved)}.` : '';
+    const total = goal > 0
       ? `Neste mês já são ${formatShort(saved)}. Meta de ${formatShort(goal)} batida! 🎉`
-      : `Neste mês: ${formatShort(saved)} de ${formatShort(goal)}. Faltam ${formatShort(goal - saved)}.`;
+      : `Neste mês você já guardou ${formatShort(saved)}. Para ter uma meta: *quanto devo guardar?*`;
+
+    return [progress || total, levelLine(situation, saved)].filter(Boolean).join('\n');
   }
 
   // Grava o que foi guardado (ou retirado, com valor negativo) e atualiza a reserva junto.
@@ -374,6 +422,7 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
 
     const actions = {
       advice: () => advise(session),
+      example: () => example(session, command.value),
       goal: () => setGoal(session, toCents(command.value)),
       saved: () => save(session, command),
       summary: () => summary(session),

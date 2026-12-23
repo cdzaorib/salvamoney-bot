@@ -69,6 +69,12 @@ function parseCardCommand(text) {
     return { action: 'remove', name: match[1] };
   }
 
+  match = command.match(/^(?:(?:a|minha|a minha)\s+fatura|(?:o|meu|o meu)\s+cartao)\s+(fecha|vence)\s+(?:sempre\s+)?(?:todo\s+)?(?:no\s+)?(?:dia\s+)?(\d{1,2})$/);
+
+  if (match) {
+    return { action: 'update_day', day: validDay(Number(match[2])), field: match[1] === 'vence' ? 'diaVencimento' : 'diaFechamento', name: '' };
+  }
+
   match = command.match(/^(?:a\s+|minha\s+)?fatura\s+(?:do\s+|da\s+|de\s+)?(?:cartao\s+)?(.+?)\s+fechou\s+(hoje|ontem|dia\s+\d{1,2})$/) ||
     command.match(/^(?:o\s+)?(?:cartao\s+)?(.+?)\s+fechou\s+(hoje|ontem|dia\s+\d{1,2})$/);
 
@@ -262,14 +268,23 @@ function createCardService({
 
   async function updateDay(session, command) {
     const tag = sessionTag(session);
-    const card = await findCard(tag, command.name);
+    // "Minha fatura fecha dia 5" não diz o cartão: só vale quando existe um.
+    const cards = command.name ? [] : await listCards(tag);
+    const card = command.name ? await findCard(tag, command.name) : cards.length === 1 && cards[0];
 
-    if (!card) {
+    // Sem cartão cadastrado, o vencimento continua indo para o perfil financeiro.
+    if (!card && (command.name || (!cards.length && command.field === 'diaVencimento'))) {
       return null;
     }
 
     if (!command.day) {
       return 'Informe um dia entre 1 e 31.';
+    }
+
+    if (!card) {
+      return cards.length
+        ? `De qual cartão? Por exemplo: *${cards[0].apelido} fecha dia ${command.day}*.`
+        : `Para eu saber em qual fatura cada compra entra, cadastre o cartão: *adicionar cartão Nubank fecha dia ${command.day} vence dia ${(command.day + 6) % 31 + 1}*.`;
     }
 
     await update(ref(db), {

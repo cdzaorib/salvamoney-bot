@@ -8,7 +8,7 @@ const {
 const { debtLabel, reserveMonths } = require('./financial-planner');
 const { educationMessage, prohibitedMessage } = require('./investment-research-service');
 const { parseInvestmentSimulation, simulateInvestment } = require('./investment-simulation');
-const { savingsLadder } = require('./savings-ladder');
+const { roundFriendly, savingsLadder } = require('./savings-ladder');
 const { sessionTag } = require('./user-data');
 
 const DEFAULT_PERIODS = [12, 60, 120];
@@ -22,6 +22,9 @@ const GUIDE = [
 ];
 const LUMP_SUM = new RegExp(`^(?:eu )?(?:tenho|sobrou|sobraram|recebi|estou com) (${MONEY_TEXT})(?: reais)? (?:para|pra) (?:investir|aplicar)$`, 'i');
 const MONTHLY = new RegExp(`(${MONEY_TEXT})(?: reais)? (?:por|ao|todo|cada) mes`, 'i');
+
+const RESERVE = /^(?:minha reserva(?: de emergencia)?|meu fundo de emergencia)$/;
+const SELIC_TODAY = /^taxa selic hoje$/;
 
 const QUESTIONS = {
   dividas: 'Você tem dívida com juros, como cartão atrasado, cheque especial ou empréstimo? Responda *não* ou, por exemplo, *cartão 2000*.',
@@ -105,6 +108,37 @@ function reserveLines({ adult, essentialsCents, lumpCents, monthlyCents, months,
       ...termLines().slice(1),
     ] : ['Deixe em um lugar que rende todo dia, tem risco baixo e permite sacar na hora.']),
   ];
+}
+
+// "Quanto guardar para emergências?": o valor sai dos gastos da própria pessoa.
+function reserveMessage({ goalCents, habit, incomeCents, profile }) {
+  const months = reserveMonths(profile);
+  const monthCents = toCents(profile.despesasEssenciais) || habit?.cents || 0;
+  const reserveCents = toCents(profile.reservaAtual);
+  const targetCents = monthCents * months;
+  const missing = targetCents - reserveCents;
+  const pace = goalCents || (incomeCents > 0 ? savingsLadder(incomeCents, profile.faixasEconomia)[0].cents : 0);
+  const has = reserveCents > 0 ? `Você já tem ${formatShort(reserveCents)}.` : '';
+
+  if (!monthCents) {
+    return [
+      '🛟 *Reserva de emergência*',
+      'O comum é ter de 3 a 6 meses dos seus gastos guardados. Quem gasta R$ 2.000 por mês, por exemplo, precisa de R$ 6.000 a R$ 12.000.',
+      has,
+      'Com um mês de gastos anotados, eu calculo o seu valor. Para começar já: *quanto devo guardar?*',
+    ].filter(Boolean).join('\n');
+  }
+
+  return [
+    '🛟 *Sua reserva de emergência*',
+    `Você gasta uns ${formatShort(roundFriendly(monthCents))} por mês. ${months} meses são *${formatShort(roundFriendly(targetCents))}*.`,
+    has,
+    ...(missing > 0 ? [
+      ...(reserveCents < monthCents ? [`Comece por 1 mês: ${formatShort(roundFriendly(monthCents))}. Isso já segura a maioria dos sustos.`] : []),
+      ...(pace && missing / pace <= 600 ? [`Guardando ${formatShort(pace)} por mês, você completa em ${durationText(Math.ceil(missing / pace))}.`] : []),
+      'Deixe onde rende todo dia e dá para sacar na hora. Quando guardar, me avise: *guardei 100 na reserva*.',
+    ] : ['Sua reserva está completa. 👏 Para o próximo passo: *como investir*.']),
+  ].filter(Boolean).join('\n');
 }
 
 function termLines(risk) {
@@ -293,7 +327,29 @@ function createInvestmentGuideService({ canResearch = false, currentSelic, dateU
     ].join('\n');
   }
 
+  async function selicToday() {
+    const selic = await currentSelic();
+
+    return selic
+      ? [
+        `📈 A Selic está em *${percentText(selic)} ao ano* (Banco Central, ${formatDateBr(dateUtils.todayIso(now()))}).`,
+        'O CDI anda quase junto. Um CDB de 100% do CDI e o Tesouro Selic rendem perto disso, antes do imposto.',
+        'Para ver quanto dá no seu caso: *simular investimento 500 por mês por 12 meses*.',
+      ].join('\n')
+      : 'Não consegui consultar a taxa no Banco Central agora. Tente de novo daqui a pouco, ou veja o que ela muda para você: *o que é a selic?*';
+  }
+
   async function process(session, text) {
+    const plain = normalizedCommand(text);
+
+    if (SELIC_TODAY.test(plain)) {
+      return await selicToday();
+    }
+
+    if (RESERVE.test(plain)) {
+      return reserveMessage(await loadSituation(sessionTag(session)));
+    }
+
     const simulation = parseInvestmentSimulation(text);
 
     if (simulation) {

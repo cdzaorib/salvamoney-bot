@@ -70,7 +70,7 @@ test('parcelamento usa o cartão citado e "apagar último" desfaz todas as parce
 
   assert.match(await chat.say(ana, 'comprei um fone de 300 em 3x no nubank'), /fone\* parcelado no cartão Nubank/);
   assert.deepEqual(expenses(chat).map(({ cartaoId, value }) => [cartaoId, value]), [['c1', 100]]);
-  assert.match(await chat.say(ana, 'apagar último'), /foi parcelado: \*fone\* em 3x[^]*Apago todas as parcelas\?/);
+  assert.match(await chat.say(ana, 'apagar último'), /\*fone\* foi parcelado em 3x[^]*Apago todas as parcelas\?/);
   assert.equal(expenses(chat).length, 1, 'nada muda antes da confirmação');
   assert.match(await chat.say(ana, 'sim'), /Apaguei as 3 parcelas de \*fone\*/);
   assert.equal(['2026_11', '2027_0', '2027_1'].flatMap((month) => expenses(chat, month)).length, 0);

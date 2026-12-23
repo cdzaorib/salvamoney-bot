@@ -1,19 +1,28 @@
 'use strict';
 
 const { monthsBetween } = require('./card-cycle');
-const { parseDeadline } = require('./date-text');
+const { MONTH, parseDeadline, parseWishDeadline } = require('./date-text');
 const { MONEY_TEXT, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
 const { cleanLabel, normalizeText } = require('./text-utils');
 
 const MAX_VALUE = 100000000;
-const WHO = '(?:(?:eu|n[oó]s|a gente) )?(?:quero|queremos|quer|vamos|vou|pretendo|preciso|precisamos|bora) ';
-const CREATE = new RegExp(`^(?:${WHO})?(?:(?:criar|adicionar|cadastrar|fazer|abrir|come[cç]ar)(?: uma?)?(?: nova)?|nova) meta\\b`, 'i');
-const GATHER = new RegExp(`^(?:${WHO})?(?:juntar|guardar|economizar|poupar)\\b`, 'i');
+const WHO = '(?:(?:eu|n[oó]s|a gente)(?: e (?:(?:a |o )?(?:minha?|meu) |a |o )?\\p{L}+)? )?(?:quero|queremos|quer|vamos|vou|pretendo|pretendemos|preciso|precisamos|bora) ';
+const CREATE = new RegExp(`^(?:${WHO})?(?:(?:criar|adicionar|cadastrar|fazer|abrir|come[cç]ar)(?: uma?)?(?: nova)?|nova) meta\\b`, 'iu');
+const GATHER = new RegExp(`^(?:${WHO})?(?:juntar|guardar|economizar|poupar)(?: (?:dinheiro|grana))?(?!\\p{L})`, 'iu');
 const CHANGE = /^(?:mudar?|alterar?|aumentar?|diminuir|atualizar?|trocar?)(?: o (?:valor|prazo))?(?: (?:d?[ao]|minha|nossa))? meta\b/i;
 const BARE = /^(?:(?:minha|nossa) )?meta\b/i;
 // "guardar 500 por mês" e "criar meta de economizar 500" são a meta do mês, que já existia.
 const MONTHLY = /\b(?:(?:por|ao|todo|cada|(?:n?es[st]e|do)) m[eê]s|todos os meses|mensal(?:mente)?|mensais)\b/i;
 const MONTHLY_NAME = /^(?:e )?(?:economi\w+|guardar|juntar|poupar|mes|gast\w+|despesas?|limite|orcamento)\b/;
+// "Para o futuro" e "para o mês que vem" não dizem o que a pessoa quer.
+const NOT_A_GOAL = /^(?:(?:o |a |os |as )?(?:futuro|amanha|depois|emergencias?|imprevistos?|reserva|velhice|proximo|proxima|fim|final|mes|ano|mim|nos|isso|render|investir|sobrar|gastar|pagar|quitar|dividas?)\b)/;
+const ANSWER_NOISE = /(?:^|\s)(?:uns|umas|mais ou menos|cerca de|acho que|reais|quero|queremos|juntar|guardar|a gente|e|de|por volta|no maximo)(?=\s|$)/g;
+const BARE_MONTH = new RegExp(`\\s${MONTH}$`, 'i');
+// O jeito de falar vira nome: "juntar para casar" é a meta Casamento.
+const AS_NAME = [
+  [/^viajar(?!\p{L})/iu, 'Viagem'], [/^casar(?!\p{L})/iu, 'Casamento'], [/^reformar (?=[oa]s? )/i, 'Reforma d'], [/^reformar(?!\p{L})/iu, 'Reforma'],
+  [/^(?:comprar|trocar de|ter|pagar|fazer|dar entrada (?:em|n[oa])) (?:(?:uma?|o|a|meu|minha|nosso|nossa) )?/i, ''],
+];
 const RELATION = /^(?:(?:minha?|meu) )?(?:espos[oa]|marido|mulher|namorad[oa]|noiv[oa]|parceir[oa]|companheir[oa]|amor)\b/;
 
 const LIST = /^(?:(?:ver|mostrar|listar|quais (?:sao )?|como (?:estao|vao|andam)) )?(?:(?:as )?(?:minhas|nossas) |as )?metas(?: (?:de casal|do casal|em dupla|compartilhadas|juntos))?$/;
@@ -26,6 +35,25 @@ const PATTERNS = [
   ['leave', /^(?:sair da|apagar(?: a)?|excluir(?: a)?|remover(?: a)?|encerrar(?: a)?|cancelar(?: a)?) (?:minha |nossa )?meta (?:d[aeo] )?(?<goal>.+)$/],
   ['view', /^(?:(?:ver|mostrar|como (?:esta|vai|anda)|quanto falta (?:para|pra)|progresso da) )?(?:a )?(?:(?:minha|nossa) )?meta (?:d[aeo] |para (?:[ao] )?)?(?<goal>.+)$/],
 ];
+
+function goalName(text) {
+  const [pattern, name] = AS_NAME.find(([start]) => start.test(text)) || [];
+
+  return cleanLabel(pattern ? text.replace(pattern, name) : text);
+}
+
+// Resposta a "quanto você quer juntar?": "5000 até dezembro", "uns 5000". Outro assunto devolve null.
+function parseAmountAnswer(value, today) {
+  const text = String(value || '').normalize('NFC').trim().replace(/[?!.]+$/g, '');
+  const [bare, month] = text.match(BARE_MONTH) || [];
+  const deadline = parseWishDeadline(text, today) || (month ? { ...parseDeadline(`até ${month}`, today), text: bare } : null);
+  const withoutDate = deadline ? text.replace(deadline.text, ' ') : text;
+  const money = withoutDate.match(new RegExp(MONEY_TEXT, 'i'))?.[0];
+  const valor = money ? parsePositiveMoney(money) : null;
+  const rest = normalizeText(withoutDate.replace(money || '', ' ')).replace(/[,.]/g, ' ').replace(ANSWER_NOISE, ' ').replace(ANSWER_NOISE, ' ').trim();
+
+  return valor && valor <= MAX_VALUE && !rest ? { prazo: deadline?.iso || null, prazoInvalido: Boolean(deadline?.invalid), valor } : null;
+}
 
 // Pessoa citada depois de "com": a tag vale em qualquer lugar; um nome, só no fim da frase.
 function takePerson(text) {
@@ -59,7 +87,7 @@ function parseGoalText(value, today) {
   const money = `${rest} ${/^\d{6}$/.test(person) ? '' : person}`.match(new RegExp(MONEY_TEXT, 'i'))?.[0];
   const amount = money ? parsePositiveMoney(money) : null;
   const cut = (part) => (money ? part.replace(money, ' ') : part).replace(/\b(?:no valor|reais)\b/gi, ' ');
-  const nome = cleanLabel(cut(rest));
+  const nome = goalName(cleanLabel(cut(rest)));
 
   // "mudar minha meta para 600", sem nome, é a meta do mês.
   if (MONTHLY_NAME.test(normalizeText(nome)) || (kind === 'mudar' && !nome) || (kind === 'juntar' && !/^\s*(?:pa?ra|pro)\s/i.test(cut(rest)))) {
@@ -91,7 +119,9 @@ function parseGoalCommand(text, today) {
 
   const goal = parseGoalText(text, today);
 
-  if (goal && (goal.kind === 'criar' || goal.kind === 'mudar' || goal.valor || goal.prazo || goal.prazoInvalido)) {
+  const isWish = goal?.kind === 'juntar' && goal.nome && !NOT_A_GOAL.test(normalizeText(goal.nome));
+
+  if (goal && (goal.kind === 'criar' || goal.kind === 'mudar' || goal.valor || goal.prazo || goal.prazoInvalido || isWish)) {
     return { action: 'save', ...goal };
   }
 
@@ -106,8 +136,9 @@ function wordsOf(text) {
 
 // "viagem" acha "Viagem para a Bahia"; o nome igual vem antes do parecido.
 function findGoals(goals, text) {
-  const same = goals.filter(({ nome }) => normalizeText(nome) === normalizeText(text).trim());
-  const wanted = wordsOf(text);
+  const name = goalName(text);
+  const same = goals.filter(({ nome }) => normalizeText(nome) === normalizeText(name).trim());
+  const wanted = wordsOf(name);
   const inside = (small, big) => small.length > 0 && small.every((word) => big.includes(word));
 
   return same.length ? same : goals.filter(({ nome }) => inside(wanted, wordsOf(nome)) || inside(wordsOf(nome), wanted));
@@ -145,4 +176,4 @@ function goalProgress(goal, { savingsOf, today, viewer }) {
   };
 }
 
-module.exports = { RELATION, findGoals, goalProgress, parseGoalCommand };
+module.exports = { RELATION, findGoals, goalProgress, parseAmountAnswer, parseGoalCommand };

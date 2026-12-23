@@ -34,7 +34,7 @@ test('entende metas com nome sem roubar os comandos da meta do mês', () => {
 
   Object.entries({
     'criar meta viagem 5000 até dezembro com Bia': 'save|Viagem|5000|2026-12-31|Bia',
-    'quero juntar 5000 pra viajar em julho': 'save|Viajar|5000|2027-07-31|',
+    'quero juntar 5000 pra viajar em julho': 'save|Viagem|5000|2027-07-31|',
     'criar meta viagem com Bia 5000 até março': 'save|Viagem|5000|2027-03-31|Bia',
     'nova meta: reserva do bebê R$ 8.000 em 10 meses': 'save|Reserva do bebê|8000|2027-10-10|',
     'quero juntar 5000 para a viagem até 12/2027': 'save|Viagem|5000|2027-12-31|',

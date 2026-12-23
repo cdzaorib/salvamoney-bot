@@ -86,7 +86,7 @@ function nextBills(last, movements, { payday, today }) {
     const closed = addDaysIso(due, -gap);
 
     if (due >= today) {
-      bills.push({ cents: signedTotal(movements.filter(({ date }) => date > opened && date <= closed)) - credit, date: due });
+      bills.push({ cents: signedTotal(movements.filter(({ date }) => date > opened && date <= closed)) - credit, date: due, fechamento: closed });
     }
 
     credit = 0;
@@ -107,7 +107,7 @@ function billsBySettings(settings, movements, { payday, today }) {
   });
 
   return [...byDue].map(([date, { fechamento, rows }]) => ({
-    cents: signedTotal(rows) - paymentsSince(movements, fechamento), date,
+    cents: signedTotal(rows) - paymentsSince(movements, fechamento), date, fechamento,
   }));
 }
 
@@ -122,7 +122,7 @@ function connectedBills({ accounts, bills = [], rows }, options) {
     const last = published[published.length - 1];
     const settings = settingsByName(account.name, options.cards, options.dueDay);
     let due = published.filter(({ dueDate }) => dueDate >= options.today && dueDate < options.payday)
-      .map((bill) => ({ cents: unpaidCents(bill, movements, rows), date: bill.dueDate }));
+      .map((bill) => ({ cents: unpaidCents(bill, movements, rows), date: bill.dueDate, fechamento: bill.closingDate }));
 
     if (last) {
       due = [...due, ...nextBills(last, movements, options)];
@@ -190,6 +190,7 @@ function otherCardBills(expenses, { cards, dueDay, isFromBank, payday, payments,
         (bills.size === 1 || mentions(payment.desc, apelido)))),
       date,
       desc: apelido ? `Fatura ${apelido}` : 'Fatura do cartão',
+      fechamento,
       tipo: 'fatura',
     }))],
     unknown: unknownCents ? [{ cents: unknownCents, nome: 'Seu cartão' }] : [],

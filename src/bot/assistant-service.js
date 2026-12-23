@@ -428,51 +428,12 @@ function createAssistantService({
     });
   }
 
-  function helpLines() {
-    const lines = [];
-
-    if (features.friends) {
-      lines.push('Amigos:', '- adicionar amigo 123456', '- aceitar amigo 123456', '- apelido Carlos', '- meus amigos', '');
-    }
-
-    if (features.splits) {
-      lines.push('Divisões e cobranças:', '- dividir 150 com Carlos', '- a conta deu 300 e Carlos deve metade', '- cobranças · balanço', '- paguei cobrança 1 · recebi cobrança 2', '- cobrar novamente Carlos', '');
-    }
-
-    if (features.cards) {
-      lines.push('Cartões:', '- adicionar cartão Nubank fecha dia 3 vence dia 10', '- meus cartões', '- minha fatura Nubank fechou hoje', '');
-    }
-
-    if (features.personalities) {
-      lines.push('Personalidade:', '- personalidades', '- mudar personalidade para professor', '');
-    }
-
-    if (features.advisor) {
-      lines.push('Consultoria:', '- orientação financeira', '- despesas essenciais 2200', '- dívida cartão 2000 juros 12% ao mês', '');
-    }
-
-    if (features.investmentResearch) {
-      lines.push('Investimentos:', '- pesquisar investimentos', '- ativar pesquisa externa', '');
-    }
-
-    if (anyEnabled) {
-      lines.push('Privacidade:', '- meus dados · exportar meus dados · apagar meus dados');
-
-      if (features.conversationalAi) {
-        lines.push('- ativar IA · desativar IA');
-      }
-    }
-
-    return lines;
-  }
-
   return {
     anyEnabled,
     composeWeeklyReport: (session, text) => weeklyComposer.compose(session, text),
     consentService,
     expenseComment,
     frameAlert,
-    helpLines,
     obligationService,
     personalityService,
     process,

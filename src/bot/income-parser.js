@@ -47,7 +47,9 @@ const RECEIVED = [
   `^${OPENING}(?:o |a )?(?:meu |minha )?(?:salario|pagamento|ordenado|aposentadoria) (?:ja )?${ARRIVED}${REST}$`,
   `^${OPENING}(?:recebi|${ARRIVED})(?: ${WHEN})? ${ABOUT}${VALUE}(?: reais)? d[eo] (?:meu )?(?:salario|pagamento|ordenado|aposentadoria)(?: ${WHEN})*$`,
 ].map((pattern) => new RegExp(pattern));
-const EXTRA = new RegExp(`^${OPENING}(?:recebi|ganhei|entrou|entraram|caiu|pingou|me (?:deram|pagaram)|vendi .{1,40} (?:por|de))(?: ${WHEN})? (?:(?:um|uma) (?:pix|transferencia|deposito|bonus|extra|comissao) de )?${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: ${WHEN})?(?: (?!de desconto)(?:d[aeo]s?|com|n[oa]) .{1,40})?$`);
+// "Minha mãe me deu 100" e "o João me pagou 50".
+const GAVE_ME = '(?:[a-z]+ ){0,4}me (?:deu|deram|pagou|pagaram|mandou|mandaram|enviou|enviaram|transferiu|transferiram|devolveu|devolveram|depositou|depositaram)';
+const EXTRA = new RegExp(`^${OPENING}(?:recebi|ganhei|entrou|entraram|caiu|pingou|${GAVE_ME}|vendi .{1,40} (?:por|de))(?: ${WHEN})? (?:(?:um|uma) (?:pix|transferencia|deposito|bonus|extra|comissao) de )?${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: ${WHEN})?(?: (?!de desconto)(?:d[aeo]s?|com|n[oa]) .{1,40})?$`);
 
 // Frases que já eram aceitas. Se falta o número, vale mostrar um exemplo.
 const DIRECT = new RegExp(`^${OPENING}(?:(?:recebo|ganho)|(?:o |a )?(?:meu salario|minha renda)|renda mensal)\\b`);

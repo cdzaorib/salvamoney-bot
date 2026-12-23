@@ -199,6 +199,7 @@ function buildAdvisorPrompt(advisorData) {
         'Não diga que acessa banco, JSON ou dados estruturados.',
         'Não execute nem prometa executar alterações.',
         'Não use tom alarmista.',
+        'Se houver "cortesPossiveis", use exatamente esses valores ao sugerir economia.',
       ].join('\n'),
     },
     {
@@ -239,14 +240,14 @@ function comparisonLine(data) {
 function buildDeterministicAdvice(data) {
   if (!data.quantidadeRegistros) {
     return [
-      'Ainda não consegui gerar uma análise avançada agora, mas pelo seu resumo atual você ainda não tem gastos registrados neste mês.',
-      'Registre alguns gastos para eu te orientar melhor.',
+      'Você ainda não tem gastos anotados neste mês.',
+      'Anote alguns, como *gastei 30 no mercado*, e eu mostro onde dá para economizar.',
     ].join('\n');
   }
 
   const topCategory = data.categoriasMesAtual[0];
   const lines = [
-    'Ainda não consegui gerar uma análise avançada agora, mas pelo seu resumo atual:',
+    '📊 Pelo que você anotou neste mês:',
     `Total do mês: ${formatMoney(data.totalMesAtual)}`,
     `Registros: ${data.quantidadeRegistros}`,
   ];
@@ -292,6 +293,7 @@ function createFinancialAdvisorService({
   dateUtils,
   db,
   firebaseOps,
+  savingSpots = async () => null,
   transactionStore: providedTransactionStore,
 }) {
   const { get, ref } = firebaseOps;
@@ -319,22 +321,26 @@ function createFinancialAdvisorService({
     }
 
     const previousDate = previousMonthDate(dateUtils);
-    const [currentExpenses, previousExpenses, fixedExpenses, profile, activeAlerts] = await Promise.all([
+    const [currentExpenses, previousExpenses, fixedExpenses, profile, activeAlerts, spots] = await Promise.all([
       transactionStore.listMonthlyExpensesWithIds({ group: DEFAULT_GROUP, user: session.user }),
       transactionStore.listMonthlyExpensesWithIds({ date: previousDate, group: DEFAULT_GROUP, user: session.user }),
       transactionStore.listFixedExpensesWithIds({ group: DEFAULT_GROUP, user: session.user }),
       readUserChild(session, 'perfilFinanceiro'),
       readUserChild(session, 'alertas'),
+      savingSpots(session, text),
     ]);
-    const advisorData = buildFinancialAdvisorData({
-      activeAlerts,
-      currentExpenses,
-      fixedExpenses,
-      previousExpenses,
-      profile,
-      question: text,
-    });
-    const deterministicMessage = buildDeterministicAdvice(advisorData);
+    const advisorData = {
+      ...buildFinancialAdvisorData({
+        activeAlerts,
+        currentExpenses,
+        fixedExpenses,
+        previousExpenses,
+        profile,
+        question: text,
+      }),
+      ...(spots?.cuts?.length ? { cortesPossiveis: spots.cuts } : {}),
+    };
+    const deterministicMessage = spots?.message || buildDeterministicAdvice(advisorData);
 
     return await buildAiAdvice({
       aiProviderRouter,

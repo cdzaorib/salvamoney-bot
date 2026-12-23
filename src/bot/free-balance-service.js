@@ -15,6 +15,9 @@ const HALF_CYCLE_DAYS = 15;
 const INFORMED_DAYS = 7;
 const LATE_SALARY_DAYS = 5;
 const BILLS_SHOWN = 6;
+const ALL_BILLS_SHOWN = 20;
+const BILLS_DAYS = 30;
+const INVOICE_DAYS = 45;
 const MAX_BALANCE = 10000000;
 
 const VIEW = /^(?:quanto (?:eu )?(?:ainda )?(?:posso gastar|(?:me )?sobra|tenho livre|tenho (?:pra|para) gastar|da (?:pra|para) gastar)|(?:meu )?(?:saldo|dinheiro) livre|saldo ate o (?:pagamento|salario))(?: (?:ate|antes do?) .{1,30}| (?:este|esse|no) mes| hoje| agora)?$/;
@@ -27,6 +30,9 @@ const CHECK = [
   new RegExp(`^(?:posso|(?:da|daria) (?:pra|para)|consigo|devo) comprar()(?: .{1,50})? (?:de |por )(${MONEY_TEXT})(?: reais)?$`, 'i'),
 ];
 
+const BILLS = /^(?:(?:ver |mostrar )?(?:minhas |as )?contas (?:a|pra|para) (?:pagar|vencer)|(?:proximas|minhas proximas) contas|proximos vencimentos)$/;
+const INVOICE = /^(?:ver |mostrar )?(?:minhas? |a |as )?faturas?(?: (?:do (?:meu )?cartao|atual|aberta))?$/;
+
 const GROUPS = [
   ['conta', 'contas'], ['fatura', 'fatura do cartão'], ['parcela', 'parcelas'], ['cobranca', 'cobranças de amigos'],
   ['anual', 'despesas anuais'],
@@ -37,6 +43,10 @@ function parseFreeBalanceCommand(text) {
 
   if (VIEW.test(command)) {
     return { action: 'view' };
+  }
+
+  if (BILLS.test(command) || INVOICE.test(command)) {
+    return { action: INVOICE.test(command) ? 'invoice' : 'bills' };
   }
 
   const balance = BALANCE.map((pattern) => command.match(pattern)).find(Boolean);
@@ -111,7 +121,7 @@ function paceLine({ dias, livreCents, porDiaCents, ritmoCents }) {
   const end = livreCents - ritmoCents * dias;
 
   return end >= 0
-    ? `No seu ritmo de ${wholeReais(ritmoCents)} por dia, ainda sobram uns ${wholeReais(end)}.`
+    ? `${dias > 1 ? `Dá uns ${wholeReais(porDiaCents)} por dia. ` : ''}No seu ritmo de ${wholeReais(ritmoCents)}, ainda sobram uns ${wholeReais(end)}.`
     : `⚠️ Seu ritmo é de ${wholeReais(ritmoCents)} por dia. Para não faltar, fique em até ${wholeReais(porDiaCents)}.`;
 }
 
@@ -215,8 +225,9 @@ function createFreeBalanceService({
       : { esperandoSalario: null, payday, semDia: !day, since };
   }
 
-  // `sync` evita consultar o banco duas vezes quando quem chama já consultou.
-  async function calculate(session, phone, { sync = null } = {}) {
+  // `sync` evita consultar o banco duas vezes quando quem chama já consultou. `billsUntil` lista
+  // só o que vence, mesmo sem renda nem saldo, e com a fatura do cartão separada.
+  async function calculate(session, phone, { billsUntil = null, sync = null } = {}) {
     const tag = sessionTag(session);
     const bank = sync || await bankSync.refresh(session, phone);
     const { plan = null, snapshot = null } = bank?.plan ? bank : {};
@@ -229,7 +240,9 @@ function createFreeBalanceService({
     ]);
     // O que o banco mostrou e ainda não foi lançado também conta: já saiu ou já está na fatura.
     const expenses = plan && !bank.applied ? [...saved, ...plan.importadas] : saved;
-    const { esperandoSalario, payday, semDia, since } = salaryPeriod(profile || {}, movements);
+    const period = salaryPeriod(profile || {}, movements);
+    const { esperandoSalario, semDia, since } = period;
+    const payday = billsUntil ? billsUntil(period) : period.payday;
     // Quem recebe dia 5 ainda está usando o salário de dezembro no dia 2 de janeiro: vale a meta de dezembro.
     const goalMonth = financeData.monthKeyOf(addDaysIso(since, HALF_CYCLE_DAYS));
     const extras = await extrasFor(tag, { expenses, fixed: fixed || {}, payday, since, today: today() });
@@ -249,7 +262,7 @@ function createFreeBalanceService({
       fixed: fixed || {},
       goalCents: goalCents(profile, goals?.[goalMonth]),
       incomeCents: toCents(incomeInfo(profile).conservadora),
-      informed: validInformed(informed, since),
+      informed: billsUntil ? { cents: 0, data: today(), em: now().toISOString() } : validInformed(informed, since),
       linked: new Set(bank?.applied ? [] : plan?.ligados),
       movedCents: movedToSavings(snapshot || {}, movements, since),
       payday,
@@ -288,6 +301,51 @@ function createFreeBalanceService({
       sourceLine(balance),
       ...hintLines(balance),
     ].filter((line, index, all) => line || all[index - 1]).join('\n');
+  }
+
+  async function bills(session, phone) {
+    const hasPayday = ({ esperandoSalario, semDia }) => !semDia && !esperandoSalario;
+    const { balance, notes } = await calculate(session, phone, {
+      billsUntil: (period) => (hasPayday(period) ? period.payday : addDaysIso(today(), BILLS_DAYS)),
+    });
+    const until = hasPayday(balance) ? untilText(balance) : `nos próximos ${BILLS_DAYS} dias`;
+
+    if (!balance.contas.length) {
+      return `🎉 Não achei nenhuma conta para vencer ${until}.\nPara eu acompanhar uma conta, cadastre: *gasto fixo luz 120 dia 10*.`;
+    }
+
+    return [
+      `🧾 *O que vence ${until}*`,
+      ...billLines(balance, ALL_BILLS_SHOWN),
+      '',
+      `Total: *${formatCents(balance.contasCents)}*. Isso já fica separado no *quanto posso gastar?*.`,
+      ...notes.flatMap((note) => ['', note]),
+      ...hintLines({ ...balance, semDia: false }),
+    ].join('\n');
+  }
+
+  async function invoice(session, phone) {
+    const { balance } = await calculate(session, phone, { billsUntil: () => addDaysIso(today(), INVOICE_DAYS) });
+    const invoices = balance.contas.filter(({ tipo }) => tipo === 'fatura');
+
+    if (!invoices.length) {
+      return [
+        'Não achei compras no cartão para as próximas faturas.',
+        ...(balance.semVencimento.length ? hintLines({ ...balance, esperandoSalario: null, semDia: false }) : [
+          'Para eu somar a sua fatura, conte o vencimento e diga quando a compra for no cartão:',
+          '• *meu cartão vence dia 12*',
+          '• *gastei 50 no mercado no cartão*',
+        ]),
+      ].join('\n');
+    }
+
+    return [
+      `💳 *${invoices.length > 1 ? 'Suas próximas faturas' : 'Sua fatura'}*`,
+      ...invoices.map(({ cents, date, desc, fechamento }) =>
+        `• ${desc.replace(/^Fatura (?!do )/, '')} · ${formatCents(cents)} · vence ${formatDateBr(date).slice(0, 5)}${fechamento > today() ? ' (ainda aberta)' : ''}`),
+      '',
+      'Somei o que está anotado no SalvaMoney. O valor certo é o do aplicativo do cartão.',
+    ].join('\n');
   }
 
   async function inform(session, phone, value) {
@@ -337,11 +395,15 @@ function createFreeBalanceService({
       return null;
     }
 
-    if (command.action === 'inform') {
-      return await inform(session, phone, command.value);
-    }
+    const actions = {
+      bills: () => bills(session, phone),
+      check: () => check(session, phone, command),
+      inform: () => inform(session, phone, command.value),
+      invoice: () => invoice(session, phone),
+      view: () => view(session, phone),
+    };
 
-    return command.action === 'check' ? await check(session, phone, command) : await view(session, phone);
+    return await actions[command.action]();
   }
 
   return { calculate, process };

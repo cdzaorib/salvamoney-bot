@@ -22,7 +22,9 @@ const DATES = [
 ];
 const EVERY_YEAR = /\b(?:todo ano|todos os anos|por ano|ao ano|cada ano|anualmente|anual|uma vez (?:por|ao) ano)\b/i;
 const START = /^(?:(?:cadastrar|adicionar|anotar|registrar|criar|nova?) )?(?:despesa|conta|gasto) anual\b[:,]?/i;
-const FILLER = /\b(?:no valor de|reais|que vence|vence|vencimento|eu pago|pago|pagar|gasto)\b/gi;
+// Sem o mês, só vale perguntar quando a frase fala de pagar: "ganho 36000 por ano" é renda.
+const PAYS = /\b(?:pago|pagamos|pagar|custa|vem|tem)\b/i;
+const FILLER = /\b(?:no valor de|reais|que vence|vence|vencimento|eu pago|pago|pagamos|pagar|gasto|custa|vem|tem)\b/gi;
 
 function dateIn(text) {
   const match = DATES.map((pattern) => text.match(pattern)).find(Boolean);
@@ -54,11 +56,25 @@ function parseAnnualExpense(value) {
   const amount = money ? parsePositiveMoney(money) : null;
   const nome = cleanLabel((money ? withoutDate.replace(money, ' ') : withoutDate).replace(EVERY_YEAR, ' ').replace(FILLER, ' '));
 
-  if (date && amount && /\p{L}{2}/u.test(nome)) {
-    return { dia: date.day, exato: date.exact, mes: date.month, nome, valor: amount };
+  if (amount && /\p{L}{2}/u.test(nome) && (date || isExplicit || PAYS.test(text))) {
+    return date ? { dia: date.day, exato: date.exact, mes: date.month, nome, valor: amount } : { falta: 'mes', nome, valor: amount };
   }
 
-  return isExplicit ? { falta: true } : null;
+  return isExplicit ? { falta: 'tudo' } : null;
+}
+
+// Resposta a "em que mês vence?": "janeiro", "dia 10 de fevereiro", "10/02" ou só "1".
+function parseDueAnswer(value) {
+  const text = String(value || '').normalize('NFC').trim().replace(/[?!.]+$/g, '');
+  const month = /^(?:m[eê]s )?\d{1,2}$/i.test(text) ? Number(text.match(/\d+/)[0]) : null;
+
+  if (month) {
+    return month <= 12 ? { dia: DEFAULT_DAY, exato: false, mes: month } : null;
+  }
+
+  const date = text.split(/\s+/).length <= 6 && dateIn(`em ${text}`);
+
+  return date ? { dia: date.day, exato: date.exact, mes: date.month } : null;
 }
 
 function nameMatches(text, name) {
@@ -239,11 +255,13 @@ function annualPlan(item, { savings, since, today }) {
 
 module.exports = {
   annualPlan,
+  dateIn,
   hasGuessedPlan,
   installmentsDue,
   isPaymentOf,
   nameMatches,
   nextDue,
   parseAnnualExpense,
+  parseDueAnswer,
   settleAnnual,
 };

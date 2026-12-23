@@ -225,19 +225,38 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
   // Sem isto, "mudar uber para 30" viraria um gasto novo chamado "mudar uber para".
   async function changeValue(tag, command, value) {
     const target = parseTarget(command.target, today());
-    const [expense] = target.names.length ? findExpenses(await recentExpenses(tag), target, command) : [];
+    const isLast = !target.names.length && !target.numbers.length;
+    const [expense] = findExpenses(await recentExpenses(tag), target, { justNow: isLast });
 
     if (!expense) {
-      return null;
+      return isLast ? `Qual gasto você quer corrigir? Exemplo: *mudar uber para ${command.name}*.` : null;
     }
 
-    if (!isByHand(expense) || expense.parcelaId || expense.divisaoId) {
-      return `*${expense.desc}* veio do banco, de um parcelamento ou de uma divisão, então o valor não muda por aqui. Se ela não existir, envie *apagar ${target.names.join(' ')}*.`;
+    if (expense.parcelaId && isByHand(expense)) {
+      const name = expense.desc.replace(/\s*\(\d+\/\d+x?\)$/i, '');
+
+      return `*${name}* foi parcelado, então o valor não muda por aqui. Envie *apagar parcelas ${name}* e anote de novo: *${name} ${command.name} em ${expense.parcelaTotal}x*.`;
+    }
+
+    if (!isByHand(expense) || expense.divisaoId) {
+      return `*${expense.desc}* veio ${expense.divisaoId ? 'de uma divisão' : 'do banco'}, então o valor não muda por aqui. Se esse gasto não existe, envie *apagar ${target.names.join(' ') || expense.desc}*.`;
     }
 
     await financeData.commit(tag, { [`${expense.path}/value`]: value });
 
     return `Pronto ✅ *${expense.desc}* de ${formatDateBr(expense.date).slice(0, 5)} agora é de *${formatMoney(value)}* (antes, ${formatMoney(expense.value)}).`;
+  }
+
+  // "O uber de ontem foi trabalho", sem ter a categoria: pergunta antes de criar.
+  async function suggestCategory(tag, { name, target: raw }) {
+    const target = parseTarget(raw, today());
+    const [expense] = target.names.length || target.numbers.length ? findExpenses(await recentExpenses(tag), target, {}) : [];
+    const category = normalizeCategoryName(name);
+
+    return expense ? {
+      message: `Quer que eu crie a categoria *${category}* e coloque nela *${expense.desc}* de ${formatDateBr(expense.date).slice(0, 5)} (${formatMoney(expense.value)})? Responda *SIM* ou *NÃO*.`,
+      pending: { acao: 'comando', comando: `mover ${raw} para ${category}` },
+    } : null;
   }
 
   async function change(session, command) {
@@ -251,6 +270,10 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
     const custom = await customCategories(tag);
     const known = command.known && !/^show\b/i.test(command.name) ? detectarCategoria(command.name, custom) : OTHERS;
     const existing = findCategory(command.name, custom) || (known === OTHERS ? null : known);
+
+    if (!existing && command.canSuggest) {
+      return await suggestCategory(tag, command);
+    }
 
     if (!existing && !(command.canCreate && canBeCategory(command.name))) {
       return null;

@@ -59,7 +59,9 @@ function describe(chain, charges) {
   const jumps = steps.filter((step) => step > STABLE);
   const extra = charges.filter(({ date }) => date >= chain[chain.length - 1].date).length - chain.length;
   const isRegular = brand?.assinatura ? chain.length >= 2 : chain.length >= 3 && extra <= 1;
-  const isStable = jumps.length <= 1 && jumps.every((step) => step <= (brand?.assinatura ? 1 : 0.5));
+  // Mensalidade tem preço certo antes e depois do aumento. O bar de todo mês, não.
+  const isStable = jumps.length <= 1 && jumps.every((step) => step <= (brand?.assinatura ? 1 : 0.5)) &&
+    (Boolean(brand?.assinatura) || !jumps.length || steps.every((step) => step === jumps[0] || step <= MIN_CHANGE));
   const varies = !isStable && !brand && extra === 0 && VARIABLE_CATEGORIES.has(last.cat) && steps.every((step) => step <= 1);
 
   if (!isRegular || !(isStable || varies)) {

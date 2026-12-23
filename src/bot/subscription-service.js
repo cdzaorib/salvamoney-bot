@@ -23,6 +23,8 @@ const IGNORE = [
 ];
 const RESTORE = /^(?:acompanhar|voltar|mostrar) (?:a )?(?:assinatura|mensalidade) (?:d[aeo] )?(.+)$/;
 const CANCEL = /^cancelar (?:a |minha )?(?:assinatura|mensalidade) (?:d[aeo] )?(.+)$/;
+// Sem a palavra "assinatura", só vale para nome conhecido: "cancelar cobrança" é outra coisa.
+const CANCEL_NAMED = /^(?:(?:quero|vou|queria|preciso|como|devo)(?: faco para| faz para| posso)? )?cancel(?:a|ar|e|o) (?:a |o |minha |meu )?(.{2,30})$/;
 
 function parseSubscriptionCommand(text) {
   const command = normalizedCommand(text);
@@ -40,7 +42,13 @@ function parseSubscriptionCommand(text) {
     return { action: 'restore', name: command.match(RESTORE)[1] };
   }
 
-  return CANCEL.test(command) ? { action: 'cancel', name: command.match(CANCEL)[1] } : null;
+  if (CANCEL.test(command)) {
+    return { action: 'cancel', name: command.match(CANCEL)[1] };
+  }
+
+  const [, named] = command.match(CANCEL_NAMED) || [];
+
+  return named && findBrand(named)?.assinatura ? { action: 'cancel', name: named } : null;
 }
 
 function changeLine({ cents, label, mudou }) {
@@ -218,6 +226,15 @@ function createSubscriptionService({ dateUtils, financeData, now = () => new Dat
     return `Certo, *${item.label}* não aparece mais como assinatura. Para voltar: *acompanhar assinatura ${item.label}*.`;
   }
 
+  async function cancel(session, name) {
+    const item = (await list(sessionTag(session))).find(({ label }) => sameMerchant(label, name));
+
+    return [
+      ...(item ? [`Sem *${item.label}*, sobram ${formatCents(item.cents)} por mês, ou ${formatCents(item.cents * 12)} por ano.`] : []),
+      'Eu não consigo cancelar por você: isso é feito no site ou aplicativo dela. Depois que a cobrança parar, ela sai da lista sozinha.',
+    ].join('\n');
+  }
+
   async function restore(session, name) {
     const tag = sessionTag(session);
     const ignored = Object.entries((await financeData.read(tag, `${NODE}/ignoradas`)) || {}).filter(([, item]) => item && sameMerchant(item.nome, name));
@@ -235,7 +252,7 @@ function createSubscriptionService({ dateUtils, financeData, now = () => new Dat
     }
 
     const actions = {
-      cancel: () => 'Eu não consigo cancelar a assinatura por você: isso é feito no site ou aplicativo dela. Depois que a cobrança parar, ela sai da lista sozinha.',
+      cancel: () => cancel(session, command.name),
       ignore: () => ignore(session, command.name),
       list: () => show(session),
       restore: () => restore(session, command.name),

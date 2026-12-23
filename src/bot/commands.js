@@ -24,10 +24,6 @@ function extrairNomeDoCriarCodigo(message = '') {
     .trim();
 }
 
-function isHelpCommand(message) {
-  return ['ajuda', 'help', 'oi', 'olá', 'ola', 'menu', 'start', '/start'].includes(message);
-}
-
 function isSummaryCommand(message) {
   return ['resumo', 'extrato', 'total'].includes(message) ||
     /quanto\s+(eu\s+)?gastei|gastos?\s+do\s+m[eê]s/i.test(message);
@@ -68,7 +64,6 @@ module.exports = {
   isCancelCommand,
   isCreateCodeCommand,
   isDeleteCommand,
-  isHelpCommand,
   isInstallmentAttempt,
   isListCommand,
   isParcelamento,

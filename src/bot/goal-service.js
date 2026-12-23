@@ -2,7 +2,7 @@
 
 const { formatDateBr, formatShort, normalizedCommand, toCents } = require('./finance-utils');
 const { findFriendMentions } = require('./friend-matcher');
-const { RELATION, findGoals, goalProgress, parseGoalCommand } = require('./goals');
+const { RELATION, findGoals, goalProgress, parseAmountAnswer, parseGoalCommand } = require('./goals');
 const { listSavings, newSaving } = require('./month-goal');
 const { cleanLabel, normalizeText } = require('./text-utils');
 const { sessionTag, userPath } = require('./user-data');
@@ -341,11 +341,30 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
         : `Você já tem a meta *${same.nome}*. Para mudar o valor: *mudar meta ${same.nome} para ${goal.valor || 6000}*.`;
     }
 
-    if (!goal.nome || !goal.valor) {
+    if (!goal.nome) {
       return goal.kind === 'criar' ? HOW_TO : null;
     }
 
-    return await create(session, goal);
+    return goal.valor ? await create(session, goal) : {
+      message: `Boa! 🎯 Quanto você quer juntar para *${goal.nome}*${goal.prazo ? '' : ', e até quando'}? Exemplo: *5000${goal.prazo ? '' : ' até dezembro'}*.`,
+      pending: { acao: 'meta', nome: goal.nome, passo: 'valor', pessoa: goal.person, prazo: goal.prazo },
+    };
+  }
+
+  async function replyAmount(session, { nome, pessoa, prazo }, { no, text }) {
+    if (no) {
+      return { clear: true, message: 'Tudo bem. Quando quiser, envie *criar meta viagem 5000 até dezembro*.' };
+    }
+
+    const answer = parseAmountAnswer(text, today());
+
+    if (!answer) {
+      return null;
+    }
+
+    const result = await save(session, { kind: 'criar', nome, person: pessoa || '', ...answer, prazo: answer.prazo || prazo || null });
+
+    return typeof result === 'string' ? { clear: true, message: result } : { clear: true, ...result };
   }
 
   // Sem uma meta em andamento com esse nome, vale lembrar do convite.
@@ -495,6 +514,10 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
   }
 
   async function reply(session, pending, { no, text, yes }) {
+    if (pending.passo === 'valor') {
+      return await replyAmount(session, pending, { no, text });
+    }
+
     const goal = (await active(sessionTag(session))).find(({ id }) => id === pending.meta);
 
     if (!goal) {

@@ -131,7 +131,10 @@ function createAiProviderRouter({
       });
 
       if (result.ok) {
-        return json && result.json ? JSON.stringify(result.json) : result.text;
+        const answer = json && result.json ? JSON.stringify(result.json) : result.text;
+
+        // Resposta vazia não pode virar "não entendi": vale a que o bot já tinha pronta.
+        return String(answer || '').trim() ? answer : resolveFallback(fallback);
       }
 
       // A DeepSeek era elegível e falhou (ou o orçamento bloqueou): não empilha

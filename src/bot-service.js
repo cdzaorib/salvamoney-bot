@@ -11,7 +11,6 @@ const { getContext, runWithContext } = require('./ai/request-context');
 const {
   isCancelCommand,
   isDeleteCommand,
-  isHelpCommand,
   isInstallmentAttempt,
   isListCommand,
   isParcelamento,
@@ -19,6 +18,7 @@ const {
   isTodayCommand,
 } = require('./bot/commands');
 const { createAccountService } = require('./bot/account-service');
+const { isPlanCommand } = require('./bot/advisor-service');
 const { createAlertService } = require('./bot/alert-service');
 const { createAiMediaService } = require('./bot/ai-media-service');
 const { plainAmounts } = require('./bot/amount-text');
@@ -26,13 +26,17 @@ const { createAssistantService } = require('./bot/assistant-service');
 const { createChargeService } = require('./bot/charge-service');
 const { createCopilotService } = require('./bot/copilot-service');
 const { MESES, createDateUtils } = require('./bot/date-utils');
+const { parseDeleteAnswer } = require('./bot/delete-answer');
+const { everydayCommand, plainWords, smallTalkReply, thanksReply, withoutCourtesy } = require('./bot/everyday-phrases');
 const { createExpenseService } = require('./bot/expense-service');
 const { createExpenseQueryService } = require('./bot/expense-query-service');
 const { formatDateBr, formatMoney } = require('./bot/finance-utils');
 const { createFinancialAdvisorService } = require('./bot/financial-advisor-service');
 const { createFinancialProfileService } = require('./bot/financial-profile-service');
 const { createFixedExpenseService } = require('./bot/fixed-expense-service');
+const { createHelp } = require('./bot/help');
 const { createIntentRouterService } = require('./bot/intent-router-service');
+const { glossaryReply } = require('./bot/money-glossary');
 const { createMonthlySummaryService, isMonthlySummaryCommand } = require('./bot/monthly-summary-service');
 const { createPaydayBudget } = require('./bot/payday-budget');
 const { payrollReply } = require('./bot/payroll-service');
@@ -41,7 +45,7 @@ const { createInstallmentProjection, isInstallmentProjectionCommand } = require(
 const { createSavingsGoalService } = require('./bot/savings-goal-service');
 const { normalizeText } = require('./bot/text-utils');
 const { createWeeklyPlannerService } = require('./bot/weekly-planner-service');
-const { createUserDataStore } = require('./bot/user-data');
+const { createUserDataStore, hasOpenQuestion } = require('./bot/user-data');
 const { createWatchlistService } = require('./bot/watchlist-service');
 const { createWeeklyReportPreferencesService } = require('./bot/weekly-report-preferences-service');
 const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/weekly-report-service');
@@ -87,6 +91,7 @@ const MY_TAG_COMMANDS = new Set([
 const MY_PROFILE_COMMANDS = new Set([
   'meu perfil',
 ]);
+const SITE_COMMAND = /^(?:(?:abrir |ver )?(?:o )?site|link do site)$/;
 const FIND_TAG_COMMAND_PATTERN = /^(buscar|procurar|encontrar) tag(?: (.+))?$/;
 const TAG_ACCOUNT_REQUIRED_MESSAGE = 'Para usar o SalvaMoney, crie sua conta pelo WhatsApp usando: criar conta SeuNome ou entre com sua tag: entrar 123456.';
 const INSTALLMENT_HELP = 'Para anotar um parcelamento, me diga o valor total e em quantas vezes. Exemplo: *comprei TV 1200 em 12x*.';
@@ -171,10 +176,6 @@ function hasPendingDelete(sessao) {
   return Boolean(sessao?.pendingDelete?.type);
 }
 
-function isDeleteStartCommand(value) {
-  return /^(apagar|excluir|remover)\b/.test(normalizedCommand(value));
-}
-
 function sessionWithPhone(sessao, phone) {
   return {
     ...sessao,
@@ -241,6 +242,9 @@ function welcomeSignupMessage(user, fallbackName) {
     `Sua tag de acesso é: ${user.tag || user.shareTag}`,
     '',
     'Use essa tag para entrar no site e no WhatsApp.',
+    '',
+    'Para começar, me conte quanto você ganha: *recebo 3000 todo dia 5*.',
+    'Com isso eu digo quanto é bom guardar e quanto ainda dá para gastar.',
   ].join('\n');
 }
 
@@ -318,6 +322,7 @@ function createBotService({
   const SITE_URL = config.siteUrl;
   const TIME_ZONE = config.timeZone;
   const features = config.features || {};
+  const helpReply = createHelp({ features, siteUrl: SITE_URL });
   const { getSession, saveSession } = sessionStore;
   const { ref, get, push, set, update, remove, transaction } = firebaseOps || defaultFirebaseOps();
   const circuitBreaker = providedCircuitBreaker || createCircuitBreaker({
@@ -429,6 +434,7 @@ function createBotService({
     dateUtils,
     db,
     firebaseOps: { get, ref },
+    savingSpots: (session, text) => copilot.savingSpots(session, text),
   });
   const intentRouterService = createIntentRouterService({
     aiProviderRouter,
@@ -446,6 +452,7 @@ function createBotService({
     dateUtils,
     db,
     firebaseOps: { get, ref },
+    loadDailyLimit: async (session) => await copilot.dailyLimit(session),
     now,
   });
   const weeklyReportService = createWeeklyReportService({
@@ -756,84 +763,54 @@ function createBotService({
       : 'Responda com o número do gasto que deseja apagar ou "cancelar".';
   }
 
-  function isPendingDeleteCancelCommand(value) {
-    return ['cancela', 'cancelar'].includes(normalizedCommand(value));
-  }
-
   async function processarPendingDelete(phone, msg, sessao) {
-    if (!hasPendingDelete(sessao)) {
+    // Áudio e foto chegam sem texto: o que eles dizem é tratado depois da leitura.
+    if (!hasPendingDelete(sessao) || !msg) {
       return null;
     }
 
-    if (isPendingDeleteCancelCommand(msg)) {
+    const { pendingDelete } = sessao;
+    const { candidates = [], installment, type } = pendingDelete;
+    const { cancel, option, yes } = parseDeleteAnswer(msg, candidates) || {};
+    const current = sessionWithPhone(sessao, phone);
+
+    if (cancel) {
       await clearPendingDeleteSession(phone, sessao);
 
       return 'Exclusão cancelada. Nenhum gasto foi apagado.';
     }
 
-    const command = normalizedCommand(msg);
-    const option = /^\d+$/.test(command) ? Number(command) : NaN;
-    const { pendingDelete } = sessao;
-    const candidates = pendingDelete.candidates || [];
-
-    if (pendingDelete.type === 'expense_selection') {
-      if (!Number.isInteger(option) || option < 1 || option > candidates.length) {
-        return pendingDeleteInvalidChoiceMessage(pendingDelete);
-      }
-
-      const resposta = await apagarGastoSelecionado(sessionWithPhone(sessao, phone), candidates[option - 1]);
-
-      await clearPendingDeleteSession(phone, sessao);
-
-      return resposta;
-    }
-
-    if (pendingDelete.type === 'fixed_expense_selection') {
-      if (!Number.isInteger(option) || option < 1 || option > candidates.length) {
-        return pendingDeleteInvalidChoiceMessage(pendingDelete);
-      }
-
-      const resposta = await fixedExpenseService.removerFixoSelecionado(
-        sessionWithPhone(sessao, phone),
-        candidates[option - 1]
-      );
-
-      await clearPendingDeleteSession(phone, sessao);
-
-      return resposta;
-    }
-
-    if (pendingDelete.type === 'installment_selection') {
-      if (!Number.isInteger(option) || option < 1 || option > candidates.length) {
-        return pendingDeleteInvalidChoiceMessage(pendingDelete);
-      }
-
-      const installment = candidates[option - 1];
-
-      await savePendingDeleteSession(phone, sessao, {
-        type: 'installment_confirmation',
-        installment,
-      });
-
-      return installmentConfirmationMessage(installment);
-    }
-
-    if (pendingDelete.type === 'installment_confirmation') {
-      if (command !== 'sim') {
+    if (type === 'installment_confirmation') {
+      if (!yes) {
         return 'Responda SIM para confirmar ou CANCELAR.';
       }
 
-      const resposta = await apagarParcelamentoSelecionado(
-        sessionWithPhone(sessao, phone),
-        pendingDelete.installment
-      );
+      const resposta = await apagarParcelamentoSelecionado(current, installment);
 
       await clearPendingDeleteSession(phone, sessao);
 
       return resposta;
     }
 
-    return null;
+    const chosen = candidates[option - 1];
+
+    if (!chosen) {
+      return pendingDeleteInvalidChoiceMessage(pendingDelete);
+    }
+
+    if (type === 'installment_selection') {
+      await savePendingDeleteSession(phone, sessao, { type: 'installment_confirmation', installment: chosen });
+
+      return installmentConfirmationMessage(chosen);
+    }
+
+    const resposta = type === 'fixed_expense_selection'
+      ? await fixedExpenseService.removerFixoSelecionado(current, chosen)
+      : await apagarGastoSelecionado(current, chosen);
+
+    await clearPendingDeleteSession(phone, sessao);
+
+    return resposta;
   }
 
   async function processarConsultaUsuario(phone, msg) {
@@ -1022,87 +999,37 @@ function createBotService({
   }
 
   async function processarMensagemInterna(phone, texto, mediaInfo = null, options = {}) {
-    const msg = plainAmounts(String(texto || '').trim());
-    const msgMin = msg.toLowerCase();
     let sessao = await getSession(phone);
+    const typed = withoutCourtesy(plainAmounts(String(texto || '').trim()));
+    // "Me ajuda a organizar meu dinheiro" já é um comando quando o plano financeiro está ligado.
+    const everyday = options.understood || (features.advisor && isPlanCommand(typed)) ? null : everydayCommand(typed);
 
-    // ── AJUDA ──
-    if (isHelpCommand(msgMin)) {
-      return [
-        'Olá, eu sou o SalvaMoney 💰',
-        '',
-        'Comandos principais:',
-        '',
-        'Conta:',
-        '- criar conta Carlos',
-        '- minha tag',
-        '- entrar 123456',
-        '',
-        'Gastos:',
-        '- gastei 30 no mercado',
-        '- gastei 120 em 3x no cartão',
-        '- comprei um tênis de 300 em 3x',
-        '- minhas parcelas',
-        '- prévia fatura (CSV)',
-        '- simular compra 1200 em 6x gastos 1800',
-        '- quanto posso gastar?',
-        '- posso gastar 300?',
-        '- meu saldo é 1000',
-        '- apagar mercado',
-        '- quanto gastei com delivery esse mês?',
-        '',
-        'Categorias:',
-        '- mover uber para Trabalho',
-        '- organizar categorias · minhas regras',
-        '- adicionar categoria Pets com ração, veterinário, petshop',
-        '',
-        'Fixos:',
-        '- gasto fixo internet 99 dia 10',
-        '- listar fixos · minhas assinaturas',
-        '- despesa anual IPVA 1800 em janeiro',
-        '',
-        'Perfil:',
-        '- recebo 3000 todo dia 5',
-        '- salário líquido 2026 3000',
-        '- meu cartão vence dia 12',
-        '- definir orçamento 2000',
-        '',
-        'Guardar e investir:',
-        '- quanto devo guardar?',
-        '- guardar 500 por mês · minha meta',
-        '- guardei 300 · quanto já guardei?',
-        '- criar meta viagem 5000 até dezembro · minhas metas',
-        '- convidar 123456 para a meta viagem',
-        '- como investir',
-        '- simular investimento 500 por mês por 12 meses',
-        '- simular economia gastos 2000',
-        '- definir faixas de economia 10 17 33',
-        '',
-        'Inteligência:',
-        ...(config.features?.webPanel ? ['- painel (abre no navegador)'] : []),
-        '- resumo do mês',
-        '- onde posso economizar?',
-        '- estou gastando muito com delivery?',
-        '- fechamento semanal · ativar fechamento semanal',
-        '- conciliar banco · gastos do banco',
-        '- revisar duplicadas',
-        '- acompanhar PETR4 · minha lista de ações',
-        '',
-        'Alertas:',
-        '- me avise quando eu gastar mais de 300 com mercado',
-        '- meus alertas',
-        '',
-        'Cobranças:',
-        '- cobrar 80 da tag 123456 pelo almoço',
-        '- cobranças recebidas',
-        '- aceitar cobrança 1',
-        '- recebi cobrança 1',
-        '',
-        ...assistantService.helpLines(),
-        'Site:',
-        SITE_URL,
-      ].join('\n');
+    if (hasPendingDelete(sessao) && typed && !parseDeleteAnswer(typed, sessao.pendingDelete.candidates)) {
+      await clearPendingDeleteSession(phone, sessao);
+      sessao = clearPendingDeleteFields(sessao);
     }
+
+    // Com uma pergunta em aberto, a resposta vale do jeito que foi escrita.
+    const openQuestion = hasOpenQuestion(sessao, now());
+    let msg = everyday && !openQuestion ? everyday : typed;
+
+    // ── AJUDA E DÚVIDAS (não dependem de conta) ──
+    const respostaAjuda = glossaryReply(plainWords(typed), { alone: !openQuestion }) ||
+      helpReply(msg, { hasAccount: hasValidAccessSession(sessao) });
+
+    if (respostaAjuda) {
+      return respostaAjuda;
+    }
+
+    if (SITE_COMMAND.test(normalizedQuestionCommand(msg))) {
+      if (!features.webPanel || !config.panelUrl || !hasValidAccessSession(sessao)) {
+        return `🌐 Site:\n${SITE_URL}`;
+      }
+
+      msg = 'painel';
+    }
+
+    const msgMin = msg.toLowerCase();
 
     if (isAccountLogoutCommand(msg)) {
       return await logoutAccountSession(phone, sessao);
@@ -1110,11 +1037,6 @@ function createBotService({
 
     const invoice = await copilot.processInvoice(phone, sessao, msg, mediaInfo);
     if (invoice) return invoice;
-
-    if (hasPendingDelete(sessao) && isDeleteStartCommand(msg)) {
-      await clearPendingDeleteSession(phone, sessao);
-      sessao = clearPendingDeleteFields(sessao);
-    }
 
     const respostaPendingDelete = await processarPendingDelete(phone, msg, sessao);
 
@@ -1242,7 +1164,7 @@ function createBotService({
         return respostaIntencaoRoteada;
       }
 
-      return `${TAG_ACCOUNT_REQUIRED_MESSAGE}
+      return thanksReply(typed) || `${TAG_ACCOUNT_REQUIRED_MESSAGE}
 
 🌐 Site:
 ${SITE_URL}`;
@@ -1254,6 +1176,11 @@ ${SITE_URL}`;
 
     if (respostaAssistente) {
       return respostaAssistente;
+    }
+
+    // Não respondia a pergunta em aberto: era um pedido novo, dito do jeito da pessoa.
+    if (everyday && openQuestion) {
+      return await processarMensagemInterna(phone, everyday, mediaInfo, { ...options, understood: true });
     }
 
     const respostaPreferenciaRelatorioSemanal =
@@ -1458,6 +1385,12 @@ ${SITE_URL}`;
       return faltaAlgo;
     }
 
+    const agradecimento = thanksReply(typed);
+
+    if (agradecimento) {
+      return agradecimento;
+    }
+
     // ── IA CONVERSACIONAL (DeepSeek com consentimento) ──
     const respostaConversa = await assistantService.processFallback(phone, sessaoComPhone, msg);
 
@@ -1474,7 +1407,7 @@ ${SITE_URL}`;
       return respostaIA;
     }
 
-    return `🤔 Não entendi. Tente:
+    return smallTalkReply(typed) || `🤔 Não entendi. Tente:
 _gastei 50 almoço_
 _35 uber_
 _apagar último_

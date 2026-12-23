@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-  annualPlan, hasGuessedPlan, installmentsDue, isPaymentOf, nameMatches, parseAnnualExpense, settleAnnual,
+  annualPlan, hasGuessedPlan, installmentsDue, isPaymentOf, nameMatches, parseAnnualExpense, parseDueAnswer, settleAnnual,
 } = require('./annual-expense');
 const { addDaysIso, addMonthsIso, isoFrom, parseIso, validDay } = require('./card-cycle');
 const { formatDateBr, formatShort, fromCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
@@ -254,6 +254,12 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
       return { clear: true, message: 'Tudo bem, não anotei nada.' };
     }
 
+    if (pending.falta === 'mes') {
+      const due = parseDueAnswer(text);
+
+      return due ? { clear: true, message: await add(session, { ...due, nome: pending.nome, valor: pending.valor }) } : null;
+    }
+
     const command = normalizedCommand(text).replace(/ reais$/, '');
     const value = yes ? pending.valor : /^(?:r\$ ?)?\d[\d.,]*$/.test(command) && parsePositiveMoney(command);
 
@@ -283,6 +289,13 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
 
     if (!parsed) {
       return null;
+    }
+
+    if (parsed.falta === 'mes') {
+      return {
+        message: `Em que mês vence *${parsed.nome}*? Responda só o mês, como *janeiro*, ou a data, como *10/01*.`,
+        pending: { acao: 'anual', falta: 'mes', nome: parsed.nome, valor: parsed.valor },
+      };
     }
 
     return parsed.falta ? HOW_TO : await add(session, parsed);

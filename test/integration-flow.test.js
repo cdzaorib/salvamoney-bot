@@ -155,11 +155,11 @@ test('integração: timeout da IA cai no fallback e, se tudo falhar, a resposta 
     groqChat: async () => ({ text: JSON.stringify({ confidence: 0.9, intent: 'smalltalk', resposta: 'Oi! Tudo certo por aqui.' }), usage: {} }),
   });
 
-  assert.match(await harness.say(USERS.ana, 'e aí, beleza?'), /Tudo certo/);
+  assert.match(await harness.say(USERS.ana, 'faz aquela coisa lá'), /Tudo certo/);
 
   const failing = createAiHarness({ deepseekChat: () => new Promise(() => {}) });
 
-  assert.match(await failing.say(USERS.ana, 'e aí, beleza?'), /Não entendi/);
+  assert.match(await failing.say(USERS.ana, 'faz aquela coisa lá'), /Não entendi/);
   assert.match(await failing.say(USERS.ana, 'gastei 18 no pão de queijo'), /registrado/);
 });
 
@@ -203,7 +203,7 @@ test('integração: limite de custo atingido bloqueia a IA e preserva as funçõ
     seed,
   });
 
-  assert.match(await harness.say(USERS.ana, 'e aí, beleza?'), /Não entendi/);
+  assert.match(await harness.say(USERS.ana, 'faz aquela coisa lá'), /Não entendi/);
   assert.equal(calls, 0);
   assert.match(await harness.say(USERS.ana, 'gastei 10 no café'), /registrado/);
   assert.match(await harness.say(USERS.ana, 'dividir 40 no pix com Carlos'), /Responda SIM/);

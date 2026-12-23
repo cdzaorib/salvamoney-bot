@@ -121,6 +121,7 @@ function monthlySpendingLimit({ orcamentoMensal, rendaMensal, valorMeta }) {
 
 function buildWeeklyPlannerData({
   alerts,
+  dailyLimit = null,
   dateUtils,
   expenses,
   fixedExpenses,
@@ -139,6 +140,7 @@ function buildWeeklyPlannerData({
   const economiaProjetada = rendaMensal ? roundMoney(rendaMensal - totalMesAtual) : null;
   const limiteMensal = monthlySpendingLimit({ orcamentoMensal, rendaMensal, valorMeta });
   const saldoDisponivel = limiteMensal === null ? null : roundMoney(Math.max(limiteMensal - totalMesAtual, 0));
+  const limiteDiarioMes = saldoDisponivel === null ? null : roundMoney(saldoDisponivel / diasRestantesMes);
 
   return {
     totalMesAtual,
@@ -152,8 +154,9 @@ function buildWeeklyPlannerData({
     economiaProjetada,
     diasAteDomingo,
     diasRestantesMes,
-    limiteDiarioSemana: saldoDisponivel === null ? null : roundMoney(saldoDisponivel / diasAteDomingo),
-    limiteDiarioMes: saldoDisponivel === null ? null : roundMoney(saldoDisponivel / diasRestantesMes),
+    // Dividir o dinheiro do mês pelos dias até domingo deixaria o resto do mês sem nada.
+    limiteDiarioSemana: dailyLimit ?? limiteDiarioMes,
+    limiteDiarioMes,
     quantoFaltaMeta: rendaMensal && valorMeta
       ? roundMoney(Math.max(valorMeta - economiaProjetada, 0))
       : null,
@@ -247,11 +250,13 @@ function buildDeterministicWeeklyPlan(data) {
   return lines.join('\n');
 }
 
+// `loadDailyLimit` traz quanto dá para gastar por dia até o salário, já sem contas e parcelas.
 function createWeeklyPlannerService({
   aiProviderRouter,
   dateUtils,
   db,
   firebaseOps,
+  loadDailyLimit = async () => null,
   now = () => new Date(),
   transactionStore: providedTransactionStore,
 }) {
@@ -284,7 +289,8 @@ function createWeeklyPlannerService({
     }
 
     const referenceDate = now();
-    const [expenses, fixedExpenses, profile, goal, alerts] = await Promise.all([
+    const [dailyLimit, expenses, fixedExpenses, profile, goal, alerts] = await Promise.all([
+      loadDailyLimit(session),
       transactionStore.listMonthlyExpensesWithIds({ date: referenceDate, group: DEFAULT_GROUP, user: session.user }),
       transactionStore.listFixedExpensesWithIds({ group: DEFAULT_GROUP, user: session.user }),
       readUserChild(session, 'perfilFinanceiro'),
@@ -293,6 +299,7 @@ function createWeeklyPlannerService({
     ]);
     const plannerData = buildWeeklyPlannerData({
       alerts,
+      dailyLimit,
       dateUtils,
       expenses,
       fixedExpenses,

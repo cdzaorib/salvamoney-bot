@@ -128,8 +128,8 @@ function parseIncomeCommand(text) {
 }
 
 function isCardDueCommand(command) {
-  return /\b(cartao|cartao de credito)\b/.test(command) &&
-    /\b(vence|vencimento)\b/.test(command);
+  return /^(?:a )?(?:minha )?fatura vence (?:sempre |todo )?(?:no )?dia \d/.test(command) ||
+    (/\b(cartao|cartao de credito)\b/.test(command) && /\b(vence|vencimento)\b/.test(command));
 }
 
 function isBudgetCommand(command) {

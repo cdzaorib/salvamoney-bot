@@ -5,12 +5,28 @@ const { addMonthsIso } = require('./card-cycle');
 const { toCents } = require('./finance-utils');
 const { unpaidFixed } = require('./free-balance');
 const { fixedOccurrences } = require('./payday');
+const { normalizeText } = require('./text-utils');
 
 const MONTHS = 3;
 const MIN_EXPENSES = 5;
 const LAST_START_DAY = 10;
 // Aluguel, remédio e escola não são o lugar para começar a cortar.
 const HARD_TO_CUT = new Set(['Educação', 'Moradia', 'Saúde']);
+
+// O que saiu do bolso de verdade, em centavos.
+function paidExpenses(expenses) {
+  return expenses.filter((expense) => !isPendingChargeCommitment(expense))
+    .map(({ cat, date, desc, value }) => ({ cat: cat || 'Outros', cents: toCents(value), date: String(date), desc: String(desc || 'Gasto') }));
+}
+
+// Os gastos de um nome dito pela pessoa: a categoria inteira ou só os que têm essas palavras.
+function matchingExpenses(expenses, name) {
+  const wanted = normalizeText(name).trim();
+  const words = wanted.split(/\s+/);
+  const inCategory = expenses.filter(({ cat }) => normalizeText(cat) === wanted);
+
+  return inCategory.length ? inCategory : expenses.filter(({ desc }) => words.every((word) => normalizeText(desc).includes(word)));
+}
 
 // Mês em que a pessoa começou a anotar no meio não mostra quanto ela gasta de verdade.
 function isComplete(expenses) {
@@ -59,4 +75,4 @@ function monthlyHabit({ expenses, fixed = {}, today }) {
   };
 }
 
-module.exports = { monthlyHabit };
+module.exports = { HARD_TO_CUT, MONTHS, matchingExpenses, monthlyHabit, paidExpenses };

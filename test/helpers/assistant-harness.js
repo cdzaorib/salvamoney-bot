@@ -108,6 +108,8 @@ function createHarness({
     sessionStore: {
       getSession: async (phone) => sessions[phone] || null,
       saveSession: async (phone, data) => {
+        // Uma pergunta gravada sem telefone se perde, e a resposta da pessoa vira "não entendi".
+        assert.match(String(phone), /^\d+$/, 'sessão gravada sem telefone');
         sessions[phone] = data;
       },
     },

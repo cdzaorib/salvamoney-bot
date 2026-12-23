@@ -3,7 +3,7 @@
 const { sameMerchant } = require('../bank/merchant');
 const { addDaysIso } = require('./card-cycle');
 const { validCategories } = require('./categories');
-const { normalizedCommand, parsePositiveMoney } = require('./finance-utils');
+const { MONEY_TEXT, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
 const { SAVINGS_PLACE } = require('./savings-advice-service');
 const { normalizeText } = require('./text-utils');
 
@@ -20,6 +20,12 @@ const ALWAYS = [
   /^(?:que \S+ )?(.+?),? (é|eh|em|vai para|vai pra) (.+)$/i,
 ];
 const THIS_ONE = /^(?:(?:isso|isto|ess[ae]|est[ae]|[ao] ([uú]ltim[ao]))(?: (?:compra|gasto|lan[cç]amento|a[ií]|aqui))? )?(?:é|eh|foi|era) (?:d[aeo] |uma? |em |n[ao] |a |o )?(?:categoria )?(.+)$/i;
+// "Errei, foi 45" e "na verdade é 45, não 54" corrigem o último gasto.
+const FIX_LAST = new RegExp(`^(?:(?:ops|opa|errei|desculpa|na verdade|corrig\\w+|quis dizer|digo|o valor(?: certo| correto)?)[,:]? ?)+(?:o valor )?(?:(?:e|eh|era|foi|foram|sao|eram) )?(?:de |so )?(${MONEY_TEXT})(?: reais)?(?:,? (?:e )?nao .{1,20})?$`, 'i');
+// "O uber de ontem foi lazer". Com "foi no", a frase fala do lugar: "o almoço foi no trabalho".
+const DESCRIBED = /^(?:acho que |na verdade |entao )*(?:[ao]s? |ess[ae]s? |aquel[ae]s? |minhas? |meus? )(.{2,50}?) (?:(?:é|eh|e|são|sao) (?:d[aeo] |em )?|(?:foi|foram|era) (?:de )?)(?:(?:um )?gasto (?:de|com) |(?:da )?categoria )?(\p{L}+(?: \p{L}+){0,2})$/iu;
+// Categorias que as pessoas costumam criar. "O uber foi caro" não pede uma categoria "Caro".
+const COMMON_NEW = /^(?:trabalho|empresa|negocio|mercado|presentes?|viage(?:m|ns)|pets?|cachorro|gatos?|filh[oa]s?|familia|beleza|cuidados pessoais|delivery|restaurantes?|lanches?|carro|moto|combustivel|doac(?:ao|oes)|impostos?|faculdade|escola|hobby|jogos|eletronicos|igreja|dizimo|assinaturas?|contas)$/;
 const LIST_RULES = /^(?:(?:ver |quais (?:sao )?(?:as )?)?minhas regras|(?:ver |listar )?regras(?: de categorias?)?|o que voce (?:ja )?aprendeu(?: comigo)?)$/;
 const FORGET_RULE = /^(?:esquecer|esqueca|esquece|apagar|apaga|apague|remover|remova|excluir|tirar|cancelar) (?:a |minha )?regra (?:d[aeo]s? |n[oº]? ?|numero )?(.+)$/;
 const ORGANIZE = /^(?:(?:organizar|arrumar|revisar|corrigir|ajustar) (?:as |minhas )?categorias?|(?:ver |quais )?(?:compras|gastos) (?:sem categoria|em outros)|o que (?:esta|ta|tem) em outros)$/;
@@ -107,6 +113,12 @@ function parseCategoryCommand(value) {
     return null;
   }
 
+  const fixed = command.match(FIX_LAST);
+
+  if (fixed) {
+    return { action: 'move', always: false, canCreate: false, explicit: true, name: fixed[1], target: '' };
+  }
+
   const always = /\bsempre\b/i.test(original);
   const text = always ? original.replace(/\bsempre\b,?/i, ' ').replace(/\s+/g, ' ').trim() : original;
   const cleanName = (name) => name.replace(/^(?:as?|os?|minhas?|meus?) /i, '').trim();
@@ -146,9 +158,16 @@ function parseCategoryCommand(value) {
 
   const current = text.match(THIS_ONE);
 
-  return current
-    ? { action: 'move', always: false, canCreate: false, explicit: false, justNow: !current[1], known: true, name: cleanName(current[2]), target: '' }
-    : null;
+  if (current) {
+    return { action: 'move', always: false, canCreate: false, explicit: false, justNow: !current[1], known: true, name: cleanName(current[2]), target: '' };
+  }
+
+  const described = text.match(DESCRIBED);
+
+  return described ? {
+    action: 'move', always, canCreate: false, canSuggest: COMMON_NEW.test(normalizeText(described[2])), explicit: false,
+    name: cleanName(described[2]), target: described[1],
+  } : null;
 }
 
 function matchesTarget(description, { names, numbers }, valueMatches) {

@@ -3,7 +3,8 @@
 const { addMonthsIso, isoFrom, parseIso } = require('./card-cycle');
 const { normalizeText } = require('./text-utils');
 
-const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const MONTH_NAMES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const MONTHS = MONTH_NAMES.map((name) => name.slice(0, 3));
 const MONTH = '(jan(?:eiro)?|fev(?:ereiro)?|mar(?:[cç]o)?|abr(?:il)?|maio?|jun(?:ho)?|jul(?:ho)?|ago(?:sto)?|set(?:embro)?|out(?:ubro)?|nov(?:embro)?|dez(?:embro)?)';
 const NUMBERS = { cinco: 5, dez: 10, dois: 2, doze: 12, duas: 2, oito: 8, quatro: 4, seis: 6, tres: 3, um: 1, uma: 1 };
 const MAX_YEARS = 40;
@@ -55,4 +56,23 @@ function parseDeadline(text, today) {
   return null;
 }
 
-module.exports = { MONTH, monthNumber, parseDeadline };
+// Num desejo, o prazo costuma vir sem o "até": "ano que vem", "no fim do ano", "daqui a dois anos".
+const LOOSE = [
+  [/\b(?:(?:n|pr)?o |para o )?ano que vem\b/i, () => 'até ano que vem'],
+  [/\b(?:(?:n|pr)?o |para o )?(?:fim|final) d[eo] ano\b/i, () => 'até fim do ano'],
+  [/\bdaqui(?: a| h[aá])? (\d{1,3}|cinco|dez|dois|doze|duas|oito|quatro|seis|tr[eê]s|uma?) (m[eê]s|meses|anos?)\b/i, ([, count, unit]) => `em ${count} ${unit}`],
+];
+
+function parseWishDeadline(text, today) {
+  const exact = parseDeadline(text, today);
+
+  if (exact) {
+    return exact;
+  }
+
+  const [match, rewrite] = LOOSE.map(([pattern, write]) => [String(text).match(pattern), write]).find(([found]) => found) || [];
+
+  return match ? { ...parseDeadline(rewrite(match), today), text: match[0] } : null;
+}
+
+module.exports = { MONTH, MONTH_NAMES, monthNumber, parseDeadline, parseWishDeadline };

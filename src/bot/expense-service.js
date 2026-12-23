@@ -8,6 +8,7 @@ const {
   customCategoryId,
   normalizeCategoryName,
   normalizeCustomCategories,
+  validCategories,
 } = require('./categories');
 const { isoFrom } = require('./card-cycle');
 const { MESES } = require('./date-utils');
@@ -247,14 +248,16 @@ function formatCategoryList(categories) {
 
   if (!custom.length) {
     return [
-      'Você ainda não tem categorias personalizadas.',
+      `📂 Categorias prontas: ${validCategories().join(', ')}.`,
       '',
-      'Exemplo:',
+      'Você ainda não tem categorias personalizadas. Exemplo:',
       'adicionar categoria Pets com ração, veterinário, petshop',
     ].join('\n');
   }
 
   return [
+    `📂 Categorias prontas: ${validCategories().join(', ')}.`,
+    '',
     'Suas categorias personalizadas:',
     '',
     ...custom.map((category, index) => {
@@ -636,7 +639,7 @@ Se foi errado: _apagar último_`;
 
     return {
       message: installment.inteiro ? [
-        `O último lançamento foi parcelado: *${installment.desc}* em ${installment.parcelasEncontradas}x, ${formatMoney(installment.total)}.`,
+        `*${installment.desc}* foi parcelado em ${installment.parcelasEncontradas}x, ${formatMoney(installment.total)} no total.`,
         'Apago todas as parcelas?',
         'Responda SIM para confirmar ou CANCELAR.',
       ].join('\n') : installmentConfirmationMessage(installment),
@@ -693,6 +696,10 @@ Se foi errado: _apagar último_`;
 
     if (!candidates.length) {
       return 'Não encontrei nenhum gasto parecido. Nenhum gasto foi apagado.';
+    }
+
+    if (candidates.length === 1 && candidates[0].parcelaId && isJustSaved(candidates[0]) && options.createPendingSelection) {
+      return await confirmLatestInstallment(session, candidates[0]);
     }
 
     const selectedCandidates = candidates
