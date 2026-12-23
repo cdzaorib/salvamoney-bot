@@ -26,6 +26,11 @@ function roundMoney(value) {
   return fromCents(toCents(value));
 }
 
+// Do jeito que a pessoa digita: 99,9 e 1200.
+function plainValue(value) {
+  return String(roundMoney(value)).replace('.', ',');
+}
+
 function formatMoney(value) {
   return `R$ ${Number(value || 0).toLocaleString('pt-BR', {
     minimumFractionDigits: 2,
@@ -104,6 +109,7 @@ module.exports = {
   normalizedCommand,
   parseMoneyToken,
   parsePositiveMoney,
+  plainValue,
   roundMoney,
   toCents,
 };

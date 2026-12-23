@@ -30,6 +30,7 @@ const DUPLICATE_MESSAGE = 'Essa ação já foi registrada ✅ Nada foi duplicado
 function createAssistantService({
   afterIncome,
   aiGateway,
+  askExpense,
   braveClient,
   config,
   conversationContext,
@@ -39,11 +40,14 @@ function createAssistantService({
   expenseService,
   firebaseOps,
   idempotencyStore,
+  loadFacts,
   logger = console,
   notificationSender,
   now = () => new Date(),
   registrarGasto,
+  runCommand,
   saveSession,
+  suggestCommand,
   summaryHandler,
   transactionStore,
   weeklyReportService,
@@ -102,6 +106,7 @@ function createAssistantService({
   });
   const conversationService = createConversationService({
     aiGateway,
+    askExpense,
     balanceService,
     config,
     consentService,
@@ -109,10 +114,13 @@ function createAssistantService({
     dateUtils,
     expenseService,
     friendService,
+    loadFacts,
     logger,
     now,
     personalityService: features.personalities ? personalityService : null,
+    runCommand,
     splitService,
+    suggestCommand,
     summaryHandler,
     todayIso: () => dateUtils.todayIso(now()),
     transactionStore,
@@ -357,12 +365,12 @@ function createAssistantService({
     return null;
   }
 
-  async function processFallback(phone, session, text) {
+  async function processFallback(phone, session, text, options) {
     if (!features.conversationalAi || !hasValidAccessSession(session)) {
       return null;
     }
 
-    return await respond(phone, session, await conversationService.process(session, text));
+    return await respond(phone, session, await conversationService.process(session, text, options));
   }
 
   // Contexto usado pelos provedores de IA durante a mensagem.

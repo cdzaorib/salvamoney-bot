@@ -6,6 +6,7 @@ const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service'
 const { normalizeText } = require('./text-utils');
 const { BRL_AMOUNT, formatBrlCents, parseBrlCents } = require('./brl-cents');
 const { listSavings, monthGoal, savedTowardsGoal } = require('./month-goal');
+const { rewriteWithAi } = require('./reply-check');
 const { savingsScenarios, validRates } = require('./savings-scenarios');
 
 const SAVINGS_GOAL_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -259,14 +260,11 @@ function buildGoalPrompt(data) {
 }
 
 async function buildGoalTip({ aiProviderRouter, fallbackTip, tipData }) {
-  if (!aiProviderRouter?.generateText) {
-    return fallbackTip;
-  }
-
-  return await aiProviderRouter.generateText({
-    task: 'savings_goal_tip',
-    messages: buildGoalPrompt(tipData),
+  return await rewriteWithAi(aiProviderRouter, {
+    data: tipData,
     fallback: fallbackTip,
+    messages: buildGoalPrompt(tipData),
+    task: 'savings_goal_tip',
   });
 }
 

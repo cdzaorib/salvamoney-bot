@@ -419,6 +419,7 @@ module.exports = {
   missingData,
   paceLine,
   parseFreeBalanceCommand,
+  parseFreeBalanceCommand,
   setAsideLine,
   sourceLine,
   wholeReais,

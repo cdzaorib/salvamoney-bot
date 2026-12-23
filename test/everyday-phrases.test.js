@@ -49,11 +49,18 @@ test('perguntas do dia a dia viram o comando que responde cada uma', () => {
     ...QUESTIONS,
     'bom dia': 'oi',
     'dá pra comprar um celular de 1500 em 10x?': 'simular compra 1500 em 10x',
+    'lazer no máximo 300': 'me avise quando eu gastar mais de 300 com lazer',
+    'me segura nos rolês, no máximo 400': 'me avise quando eu gastar mais de 400 com roles',
     'não quero gastar mais de 2000 no mês': 'me avise quando eu gastar mais de 2000 no mês',
+    'no máximo 300 com ifood': 'me avise quando eu gastar mais de 300 com ifood',
+    'posso gastar no máximo 300 hoje?': 'posso gastar 300?',
     'quanto gasto com ifood por mês?': 'quanto gastei com ifood esse mês?',
     'quem ganha 3000 deve guardar quanto?': 'quanto devo guardar ganhando 3000?',
+    'quero gastar no máximo 400 com lazer': 'me avise quando eu gastar mais de 400 com lazer',
     'quero um limite de 500 pra mercado': 'me avise quando eu gastar mais de 500 com mercado',
     'sobrou 1000 o que faço?': 'tenho 1000 para investir',
+    'teto de 500': 'me avise quando eu gastar mais de 500 no mês',
+    'teto pro uber 100': 'me avise quando eu gastar mais de 100 com uber',
     'tô gastando muito com delivery': 'estou gastando muito com delivery?',
   }).forEach(([text, command]) => assert.equal(everydayCommand(text), command, text));
 });

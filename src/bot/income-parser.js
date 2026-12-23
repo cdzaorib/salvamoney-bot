@@ -50,6 +50,14 @@ const RECEIVED = [
 // "Minha mãe me deu 100" e "o João me pagou 50".
 const GAVE_ME = '(?:[a-z]+ ){0,4}me (?:deu|deram|pagou|pagaram|mandou|mandaram|enviou|enviaram|transferiu|transferiram|devolveu|devolveram|depositou|depositaram)';
 const EXTRA = new RegExp(`^${OPENING}(?:recebi|ganhei|entrou|entraram|caiu|pingou|${GAVE_ME}|vendi .{1,40} (?:por|de))(?: ${WHEN})? (?:(?:um|uma) (?:pix|transferencia|deposito|bonus|extra|comissao) de )?${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: ${WHEN})?(?: (?!de desconto)(?:d[aeo]s?|com|n[oa]) .{1,40})?$`);
+// Dinheiro que vem de vez em quando e tem nome: "13º 3000", "minha comissão foi 500" e "800 de freela".
+const WINDFALL = '(?:(?:13[oº°]?|decimo)(?: terceiro)?(?: salario)?|bonus|plr|ppr|comiss(?:ao|oes)|rescisao|restituicao|reembolso|cashback|freelas?|freelances?|bicos?|horas? extras?|abono(?: salarial)?|pis|fgts|heranca)';
+const CAME = `(?:(?:recebi|ganhei|entrou|entraram|caiu|pingou|chegou|saiu|veio|peguei|saquei|fiz)(?: ${WHEN})? )?`;
+const OWNER = '(?:(?:o|a|os|as|um|uma|meu|minha|meus|minhas|do|da|de) )*';
+const NAMED_EXTRA = [
+  `^${OPENING}${CAME}${OWNER}${WINDFALL}(?: (?:d[aeo]s?|n[oa]|pel[oa]) (?:(?:o|a|meu|minha) )?[a-z][a-z ]{1,24}?)?[,:]?(?: (?:e|foi|deu|veio|caiu|entrou|saiu|de|no valor de))* ${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: ${WHEN})?$`,
+  `^${OPENING}${CAME}${ABOUT}(${VALUE})(?: (?:reais|contos?))? (?:d[aeo]|com|em|n[oa]) ${OWNER}${WINDFALL}(?: ${WHEN})?$`,
+].map((pattern) => new RegExp(pattern));
 
 // Frases que já eram aceitas. Se falta o número, vale mostrar um exemplo.
 const DIRECT = new RegExp(`^${OPENING}(?:(?:recebo|ganho)|(?:o |a )?(?:meu salario|minha renda)|renda mensal)\\b`);
@@ -111,7 +119,7 @@ function build({ day, note, value }, received) {
 }
 
 // Entende quando a pessoa conta quanto e quando recebe. Devolve null se a frase fala de outra coisa,
-// { ask } quando falta um dado e { extra } para dinheiro que não é o salário.
+// { ask } quando falta um dado e { extra } para dinheiro que não é o salário. `named` diz que ele tem nome, como 13º.
 function parseIncome(text) {
   const command = normalizedCommand(text);
   const changed = command.match(NEW_VALUE);
@@ -122,6 +130,12 @@ function parseIncome(text) {
 
   if (RAISE.test(command)) {
     return { ask: ASK_RAISE };
+  }
+
+  const named = NAMED_EXTRA.map((pattern) => command.match(pattern)).find(Boolean);
+
+  if (named) {
+    return { extra: parsePositiveMoney(named[1]), named: true };
   }
 
   const received = RECEIVED.some((pattern) => pattern.test(command));

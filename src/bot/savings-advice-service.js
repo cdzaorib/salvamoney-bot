@@ -1,8 +1,7 @@
 'use strict';
 
 const { validDay } = require('./card-cycle');
-const { plainValue } = require('./command-builder');
-const { MONEY_TEXT, formatShort, fromCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
+const { MONEY_TEXT, formatShort, fromCents, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
 const { debtLabel } = require('./financial-planner');
 const { newSaving, savedTowardsGoal } = require('./month-goal');
 const { roundFriendly, savingsLadder } = require('./savings-ladder');

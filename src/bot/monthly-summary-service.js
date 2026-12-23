@@ -3,6 +3,7 @@
 const { createTransactionStore, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { MESES } = require('./date-utils');
+const { rewriteWithAi } = require('./reply-check');
 const { normalizeText } = require('./text-utils');
 
 const MONTHLY_SUMMARY_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -297,14 +298,15 @@ function buildAiPrompt(summaryData) {
 }
 
 async function buildAiMonthlySummary({ aiProviderRouter, deterministicMessage, summaryData }) {
-  if (!aiProviderRouter?.generateText || summaryData.quantidadeRegistros <= 0) {
+  if (summaryData.quantidadeRegistros <= 0) {
     return deterministicMessage;
   }
 
-  return await aiProviderRouter.generateText({
-    task: 'monthly_summary',
-    messages: buildAiPrompt(summaryData),
+  return await rewriteWithAi(aiProviderRouter, {
+    data: summaryData,
     fallback: deterministicMessage,
+    messages: buildAiPrompt(summaryData),
+    task: 'monthly_summary',
   });
 }
 

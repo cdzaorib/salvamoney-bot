@@ -40,7 +40,7 @@ const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:
   'lembr(?:a|ar|e|ete)', 'avis(?:a|ar|e)', 'guard(?:ei|ar|ando)', 'junt(?:ei|ar|ando)', 'economiz(?:ei|ar|ando)', 'poup(?:ei|ar)',
   'invest(?:i|ir|indo)', '(?:mov|pag|pass|tir|bot|coloc|cobr|compr|envi|mand|mud|troc|transfer)[aei]r', 'divid\\w+', 'rach\\w+',
   'emprestei', 'joguei', 'botei', 'coloquei', 'pus', 'vendi', 'perdi', 'achei', 'cobrei', 'devolv\\w+', 'falt(?:a|ou)',
-  'sera', 'quanto', 'quando', 'quais', 'qual', 'onde', 'como', 'por ?que', 'saldo', 'limite', 'custam?',
+  'sera', 'quanto', 'quando', 'quais', 'qual', 'onde', 'como', 'por ?que', 'saldo', 'limite', 'no maximo', 'me segur\\w+', 'custam?',
   '(?:me|nos) (?:deu|deram|pag\\w+|mand\\w+|dev\\w+)',
   'e (?:de )?(?:r\\$ ?)?\\d[\\d.,]*',
 ].join('|')})\\b`);
@@ -134,6 +134,17 @@ function parsearGasto(texto, hoje = '') {
   return { ...found, ...(date && date !== hoje ? { data: date } : {}), ...(paid.conta ? { conta: paid.conta } : {}) };
 }
 
+const MAX_CLEAR_WORDS = 5;
+
+// "Gastei 30 no mercado" e "uber 35" são claros. Uma frase longa sem o verbo pode ser outro pedido
+// com um número no meio: "preparei o bolso e separei uns trocados, 200".
+function isClearExpense(texto, hoje = '') {
+  const { rest } = hoje ? takeDate(texto, hoje) : { rest: String(texto || '').trim() };
+  const opened = rest.replace(OPENING, '');
+
+  return opened !== rest || SPENT.test(opened) || cleanText(opened).split(' ').length <= MAX_CLEAR_WORDS;
+}
+
 const VAGUE = /\b(?:muito|demais|pouco|tudo|nada|menos|mais|bastante|tanto|besteiras?|gastos?|despesas?|compras?|cobrancas?|dinheiro|errado|algo|algum\w*|coisas?|isso|isto|aqui)\b/;
 
 // "Gastei 50" e "paguei a luz": devolve o que já se sabe, para perguntar só o que falta.
@@ -212,6 +223,7 @@ function parsearParcelamento(texto, hoje = '') {
 }
 
 module.exports = {
+  isClearExpense,
   parseMoney,
   parsearGasto,
   parsearGastoIncompleto,

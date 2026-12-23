@@ -26,6 +26,11 @@ test('valores falados viram algarismos sem mexer no resto do texto', () => {
   each([
     ['ganho 10 mil por mês', 'ganho 10000 por mês'],
     ['recebo 2,5 mil', 'recebo 2500'],
+    ['ganho 7 mil reais por mês', 'ganho 7000 reais por mês'],
+    ['paguei 1,5 mil reais no conserto', 'paguei 1500 reais no conserto'],
+    ['guardei 2 mil reais e gastei mil reais', 'guardei 2000 reais e gastei 1000 reais'],
+    ['uns 3 mil contos', 'uns 3000 reais'],
+    ['cem mil reais', '100000 reais'],
     ['gastei 2 mil e 500 no conserto', 'gastei 2500 no conserto'],
     ['gastei 5 mil e trezentos reais', 'gastei 5300 reais'],
     ['gastei 3k', 'gastei 3000'],

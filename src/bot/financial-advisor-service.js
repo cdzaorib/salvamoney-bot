@@ -2,6 +2,7 @@
 
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { rewriteWithAi } = require('./reply-check');
 const { normalizeText } = require('./text-utils');
 
 const FINANCIAL_ADVISOR_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -277,14 +278,12 @@ function buildDeterministicAdvice(data) {
 }
 
 async function buildAiAdvice({ aiProviderRouter, deterministicMessage, advisorData }) {
-  if (!aiProviderRouter?.generateText) {
-    return deterministicMessage;
-  }
-
-  return await aiProviderRouter.generateText({
-    task: 'financial_advice',
-    messages: buildAdvisorPrompt(advisorData),
+  return await rewriteWithAi(aiProviderRouter, {
+    data: advisorData,
     fallback: deterministicMessage,
+    messages: buildAdvisorPrompt(advisorData),
+    said: advisorData.perguntaUsuario,
+    task: 'financial_advice',
   });
 }
 

@@ -2,80 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createAiGateway } = require('../src/ai/ai-gateway');
-const { createCircuitBreaker } = require('../src/ai/circuit-breaker');
-const { createCostTracker } = require('../src/ai/cost-tracker');
 const { FEATURE_FLAG_ENV, featureWarnings, resolveFeatureFlags } = require('../src/config');
-const { ALL_FEATURES, USERS, baseSeed, createHarness, friendsSeed } = require('./helpers/assistant-harness');
-
-const AI_FEATURES = { ...ALL_FEATURES, conversationalAi: true };
-const AI_CONFIG = {
-  ai: { consentVersion: 'v-test', maxRetries: 1, textDeadlineMs: 800 },
-  budget: { adminPhone: '5511900000000', alertPercent: 80, deepseekBrl: 35, monthlyBrl: 60, reserveBrl: 15, searchBrl: 10 },
-  deepseek: { timeoutMs: 300 },
-  groqApiKey: 'fake',
-  groqFallbackTimeoutMs: 300,
-  pricing: {
-    deepseekInputUsdPerMTok: 1,
-    deepseekOutputUsdPerMTok: 2,
-    groqFallbackInputUsdPerMTok: 0.1,
-    groqFallbackOutputUsdPerMTok: 0.5,
-    usdBrlRate: 5,
-  },
-};
-
-function consentedSeed() {
-  const seed = friendsSeed();
-
-  seed.grupos.SALVAMONEY.usuarios[111111].privacidade = { ia: { estado: 'aceito', versao: 'v-test' } };
-
-  return seed;
-}
-
-// Harness com gateway real (DeepSeek/GPT-OSS simulados) e controle de custos real.
-function createAiHarness({ deepseekChat, groqChat, seed = consentedSeed() } = {}) {
-  const prompts = [];
-  let harness;
-  const deepseekClient = {
-    chat: async (request) => {
-      prompts.push(request.messages);
-      return await deepseekChat(request);
-    },
-    isConfigured: () => true,
-  };
-  const groqClient = {
-    chatCompletion: async (request) => {
-      prompts.push(request.messages);
-      return await (groqChat ? groqChat(request) : Promise.reject(Object.assign(new Error('x'), { retryable: false })));
-    },
-  };
-  const lazyTracker = {
-    release: (reservation) => harness.costTracker.release(reservation),
-    reserve: (provider, usage) => harness.costTracker.reserve(provider, usage),
-    settle: (reservation, usage) => harness.costTracker.settle(reservation, usage),
-  };
-  const aiGateway = createAiGateway({
-    circuitBreaker: createCircuitBreaker(),
-    config: { ...AI_CONFIG, features: AI_FEATURES },
-    costTracker: lazyTracker,
-    deepseekClient,
-    groqClient,
-    logger: { info() {}, warn() {} },
-  });
-
-  harness = createHarness({ aiGateway, configOverrides: AI_CONFIG, costTracker: null, features: AI_FEATURES, seed });
-  harness.costTracker = createCostTracker({
-    config: { ...AI_CONFIG, timeZone: 'America/Sao_Paulo' },
-    db: {},
-    firebaseOps: harness.firebase.ops,
-    logger: { warn() {} },
-    notificationSender: async () => true,
-    now: () => harness.clock.now,
-  });
-  harness.prompts = prompts;
-
-  return harness;
-}
+const { consentedSeed, createAiHarness } = require('./helpers/ai-harness');
+const { USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
 
 test('integração: fluxo completo amigo → divisão no cartão → fechamento → pagamento → relatório', async () => {
   const harness = createHarness({ seed: baseSeed() });

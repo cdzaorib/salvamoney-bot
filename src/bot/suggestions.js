@@ -2,9 +2,9 @@
 
 const { dateIn } = require('./annual-expense');
 const { isoFrom, monthsBetween, parseIso } = require('./card-cycle');
-const { annualCommand, fixedCommand, goalCommand, plainValue } = require('./command-builder');
+const { annualCommand, fixedCommand, goalCommand, savedCommand } = require('./command-builder');
 const { MONTH_NAMES, parseWishDeadline } = require('./date-text');
-const { MONEY_TEXT, formatDateBr, formatShort, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
+const { MONEY_TEXT, formatDateBr, formatShort, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
 const { cleanLabel, normalizeText } = require('./text-utils');
 
 const MAX_LENGTH = 140;
@@ -29,6 +29,14 @@ const REMIND_NOISE = /\b(?:de|do|da|para|pra|pagar|pagamento|vencimento|todo|tod
 
 // "Devo 50 para o João": combinado entre pessoas, sem juros nem parcela.
 const OWE = new RegExp(`^(?:eu )?(?:devo|(?:estou|t[oô]|tou) devendo|fiquei (?:devendo|de pagar)|tenho que pagar) (${MONEY_TEXT})(?: reais)? (?:para|pra|pro|ao?) (?:[oa] )?(\\p{L}[\\p{L} ]{1,29})$`, 'iu');
+
+// "300 na poupança" e "cofrinho 200": tem valor, mas é dinheiro guardado, não gasto.
+const PIGGY_BANK = '(?:(?:poupan[cç]a|caixinha|cofrinho|cofre|cdb|lc[ia]|investimentos?|aplica[cç](?:[aã]o|[oõ]es))(?: d[aeo] \\p{L}+)?' +
+  '|reserva(?: de emerg[eê]ncia)?|fundo de emerg[eê]ncia|tesouro(?: \\p{L}+)?|renda fixa|previd[eê]ncia(?: privada)?|bitcoin|cripto(?:moedas?)?)';
+const PUT_ASIDE = [
+  new RegExp(`^(?:mais )?(?<value>${MONEY_TEXT})(?: reais)? (?:em|n[oa]s?|para|pr[ao]) (?:minha |meu |[oa]s? )?(?<place>${PIGGY_BANK})$`, 'iu'),
+  new RegExp(`^(?<place>${PIGGY_BANK}):?(?: de)? (?<value>${MONEY_TEXT})(?: reais)?$`, 'iu'),
+];
 
 function exampleMonth(today, months = 6) {
   return MONTH_NAMES[(parseIso(today).monthIndex + months) % 12];
@@ -84,6 +92,43 @@ function goalSuggestion({ nome, prazo, valor }, today, intro = '🎯 Que tal jun
   };
 }
 
+function annualSuggestion({ dia = null, mes, nome, valor }) {
+  const command = annualCommand({ dia, mes, nome, valor });
+
+  return command && {
+    message: [
+      `📅 *${nome}*: ${formatShort(toCents(valor))} em ${MONTH_NAMES[mes - 1]}, todo ano.`,
+      `Quer que eu anote e separe um pouco em cada salário? ${SIM}`,
+    ].join('\n'),
+    pending: { acao: 'comando', comando: command },
+  };
+}
+
+function fixedSuggestion({ dia, nome, valor }) {
+  const command = fixedCommand({ dia, nome, valor });
+
+  return command && {
+    message: `Quer que eu cadastre *${nome}*, ${formatShort(toCents(valor))} todo dia ${dia}? ${SIM}`,
+    pending: { acao: 'comando', comando: command },
+  };
+}
+
+function savedSuggestion({ nome = '', valor }, link = 'para') {
+  const command = savedCommand({ nome, valor });
+
+  return command && {
+    message: `🐷 Anoto que você guardou ${formatShort(toCents(valor))}${nome ? ` ${link} *${nome}*` : ''}? ${SIM}`,
+    pending: { acao: 'comando', comando: command },
+  };
+}
+
+function putAside(text) {
+  const { place, value } = PUT_ASIDE.map((pattern) => text.match(pattern)).find(Boolean)?.groups || {};
+  const valor = parsePositiveMoney(value);
+
+  return valor && valor <= MAX_VALUE ? savedSuggestion({ nome: place.toLowerCase(), valor }, 'em') : null;
+}
+
 // "Em janeiro tenho que pagar o IPTU de 900": volta todo ano, então vale separar um pouco por mês.
 function yearlyBill(text, today) {
   const plain = normalizeText(text);
@@ -102,15 +147,7 @@ function yearlyBill(text, today) {
     return `*${nome}* pesa menos quando você separa um pouco por mês. Me conte o valor e o mês: *despesa anual ${nome} ${price ? plainValue(price.value) : 900} em ${month}*.`;
   }
 
-  const command = annualCommand({ dia: date.exact ? date.day : null, mes: date.month, nome, valor: price.value });
-
-  return command && {
-    message: [
-      `📅 *${nome}*: ${formatShort(toCents(price.value))} em ${month}, todo ano.`,
-      `Quer que eu anote e separe um pouco em cada salário? ${SIM}`,
-    ].join('\n'),
-    pending: { acao: 'comando', comando: command },
-  };
+  return annualSuggestion({ dia: date.exact ? date.day : null, mes: date.month, nome, valor: price.value });
 }
 
 // Conta de uma vez só, num mês que ainda vai chegar.
@@ -145,13 +182,12 @@ function reminder(text) {
   const value = withoutDay.match(new RegExp(MONEY_TEXT, 'i'))?.[0];
   const asked = normalizedCommand(text).match(/quando (?:a |o )?(.{2,30}?) (?:vencer|for vencer)/)?.[1];
   const nome = (asked || withoutDay.replace(value || '', ' ')).replace(REMIND_NOISE, ' ').replace(/[,.:]/g, ' ').replace(/\s+/g, ' ').trim() || 'luz';
-  const command = value && day && day <= 31 ? fixedCommand({ dia: day, nome, valor: parsePositiveMoney(value) }) : null;
+  const suggestion = value && day && day <= 31 ? fixedSuggestion({ dia: day, nome, valor: parsePositiveMoney(value) }) : null;
   const intro = 'Ainda não mando lembrete no dia do vencimento. Mas, com a conta cadastrada, ela aparece em *contas a pagar* e no *fechamento semanal*, e eu já separo o dinheiro dela.';
 
-  return command ? {
-    message: `${intro}\n\nQuer que eu cadastre *${nome}*, ${formatShort(toCents(parsePositiveMoney(value)))} todo dia ${day}? ${SIM}`,
-    pending: { acao: 'comando', comando: command },
-  } : `${intro}\n\nPara cadastrar: *gasto fixo ${nome} 120 dia ${day && day <= 31 ? day : 10}*`;
+  return suggestion
+    ? { ...suggestion, message: `${intro}\n\n${suggestion.message}` }
+    : `${intro}\n\nPara cadastrar: *gasto fixo ${nome} 120 dia ${day && day <= 31 ? day : 10}*`;
 }
 
 function personalDebt(text, canCharge) {
@@ -191,7 +227,7 @@ function createSuggestions({ canCharge = false, canSpend, dateUtils, now = () =>
     }
 
     const today = dateUtils.todayIso(now());
-    const special = yearlyBill(text, today) || reminder(text) || futureBill(text, today) || personalDebt(text, canCharge);
+    const special = putAside(text) || yearlyBill(text, today) || reminder(text) || futureBill(text, today) || personalDebt(text, canCharge);
 
     if (special) {
       return special;
@@ -226,4 +262,4 @@ function createSuggestions({ canCharge = false, canSpend, dateUtils, now = () =>
   return { process };
 }
 
-module.exports = { createSuggestions };
+module.exports = { SIM, annualSuggestion, createSuggestions, fixedSuggestion, goalSuggestion, savedSuggestion };

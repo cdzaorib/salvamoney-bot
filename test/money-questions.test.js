@@ -240,6 +240,44 @@ test('dinheiro que outra pessoa mandou não vira gasto nem salário', async () =
   assert.equal(chat.userValue(ana, 'perfilFinanceiro/rendaMensal'), 4000);
 });
 
+test('frase curta com valor só vira gasto quando é gasto', async () => {
+  const income = ['13º 3000', 'caiu o 13º, 3000', 'recebi 13º de 3000', 'meu décimo terceiro foi 3000', '3000 de 13º', 'bônus 1000', 'minha comissão foi 500', '800 de freela', 'reembolso do uber 30'];
+  const saved = ['300 na poupança', 'cofrinho 200', 'reserva de emergência 5000', '500 no tesouro selic', 'investimento 500', '100 pra caixinha do nubank'];
+  const limits = ['teto pro uber 100', 'no máximo 300 com ifood', 'máximo 400 de lazer', 'lazer no máximo 300'];
+
+  for (const text of income) {
+    assert.match(await chatWith().say(ana, text), /^💵 Boa![^]*Se quiser guardar/, text);
+  }
+
+  for (const text of saved) {
+    const chat = chatWith();
+
+    assert.match(await chat.say(ana, text), /Anoto que você guardou R\$ [\d.]+ em \*[^*]+\*\? Responda \*SIM\*/, text);
+    assert.equal(chat.userValue(ana, 'economias'), undefined, text);
+    assert.match(await chat.say(ana, 'sim'), /Você guardou/, text);
+    assert.equal(september(chat).length, 4, text);
+  }
+
+  for (const text of limits) {
+    const chat = chatWith();
+
+    assert.match(await chat.say(ana, text), /^Alerta criado/, text);
+    assert.equal(september(chat).length, 4, text);
+  }
+
+  const budget = chatWith();
+
+  assert.match(await budget.say(ana, 'meu orçamento é 2000'), /Orçamento mensal: R\$ 2\.000,00/);
+  assert.equal(september(budget).length, 4);
+
+  for (const text of ['reserva do hotel 300', 'bolsa 200', 'pintura do teto 350', 'presente 100', 'gorjeta 10']) {
+    const chat = chatWith();
+
+    assert.match(await chat.say(ana, text), /registrado!/, text);
+    assert.equal(september(chat).length, 5, text);
+  }
+});
+
 test('o limite por dia do plano da semana é o mesmo de "quanto posso gastar?"', async () => {
   const chat = chatWith();
   const [, perDay] = (await chat.say(ana, 'quanto posso gastar?')).match(/uns R\$ (\d+) por dia/);

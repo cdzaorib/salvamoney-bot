@@ -233,8 +233,24 @@ const SAVE_EARNING = [
   new RegExp(`^(?:se |quem |para quem |uma pessoa que |alguem que )?${EARNS},? .{0,20}?\\bquanto\\b.{0,30}?\\b${SAVE}.{0,12}$`, 'i'),
   new RegExp(`^(?:se |quem |para quem |uma pessoa que |alguem que )?${EARNS},? .{0,20}?\\b${SAVE} quanto(?: por mes)?$`, 'i'),
 ];
-// "Quero um limite de 500 para mercado" e "me avisa se eu gastar mais de 200 em ifood" criam o mesmo aviso.
-const LIMIT = new RegExp(`^(?:(?:quero|coloc\\w+|bot\\w+|cri\\w+|defin\\w+|poe|faz\\w*|ter|estabelec\\w+) (?:um )?(?:limite|teto)(?: maximo)?(?: de)?|me avis\\w+ (?:se|quando|caso|assim que)(?: passar| gastar| ultrapassar| passar de)?(?: mais)?(?: d[eo]| que| dos| do)?(?: que)?|nao (?:quero|posso) gastar mais (?:de|que)) (${MONEY_TEXT})(?: reais)?(?: (?:por|no|ao) mes)?(?: (?:para|com|em|n[oa]|de) (?:o |a )?(.{2,30}?))?(?: (?:por|no|ao) mes)?$`, 'i');
+// "Quero um limite de 500 para mercado", "me avisa se eu gastar mais de 200 em ifood" e "teto de 300 com
+// lazer" criam o mesmo aviso.
+const PER_MONTH = '(?: (?:por|no|ao) mes)?';
+const LIMIT_ORDER = [
+  '(?:quero|coloc\\w+|bot\\w+|cri\\w+|defin\\w+|poe|faz\\w*|ter|estabelec\\w+) (?:um )?(?:limite|teto)(?: maximo)?(?: de)?',
+  'me avis\\w+ (?:se|quando|caso|assim que)(?: passar| gastar| ultrapassar| passar de)?(?: mais)?(?: d[eo]| que| dos| do)?(?: que)?',
+  'nao (?:quero|posso) gastar mais (?:de|que)', '(?:(?:no )?maximo|teto(?: maximo)?)(?: de)?',
+].join('|');
+const LIMIT = new RegExp(`^(?:${LIMIT_ORDER}) (${MONEY_TEXT})(?: reais)?${PER_MONTH}(?: (?:para|com|em|n[oa]|de) (?:o |a )?(.{2,30}?))?${PER_MONTH}$`, 'i');
+// Aqui o limite vem com o lugar: "quero gastar no máximo 400 com lazer", "teto para o uber 100", "lazer no máximo 300".
+const LIMIT_ON = new RegExp(`^(?:(?:quero|pretendo|vou|so quero|so vou) )?gastar (?:so )?(?:no maximo|ate) (?<limit>${MONEY_TEXT})(?: reais)?${PER_MONTH} (?:com|em|n[oa]) (?:o |a )?(?<on>.{2,30}?)${PER_MONTH}$`, 'i');
+const LIMIT_AFTER = [
+  new RegExp(`^teto(?: maximo)?(?: (?:para|com|em|n[oa]|d[eoa]))?(?: [oa]s?)? (?<on>\\D{2,30}?)(?: de)? (?<limit>${MONEY_TEXT})(?: reais)?${PER_MONTH}$`, 'i'),
+  new RegExp(`^(?:me segur\\w+ )?(?:(?:com|em|n[oa]s?|para) )?(?:[oa]s? )?(?<on>\\D{2,30}?) (?:no )?maximo(?: de)? (?<limit>${MONEY_TEXT})(?: reais)?${PER_MONTH}$`, 'i'),
+];
+// "Paguei no máximo 50" e "posso gastar no máximo 300?" não criam limite.
+const NOT_A_LIMIT = /\b(?:gast\w+|pag\w+|compr\w+|cust\w+|posso|quanto|guard\w+|junt\w+|ganh\w+|receb\w+|tenho|invest\w+)\b/;
+const SPEND_UP_TO = new RegExp(`^(?:posso|da para|consigo) gastar (?:so |no maximo |ate |uns |mais )+(${MONEY_TEXT})(?: reais)?${WHEN}$`, 'i');
 const WHOLE_MONTH = /^(?:mes|total|tudo|geral|(?:todos os )?(?:meus )?gastos)$/;
 
 // "dá pra comprar um celular de 1500 em 10x?" pergunta se cabe; ainda não é uma compra.
@@ -251,6 +267,15 @@ function installmentQuestion(plain) {
   return value && count >= 1 && count <= 99 ? `simular compra ${String(Math.round(value * 100) / 100).replace('.', ',')} em ${count}x` : null;
 }
 
+function limitIn(plain) {
+  const [, spoken, spokenOn] = plain.match(LIMIT) || [];
+  const named = spoken ? null : plain.match(LIMIT_ON) || (NOT_A_LIMIT.test(plain) ? null : LIMIT_AFTER.map((pattern) => plain.match(pattern)).find(Boolean));
+  const limit = spoken || named?.groups.limit;
+  const on = spokenOn || named?.groups.on;
+
+  return limit ? `me avise quando eu gastar mais de ${limit} ${!on || WHOLE_MONTH.test(on) ? 'no mês' : `com ${on}`}` : null;
+}
+
 function questionWithData(plain) {
   const lump = ASKS_WHERE.test(plain) && plain.match(LUMP);
 
@@ -258,10 +283,16 @@ function questionWithData(plain) {
     return `tenho ${lump[1]} para investir`;
   }
 
-  const [, limit, limitedOn] = plain.match(LIMIT) || [];
+  const limit = limitIn(plain);
 
   if (limit) {
-    return `me avise quando eu gastar mais de ${limit} ${!limitedOn || WHOLE_MONTH.test(limitedOn) ? 'no mês' : `com ${limitedOn}`}`;
+    return limit;
+  }
+
+  const [, upTo] = plain.match(SPEND_UP_TO) || [];
+
+  if (upTo) {
+    return `posso gastar ${upTo}?`;
   }
 
   const [, tooMuchOn] = plain.match(TOO_MUCH_ON) || [];

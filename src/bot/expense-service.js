@@ -17,7 +17,7 @@ const { takeDate } = require('./relative-date');
 const { normalizeText } = require('./text-utils');
 
 const JUST_SAVED_MS = 3 * 24 * 60 * 60 * 1000;
-const LATEST = /\b(?:ultim[oa]|desfaz(?:er)?|cancelar|errado|duplicado|repetido|duas vezes|ja tinha)\b/;
+const MEANS_LATEST = /\b(?:ultim[oa]|desfaz(?:er)?|cancelar|errado|duplicado|repetido|duas vezes|ja tinha)\b/;
 // O que sobra sem as palavras do pedido é o nome do gasto.
 const REQUEST_WORDS = new RegExp(`\\b(?:${[
   'apag(?:ar|a|ue)', 'delet(?:ar|a|e)', 'exclu(?:ir|i|a)', 'remov(?:er|e|a)', 'desfaz(?:er)?', 'cancelar', 'errado', 'duplicado', 'repetido',
@@ -673,7 +673,7 @@ Se foi errado: _apagar último_`;
     const words = message.replace(REQUEST_WORDS, ' ').replace(/[^a-z\s]+/g, ' ').split(/\s+/).filter((word) => word.length >= 3);
 
     // Só vale o último quando a pessoa não disse qual: "já tinha pago a luz" fala da luz.
-    if (LATEST.test(message) && !date && !informedValue && !words.length) {
+    if (MEANS_LATEST.test(message) && !date && !informedValue && !words.length) {
       const latest = items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
 
       if (latest.parcelaId && options.createPendingSelection) {
@@ -805,5 +805,6 @@ Se foi errado: _apagar último_`;
 }
 
 module.exports = {
+  MEANS_LATEST,
   createExpenseService,
 };

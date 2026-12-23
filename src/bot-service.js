@@ -49,7 +49,7 @@ const { createUserDataStore, hasOpenQuestion } = require('./bot/user-data');
 const { createWatchlistService } = require('./bot/watchlist-service');
 const { createWeeklyReportPreferencesService } = require('./bot/weekly-report-preferences-service');
 const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/weekly-report-service');
-const { parsearGasto, parsearParcelamento, parsearVariosGastos } = require('./expense-parser');
+const { isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos } = require('./expense-parser');
 const { createIdempotencyStore } = require('./services/idempotency-store');
 const { createTransactionStore } = require('./services/transaction-store');
 const {
@@ -504,7 +504,7 @@ function createBotService({
     panelUrl: config.panelUrl,
     registerExpense: registrarGastoComAlertas,
     runElsewhere: async (session, command) => await financialProfileService.processarPerfilFinanceiro(session, command) ||
-      await fixedExpenseService.processarComandoFixo(session, command),
+      await fixedExpenseService.processarComandoFixo(session, command) || await alertService.processarComandoAlerta(session, command),
     saveSession,
   });
   const expenseServiceWithAlerts = {
@@ -522,6 +522,7 @@ function createBotService({
   const assistantService = createAssistantService({
     afterIncome: copilot.afterIncome,
     aiGateway,
+    askExpense: copilot.askExpense,
     braveClient,
     config,
     conversationContext,
@@ -531,11 +532,15 @@ function createBotService({
     expenseService,
     firebaseOps: { get, push, ref, remove, set, transaction, update },
     idempotencyStore,
+    loadFacts: copilot.moneyFacts,
     logger,
     notificationSender,
     now,
     registrarGasto: registrarGastoComAlertas,
+    // Comando montado pelo bot a partir do que a IA entendeu. Ele não volta para a IA.
+    runCommand: async (session, command) => await processarMensagemInterna(session.phone, command, null, { understood: true }),
     saveSession,
+    suggestCommand: copilot.suggest,
     summaryHandler: (session) => monthlySummaryService.processarResumoMensal(session, 'resumo do mês'),
     transactionStore: createTransactionStore({
       db,
@@ -1370,6 +1375,15 @@ ${SITE_URL}`;
     const gasto = isParcelamento(msg) ? null : parsearGasto(msg, todayIso());
 
     if (gasto) {
+      // Com a IA ligada, ela desempata a frase que só parece um gasto. Sem ela, vale o que foi lido.
+      const outroPedido = options.understood || isClearExpense(msg, todayIso())
+        ? null
+        : await assistantService.processFallback(phone, sessaoComPhone, msg, { unlessExpense: true });
+
+      if (outroPedido) {
+        return outroPedido;
+      }
+
       const category = await classificarCategoriaDoGastoParseado(sessaoComPhone, msg, gasto.desc);
 
       return await registrarGastoComAlertas(sessaoComPhone, {
@@ -1392,14 +1406,14 @@ ${SITE_URL}`;
     }
 
     // ── IA CONVERSACIONAL (DeepSeek com consentimento) ──
-    const respostaConversa = await assistantService.processFallback(phone, sessaoComPhone, msg);
+    const respostaConversa = options.understood ? null : await assistantService.processFallback(phone, sessaoComPhone, msg);
 
     if (respostaConversa) {
       return respostaConversa;
     }
 
     // ── IA ──
-    const respostaIA = features.conversationalAi
+    const respostaIA = features.conversationalAi || options.understood
       ? undefined
       : await aiMediaService.processarTextoComIA(msg, sessaoComPhone);
 

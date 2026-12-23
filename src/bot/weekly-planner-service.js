@@ -3,6 +3,7 @@
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { monthGoal } = require('./month-goal');
+const { rewriteWithAi } = require('./reply-check');
 const { normalizeText } = require('./text-utils');
 
 const WEEKLY_PLANNER_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -310,14 +311,16 @@ function createWeeklyPlannerService({
     });
     const fallback = buildDeterministicWeeklyPlan(plannerData);
 
-    if (!hasPlannerData(plannerData) || !aiProviderRouter?.generateText) {
+    if (!hasPlannerData(plannerData)) {
       return fallback;
     }
 
-    return await aiProviderRouter.generateText({
-      task: 'weekly_financial_plan',
-      messages: buildWeeklyPlannerPrompt(plannerData),
+    return await rewriteWithAi(aiProviderRouter, {
+      data: plannerData,
       fallback,
+      messages: buildWeeklyPlannerPrompt(plannerData),
+      said: text,
+      task: 'weekly_financial_plan',
     });
   }
 

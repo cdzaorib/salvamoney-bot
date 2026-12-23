@@ -11,9 +11,17 @@ const WORD = `(?:${Object.keys(NUMBERS).join('|').replace('tres', 'tr[eê]s')}|m
 const WORDS = `${WORD}(?:\\s+(?:e\\s+)?${WORD})*`;
 const COIN = '(?:reais|real|contos?|pilas?|mangos?|pratas?)';
 const AFTER_THOUSAND = '(?=\\s*(?:$|[,.!?]|(?:reais|por|todo|ao|no|na|em|de|do|da|pra|para|com|limpo|dia|mensa(?:l|is))\\b))';
-const SAID_WITH_COIN = new RegExp(`(?<![\\p{L}\\d])(${WORDS})(?=\\s+(?:${COIN}|centavos?)(?!\\p{L}))`, 'giu');
+// Em "7 mil reais", o "mil" pertence ao 7: quem junta os dois é a conta de milhar.
+const SAID_WITH_COIN = new RegExp(`(?<![\\p{L}\\d])(?!(?<=\\d\\s*)mil(?!\\p{L}))(${WORDS})(?=\\s+(?:${COIN}|centavos?)(?!\\p{L}))`, 'giu');
 const SAID_THOUSANDS = new RegExp(`(?<![\\p{L}\\d]|\\d\\s)(${WORDS})${AFTER_THOUSAND}`, 'giu');
 const REST_OF_THOUSANDS = new RegExp(`(\\d\\s*mil\\s+e\\s+)(${WORDS})(?!\\p{L})`, 'giu');
+
+const HAS_AMOUNT = new RegExp(`\\d|(?<!\\p{L})(?:(?!uma?(?!\\p{L}))${WORD}|milh(?:ão|ões))(?!\\p{L})`, 'iu');
+
+// "Dois mil" e "300" trazem um valor; "uma viagem", não.
+function hasAmount(text) {
+  return HAS_AMOUNT.test(String(text || ''));
+}
 
 function numberOf(words) {
   let total = 0;
@@ -52,4 +60,4 @@ function plainAmounts(text) {
     .replace(/(\d+) reais e (\d{1,2}) centavos?/gi, (_, reais, cents) => `${reais},${cents.padStart(2, '0')}`);
 }
 
-module.exports = { plainAmounts };
+module.exports = { hasAmount, plainAmounts };

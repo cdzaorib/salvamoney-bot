@@ -3,6 +3,7 @@
 const { createTransactionStore, isCountableExpense } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { monthGoal } = require('./month-goal');
+const { rewriteWithAi } = require('./reply-check');
 const { normalizeText } = require('./text-utils');
 
 const WEEKLY_REPORT_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -379,14 +380,16 @@ function createWeeklyReportService({
     const reportData = await carregarDadosRelatorioSemanal(session, text);
     const fallback = buildDeterministicWeeklyReport(reportData);
 
-    if (!reportData.quantidadeRegistros || !aiProviderRouter?.generateText) {
+    if (!reportData.quantidadeRegistros) {
       return fallback;
     }
 
-    return await aiProviderRouter.generateText({
-      task: 'weekly_financial_report',
-      messages: buildWeeklyReportPrompt(reportData),
+    return await rewriteWithAi(aiProviderRouter, {
+      data: reportData,
       fallback,
+      messages: buildWeeklyReportPrompt(reportData),
+      said: text,
+      task: 'weekly_financial_report',
     });
   }
 

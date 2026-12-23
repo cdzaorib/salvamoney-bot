@@ -109,7 +109,7 @@ function parseIncomeCommand(text) {
   }
 
   if (income.extra) {
-    return { action: 'extra', value: income.extra };
+    return { action: 'extra', named: income.named === true, value: income.extra };
   }
 
   if (income.day !== undefined && !isValidDay(income.day)) {
@@ -134,8 +134,8 @@ function isCardDueCommand(command) {
 
 function isBudgetCommand(command) {
   return /^definir orcamento\b/.test(command) ||
-    /^meu orcamento mensal\b/.test(command) ||
-    /^orcamento mensal\b/.test(command) ||
+    /^(?:(?:o )?meu )?orcamento mensal\b/.test(command) ||
+    /^(?:(?:o )?meu )?orcamento(?: do mes)?(?: (?:e|de|sera|vai ser))*:? (?:r\$ ?)?\d[\d.,]*(?: reais)?(?: (?:por|no|ao) mes)?$/.test(command) ||
     /^(?:(?:minha|meu) )?(?:meta|limite) (?:mensal )?de gastos?\b/.test(command) ||
     /^quero gastar (?:no maximo|ate) .+ (?:por|no|ao) mes$/.test(command);
 }
@@ -239,13 +239,15 @@ function profileMessage(profile) {
 }
 
 // Dinheiro avulso não é salário, mas muda o que dá para gastar.
-function extraMoneyMessage(value) {
+// Dinheiro extra não muda a renda do mês. Quando ele tem nome, como 13º, não há dúvida com o salário.
+function extraMoneyMessage({ named, value }) {
   const amount = formatMoney(value).replace(/,00$/, '');
+  const typed = amount.replace('R$ ', '');
 
   return [
     `💵 Boa! Para esses ${amount} contarem no que você pode gastar, me diga quanto tem na conta agora: *tenho 1500 na conta*.`,
-    `Se quiser guardar: *guardei ${amount.replace('R$ ', '')}*.`,
-    'Se for seu salário de todo mês: *recebo 3000 todo dia 5*.',
+    `Se quiser guardar: *guardei ${typed}*. Para ver o melhor destino: *tenho ${typed} para investir*.`,
+    ...(named ? [] : ['Se for seu salário de todo mês: *recebo 3000 todo dia 5*.']),
   ].join('\n');
 }
 
@@ -320,7 +322,7 @@ function createFinancialProfileService({
     }
 
     if (parsed.action === 'extra') {
-      return extraMoneyMessage(parsed.value);
+      return extraMoneyMessage(parsed);
     }
 
     return parsed.received ? await salaryArrived(session, parsed, text) : await save(session, parsed);

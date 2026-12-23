@@ -3,18 +3,21 @@
 const { parsearGastoIncompleto } = require('../expense-parser');
 const { createPanelAccess } = require('../panel/panel-access');
 const { createSelicClient } = require('../research/selic-client');
+const { VALUE_SLOT } = require('./ai-actions');
 const { createAnnualExpenseService } = require('./annual-expense-service');
 const { createBankSyncService } = require('./bank-sync-service');
 const { createCategoryLearningService } = require('./category-learning-service');
 const { createDebtsView } = require('./debts-view');
 const { createExpenseGuard } = require('./expense-guard');
 const { createFinanceData } = require('./finance-data');
-const { fromCents, normalizedCommand } = require('./finance-utils');
+const { fromCents, normalizedCommand, plainValue } = require('./finance-utils');
 const { createFreeBalanceService } = require('./free-balance-service');
 const { createGoalService } = require('./goal-service');
+const { parseAmountAnswer } = require('./goals');
 const { createInvestmentGuideService } = require('./investment-guide-service');
 const { createInvoiceImportService } = require('./invoice-import-service');
 const { createMerchantRulesService } = require('./merchant-rules-service');
+const { createMoneyFacts } = require('./money-facts');
 const { createMoneySituation } = require('./money-situation');
 const { createNotifier } = require('./notifier');
 const { createPanelService } = require('./panel-service');
@@ -103,6 +106,7 @@ function createCopilotService({
   const panel = createPanelService({
     annual, balances, categories, dateUtils, financeData, goals, loadSituation, now, review, subscriptions,
   });
+  const loadFacts = createMoneyFacts({ annual, balances, dateUtils, financeData, goals, loadSituation, now, review, subscriptions });
   const inOrder = createSerialQueue();
 
   async function writePending(phone, session, pending) {
@@ -155,7 +159,23 @@ function createCopilotService({
 
       await writePending(phone, session, null);
 
-      return await runHandlers(phone, session, comando) || await runElsewhere(session, comando);
+      return await runCommand(phone, session, comando);
+    },
+    // Falta só o valor: a resposta completa o comando que o bot já montou.
+    async valor(phone, session, { comando }, { no, text }) {
+      if (no) {
+        return { clear: true, message: 'Tudo bem, não mudei nada.' };
+      }
+
+      const answer = parseAmountAnswer(text, dateUtils.todayIso(now()));
+
+      if (!answer) {
+        return null;
+      }
+
+      await writePending(phone, session, null);
+
+      return await runCommand(phone, session, comando.replace(VALUE_SLOT, plainValue(answer.valor)));
     },
     async conciliar(phone, session, pending, { no, yes }) {
       if (no) {
@@ -255,6 +275,10 @@ function createCopilotService({
     return null;
   }
 
+  async function runCommand(phone, session, command) {
+    return await runHandlers(phone, session, command) || await runElsewhere(session, command);
+  }
+
   async function process(phone, session, text) {
     if (!hasValidAccessSession(session)) {
       return null;
@@ -267,18 +291,23 @@ function createCopilotService({
       await handlePending(phone, current, text) || await runHandlers(phone, current, text));
   }
 
-  // Mostra o que vai fazer e espera o SIM. O comando é sempre montado aqui dentro, nunca texto da IA.
-  async function suggest(session, { command, message }) {
-    return await inOrder(sessionTag(session), async () =>
-      await respond(session.phone, session, { message, pending: { acao: 'comando', comando: command } }));
+  // Mostra o que vai fazer e espera o SIM, ou pergunta o valor que falta no comando.
+  // O comando é sempre montado pelo bot, nunca é texto da IA.
+  async function suggest(session, { command, message, template }) {
+    const pending = template ? { acao: 'valor', comando: template } : { acao: 'comando', comando: command };
+
+    return await inOrder(sessionTag(session), async () => await respond(session.phone, session, { message, pending }));
   }
 
-  async function askMissing(session, text) {
-    const known = parsearGastoIncompleto(text, dateUtils.todayIso(now()));
-
+  // Falta o valor ou o nome do gasto: a resposta seguinte completa o que já se sabe.
+  async function askExpense(session, known) {
     return known && hasValidAccessSession(session)
       ? await inOrder(sessionTag(session), async () => await respond(session.phone, session, await expenseGuard.askMissing(session, known)))
       : null;
+  }
+
+  async function askMissing(session, text) {
+    return await askExpense(session, parsearGastoIncompleto(text, dateUtils.todayIso(now())));
   }
 
   // A fatura em CSV chega com quebras de linha ou anexo, antes dos comandos comuns.
@@ -344,11 +373,13 @@ function createCopilotService({
   return {
     afterExpense,
     afterIncome,
+    askExpense,
     askMissing,
     beforeExpense,
     dailyLimit,
     forgetCategory: categories.forgetCategory,
     learnedCategory: categories.learnedCategory,
+    moneyFacts: async (session) => await inOrder(sessionTag(session), async () => await loadFacts(session)),
     // O painel entra na mesma fila da conversa: as duas telas nunca mudam a mesma coisa ao mesmo tempo.
     panel: {
       act: async (session, phone, action) => await inOrder(sessionTag(session), async () => await panel.act(session, phone, action)),
