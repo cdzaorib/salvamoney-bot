@@ -6,6 +6,7 @@ const { TIPOS } = require('../bank/classify');
 const { createImporter, movementItem } = require('../bank/importer');
 const { reconcile } = require('../bank/match');
 const { parseInstallment } = require('../bank/merchant');
+const { exactValues } = require('./bank-sync-service');
 const { addMonthsIso } = require('./card-cycle');
 const { formatCents, formatDateBr, normalizedCommand, toCents } = require('./finance-utils');
 const { decodeAttachment, parseInvoiceCsv } = require('./invoice-csv');
@@ -14,6 +15,7 @@ const { hasValidAccessSession, sessionTag } = require('./user-data');
 const DRAFT_TTL = 15 * 60 * 1000;
 const MAX_DRAFTS = 50;
 const UNDO_PATH = 'revisao/ultimaFatura';
+const NOTHING_NEW = { adjusted: [], already: 0, doubts: [], items: [] };
 const EXAMPLE = 'Envie um CSV UTF-8 com a legenda “prévia fatura” ou cole “prévia fatura” numa linha, seguida do CSV. Colunas: data;descricao;valor. Valores positivos são compras.';
 
 function fingerprint(row) {
@@ -57,14 +59,22 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
       ...movementItem(row, categoryOf), ...(row.parcela ? {} : { desc: row.description }), origem: 'fatura_csv',
     });
 
+    const importer = createImporter({ expenses, monthKeyOf: financeData.monthKeyOf, now: now(), source: 'fatura_csv', tag });
+    const items = result.novas.map(itemOf);
+
+    items.forEach((item) => importer.add(item));
+    result.ligacoes.forEach(({ expense, row }) => importer[expense.previsto ? 'confirm' : 'connect'](expense, itemOf(row)));
+
+    const { adjusted, changes } = importer.finish();
+
     return {
-      already: movements.length - result.novas.length - result.duvidas.length,
+      adjusted,
+      already: movements.length - items.length - result.duvidas.length,
+      changes,
       doubts: result.duvidas.map(({ candidatos, row, tipo }) => ({
         ...itemOf(row), candidatos: candidatos.map(({ path }) => path), tipo,
       })),
-      expenses,
-      items: result.novas.map(itemOf),
-      links: result.ligacoes.map(({ expense, row }) => ({ expense, item: itemOf(row) })),
+      items,
     };
   }
 
@@ -76,7 +86,7 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
     }
 
     const movements = parsed.rows.map(toMovement);
-    const { already, doubts, items } = movements.length ? await analyze(tag, movements) : { already: 0, doubts: [], items: [] };
+    const { adjusted, already, doubts, items } = movements.length ? await analyze(tag, movements) : NOTHING_NEW;
     const total = items.reduce((sum, item) => sum + toCents(item.valor), 0);
     const code = randomBytes(3).toString('hex');
 
@@ -87,9 +97,10 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
       `Já registradas ou repetidas no CSV: ${already}. Possíveis duplicatas para você confirmar: ${doubts.length}. Créditos/pagamentos: ${parsed.excluded}. Linhas inválidas: ${parsed.invalid}.`,
       ...items.slice(0, 6).map((item) => `${formatDateBr(item.data)} · ${item.desc} · ${formatCents(toCents(item.valor))}`),
       items.length > 6 ? `Outras ${items.length - 6} compras incluídas no total.` : '',
+      ...exactValues(adjusted, 'pela fatura'),
     ].filter(Boolean);
 
-    if (!items.length && !doubts.length) {
+    if (!items.length && !doubts.length && !adjusted.length) {
       return message.join('\n');
     }
 
@@ -116,24 +127,20 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
     }
 
     // Refaz a conta com o que está gravado agora: algo pode ter mudado desde a prévia.
-    const { doubts, expenses, items, links } = await analyze(tag, draft.movements);
-    const importer = createImporter({ expenses, monthKeyOf: financeData.monthKeyOf, now: now(), source: 'fatura_csv', tag });
-
-    items.forEach((item) => importer.add(item));
-    links.forEach(({ expense, item }) => (expense.previsto ? importer.confirm(expense, item) : importer.connect(expense, item)));
-
-    const { changes } = importer.finish();
+    const { adjusted, changes, doubts, items } = await analyze(tag, draft.movements);
+    const changed = items.length > 0 || adjusted.length > 0;
+    const done = items.length ? `Importei ${items.length} compra(s) da fatura` : 'Acertei os valores pela fatura';
 
     doubts.forEach(({ key: id, ...doubt }) => {
       changes[`revisao/pendentes/${id}`] = { ...doubt, criadoEm: now().toISOString() };
     });
-    await financeData.commit(tag, changes, items.length ? { undoInfo: { importadas: items.length }, undoPath: UNDO_PATH } : {});
+    await financeData.commit(tag, changes, changed ? { undoInfo: { importadas: items.length }, undoPath: UNDO_PATH } : {});
     drafts.delete(key);
 
     return {
       clear: true,
-      message: items.length
-        ? `✅ Importei ${items.length} compra(s) da fatura. Para voltar atrás: *desfazer importação*.`
+      message: changed
+        ? [`✅ ${done}. Para voltar atrás: *desfazer importação*.`, ...exactValues(adjusted, 'pela fatura')].join('\n')
         : 'As compras da prévia já constam no SalvaMoney ou precisam de revisão.',
       review: doubts.length > 0,
     };
@@ -142,9 +149,13 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
   async function undo(tag) {
     const record = await financeData.undo(tag, UNDO_PATH);
 
-    return record
+    if (!record) {
+      return 'Não há importação de fatura recente para desfazer.';
+    }
+
+    return record.importadas
       ? `↩️ Desfiz a última importação de fatura: ${record.importadas} compra(s) saíram dos gastos.`
-      : 'Não há importação de fatura recente para desfazer.';
+      : '↩️ Desfiz a última importação de fatura. O que você anotou voltou a ficar como antes.';
   }
 
   async function process(session, phone, text, media) {

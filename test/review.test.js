@@ -235,6 +235,32 @@ test('fatura em CSV pergunta sobre a possível repetida e reserva as parcelas se
   assert.deepEqual(ids(), ['posto']);
 });
 
+test('fatura em CSV acerta os centavos do que foi anotado de cabeça', async () => {
+  const { ids, say, userValue } = setup({ ...expense('nota', 'mercado', 92, '2026-12-20') });
+
+  await say(ana, 'prévia fatura\ndata;descricao;valor\n20/12/2026;Supermercado Bom Dia;92,35\n21/12/2026;Livraria Azul;60,00');
+  assert.match(await say(ana, 'sim'), /Importei 1 compra.*Valor exato pela fatura: mercado R\$ 92 → R\$ 92,35\./s);
+  assert.equal(ids().length, 2);
+  assert.equal(userValue(ana, 'gastos/2026_11/nota').value, 92.35);
+  await say(ana, 'desfazer importação');
+  assert.equal(userValue(ana, 'gastos/2026_11/nota').value, 92);
+});
+
+test('fatura só com compras já anotadas mostra os centavos antes de acertar e pode ser desfeita', async () => {
+  const { ids, say, userValue } = setup({ ...expense('nota', 'mercado', 92, '2026-12-20') });
+  const value = () => userValue(ana, 'gastos/2026_11/nota').value;
+  const csv = 'prévia fatura\ndata;descricao;valor\n20/12/2026;Supermercado Bom Dia;92,35';
+
+  assert.match(await say(ana, csv), /0 compra\(s\) nova\(s\).*Valor exato pela fatura: mercado R\$ 92 → R\$ 92,35\..*Responda \*SIM\*/s);
+  assert.equal(value(), 92);
+  assert.match(await say(ana, 'sim'), /Acertei os valores pela fatura.*desfazer importação/);
+  assert.equal(value(), 92.35);
+  assert.deepEqual(ids(), ['nota']);
+  assert.doesNotMatch(await say(ana, csv), /SIM/);
+  assert.match(await say(ana, 'desfazer importação'), /voltou a ficar como antes/);
+  assert.equal(value(), 92);
+});
+
 test('a mesma compra vinda da fatura e depois do banco fica uma vez só', async () => {
   const { fetchImpl } = fakePluggy({
     accounts: [CARD, BANK],

@@ -63,6 +63,14 @@ function parseSyncCommand(text) {
   return /^(?:meus )?gastos do banco$|^meu mes no banco$/.test(command) ? { action: 'summary' } : null;
 }
 
+// O que a pessoa anotou sem os centavos e agora tem o valor certo.
+function exactValues(adjusted, source) {
+  const shown = adjusted.slice(0, 3).map(({ antes, desc, valor }) => `${desc} ${formatShort(toCents(antes))} → ${formatMoney(valor)}`);
+  const more = adjusted.length - shown.length;
+
+  return shown.length ? [`✏️ Valor exato ${source}: ${shown.join(', ')}${more ? ` e mais ${more}` : ''}.`] : [];
+}
+
 function createBankSyncService({
   dateUtils, env = process.env, fetchImpl = fetch, financeData, logger = console, now = () => new Date(), rules,
 }) {
@@ -191,14 +199,6 @@ function createBankSyncService({
     ] : [];
   }
 
-  function exactValueLine({ acertadas }) {
-    const shown = acertadas.slice(0, 3).map(({ antes, desc, valor }) => `${desc} ${formatShort(toCents(antes))} → ${formatMoney(valor)}`);
-
-    return shown.length
-      ? [`✏️ Valor exato pelo banco: ${shown.join(', ')}${acertadas.length > 3 ? ` e mais ${acertadas.length - 3}` : ''}.`]
-      : [];
-  }
-
   function installmentLine(plan) {
     const ongoing = plan.parcelamentos.filter(({ last, total }) => last.parcela.num < total);
     const monthly = ongoing.reduce((total, { last }) => total + toCents(last.valor), 0);
@@ -229,7 +229,7 @@ function createBankSyncService({
       ...bankWarnings(snapshot),
       '',
       ...(plan.conhecidas ? [`✅ ${plural(plan.conhecidas, 'compra já estava', 'compras já estavam')} no SalvaMoney.`] : []),
-      ...exactValueLine(plan),
+      ...exactValues(plan.acertadas, 'pelo banco'),
       ...installmentLine(plan),
       ...refundLine(plan),
       ...newLines(plan),
@@ -446,5 +446,6 @@ function createBankSyncService({
 module.exports = {
   bankWarnings,
   createBankSyncService,
+  exactValues,
   parseSyncCommand,
 };
