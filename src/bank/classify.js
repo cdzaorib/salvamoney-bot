@@ -19,7 +19,9 @@ const TIPOS = {
 const DAY_MS = 86400000;
 const SAME_PAYMENT_DAYS = 20;
 const UTILITIES = /\b(?:energia|luz|agua|gas|internet|telefone|telefonia|celular|movel|claro|vivo|tim|oi|net|sky|enel|cemig|copel|light|sabesp|copasa|condominio|escola|faculdade|plano de saude)\b/;
-const ISSUERS = /\b(?:nubank|nu pagamentos|nu financeira|itau|itaucard|bradesco|bradescard|santander|c6|inter|xp|btg|caixa|ourocard|bb|neon|next|pan|will|digio|credicard|porto|carrefour|picpay|mercado pago|renner|riachuelo|cea|latam|visa|master|mastercard|elo|amex|hipercard)\b/;
+const ISSUER_NAMES = 'nubank|nu pagamentos|nu financeira|itau|itaucard|bradesco|bradescard|santander|c6|inter|xp|btg|caixa|ourocard|bb|neon|next|pan|will|digio|credicard|porto|carrefour|picpay|mercado pago|renner|riachuelo|cea|latam';
+const ISSUER = new RegExp(`\\b(?:${ISSUER_NAMES})\\b`);
+const ISSUERS = new RegExp(`\\b(?:${ISSUER_NAMES}|visa|master|mastercard|elo|amex|hipercard)\\b`);
 const PAYMENT = '(?:pagamento|pagto|pgto|pag|paga|debito|deb|quitacao)';
 const BILL_CARD = /\bcart(?:ao|oes)?(?: de)? cred(?:ito)?\b|\bfat(?:ura)?s? (?:do |de |da )?cart(?:ao)?\b|\bcredit card payment\b/;
 const BILL_ALONE = new RegExp(`^(?:${PAYMENT}\\s+)?(?:efetuado |automatico |antecipado |online )?(?:de |da )?fatura(?: (?:efetuado|automatico|paga))?$`);
@@ -164,15 +166,25 @@ function looksLikeBill(row) {
     (row.operation === 'BOLETO' || /\b(?:boleto|titulo)\b/.test(text)) && ISSUERS.test(text) && !UTILITIES.test(text);
 }
 
-// Segunda passada: usa os dois lados da operação quando a descrição não ajuda.
-// É o que pega o boleto "NU PAGAMENTOS SA" ou o Pix para a própria conta em outro banco.
-// `natureOf` traz o que o usuário já respondeu sobre aquele estabelecimento.
+// "Fatura do Itaú" diz de qual cartão é. "Fatura Visa" ou só "fatura", não.
+function namesIssuer(value) {
+  return ISSUER.test(clean(value));
+}
+
+// Quem escreve "paguei a fatura 612" costuma deixar os centavos de fora.
+function isRoughlySame(cents, other) {
+  return Math.abs(cents - other) < 100;
+}
+
 // A fatura vence uma vez por mês: o mesmo valor em até 20 dias é o mesmo pagamento, mesmo que a
 // pessoa só avise depois.
 function isSameBillPayment(row, { cents, date }) {
-  return row.tipo === TIPOS.FATURA && row.cents === cents && Math.abs(daysBetween(row.date, date)) <= SAME_PAYMENT_DAYS;
+  return row.tipo === TIPOS.FATURA && isRoughlySame(row.cents, cents) && Math.abs(daysBetween(row.date, date)) <= SAME_PAYMENT_DAYS;
 }
 
+// Segunda passada: usa os dois lados da operação quando a descrição não ajuda.
+// É o que pega o boleto "NU PAGAMENTOS SA" ou o Pix para a própria conta em outro banco.
+// `natureOf` traz o que o usuário já respondeu sobre aquele estabelecimento.
 function classifyMovements(rows, bills = [], natureOf = () => null) {
   const typed = rows.map((row) => {
     const tipo = classifyMovement(row);
@@ -218,5 +230,7 @@ module.exports = {
   classifyMovements,
   daysBetween,
   isBillDescription,
+  isRoughlySame,
   isSameBillPayment,
+  namesIssuer,
 };

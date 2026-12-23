@@ -78,7 +78,7 @@ function buildSyncPlan({
     }
   });
 
-  const { changes: importedChanges, newPlans } = importer.finish();
+  const { changes: importedChanges, newPlans, planned } = importer.finish();
 
   Object.assign(changes, importedChanges);
 
@@ -154,6 +154,7 @@ function buildSyncPlan({
     ligados: result.ligacoes.map(({ expense }) => expense.path),
     movimentos: rows,
     parcelamentos: newPlans,
+    previstas: planned,
     rendas: result.rendas,
     transferencias: result.transferencias,
   };

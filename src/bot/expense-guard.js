@@ -5,7 +5,7 @@ const { isCardPurchase } = require('../services/transaction-store');
 const { nameMatches } = require('./annual-expense');
 const { addDaysIso } = require('./card-cycle');
 const { looksRepeated } = require('./duplicate-finder');
-const { MONEY_TEXT, formatDateBr, formatMoney, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
+const { MONEY_TEXT, formatCents, formatDateBr, formatMoney, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { normalizeText } = require('./text-utils');
 const { sessionTag } = require('./user-data');
 
@@ -112,7 +112,7 @@ function createExpenseGuard({ dateUtils, financeData, findBillPayment = async ()
 
     if (seen) {
       return [
-        `💳 O banco já mostrou esse pagamento em ${formatDateBr(seen.date).slice(0, 5)}: ${formatMoney(valor)}. Não precisa anotar.`,
+        `💳 O banco já mostrou esse pagamento em ${formatDateBr(seen.date).slice(0, 5)}: ${formatCents(seen.cents)}. Não precisa anotar.`,
         'Ele não soma nos gastos, porque as compras do cartão já contam quando são feitas.',
       ].join('\n');
     }

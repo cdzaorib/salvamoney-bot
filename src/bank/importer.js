@@ -160,6 +160,8 @@ function createImporter({ expenses = [], monthKeyOf, now, source = 'banco', tag 
   }
 
   function finish() {
+    const planned = [];
+
     newPlans.forEach((plan) => {
       const { last } = plan;
 
@@ -167,14 +169,15 @@ function createImporter({ expenses = [], monthKeyOf, now, source = 'banco', tag 
         const data = addMonthsIso(last.data, num - last.parcela.num);
 
         if (!plan.nums.has(num)) {
-          changes[`gastos/${monthKeyOf(data)}/${plan.id}_p${num}`] = {
-            ...baseExpense({ ...last, data }), ...installmentFields(plan, num), previsto: true,
-          };
+          const expense = { ...baseExpense({ ...last, data }), ...installmentFields(plan, num), previsto: true };
+
+          changes[`gastos/${monthKeyOf(data)}/${plan.id}_p${num}`] = expense;
+          planned.push(expense);
         }
       }
     });
 
-    return { changes, newPlans };
+    return { changes, newPlans, planned };
   }
 
   return { add, confirm, connect, finish };

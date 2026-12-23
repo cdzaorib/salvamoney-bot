@@ -318,9 +318,14 @@ function createBankSyncService({
   async function findBillPayment(session, phone, payment) {
     const snapshot = await getSnapshot(session, phone).catch(() => null);
 
-    return snapshot?.available
-      ? classifyMovements(snapshot.rows, snapshot.bills).find((row) => isSameBillPayment(row, payment)) || null
-      : null;
+    if (!snapshot?.available) {
+      return null;
+    }
+
+    const { natureFor } = await rules.load(sessionTag(session));
+
+    return classifyMovements(snapshot.rows, snapshot.bills, (row) => natureFor(row.description))
+      .find((row) => isSameBillPayment(row, payment)) || null;
   }
 
   function sumRows(rows) {

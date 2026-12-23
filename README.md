@@ -398,7 +398,7 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/bank/*` | Cliente do Pluggy, classificação das movimentações, correspondência com o que já foi anotado e plano de gravação |
 | `src/bot/bank-sync-service.js` · `invoice-import-service.js` | Conciliação com o banco e importação da fatura em CSV |
 | `src/bot/duplicate-finder.js` · `review-service.js` | Procura compras contadas duas vezes e conduz a revisão |
-| `src/bot/free-balance.js` · `free-balance-service.js` | Conta do que está livre até o salário |
+| `src/bot/free-balance.js` · `card-bills.js` · `free-balance-service.js` | Conta do que está livre até o salário e do que cada fatura vai cobrar |
 | `src/bot/weekly-closing-service.js` | Mensagem do fechamento semanal |
 | `src/bot/savings-ladder.js` · `savings-advice-service.js` | Faixas de economia e registro do que foi guardado |
 | `src/bot/investment-guide-service.js` · `investment-simulation.js` | Conversa sobre investimentos e simulação com imposto |

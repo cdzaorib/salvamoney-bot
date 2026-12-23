@@ -125,8 +125,17 @@ function paceLine({ dias, livreCents, porDiaCents, ritmoCents }) {
     : `⚠️ Seu ritmo é de ${wholeReais(ritmoCents)} por dia. Para não faltar, fique em até ${wholeReais(porDiaCents)}.`;
 }
 
-function billLine({ atrasada, cents, date, desc, guardar }) {
-  return guardar ? `• Guardar para ${desc} · ${formatCents(cents)}` : `• ${formatDateBr(date).slice(0, 5)} · ${desc} · ${formatCents(cents)}${atrasada ? ' · ⚠️ venceu e não achei o pagamento' : ''}`;
+function comingText({ previstoCents }) {
+  return previstoCents ? `${formatCents(previstoCents)} ainda vão entrar` : '';
+}
+
+function billLine(bill) {
+  const { atrasada, cents, date, desc, guardar } = bill;
+  const coming = comingText(bill);
+
+  return guardar
+    ? `• Guardar para ${desc} · ${formatCents(cents)}`
+    : `• ${formatDateBr(date).slice(0, 5)} · ${desc} · ${formatCents(cents)}${coming && ` (${coming})`}${atrasada ? ' · ⚠️ venceu e não achei o pagamento' : ''}`;
 }
 
 function billLines({ contas }, limit = BILLS_SHOWN) {
@@ -241,7 +250,9 @@ function createFreeBalanceService({
       ]),
     ]);
     // O que o banco mostrou e ainda não foi lançado também conta: já saiu ou já está na fatura.
-    const expenses = plan && !bank.applied ? [...saved, ...plan.importadas] : saved;
+    const expenses = plan && !bank.applied ? [...saved, ...plan.importadas, ...plan.previstas] : saved;
+    // O que ainda depende da resposta da pessoa quase sempre já está no banco: não conta duas vezes.
+    const doubtful = (plan?.duvidas || []).map(({ candidatos }) => candidatos[0]).filter(Boolean);
     const period = salaryPeriod(profile || {}, movements);
     const { esperandoSalario, semDia, since } = period;
     const payday = billsUntil ? billsUntil(period) : period.payday;
@@ -265,7 +276,7 @@ function createFreeBalanceService({
       goalCents: goalCents(profile, goals?.[goalMonth]),
       incomeCents: toCents(incomeInfo(profile).conservadora),
       informed: billsUntil ? { cents: 0, data: today(), em: now().toISOString() } : validInformed(informed, since),
-      linked: new Set(bank?.applied ? [] : plan?.ligados),
+      linked: new Set([...doubtful, ...(bank?.applied ? [] : plan?.ligados || [])]),
       movedCents: movedToSavings(snapshot || {}, movements, since),
       payday,
       payments: Object.values(payments || {}).filter((payment) => payment?.data)
@@ -343,8 +354,11 @@ function createFreeBalanceService({
 
     return [
       `💳 *${invoices.length > 1 ? 'Suas próximas faturas' : 'Sua fatura'}*`,
-      ...invoices.map(({ cents, date, desc, fechamento }) =>
-        `• ${desc.replace(/^Fatura (?!do )/, '')} · ${formatCents(cents)} · vence ${formatDateBr(date).slice(0, 5)}${fechamento > today() ? ' (ainda aberta)' : ''}`),
+      ...invoices.map((bill) => {
+        const notes = [bill.fechamento > today() && 'ainda aberta', comingText(bill), bill.atrasada && 'não achei o pagamento'].filter(Boolean);
+
+        return `• ${bill.desc.replace(/^Fatura (?!do )/, '')} · ${formatCents(bill.cents)} · ${bill.atrasada ? 'venceu' : 'vence'} ${formatDateBr(bill.date).slice(0, 5)}${notes.length ? ` (${notes.join(', ')})` : ''}`;
+      }),
       '',
       'Somei o que está anotado no SalvaMoney. O valor certo é o do aplicativo do cartão.',
     ].join('\n');
