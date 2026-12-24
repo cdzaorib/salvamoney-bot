@@ -74,6 +74,7 @@ test('todo pedido da IA mostra a prévia e só grava depois do SIM', async () =>
     change_value: [{ nome: 'uber', valor: 30 }, 'aquele uber deu 30 no fim das contas', (chat) => september(chat).find(({ desc }) => desc === 'Uber').value, 30],
     create_goal: [{ nome: 'viagem', prazo: '2027-07', valor: 5000 }, 'ver o mar ano que vem custa uns 5000', (chat) => Object.values(chat.firebase.getValue('metasCompartilhadas') || {})[0]?.nome, 'Viagem'],
     fixed_expense: [{ dia: 10, nome: 'internet', valor: 99 }, 'a internet leva 99 a cada dia 10', (chat) => Object.values(chat.userValue(ana, 'fixos') || {})[0]?.value, 99],
+    invoice_amount: [{ dia: 12, nome: 'nubank', valor: 1200 }, 'o roxinho desse mês pesou, 1200 dia 12', (chat) => Object.values(chat.userValue(ana, 'faturasInformadas') || {}).find(Boolean)?.valor, 1200],
     monthly_goal: [{ valor: 500 }, 'bora separar 500 sempre que cair o pagamento', (chat) => chat.userValue(ana, 'metasEconomia/2026_8')?.valorMeta, 500],
     saved_money: [{ valor: 300 }, 'pinguei 300 naquele potinho', (chat) => Object.values(chat.userValue(ana, 'economias') || {})[0]?.valor, 300],
     set_balance: [{ valor: 900 }, 'restaram 900 por lá', (chat) => chat.userValue(ana, 'saldoInformado')?.valor, 900],

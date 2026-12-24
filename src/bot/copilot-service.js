@@ -30,6 +30,7 @@ const { createSerialQueue } = require('./serial-queue');
 const { createSpendingView } = require('./spending-view');
 const { createSubscriptionService } = require('./subscription-service');
 const { createSuggestions } = require('./suggestions');
+const { createToldInvoiceService } = require('./told-invoice-service');
 const { createUserDataStore, hasOpenQuestion, hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyClosingService } = require('./weekly-closing-service');
 
@@ -68,7 +69,9 @@ function createCopilotService({
   const bankSync = createBankSyncService({ dateUtils, env, fetchImpl, financeData, logger, now, rules });
   const review = createReviewService({ dateUtils, financeData, now, rules });
   const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, rules });
-  const expenseGuard = createExpenseGuard({ dateUtils, financeData, findBillPayment: bankSync.findBillPayment, now, registerExpense });
+  const expenseGuard = createExpenseGuard({
+    dateUtils, financeData, findBillPayment: bankSync.findBillPayment, now, openInvoices: async (session, phone) => await balances.openInvoices(session, phone), registerExpense,
+  });
   const annual = createAnnualExpenseService({ dateUtils, financeData, now, registerExpense });
   const subscriptions = createSubscriptionService({ dateUtils, financeData, now });
   const balances = createFreeBalanceService({
@@ -105,6 +108,9 @@ function createCopilotService({
     financeData,
     loadSituation,
     now,
+  });
+  const toldInvoices = createToldInvoiceService({
+    balances, canSaveCards: features.cards === true, dateUtils, financeData, now, registerExpense,
   });
   const spending = createSpendingView({ dateUtils, financeData, loadSituation, now });
   const debts = createDebtsView({ canRegister: features.advisor === true, dateUtils, financeData, now });
@@ -230,6 +236,7 @@ function createCopilotService({
     meta: async (phone, session, pending, answer) => await goals.reply(session, pending, answer),
     renda: async (phone, session, pending, answer) => await savings.replyIncome(session, pending, answer),
     revisar: async (phone, session, pending, answer) => await review.reply(session, pending, answer),
+    fatura_informada: async (phone, session, pending, answer) => await toldInvoices.reply(session, phone, pending, answer),
   };
 
   async function handlePending(phone, session, text) {
@@ -270,6 +277,7 @@ function createCopilotService({
     },
     (session, phone, text) => bankSync.process(session, phone, text),
     (session, phone, text) => expenseGuard.process(session, text),
+    (session, phone, text) => toldInvoices.process(session, phone, text),
     (session, phone, text) => closing.process(session, phone, text),
     (session, phone, text) => balances.process(session, phone, text),
     (session, phone, text) => debts.process(session, text),

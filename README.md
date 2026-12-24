@@ -215,7 +215,9 @@ Guardamos apenas apelido, dia estimado de fechamento, dia de vencimento e o indi
 | `adicionar cartão Nubank fecha dia 3 vence dia 10` | Cadastra (sem fechamento, estima 7 dias antes do vencimento) |
 | `meus cartões` · `cartão padrão Inter` · `remover cartão Inter` | Gerencia |
 | `minha fatura Nubank fechou hoje` | Corrige o ciclo e libera as cobranças da fatura |
-| `Nubank vence dia 15` | Ajusta o vencimento |
+| `Nubank fecha dia 8 e vence dia 15` | Cadastra o cartão ou corrige os dias dele |
+| `quando fecha o Nubank?` · `melhor dia para comprar no Nubank?` | Responde com os dias cadastrados |
+| `minha fatura está em 800` · `o Nubank veio 1200` | Separa o valor como conta a pagar, sem somar nos gastos, e compara com as compras anotadas |
 
 Compras no dia do fechamento ou depois entram na fatura seguinte. O fechamento é sempre uma estimativa: a conciliação lê as compras do banco, não o ciclo do cartão.
 
@@ -294,7 +296,7 @@ O assistente financeiro usa estes campos, também só aditivos:
 | `economias` · `metasEconomia` | Cada valor guardado e a meta do mês |
 | `metas` · `convitesMeta` | Metas de que a pessoa participa e convites recebidos |
 | `assinaturas` · `despesasAnuais` | Mensalidades ignoradas ou já avisadas e contas do ano |
-| `saldoInformado` · `pagamentosFatura` | Saldo digitado e faturas pagas, que não entram como gasto |
+| `saldoInformado` · `faturasInformadas` · `pagamentosFatura` | Saldo digitado, valor da fatura contado pela pessoa e faturas pagas, que não entram como gasto |
 | `painel` | Link ativo (só o resumo SHA-256) e a última ação, para desfazer |
 
 Fora do usuário ficam `metasCompartilhadas/{id}` (nome, valor, prazo e participantes) e `painelAcessos/{resumo}` (validade do link).
@@ -399,6 +401,7 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/bot/bank-sync-service.js` · `invoice-import-service.js` | Conciliação com o banco e importação da fatura em CSV |
 | `src/bot/duplicate-finder.js` · `review-service.js` | Procura compras contadas duas vezes e conduz a revisão |
 | `src/bot/free-balance.js` · `card-bills.js` · `free-balance-service.js` | Conta do que está livre até o salário e do que cada fatura vai cobrar |
+| `src/bot/card-talk.js` · `told-invoice-service.js` | O que a pessoa conta sobre o cartão: dias, fechamento e valor da fatura |
 | `src/bot/weekly-closing-service.js` | Mensagem do fechamento semanal |
 | `src/bot/savings-ladder.js` · `savings-advice-service.js` | Faixas de economia e registro do que foi guardado |
 | `src/bot/investment-guide-service.js` · `investment-simulation.js` | Conversa sobre investimentos e simulação com imposto |

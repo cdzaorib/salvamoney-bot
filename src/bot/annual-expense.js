@@ -22,6 +22,8 @@ const DATES = [
 ];
 const EVERY_YEAR = /\b(?:todo ano|todos os anos|por ano|ao ano|cada ano|anualmente|anual|uma vez (?:por|ao) ano)\b/i;
 const START = /^(?:(?:cadastrar|adicionar|anotar|registrar|criar|nova?) )?(?:despesa|conta|gasto) anual\b[:,]?/i;
+// Contas que voltam todo ano. Fora desta lista, uma conta futura é só uma conta.
+const YEARLY = /\b(?:ipva|iptu|licenciamento|seguro d[oae] \p{L}+|seguro residencial|(?:re)?matr[ií]cula(?: d[oae] \p{L}+)?|material escolar|anuidade(?: d[oae] \p{L}+)?|imposto de renda|irpf|crea|crm|oab|coren|alvar[aá])(?!\p{L})/iu;
 // Sem o mês, só vale perguntar quando a frase fala de pagar: "ganho 36000 por ano" é renda.
 const PAYS = /\b(?:pago|pagamos|pagar|custa|vem|tem)\b/i;
 const FILLER = /\b(?:no valor de|reais|que vence|vence|vencimento|eu pago|pago|pagamos|pagar|gasto|custa|vem|tem)\b/gi;
@@ -56,7 +58,7 @@ function parseAnnualExpense(value) {
   const amount = money ? parsePositiveMoney(money) : null;
   const nome = cleanLabel((money ? withoutDate.replace(money, ' ') : withoutDate).replace(EVERY_YEAR, ' ').replace(FILLER, ' '));
 
-  if (amount && /\p{L}{2}/u.test(nome) && (date || isExplicit || PAYS.test(text))) {
+  if (amount && /\p{L}{2}/u.test(nome) && (date || isExplicit || PAYS.test(text) || YEARLY.test(nome))) {
     return date ? { dia: date.day, exato: date.exact, mes: date.month, nome, valor: amount } : { falta: 'mes', nome, valor: amount };
   }
 
@@ -254,6 +256,8 @@ function annualPlan(item, { savings, since, today }) {
 }
 
 module.exports = {
+  EVERY_YEAR,
+  YEARLY,
   annualPlan,
   dateIn,
   hasGuessedPlan,

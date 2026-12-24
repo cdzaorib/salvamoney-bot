@@ -4,7 +4,7 @@ const { hasAmount } = require('./amount-text');
 const { isoFrom, parseIso } = require('./card-cycle');
 const { validCategories } = require('./categories');
 const {
-  balanceCommand, categoryCommand, deleteCommand, incomeCommand, limitCommand, monthlyGoalCommand, valueCommand,
+  balanceCommand, categoryCommand, deleteCommand, incomeCommand, invoiceCommand, limitCommand, monthlyGoalCommand, valueCommand,
 } = require('./command-builder');
 const { parseWishDeadline } = require('./date-text');
 const { formatShort, plainValue, roundMoney, toCents } = require('./finance-utils');
@@ -42,7 +42,7 @@ const QUESTIONS = {
   installments: ['minhas parcelas', 'parcelas dos próximos meses'],
   investments: [({ valor }) => (valor ? `tenho ${plainValue(valor)} para investir` : 'como investir'),
     'onde investir ou deixar o dinheiro (valor, só se já tem a quantia)'],
-  invoice: ['minha fatura', 'valor ou vencimento da fatura do cartão'],
+  invoice: ['minha fatura', 'pergunta o valor ou o vencimento da fatura do cartão'],
   limits: ['meus alertas', 'limites e avisos de gasto já criados'],
   month_goal: ['minha meta', 'andamento da meta de guardar deste mês'],
   panel: ['painel', 'ver os números no navegador'],
@@ -110,6 +110,13 @@ const REQUESTS = {
     // Sem o dia ou sem o valor, o próprio comando pergunta o que falta.
     prepare: ({ dia, nome, valor }) => nome && (dia ? ready(fixedSuggestion({ dia, nome, valor })) : justRun(billCommand({ nome, valor }))),
     withoutValue: ({ dia, nome }) => nome && justRun(billCommand({ dia, nome })),
+  },
+  invoice_amount: {
+    hint: 'contou o valor da fatura do cartão, que ainda vai pagar (valor, nome do cartão, dia do vencimento)',
+    prepare: ({ dia, nome, valor }, { today }) => preview(
+      `💳 A sua fatura${nome ? ` do *${nome}*` : ''} está em ${formatShort(toCents(valor))}${dia ? ` e vence dia ${dia}` : ''}?`, invoiceCommand({ dia, nome: nome || '', valor }, today)
+    ),
+    question: 'De quanto é a fatura?',
   },
   monthly_goal: {
     hint: 'definir quanto guardar todo mês (valor)',

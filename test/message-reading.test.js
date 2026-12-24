@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { plainAmounts } = require('../src/bot/amount-text');
 const { isCancelCommand, isDeleteCommand, isParcelamento } = require('../src/bot/commands');
 const { parseIncome } = require('../src/bot/income-parser');
-const { takeDate } = require('../src/bot/relative-date');
+const { takeDate, takeWhen } = require('../src/bot/relative-date');
 const {
   parsearGasto,
   parsearGastoIncompleto,
@@ -72,6 +72,30 @@ test('a data citada sai da frase e o resto continua inteiro', () => {
   assert.equal(takeDate('luz 100 dia 28', TODAY).ahead, true, 'o dia 28 ainda não chegou: pode ser um vencimento');
 });
 
+test('períodos e meses também são datas: o que passou tem dia, o que vai chegar tem vencimento', () => {
+  const read = (text) => {
+    const { ahead, date, due, rest } = takeWhen(text, TODAY);
+
+    return [rest, date, ahead && due];
+  };
+
+  each([
+    ['gastei 200 no mercado semana passada', ['gastei 200 no mercado', '2026-09-18', false]],
+    ['mês passado gastei 200 no mercado', ['gastei 200 no mercado', '2026-08-31', false]],
+    ['gastei 200 no mercado em agosto', ['gastei 200 no mercado', '2026-08-31', false]],
+    ['tv 1200 em julho do ano passado', ['tv 1200', '2025-07-31', false]],
+    ['mercado 200 em setembro', ['mercado 200', TODAY, false]],
+    ['gastei 200 no começo do mês', ['gastei 200', '2026-09-05', false]],
+    ['ipva 1800 janeiro', ['ipva 1800', '2026-01-31', '2027-01-31']],
+    ['dentista 300 mês que vem', ['dentista 300', null, '2026-10-31']],
+    ['show 250 no fim do mês', ['show 250', null, '2026-09-30']],
+    ['boleto 300 amanhã', ['boleto 300', null, '2026-09-26']],
+    ['viagem 3000 em julho de 2027', ['viagem 3000', null, '2027-07-31']],
+    ['paguei a luz do mês passado 100', ['paguei a luz do mês passado 100', null, false]],
+    ['comprei um maiô 80', ['comprei um maiô 80', null, false]],
+  ], read);
+});
+
 test('um gasto é lido do jeito que a pessoa escreve', () => {
   each([
     ['acabei de gastar 30 no uber', { desc: 'uber', valor: 30 }],
@@ -86,13 +110,18 @@ test('um gasto é lido do jeito que a pessoa escreve', () => {
     ['o uber foi 30', { desc: 'uber', valor: 30 }],
     ['foi 30 o uber', { desc: 'uber', valor: 30 }],
     ['pão 8 na padaria', { desc: 'pão na padaria', valor: 8 }],
+    ['gastamos 200 no mercado', { desc: 'mercado', valor: 200 }],
+    ['quitei o carnê 300', { desc: 'carnê', valor: 300 }],
+    ['gastei 200 no mercado em agosto', { data: '2026-08-31', desc: 'mercado', valor: 200 }],
+    ['paguei 1200 de ipva em janeiro', { data: '2026-01-31', desc: 'ipva', valor: 1200 }],
   ], (text) => parsearGasto(text, TODAY));
 });
 
 test('frase com valor que não é um gasto não vira gasto', () => {
   for (const text of ['agora ganho 4000', 'tenho que pagar 900 de iptu', '50 reais é muito pra um almoço?', 'me lembra de pagar 100 de luz dia 10',
     'emprestei 50 pro Carlos', 'joguei 50 no lixo', 'meu saldo é 50 e a fatura 30', 'gastei 20 e 30 no lanche', '10 dias de viagem', 'viagem em 2027',
-    'luz 100 dia 28', 'dei 2 voltas no parque', 'comprei 2 livros de 40', 'foi 30', 'faltou 20 no caixa']) {
+    'luz 100 dia 28', 'ipva 1200 em janeiro', 'dentista 300 mês que vem', 'vou gastar 300 com dentista semana que vem', 'show 250 no fim do mês',
+    'minha fatura veio 1200', 'a fatura está em 1200', 'chegou a conta de luz 120', 'dei 2 voltas no parque', 'comprei 2 livros de 40', 'foi 30', 'faltou 20 no caixa']) {
     assert.equal(parsearGasto(text, TODAY), null, text);
   }
 });
@@ -150,7 +179,8 @@ test('a renda é entendida nas frases comuns, e o que não é salário não muda
   const read = (text) => {
     const income = parseIncome(text);
 
-    return income && (income.ask ? 'pergunta' : income.extra ? { extra: income.extra } : [income.value, income.day, income.received].filter(Boolean));
+    return income && (income.ask ? 'pergunta' : income.extra ? { extra: income.extra } : income.coming ? { coming: income.coming }
+      : [income.value, income.day, income.received].filter(Boolean));
   };
 
   each([
@@ -168,6 +198,12 @@ test('a renda é entendida nas frases comuns, e o que não é salário não muda
     ['recebi 3000 de salário', [3000, true]],
     ['ganhei 50', { extra: 50 }],
     ['recebi um pix de 100', { extra: 100 }],
+    ['recebo 500 hoje', { extra: 500 }],
+    ['recebo 500 semana que vem', { coming: 500 }],
+    ['vou receber 1500 de décimo terceiro', { coming: 1500 }],
+    ['em janeiro vou passar a ganhar 4000', { coming: 4000 }],
+    ['vou receber 5000 por mês', [5000]],
+    ['recebo 800 dia 20 e 2200 dia 5', 'pergunta'],
     ['tive um aumento', 'pergunta'],
     ['ganho 200 por dia', 'pergunta'],
     ['recebo 800 de aluguel', 'pergunta'],

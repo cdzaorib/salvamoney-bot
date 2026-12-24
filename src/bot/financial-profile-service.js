@@ -2,6 +2,7 @@
 
 const { parseMoney } = require('../expense-parser');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { takeDays } = require('./card-talk');
 const { parseIncome } = require('./income-parser');
 const { takeDate } = require('./relative-date');
 const { normalizeText } = require('./text-utils');
@@ -108,6 +109,10 @@ function parseIncomeCommand(text) {
     return income && { error: income.ask };
   }
 
+  if (income.coming) {
+    return { action: 'coming', value: income.coming };
+  }
+
   if (income.extra) {
     return { action: 'extra', named: income.named === true, value: income.extra };
   }
@@ -156,7 +161,9 @@ function parseFinancialProfileCommand(text) {
   }
 
   if (isCardDueCommand(command)) {
-    const day = extractDay(text);
+    // "Fecha dia 10 e vence dia 17": só o vencimento interessa aqui.
+    const { dueDay } = takeDays(command);
+    const day = dueDay ? { found: true, value: dueDay } : extractDay(text);
 
     if (!day.found) {
       return {
@@ -238,7 +245,18 @@ function profileMessage(profile) {
   ].join('\n');
 }
 
-// Dinheiro avulso não é salário, mas muda o que dá para gastar.
+// O que ainda vai cair não entra na conta: contar com ele antes da hora faz a pessoa gastar o que não tem.
+function comingMoneyMessage({ value }) {
+  const amount = formatMoney(value).replace(/,00$/, '');
+  const typed = amount.replace('R$ ', '');
+
+  return [
+    `📅 Esses ${amount} ainda vão chegar, então não mudei nada.`,
+    `Quando caírem, me conte: *recebi ${typed}*.`,
+    `Se for seu novo salário, envie *recebo ${typed}* quando ele começar.`,
+  ].join('\n');
+}
+
 // Dinheiro extra não muda a renda do mês. Quando ele tem nome, como 13º, não há dúvida com o salário.
 function extraMoneyMessage({ named, value }) {
   const amount = formatMoney(value).replace(/,00$/, '');
@@ -319,6 +337,10 @@ function createFinancialProfileService({
 
     if (parsed.action === 'view') {
       return profileMessage(await getFinancialProfile(session));
+    }
+
+    if (parsed.action === 'coming') {
+      return comingMoneyMessage(parsed);
     }
 
     if (parsed.action === 'extra') {

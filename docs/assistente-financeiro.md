@@ -10,7 +10,7 @@ Para começar, três mensagens bastam: `recebo 3000 todo dia 5`, os gastos do di
 | `ativar fechamento semanal` | Recebe a mensagem todo domingo às 20h. `configurar fechamento semanal sexta 19h` muda o dia e a hora |
 | `quanto posso gastar?` | Só a parte do dinheiro livre |
 | `posso gastar 300?` ou `posso comprar um tênis de 300?` | Diz se cabe, com as contas já separadas |
-| `meu saldo é 1000` | Informa o saldo de hoje para quem não conectou o banco |
+| `meu saldo é 1000` ou `tenho 500 no nubank e 300 na carteira` | Informa o saldo de hoje para quem não conectou o banco |
 
 O valor livre parte do melhor dado disponível, nesta ordem:
 
@@ -24,6 +24,21 @@ A fatura ainda aberta já conta o que vai entrar até ela fechar: parcelas, assi
 
 Com o banco conectado, o bot também avisa quando uma conta fixa ou uma fatura venceu e o pagamento não apareceu, e espera o salário por até cinco dias se ele atrasar. O vencimento da fatura vem do cartão cadastrado ou, na falta dele, do próprio banco.
 
+### Valor da fatura sem conectar o banco
+
+Quem não anota todas as compras do cartão pode contar o valor que aparece no aplicativo dele:
+
+| Mensagem | O que acontece |
+| --- | --- |
+| `minha fatura está em 800` ou `o nubank veio 1200` | Vira conta a pagar no vencimento, sem somar nos gastos. O bot compara com as compras anotadas e diz a diferença |
+| `fatura 1200 vence dia 10` | O mesmo, já com o vencimento |
+| `minha fatura` | Valor, vencimento e se a fatura ainda está aberta |
+| `paguei a fatura` | Sugere o valor que estava em aberto. Basta responder `sim` |
+
+- Compras no cartão anotadas depois dessa mensagem somam na fatura aberta. Depois de paga, um valor novo é da próxima.
+- Se falta o vencimento ou há mais de um cartão, o bot pergunta só isso.
+- Com o cartão no banco conectado, vale o valor do banco.
+
 ### Contas de todo mês
 
 O valor livre só fica certo se o bot conhece as contas. Dá para contar do jeito que se fala:
@@ -34,10 +49,12 @@ O valor livre só fica certo se o bot conhece as contas. Dá para contar do jeit
 | `pago 99 de internet` ou `luz vence dia 15` | Pergunta só o que falta: o dia ou o valor |
 | `minhas contas: aluguel 1200 dia 10, luz 150 e netflix 55,90` | Cadastra várias de uma vez |
 | `gasto fixo internet 99 dia 10` | Grava na hora |
+| `a conta de luz veio 120` | Pergunta se já foi paga antes de anotar como gasto |
 | `contas a pagar` · `listar fixos` · `apagar fixo internet` | Mostra o que falta pagar, a lista completa ou tira uma conta |
 
 - Cadastrar de novo com o mesmo nome corrige o valor e o dia. Não cria uma segunda conta.
 - A conta cadastrada não é um gasto. Quando pagar, anote `paguei aluguel 1200`, e o bot para de separar aquele valor.
+- O que ainda vai ser pago não entra nos gastos. Com `vou gastar 300 com dentista semana que vem`, o bot diz se cabe. Com `festa 2000 em dezembro`, oferece uma meta.
 - “Gasto uns 800 de mercado por mês” é um hábito, sem dia para vencer. O bot oferece um aviso se passar desse valor.
 
 ## Compras e parcelas repetidas
@@ -106,6 +123,7 @@ Nada é apagado sem resposta. Duas corridas iguais no mesmo dia são comuns e n�
 | `minhas assinaturas` | Lista as mensalidades e as contas que se repetem, com o total por mês e por ano |
 | `ignorar assinatura 2` · `acompanhar assinatura Netflix` | Tira da lista ou volta a acompanhar |
 | `despesa anual IPVA 1800 em janeiro` | Cadastra e diz quanto guardar por mês até lá |
+| `ipva 1800 em janeiro` ou `pago 900 de iptu todo ano` | Oferece cadastrar como despesa anual. Se faltar o mês, pergunta |
 | `despesas anuais` · `apagar despesa anual IPVA` | Lista ou apaga |
 | `guardei 150 para o IPVA` · `usei 150 do IPVA` | Põe ou tira dinheiro da reserva dessa despesa |
 | `paguei o IPVA` · `IPVA foi à vista` | Registra o pagamento ou corrige um que parecia parcela |

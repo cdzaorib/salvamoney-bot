@@ -1,6 +1,8 @@
 'use strict';
 
+const { MONTH_NAMES } = require('./date-text');
 const { MONEY_TEXT, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
+const { normalizeText } = require('./text-utils');
 
 const FIFTH_WORKDAY = 7;
 const EXAMPLE = '*recebo 3000 todo dia 5*';
@@ -49,7 +51,11 @@ const RECEIVED = [
 ].map((pattern) => new RegExp(pattern));
 // "Minha mãe me deu 100" e "o João me pagou 50".
 const GAVE_ME = '(?:[a-z]+ ){0,4}me (?:deu|deram|pagou|pagaram|mandou|mandaram|enviou|enviaram|transferiu|transferiram|devolveu|devolveram|depositou|depositaram)';
-const EXTRA = new RegExp(`^${OPENING}(?:recebi|ganhei|entrou|entraram|caiu|pingou|${GAVE_ME}|vendi .{1,40} (?:por|de))(?: ${WHEN})? (?:(?:um|uma) (?:pix|transferencia|deposito|bonus|extra|comissao) de )?${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: ${WHEN})?(?: (?!de desconto)(?:d[aeo]s?|com|n[oa]) .{1,40})?$`);
+const BEFORE = `(?:${WHEN}|anteontem|(?:n?a )?semana passada|(?:n?o )?mes passado|(?:n?o )?dia \\d{1,2}(?:/\\d{1,2})?)`;
+const EXTRA = [
+  `^${OPENING}(?:recebi|ganhei|entrou|entraram|caiu|pingou|${GAVE_ME}|vendi .{1,40} (?:por|de))(?: ${WHEN})? (?:(?:um|uma) (?:pix|transferencia|deposito|bonus|extra|comissao) de )?${ABOUT}(${VALUE}|${MONEY_TEXT}(?= dia \\d))(?: (?:reais|contos?))?(?: ${BEFORE})?(?: (?!de desconto)(?:d[aeo]s?|com|n[oa]) .{1,40})?$`,
+  `^${OPENING}(?:n?a semana passada|n?o mes passado|(?:semana|mes) passad[oa]|anteontem|ontem),? (?:eu )?(?:recebi|ganhei|entrou|caiu) ${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: (?!de desconto)(?:d[aeo]s?|com|n[oa]) .{1,40})?$`,
+].map((pattern) => new RegExp(pattern));
 // Dinheiro que vem de vez em quando e tem nome: "13º 3000", "minha comissão foi 500" e "800 de freela".
 const WINDFALL = '(?:(?:13[oº°]?|decimo)(?: terceiro)?(?: salario)?|bonus|plr|ppr|comiss(?:ao|oes)|rescisao|restituicao|reembolso|cashback|freelas?|freelances?|bicos?|horas? extras?|abono(?: salarial)?|pis|fgts|heranca)';
 const CAME = `(?:(?:recebi|ganhei|entrou|entraram|caiu|pingou|chegou|saiu|veio|peguei|saquei|fiz)(?: ${WHEN})? )?`;
@@ -59,10 +65,22 @@ const NAMED_EXTRA = [
   `^${OPENING}${CAME}${ABOUT}(${VALUE})(?: (?:reais|contos?))? (?:d[aeo]|com|em|n[oa]) ${OWNER}${WINDFALL}(?: ${WHEN})?$`,
 ].map((pattern) => new RegExp(pattern));
 
+// "Recebo 500 semana que vem" é um dinheiro que ainda vai chegar, não quanto a pessoa ganha por mês.
+const LATER = `(?:(?:a partir d[eo] |para |pra )?(?:amanha|(?:n?a )?(?:semana que vem|proxima semana)|(?:n?o )?(?:(?:mes|ano) que vem|proximo (?:mes|ano)|(?:fim|final) do ano)|(?:em |no mes de )?(?:${MONTH_NAMES.map(normalizeText).join('|')})))`;
+const WILL_GET = '(?:eu )?(?:recebo|ganho|(?:vou|vamos) (?:passar a |comecar a )?(?:receber|ganhar)|(?:vai|vao) (?:cair|entrar|pingar)|(?:o )?(?:meu )?(?:novo )?salario (?:novo )?(?:vai|sera|sobe|passa|aumenta)(?: (?:ser|subir|aumentar|passar|mudar|ir))?(?: para| pra| a ser)?)';
+const COMING = [
+  `^${OPENING}${LATER},? ${WILL_GET} ${ABOUT}(${VALUE})`,
+  `^${OPENING}${WILL_GET} ${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: d[aeo]s? (?!mes\\b|ano\\b).{1,30}?)? ${LATER}\\b`,
+  `^${OPENING}(?:vou|vamos) receber ${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: d[aeo]s? (?!(?:mes|ano|salario|desconto)\\b).{1,30})?$`,
+].map((pattern) => new RegExp(pattern));
+const ARRIVES_TODAY = new RegExp(`^${OPENING}recebo ${ABOUT}(${VALUE})(?: (?:reais|contos?))? hoje$`);
+
 // Frases que já eram aceitas. Se falta o número, vale mostrar um exemplo.
 const DIRECT = new RegExp(`^${OPENING}(?:(?:recebo|ganho)|(?:o |a )?(?:meu salario|minha renda)|renda mensal)\\b`);
 // Uma parte da renda não pode apagar o salário que a pessoa já contou.
 const ONE_PART = new RegExp(`${VALUE}(?: reais)? (?:de|com) (?:alugue(?:l|is)|pensao|dividendos?|comissao|bicos?|freelas?|horas? extras?)\\b`);
+// "Recebo 800 dia 20 e 2200 dia 5": guardar só a primeira parte deixaria a renda pela metade.
+const TWO_PARTS = new RegExp(`${MONEY_TEXT}(?: reais)? (?:no |todo )?dia \\d{1,2}\\b,?(?: e| mais)* (?:(?:recebo|ganho|outros|outra parte|mais) )*${MONEY_TEXT}(?: reais)? (?:no |todo )?dia \\d`);
 const TOLD_AGAIN = /\b(?:nao|ainda|atras\w+|gast\w+|pag(?:o|uei|ar)|compr\w+|sobr\w+|falt\w+|dev\w+|quero|queria|acab\w+)\b/;
 
 function findValue(command) {
@@ -118,33 +136,51 @@ function build({ day, note, value }, received) {
   };
 }
 
+function valueIn(command, patterns) {
+  const found = patterns.map((pattern) => command.match(pattern)).find(Boolean);
+
+  return found ? parsePositiveMoney(found[1]) : null;
+}
+
 // Entende quando a pessoa conta quanto e quando recebe. Devolve null se a frase fala de outra coisa,
-// { ask } quando falta um dado e { extra } para dinheiro que não é o salário. `named` diz que ele tem nome, como 13º.
+// { ask } quando falta um dado, { extra } para dinheiro que não é o salário e { coming } para o que ainda vai cair.
+// `named` diz que o dinheiro extra tem nome, como 13º.
 function parseIncome(text) {
   const command = normalizedCommand(text);
-  const changed = command.match(NEW_VALUE);
+  const changed = valueIn(command, [NEW_VALUE]);
+  const coming = valueIn(command, COMING);
+
+  if (coming) {
+    return { coming };
+  }
 
   if (changed) {
-    return build({ value: parsePositiveMoney(changed[1]) });
+    return build({ value: changed });
   }
 
   if (RAISE.test(command)) {
     return { ask: ASK_RAISE };
   }
 
-  const named = NAMED_EXTRA.map((pattern) => command.match(pattern)).find(Boolean);
+  const named = valueIn(command, NAMED_EXTRA);
 
   if (named) {
-    return { extra: parsePositiveMoney(named[1]), named: true };
+    return { extra: named, named: true };
+  }
+
+  const today = valueIn(command, [ARRIVES_TODAY]);
+
+  if (today) {
+    return { extra: today };
   }
 
   const received = RECEIVED.some((pattern) => pattern.test(command));
   const direct = DIRECT.test(command);
 
   if (!received && !direct && !INCOME.some((pattern) => pattern.test(command))) {
-    const extra = command.match(EXTRA);
+    const extra = valueIn(command, EXTRA);
 
-    return extra ? { extra: parsePositiveMoney(extra[1]) } : null;
+    return extra ? { extra } : null;
   }
 
   const found = findValue(command);
@@ -163,7 +199,7 @@ function parseIncome(text) {
     return received || day ? build({ day }, received) : { ask: `Não consegui identificar a renda ou o dia de recebimento. Exemplo: ${EXAMPLE.replace(/\*/g, '')}` };
   }
 
-  if (ONE_PART.test(command) && !/\bsalario\b/.test(command)) {
+  if (TWO_PARTS.test(command) || (ONE_PART.test(command) && !/\bsalario\b/.test(command))) {
     return { ask: ASK_TOTAL };
   }
 

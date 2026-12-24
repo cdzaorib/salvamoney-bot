@@ -27,8 +27,14 @@ function cleanLabel(value, max = 40) {
     .replace(/^\p{L}/u, (letter) => letter.toUpperCase());
 }
 
+function titleCase(value) {
+  return String(value || '').split(' ').filter(Boolean)
+    .map((word) => `${word[0].toUpperCase()}${word.slice(1)}`).join(' ');
+}
+
 module.exports = {
   cleanLabel,
   normalizeText,
   sanitizeKey,
+  titleCase,
 };

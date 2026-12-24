@@ -2,7 +2,7 @@
 
 const { randomUUID } = require('node:crypto');
 const { parseMoney } = require('../expense-parser');
-const { createTransactionStore, splitExpensesByPaymentStatus } = require('../services/transaction-store');
+const { createTransactionStore, isImported, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const {
   categoriaFinal,
   customCategoryId,
@@ -10,7 +10,6 @@ const {
   normalizeCustomCategories,
   validCategories,
 } = require('./categories');
-const { isoFrom } = require('./card-cycle');
 const { MESES } = require('./date-utils');
 const { formatDateBr } = require('./finance-utils');
 const { takeDate } = require('./relative-date');
@@ -618,13 +617,18 @@ Se foi errado: _apagar último_`;
     });
   }
 
-  // Os gastos do mês e o que acabou de ser anotado no mês passado, como a compra de ontem no dia 1º.
+  // Os gastos do mês e o que acabou de ser anotado em meses passados, como "paguei o IPVA em janeiro".
   async function listDeletableExpenses(session) {
-    const { month, year } = dateParts();
-    const [current, previous] = await Promise.all([now(), noonOf(isoFrom(Number(year), Number(month) - 2, 15))].map(async (date) =>
-      (await getGastosMesComIds(session.group, session.user, date)).map((expense) => ({ ...expense, monthKey: monthKey(date) }))));
+    const thisMonth = monthKey(now());
+    const [current, all] = await Promise.all([
+      getGastosMesComIds(session.group, session.user, now()),
+      transactionStore.listAllExpensesWithIds({ group: session.group, user: session.user }),
+    ]);
 
-    return [...current, ...previous.filter(isJustSaved)];
+    return [
+      ...current.map((expense) => ({ ...expense, monthKey: thisMonth })),
+      ...all.filter((expense) => expense.monthKey !== thisMonth && expense.date < todayIso() && isJustSaved(expense)),
+    ];
   }
 
   function isJustSaved({ createdAt }) {
@@ -674,7 +678,13 @@ Se foi errado: _apagar último_`;
 
     // Só vale o último quando a pessoa não disse qual: "já tinha pago a luz" fala da luz.
     if (MEANS_LATEST.test(message) && !date && !informedValue && !words.length) {
-      const latest = items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+      // O que veio do banco entrou de uma vez: entre essas compras, nenhuma é a última.
+      const latest = items.filter((item) => !isImported(item))
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+
+      if (!latest) {
+        return 'As compras deste mês vieram do banco ou da fatura. Diga qual apagar, como *apagar mercado*.\nPara tirar tudo o que entrou da última vez: *desfazer conciliação* ou *desfazer importação*.';
+      }
 
       if (latest.parcelaId && options.createPendingSelection) {
         return await confirmLatestInstallment(session, latest);

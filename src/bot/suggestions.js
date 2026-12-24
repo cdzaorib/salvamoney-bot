@@ -1,14 +1,20 @@
 'use strict';
 
-const { dateIn } = require('./annual-expense');
-const { isoFrom, monthsBetween, parseIso } = require('./card-cycle');
+const { daysBetween } = require('../bank/classify');
+const { parsearGasto } = require('../expense-parser');
+const { YEARLY, dateIn } = require('./annual-expense');
+const { monthsBetween, parseIso } = require('./card-cycle');
 const { annualCommand, fixedCommand, goalCommand, savedCommand } = require('./command-builder');
 const { MONTH_NAMES, parseWishDeadline } = require('./date-text');
 const { MONEY_TEXT, formatDateBr, formatShort, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
+const { takeDate, takeWhen } = require('./relative-date');
 const { cleanLabel, normalizeText } = require('./text-utils');
 
 const MAX_LENGTH = 140;
 const MAX_VALUE = 100000000;
+const SOON_DAYS = 20;
+// "Seguro do carro 2400 em março", dito em setembro, fala do próximo. Dito em abril, do que já foi pago.
+const NEXT_ROUND_DAYS = 45;
 const SIM = 'Responda *SIM* ou *NÃO*.';
 
 const WANT = '(?:(?:eu|a gente|n[oó]s) )?(?:(?:quero|queria|queremos|pretendo|penso em|sonho em|planejo|preciso|precisamos|vou querer|gostaria de)|(?:estou|t[oôá]|tou|estamos) (?:querendo|pensando em|planejando|a fim de))(?: muito)? ';
@@ -18,11 +24,18 @@ const TRAVEL = new RegExp(`^${WANT}(viajar|casar|reformar)\\b(.*)$`, 'i');
 const TRIP = { casar: 'Casamento', reformar: 'Reforma', viajar: 'Viagem' };
 const ASKS_PRICE = /^(?:sera que )?(?:eu )?(?:posso|da (?:para|pra)|consigo|devo|vale a pena) comprar (?:uma? |o |a )?(.{2,40})$/;
 
-// Contas que voltam todo ano. Fora desta lista, uma conta futura é só uma conta.
-const YEARLY = /\b(?:ipva|iptu|licenciamento|seguro d[oae] \p{L}+|seguro residencial|matr[ií]cula|rematr[ií]cula|material escolar|anuidade(?: d[oae] \p{L}+)?|imposto de renda|irpf|crea|crm|oab|coren|alvar[aá])(?!\p{L})/iu;
 const MUST_PAY = /\b(?:tenho|temos|terei|vou|vamos|preciso|vence|vencem|vencera|vem|tem|chega)\b/;
-const ALREADY_PAID = /\b(?:paguei|pagamos|gastei|comprei|pago|foi|deu)\b/;
-const FUTURE_BILL = /^(?:.{0,30}?\b)?(?:tenho|temos|vou ter|terei|vou|vamos|preciso)(?: que| de| para| pra)? pagar (.+)$/i;
+const ALREADY_PAID = /\b(?:paguei|pagamos|gastei|comprei|foi|deu)\b|(?<!^(?:eu |a gente )?)\bpago\b/;
+// O que vem depois de "tenho que pagar", "vou gastar" ou "pago" é a conta.
+const WILL_PAY = /^(?:.{0,30}?\b)?(?:(?:tenho|temos|vou ter|terei|vou|vamos|preciso)(?: que| de| para| pra)? (?:pagar|gastar)|costumo (?:pagar|gastar)|pago|gasto) (.+)$/i;
+const HABIT = /^(?:(?:eu|a gente) )?(?:costumo|pago|gasto)\b/i;
+// A conta chegou, mas pode ser que ainda não tenha sido paga.
+const ARRIVED = [
+  new RegExp(`^(?:(?:a|o|minha|meu) )?(?<nome>(?:(?:conta|boleto|fatura|mensalidade|carn[eê]) d[eoa]s? .{2,30}?)|luz|energia|[aá]gua|g[aá]s|internet|condom[ií]nio|telefone|celular|aluguel) (?:chegou|veio)(?: (?:em|por|de|no valor de))? (?<valor>${MONEY_TEXT})(?: reais)?$`, 'i'),
+  new RegExp(`^(?:chegou|veio) (?:a|o|minha|meu|um|uma) (?<nome>(?:conta|boleto|fatura|mensalidade|carn[eê])(?: d[eoa]s? .{2,30}?)?)(?: (?:em|por|de|no valor de|deu))? (?<valor>${MONEY_TEXT})(?: reais)?$`, 'i'),
+];
+const BILL_KIND = /^(?:conta|boleto|fatura|mensalidade|carn[eê]) d[eoa]s? /i;
+const DUE_WORD = /[\s,]+(?:(?:que |e )?venc(?:e|er|endo)|para|pra|pro|em)$/i;
 
 const REMIND = /^(?:(?:voce )?(?:pode |consegue )?(?:me )?lembr(?:a|e|ar)|(?:(?:cria|criar|crie|coloca|colocar|coloque|bota|botar|quero|faz|fazer) )?(?:um )?lembrete|me avis(?:a|e) (?:de pagar|do vencimento|para pagar|pra pagar|quando (?:a |o )?.{2,30} (?:vencer|for vencer)))\b(.*)$/;
 const REMIND_NOISE = /\b(?:de|do|da|para|pra|pagar|pagamento|vencimento|todo|todos|os|dia|mes|meses|cada|conta|boleto|que|vence|vencer|for|quando|o|a|no|na|reais|me|eu|tenho)\b/g;
@@ -133,14 +146,16 @@ function putAside(text) {
 function yearlyBill(text, today) {
   const plain = normalizeText(text);
   const [found] = text.match(YEARLY) || [];
+  const { ahead, date: last, due, rest } = takeWhen(text, today);
+  const isComing = ahead || (last && daysBetween(last, today) > NEXT_ROUND_DAYS);
 
-  if (!found || !MUST_PAY.test(plain) || ALREADY_PAID.test(plain)) {
+  if (!found || !(MUST_PAY.test(plain) || isComing) || ALREADY_PAID.test(plain)) {
     return null;
   }
 
   const nome = cleanLabel(found);
-  const date = dateIn(text);
-  const price = priceIn(date ? text.replace(date.text, ' ') : text);
+  const date = dateIn(text) || (ahead && { exact: takeDate(text, today).ahead, day: Number(due.slice(8)), month: parseIso(due).monthIndex + 1, text: '' });
+  const price = priceIn(ahead ? rest : text.replace(date?.text || '', ' '));
   const month = MONTH_NAMES[(date?.month || (parseIso(today).monthIndex + 1) % 12 + 1) - 1];
 
   if (!date || !price) {
@@ -150,23 +165,30 @@ function yearlyBill(text, today) {
   return annualSuggestion({ dia: date.exact ? date.day : null, mes: date.month, nome, valor: price.value });
 }
 
-// Conta de uma vez só, num mês que ainda vai chegar.
-function futureBill(text, today) {
-  const [, body] = text.match(FUTURE_BILL) || [];
-  const date = body && dateIn(text);
+// "Dentista 300 mês que vem" e "vou pagar 900 de condomínio dia 30" têm valor, mas ainda não são gasto.
+function readLater(text, today) {
+  const { ahead, due, rest } = takeWhen(text, today);
 
-  if (!date) {
+  if (!ahead || parsearGasto(text, today)) {
     return null;
   }
 
-  const { monthIndex, year } = parseIso(today);
-  const away = (date.month - 1 - monthIndex + 12) % 12;
-  const price = priceIn(body.replace(date.text, ' '));
-  const nome = price && cleanLabel(body.replace(date.text, ' ').replace(price.text, ' '));
+  const body = rest.replace(DUE_WORD, '');
+  const [, owed] = body.match(WILL_PAY) || [];
+  const expense = parsearGasto(owed ? `gastei ${owed}` : body, today);
 
-  return away && nome
-    ? goalSuggestion({ nome, prazo: isoFrom(year, monthIndex + away, date.exact ? date.day : 31), valor: price.value }, today, '📅 Dá para juntar antes de vencer.')
-    : null;
+  return expense && expense.valor <= MAX_VALUE ? { due, isHabit: HABIT.test(body), nome: cleanLabel(expense.desc), valor: expense.valor } : null;
+}
+
+// "A conta de luz veio 120" ainda pode estar por pagar: anotar sem perguntar contaria duas vezes depois.
+function arrivedBill(text) {
+  const { nome, valor } = ARRIVED.map((pattern) => text.match(pattern)).find(Boolean)?.groups || {};
+  const price = parsePositiveMoney(valor);
+
+  return price && price <= MAX_VALUE ? {
+    message: `📄 *${cleanLabel(nome)}*, ${formatShort(toCents(price))}: já pagou? Responda *SIM* para eu anotar o gasto de hoje.\nSe ainda vai pagar, me conte quando: *${nome.replace(BILL_KIND, '').toLowerCase()} ${plainValue(price)} vence dia 10*.`,
+    pending: { acao: 'gasto', desc: nome, sugestao: price, validadeMin: 10 },
+  } : null;
 }
 
 // O bot não manda lembrete no dia. O que ele faz é mostrar a conta antes e já separar o dinheiro.
@@ -219,6 +241,20 @@ function createSuggestions({ canCharge = false, canSpend, dateUtils, now = () =>
     ].join('\n\n');
   }
 
+  // Longe, dá para juntar antes. Perto, o que importa é se cabe.
+  async function later(session, phone, { due, isHabit, nome, valor }, today) {
+    if (daysBetween(today, due) > SOON_DAYS) {
+      return isHabit
+        ? annualSuggestion({ mes: parseIso(due).monthIndex + 1, nome, valor })
+        : goalSuggestion({ nome, prazo: due, valor }, today, '📅 Ainda não é gasto, então não anotei. Que tal juntar antes?');
+    }
+
+    return [
+      `📅 *${nome}*, ${formatShort(toCents(valor))}, é para ${formatDateBr(due).slice(0, 5)}: ainda não anotei. Quando pagar, envie *${nome.toLowerCase()} ${plainValue(valor)}*.`,
+      await canSpend(session, phone, `posso gastar ${plainValue(valor)}?`),
+    ].join('\n\n');
+  }
+
   async function process(session, phone, value) {
     const text = String(value || '').normalize('NFC').trim().replace(/[?!.]+$/g, '').replace(/\s+/g, ' ');
 
@@ -227,7 +263,8 @@ function createSuggestions({ canCharge = false, canSpend, dateUtils, now = () =>
     }
 
     const today = dateUtils.todayIso(now());
-    const special = putAside(text) || yearlyBill(text, today) || reminder(text) || futureBill(text, today) || personalDebt(text, canCharge);
+    const coming = readLater(text, today);
+    const special = putAside(text) || arrivedBill(text) || yearlyBill(text, today) || reminder(text) || (coming && await later(session, phone, coming, today)) || personalDebt(text, canCharge);
 
     if (special) {
       return special;

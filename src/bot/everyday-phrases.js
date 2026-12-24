@@ -107,7 +107,7 @@ const PHRASES = [
     `(?:quanto|qual|como)(?: e| esta| ficou| deu| vai dar| vai ficar| veio| vem| falta| tenho que| preciso| vou| devo)?(?: para)?(?: pagar)?(?: o valor)?(?: d?[aeo]| na)?(?: minha)? fatura${TAIL}`,
     `(?:o )?(?:valor|total) da (?:minha )?fatura${TAIL}`,
     `(?:quanto|o que) (?:gastei|tem|estou gastando|esta)(?: d?[ao])? ?n?o cartao(?: de credito)?${MONTH}`,
-    '(?:a |minha )?fatura (?:do |da |de )?(?!.*(?:fech|venc|pag))[a-z ]{2,20}',
+    '(?:a |minha )?fatura (?:do |da |de )?(?!.*(?:fech|venc|pag|zer))[a-z ]{2,20}',
   ]],
   ['contas a pagar', [
     '(?:contas|(?:meus )?boletos)',

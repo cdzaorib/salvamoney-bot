@@ -1,6 +1,6 @@
 'use strict';
 
-const { takeDate } = require('./bot/relative-date');
+const { takeWhen } = require('./bot/relative-date');
 const { normalizeText } = require('./bot/text-utils');
 
 function parseMoney(raw) {
@@ -26,7 +26,7 @@ const MONEY = '(?:R\\$\\s*)?\\d{1,3}(?:\\.\\d{3})*(?:[,.]\\d{1,2})?|(?:R\\$\\s*)
 const OPENING = /^(?:(?:eu|e|j[aá]|tamb[eé]m|ent[aã]o|a[ií]|agora|olha|opa|oi|acabei de|acabo de)[,:]?\s+)+/i;
 const PLACE = '(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[aoô]|para)';
 // "dei 20 pro flanelinha" e "foi 30 o uber" são gastos; "dei 2 voltas" não é.
-const SPENT = new RegExp(`^(?:(?:gastei|gasto|paguei|pago|assinei|comprei|parcelei|lancei|registr(?:ar|e|a)|anot(?:ar|e|a))\\b(?:\\s+a[ií](?=\\s))?(?:\\s+parcelad[oa]\\b)?` +
+const SPENT = new RegExp(`^(?:(?:gastei|gasto|gastamos|paguei|pago|pagamos|quitei|quitamos|assinei|assinamos|comprei|compramos|parcelei|parcelamos|lancei|registr(?:ar|e|a)|anot(?:ar|e|a))\\b(?:\\s+a[ií](?=\\s))?(?:\\s+parcelad[oa]\\b)?` +
   `|(?:passei|torrei|deixei|dei|mandei|desembolsei)(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?${PLACE}\\s)` +
   `|(?:foi|foram|deu|custou|ficou|saiu)(?:\\s+por)?(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?(?:[oa]s?|n[oa]s?|de)\\s)` +
   '|(?:esqueci de|faltou)\\s+(?:anotar|lan[cç]ar|registrar|colocar|marcar)(?:\\s+(?:que\\s+)?(?:gastei|paguei|comprei))?(?=\\s))\\s*', 'i');
@@ -43,11 +43,14 @@ const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:
   'invest(?:i|ir|indo)', '(?:mov|pag|pass|tir|bot|coloc|cobr|compr|envi|mand|mud|troc|transfer)[aei]r', 'divid\\w+', 'rach\\w+',
   'emprestei', 'joguei', 'botei', 'coloquei', 'pus', 'vendi', 'perdi', 'achei', 'cobrei', 'devolv\\w+', 'falt(?:a|ou)',
   'sera', 'quanto', 'quando', 'quais', 'qual', 'onde', 'como', 'por ?que', 'saldo', 'limite', 'no maximo', 'me segur\\w+', 'custam?',
-  '(?:me|nos) (?:deu|deram|pag\\w+|mand\\w+|dev\\w+)',
+  '(?:me|nos) (?:deu|deram|pag\\w+|mand\\w+|dev\\w+)', 'minhas? faturas?', '(?:faturas?|cartao)\\b.*\\b(?:veio|vem|esta|ta|fechou|fecha|vence)', 'chegou', 'chegaram',
   'e (?:de )?(?:r\\$ ?)?\\d[\\d.,]*',
 ].join('|')})\\b`);
 // "paguei 600 de IPVA" e "gastei 50 com uber" falam do IPVA e do uber.
 const LINK_WORDS = /^(?:(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[ao]|para) )+(?:(?:os?|as?|uma?s?|uns) )?/i;
+// "O ipva foi 1800 em janeiro" já aconteceu. "Pago 1800 de ipva em janeiro" conta um costume.
+const HAPPENED = /\b(?:foi|foram|deu|deram|custou|custaram|ficou|saiu)\b/;
+const HABIT = /^(?:gasto|pago)\b/i;
 const UNIT = /^(?:dias?|m[eê]s|meses|anos?|horas?|vezes|parcelas?|por cento)\b/i;
 const ANOTHER_AMOUNT = /(?:^|\s)(?:e|mais|\+)\s+(?:R\$\s*)?\d|,\s+(?:R\$\s*)?\d/i;
 // "mercado 50, uber 20 e feira" é uma lista, não o nome de um lugar.
@@ -76,7 +79,7 @@ function placeName(text) {
 
 // "comprei um tênis de 300" fala do tênis, não de "um tênis de".
 function itemName(text) {
-  return text.replace(/^(?:n?[oa]s?|em|um|uma|uns|umas|meu|minha)\s+/i, '').replace(/[\s,:]*(?:\s(?:de|por|no valor de|custou|deu|foi|ficou|saiu(?: por)?))?[\s,:]*$/i, '').trim();
+  return text.replace(/^(?:n?[oa]s?|em|um|uma|uns|umas|meu|minha)\s+/i, '').replace(/[\s,:]*(?:\s(?:(?:custou|deu|foi|ficou|saiu|veio)(?: em| por| de)?|de|por|no valor de))?[\s,:]*$/i, '').trim();
 }
 
 // "Dia 10" é uma data e "em 2027" é um ano.
@@ -114,13 +117,21 @@ function amountAndName(text, isExplicit) {
   return middle ? { desc: `${itemName(middle[1])} ${middle[3]}`, valor: parseMoney(middle[2]) } : null;
 }
 
-// Lê um gasto escrito do jeito de cada pessoa. Com `hoje`, entende também "ontem" e "dia 20".
+// Só o que já passou é a data do gasto: em "paguei o aluguel do mês que vem", o mês fica no nome.
+function readDate(texto, hoje) {
+  const { ahead = false, date = null, rest } = hoje ? takeWhen(texto, hoje) : {};
+
+  return { ahead, date, rest: date ? rest : String(texto || '').trim() };
+}
+
+// Lê um gasto escrito do jeito de cada pessoa. Com `hoje`, entende também "ontem", "dia 20" e "em agosto".
 function parsearGasto(texto, hoje = '') {
-  const { ahead, date, rest } = hoje ? takeDate(texto, hoje) : { rest: String(texto || '').trim() };
+  const { ahead, date, rest } = readDate(texto, hoje);
   const opened = rest.replace(OPENING, '');
   const verb = opened.match(SPENT) || (opened !== rest && /acab[eo]i? de/i.test(rest) && opened.match(JUST_SPENT));
+  const isStillToCome = ahead && (verb ? HABIT.test(verb[0]) : !HAPPENED.test(normalizeText(rest)));
 
-  if (!verb && (ahead || NOT_SPENT.test(normalizeText(texto)))) {
+  if (isStillToCome || (!verb && NOT_SPENT.test(normalizeText(texto)))) {
     return null;
   }
 
@@ -141,7 +152,7 @@ const MAX_CLEAR_WORDS = 5;
 // "Gastei 30 no mercado" e "uber 35" são claros. Uma frase longa sem o verbo pode ser outro pedido
 // com um número no meio: "preparei o bolso e separei uns trocados, 200".
 function isClearExpense(texto, hoje = '') {
-  const { rest } = hoje ? takeDate(texto, hoje) : { rest: String(texto || '').trim() };
+  const { rest } = readDate(texto, hoje);
   const opened = rest.replace(OPENING, '');
 
   return opened !== rest || SPENT.test(opened) || cleanText(opened).split(' ').length <= MAX_CLEAR_WORDS;
@@ -151,7 +162,7 @@ const VAGUE = /\b(?:muito|demais|pouco|tudo|nada|menos|mais|bastante|tanto|beste
 
 // "Gastei 50" e "paguei a luz": devolve o que já se sabe, para perguntar só o que falta.
 function parsearGastoIncompleto(texto, hoje = '') {
-  const { date, rest } = hoje ? takeDate(texto, hoje) : { rest: String(texto || '').trim() };
+  const { date, rest } = readDate(texto, hoje);
   const opened = rest.replace(OPENING, '');
   const verb = opened.match(SPENT);
 
@@ -182,13 +193,13 @@ const NEXT_EXPENSE = /\s*(?:\n|;|,(?!\d)|\s(?:e|mais|\+)\s(?:mais\s)?)\s*/i;
 // clara, nada é lido: anotar metade seria pior do que perguntar.
 function parsearVariosGastos(texto, hoje = '') {
   const list = String(texto || '').trim().replace(/^[^\n\d]*:\s*\n/, '');
-  const { date, rest } = hoje && !list.includes('\n') ? takeDate(list, hoje) : { rest: list };
+  const { date, rest } = readDate(list, list.includes('\n') ? '' : hoje);
   const opened = rest.replace(OPENING, '');
   const verb = opened.match(SPENT)?.[0] || '';
   const parts = opened.slice(verb.length).split(NEXT_EXPENSE).map((part) => part.replace(/^[-•*]\s*/, '').trim()).filter(Boolean);
   const expenses = parts.map((part) => {
     const said = part.replace(SPENT, '');
-    const isClear = CLEAR_AMOUNT.test(hoje ? takeDate(said, hoje).rest : said);
+    const isClear = CLEAR_AMOUNT.test(readDate(said, hoje).rest);
 
     return isClear ? parsearGasto(verb || part !== said ? `gastei ${said}` : said, hoje) : null;
   });

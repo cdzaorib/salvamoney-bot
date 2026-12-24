@@ -2,6 +2,7 @@
 
 const { parseAlertCommand } = require('./alert-service');
 const { parseAnnualExpense } = require('./annual-expense');
+const { readCardTalk } = require('./card-talk');
 const { parseCategoryCommand } = require('./category-command');
 const { MONTH_NAMES } = require('./date-text');
 const { MEANS_LATEST } = require('./expense-service');
@@ -50,6 +51,13 @@ function balanceCommand(valor) {
   const parsed = parseFreeBalanceCommand(command);
 
   return parsed?.action === 'inform' && parsed.value === roundMoney(valor) ? command : null;
+}
+
+function invoiceCommand({ dia = null, nome = '', valor }, today) {
+  const command = `fatura${nome ? ` do ${nome}` : ''} está em ${plainValue(valor)}${dia ? ` e vence dia ${dia}` : ''}`;
+  const parsed = readCardTalk(command, today);
+
+  return parsed?.amount === roundMoney(valor) && parsed.dueDay === dia && parsed.name === normalizedCommand(nome) ? command : null;
 }
 
 function savedCommand({ nome = '', valor }) {
@@ -107,6 +115,7 @@ module.exports = {
   fixedCommand,
   goalCommand,
   incomeCommand,
+  invoiceCommand,
   limitCommand,
   monthlyGoalCommand,
   savedCommand,

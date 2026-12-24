@@ -1,15 +1,17 @@
 'use strict';
 
-const { daysBetween, isBillDescription } = require('../bank/classify');
+const { daysBetween, isBillDescription, namesIssuer } = require('../bank/classify');
 const { bestFirst } = require('../bank/match');
 const { isCardPurchase, isImported } = require('../services/transaction-store');
 const { nameMatches } = require('./annual-expense');
+const { isAbout } = require('./card-bills');
 const { addDaysIso } = require('./card-cycle');
 const { compareExpenses } = require('./duplicate-finder');
-const { MONEY_TEXT, formatCents, formatDateBr, formatMoney, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
+const { MONEY_TEXT, formatCents, formatDateBr, formatMoney, fromCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { normalizeText } = require('./text-utils');
 const { sessionTag } = require('./user-data');
 
+const BILL_DAYS = 20;
 const CARD_HISTORY_DAYS = 45;
 const TWIN_DAYS = 10;
 const REVERT_MS = 60 * 60 * 1000;
@@ -56,7 +58,9 @@ function answeredName(text) {
 
 // Cuida do gasto digitado: pagar a fatura não é gastar de novo e o que já veio do
 // banco não deve entrar outra vez.
-function createExpenseGuard({ dateUtils, financeData, findBillPayment = async () => null, now = () => new Date(), registerExpense }) {
+function createExpenseGuard({
+  dateUtils, financeData, findBillPayment = async () => null, now = () => new Date(), openInvoices = async () => ({ invoices: [] }), registerExpense,
+}) {
   function paymentChanges({ data, desc, valor }) {
     const id = `m${now().getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -162,6 +166,22 @@ function createExpenseGuard({ dateUtils, financeData, findBillPayment = async ()
     return /^\d+$/.test(command) ? 'Responda *1* ou *2*.' : null;
   }
 
+  // O valor que a pessoa provavelmente pagou: o da conta fixa ou o da fatura que estava em aberto.
+  async function expectedValue(session, desc) {
+    if (isBillDescription(desc)) {
+      const { invoices } = await openInvoices(session, session.phone);
+      const [bill] = [...invoices.filter((item) => isAbout(desc, item.desc)), ...(namesIssuer(desc) ? [] : invoices)]
+        .filter(({ date }) => daysBetween(dateUtils.todayIso(now()), date) <= BILL_DAYS);
+
+      return bill ? { value: fromCents(bill.cents), where: 'como estava em aberto' } : null;
+    }
+
+    const fixed = Object.values((await financeData.read(sessionTag(session), 'fixos')) || {})
+      .find((item) => item?.desc && toCents(item.value) > 0 && nameMatches(desc, item.desc));
+
+    return fixed ? { value: Number(fixed.value), where: 'como no gasto fixo' } : null;
+  }
+
   // "Gastei 50" e "paguei a luz": pergunta só o que falta. Conta fixa já tem o valor.
   async function askMissing(session, known) {
     const pending = { ...known, acao: 'gasto', validadeMin: 10 };
@@ -170,12 +190,11 @@ function createExpenseGuard({ dateUtils, financeData, findBillPayment = async ()
       return { message: `${formatMoney(known.valor)} com o quê? 💸 Responda, por exemplo: *mercado*.`, pending };
     }
 
-    const fixed = Object.values((await financeData.read(sessionTag(session), 'fixos')) || {})
-      .find((item) => item?.desc && toCents(item.value) > 0 && nameMatches(known.desc, item.desc));
+    const expected = await expectedValue(session, known.desc);
 
     return {
-      message: `Quanto foi *${known.desc}*? 💸${fixed ? `\nSe foi ${formatMoney(fixed.value)}, como no gasto fixo, responda *sim*.` : ''}`,
-      pending: { ...pending, ...(fixed ? { sugestao: Number(fixed.value) } : {}) },
+      message: `Quanto foi *${known.desc}*? 💸${expected ? `\nSe foi ${formatMoney(expected.value)}, ${expected.where}, responda *sim*.` : ''}`,
+      pending: { ...pending, ...(expected ? { sugestao: expected.value } : {}) },
     };
   }
 

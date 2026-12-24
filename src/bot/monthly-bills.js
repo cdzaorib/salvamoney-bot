@@ -1,6 +1,7 @@
 'use strict';
 
 const { findBrand } = require('../bank/brands');
+const { isUtility } = require('../bank/classify');
 const { detectarCategoria } = require('./categories');
 const { fixedCommand, limitCommand } = require('./command-builder');
 const { MONTH_NAMES } = require('./date-text');
@@ -26,7 +27,7 @@ const HABITS = new Set(['Alimentação', 'Lazer', 'Roupas', 'Transporte']);
 
 const OTHER_SUBJECT = new RegExp(`\\d ?x\\b|\\b(?:${[
   'receb\\w*', 'ganh\\w*', 'salario', 'pagamento', 'guard\\w*', 'econom\\w*', 'junt\\w*', 'poup\\w*', 'separ\\w*', 'reserv\\w*', 'invest\\w*', 'aplic\\w*', 'rend\\w*',
-  'simul\\w*', 'sobr\\w*', 'fechamento', 'relatorios?', 'resumos?', 'configur\\w+', 'ativ(?:ar|e|o)', 'desativ\\w+', 'muito', 'demais', 'car[oa]s?', 'barat[oa]s?', '(?:mais|menos) (?:de|que)',
+  'simul\\w*', 'sobr\\w*', 'fech\\w*', 'relatorios?', 'resumos?', 'configur\\w+', 'ativ(?:ar|e|o)', 'desativ\\w+', 'muito', 'demais', 'car[oa]s?', 'barat[oa]s?', '(?:mais|menos) (?:de|que)',
   'falt\\w*', 'limites?', 'teto', 'maximo', 'orcamento', 'metas?', 'cart(?:ao|oes)', 'faturas?', 'credito', 'parcel(?:ei|ar|ad\\w+)', 'vezes', 'vale', 'v[rat]', 'ticket',
   'auxilio', 'beneficio', 'cai', 'tir\\w+', 'quanto', 'quando', 'qual', 'quais', 'onde', 'como', 'por ?que', 'sera', 'posso', 'consigo', 'quero', 'queria', 'devo', 'avis\\w+', 'alertas?',
   'lembr\\w+', 'anos?', 'anua(?:l|is)', 'apag\\w+', 'remov\\w+', 'exclu\\w+', 'mud\\w+', 'troc\\w+', 'list\\w+', 'mostr\\w+', 'ver', 'paguei', 'pagou', 'pagamos',
@@ -60,7 +61,7 @@ const VALUE = new RegExp(`(?<![\\d.,/])${MONEY_TEXT}(?: reais)?(?![\\d/%])`, 'i'
 const LEAD = new RegExp(`^(?:(?:${[
   'eu', 'a gente', 'nos', 'tenho', 'temos', 'tem', 'preciso', 'vou', 'vamos', 'pago', 'pagar', 'pagando', 'estou', 'to', 'tou', 'dou', 'mando', 'gasto', 'gastamos', 'assin(?:o|ei)',
   'cadastr\\w+', 'adicion\\w+', 'inclu\\w+', 'coloc\\w+', 'que', 'de', 'd[ao]s?', 'com', 'em', 'n[oa]', 'para', 'uma?', '[oa]s?', 'meus?', 'minhas?', 'noss[oa]s?', 'uns', 'umas',
-  'contas?', 'despesas?', 'boletos?', 'fix[oa]s?', 'todo', 'e',
+  'contas?', 'despesas?', 'boletos?', 'faturas?', 'fix[oa]s?', 'todo', 'e',
 ].join('|')})(?:[\\s,:]+|$))+`);
 const TAIL = /(?:(?:^|[\s,]+)(?:e|custa|fica|sai|vem|da|ta|esta|de|em|por|uns|umas|cerca|mais|ou|menos|no|valor|que|vence|vencendo|vencimento|com|todo|reais|sempre))+[\s,.:]*$/;
 const VAGUE = /^(?:isso|isto|tudo|nada|coisas?|valor|muito|pouco|bastante|la|aqui|dinheiro|gente|pessoas?)$/;
@@ -109,12 +110,19 @@ function splitBills(text) {
   return countValues(text) < 2 ? [text] : text.split(/\s*(?:\n|;|,(?!\d))\s*/).flatMap((part) => (countValues(part) > 1 ? part.split(/\s+e\s+/i) : [part])).map((part) => part.trim()).filter(Boolean);
 }
 
+// A fatura da luz é uma conta da casa. A do cartão tem o próprio assistente.
+function subjectOf(plain) {
+  const said = plain.replace(UNTIL, '');
+
+  return isUtility(said) && !/\bcartao\b/.test(said) ? said.replace(/\bfaturas?\b/, '') : said;
+}
+
 // Lê contas que se repetem todo mês. Volta null quando a frase fala de outra coisa.
 function parseMonthlyBills(value) {
   const text = String(value || '').normalize('NFC').trim().replace(/[!.\s]+$/g, '').replace(/[^\S\n]+/g, ' ');
   const plain = normalizeText(text);
 
-  if (!text || text.endsWith('?') || text.length > MAX_LENGTH || plain.length !== text.length || OTHER_SUBJECT.test(plain.replace(UNTIL, '')) || parseFinancialProfileCommand(text)) {
+  if (!text || text.endsWith('?') || text.length > MAX_LENGTH || plain.length !== text.length || OTHER_SUBJECT.test(subjectOf(plain)) || parseFinancialProfileCommand(text)) {
     return null;
   }
 

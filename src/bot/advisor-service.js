@@ -145,7 +145,7 @@ function parseProfileUpdate(text) {
       : { message: 'A reserva pode ser ajustada entre 3 e 12 meses de despesas essenciais.' };
   }
 
-  if (/^(tenho|minha)\s+reserva\b|^reserva atual\b|^tenho\s+.*\bguardad[oa]s?\b/.test(command)) {
+  if (/^(tenho|minha)\s+reserva\b|^reserva atual\b|^tenho\s+.*\b(?:guardad[oa]s?|de reserva|na (?:poupanca|reserva|caixinha)|no (?:cofrinho|porquinho))\b/.test(command)) {
     const value = money(command);
 
     if (value !== null) {
@@ -476,6 +476,10 @@ function createAdvisorService({
 
     if (update.prioridade) {
       return `Prioridade registrada ✅ ${update.prioridade}`;
+    }
+
+    if (update.fields?.reservaAtual !== undefined) {
+      return `Reserva anotada ✅ ${formatMoney(update.fields.reservaAtual)} guardados. Para ver o plano: *orientação financeira*`;
     }
 
     return 'Perfil atualizado ✅ Para ver o plano: orientação financeira';

@@ -183,6 +183,23 @@ test('divisão: sem conta parecida nos gastos não pergunta nada', async () => {
   assert.doesNotMatch(await harness.say(USERS.ana, 'sim'), /duas vezes/);
 });
 
+test('divisão: a data dita na frase vale para o gasto e não vira a parte do amigo', async () => {
+  const rows = [
+    ['dividi 90 da pizza com Carlos dia 28 no pix', '2026-08-28', '2026_7'],
+    ['dividi 90 da pizza com Carlos semana passada no pix', '2026-09-18', '2026_8'],
+    ['ontem dividi 90 da pizza com Carlos no pix', '2026-09-24', '2026_8'],
+    ['dividi 90 da pizza com Carlos no pix', '2026-09-25', '2026_8'],
+  ];
+
+  for (const [text, date, month] of rows) {
+    const chat = createHarness({ seed: friendsSeed() });
+
+    assert.match(await chat.say(USERS.ana, text), /Você: R\$ 45,00 \(sua parte\)[^]*Carlos: R\$ 45,00 a cobrar/, text);
+    await chat.say(USERS.ana, 'sim');
+    assert.deepEqual(Object.values(chat.userValue(USERS.ana, `gastos/${month}`) || {}).map((spent) => [spent.date, spent.value]), [[date, 45]], text);
+  }
+});
+
 test('divisão: sem meio informado pergunta Pix/débito/cartão e oferece o cartão padrão', async () => {
   const harness = createHarness();
   const question = await harness.say(USERS.ana, 'dividir 150 com Carlos');

@@ -11,7 +11,7 @@ const { buildPlan, incomeInfo } = require('./financial-planner');
 const { factsMessage, safeCategory } = require('./money-facts');
 const { goalCents } = require('./month-goal');
 const { containsForbiddenWord, promptStyle } = require('./personality-service');
-const { relativeDateIso } = require('./relative-date');
+const { takeWhen } = require('./relative-date');
 const { hasMadeUpNumbers } = require('./reply-check');
 const { sessionTag } = require('./user-data');
 
@@ -360,7 +360,7 @@ function createConversationService({
 
     if (action.intent === 'register_expense') {
       const desc = (spokenName(action.nome, said) || String(localDescription(text))).slice(0, 60);
-      const data = relativeDateIso(text, todayIso());
+      const data = takeWhen(text, todayIso()).date || todayIso();
       const isToday = data === todayIso();
 
       remember(action.intent);

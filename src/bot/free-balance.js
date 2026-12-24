@@ -3,7 +3,7 @@
 const { daysBetween, isBillDescription } = require('../bank/classify');
 const { sameMerchant } = require('../bank/merchant');
 const { isCardPurchase, isPendingChargeCommitment } = require('../services/transaction-store');
-const { cardBills, unseenPayments } = require('./card-bills');
+const { cardBills, unnotedBills, unseenPayments } = require('./card-bills');
 const { addDaysIso, addMonthsIso } = require('./card-cycle');
 const { toCents } = require('./finance-utils');
 const { savedTowardsGoal } = require('./month-goal');
@@ -155,17 +155,18 @@ function cardPurchases(expenses, onCard, { isSeen, today }) {
 // Quem prefere somar a fatura nos gastos também está pagando a fatura.
 function billExpenses(expenses, { isSeen, today }) {
   return expenses.filter((expense) => expense.date <= today && !isCardPurchase(expense) && !isSeen(expense) && isBillDescription(expense.desc))
-    .map((expense) => ({ cents: paidCents(expense), date: expense.date, desc: expense.desc }));
+    .map((expense) => ({ cents: paidCents(expense), date: expense.date, desc: expense.desc, em: expense.createdAt }));
 }
 
 // Quanto dá para gastar até o próximo salário sem faltar para o que já está comprometido.
 // Com saldo (do banco ou informado), conta o dinheiro que ainda vai sair. Sem saldo, parte
 // da renda e desconta o que já foi gasto desde o último pagamento. `savings` é o que a pessoa
 // anotou que guardou no período; `movedCents`, o que o banco mostrou indo para a poupança;
-// `extras`, o que não está cadastrado como conta fixa; `recurring`, os nomes do que se repete.
+// `extras`, o que não está cadastrado como conta fixa; `recurring`, os nomes do que se repete;
+// `readings`, o valor da fatura que ela contou, por cartão.
 function freeBalance({
   bank = null, cards = [], dueDay = null, expenses = [], extras = [], fixed = {}, goalCents = 0, incomeCents = 0,
-  informed = null, linked = new Set(), movedCents = 0, payday, payments = [], previousPayday, recurring = [], savings = [], today,
+  informed = null, linked = new Set(), movedCents = 0, payday, payments = [], previousPayday, readings = {}, recurring = [], savings = [], today,
 }) {
   const isSeen = (expense) => Boolean(expense.bancoId || linked.has(expense.path));
   const base = availableBase({
@@ -188,18 +189,21 @@ function freeBalance({
     ...due.filter((item) => !isBillDescription(item.desc) && lastOnCard(item, expenses, today)),
     ...upcoming.filter(({ noCartao }) => noCartao),
   ] : [];
-  const { items: bills, unknown } = fromIncome ? { items: [], unknown: [] } : cardBills({
-    bank,
-    cards,
-    dueDay,
-    payday,
-    payments: [...payments, ...billExpenses(expenses, { isSeen, today })],
-    purchases: cardPurchases(expenses, onCard, { isSeen, today }),
-    today,
-  });
+  const spent = billExpenses(expenses, { isSeen, today });
+  const toPay = { bank, cards, dueDay, payday, payments, purchases: cardPurchases(expenses, onCard, { isSeen, today }), readings, today };
+  const told = fromIncome ? unnotedBills({ ...toPay, from: previousPayday, spent }) : [];
+  const { items: bills, unknown } = fromIncome
+    ? { items: told.filter(({ date, paga }) => !paga && date >= today), unknown: [] }
+    : cardBills({ ...toPay, payments: [...payments, ...spent] });
+  // De quem não anota as compras do cartão, a fatura paga é o que saiu do salário.
+  const notesCard = expenses.some((expense) => isCardPurchase(expense) && expense.date <= today && daysBetween(expense.date, today) <= CARD_HABIT_DAYS);
+  const paidBills = [
+    ...told.filter((bill) => !bills.includes(bill)),
+    ...(fromIncome && !notesCard && !told.length ? payments.filter(({ date }) => date >= previousPayday && date <= today) : []),
+  ];
   const pending = due.filter((item) => {
     if (isBillDescription(item.desc)) {
-      return fromIncome ? !inCycle.some(isCardPurchase) : !hasBankCard && !bills.some(({ tipo }) => tipo === 'fatura');
+      return ![...bills, ...told].some(({ tipo }) => tipo === 'fatura') && (fromIncome ? !inCycle.some(isCardPurchase) : !hasBankCard);
     }
 
     return !onCard.includes(item);
@@ -220,7 +224,7 @@ function freeBalance({
     ...upcoming.filter((item) => !onCard.includes(item)),
   ].filter(({ cents }) => cents > 0).sort((a, b) => a.date.localeCompare(b.date) || b.cents - a.cents);
   // Conta do ciclo que já venceu e não foi anotada: a renda estimada precisa descontar.
-  const baseCents = base.cents - sumCents(pending.filter(({ date }) => date < today));
+  const baseCents = base.cents - sumCents([...pending.filter(({ date }) => date < today), ...paidBills]);
   const contasCents = sumCents(contas);
   const forGoal = savedTowardsGoal(savings, { from: previousPayday });
   const savedCents = Math.max(forGoal, movedCents - (sumCents(savings) - forGoal), 0);

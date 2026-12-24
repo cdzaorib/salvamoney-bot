@@ -23,6 +23,7 @@ const { createAlertService } = require('./bot/alert-service');
 const { createAiMediaService } = require('./bot/ai-media-service');
 const { plainAmounts } = require('./bot/amount-text');
 const { createAssistantService } = require('./bot/assistant-service');
+const { readCardTalk } = require('./bot/card-talk');
 const { createChargeService } = require('./bot/charge-service');
 const { createCopilotService } = require('./bot/copilot-service');
 const { MESES, createDateUtils } = require('./bot/date-utils');
@@ -1030,7 +1031,10 @@ function createBotService({
     let sessao = await getSession(phone);
     const typed = withoutCourtesy(plainAmounts(String(texto || '').trim()));
     // "Me ajuda a organizar meu dinheiro" já é um comando quando o plano financeiro está ligado.
-    const everyday = options.understood || (features.advisor && isPlanCommand(typed)) ? null : everydayCommand(typed);
+    // E "quando fecha o nubank?" é respondida pelo cartão cadastrado.
+    const about = features.cards ? readCardTalk(typed, todayIso()) : null;
+    const everyday = options.understood || (features.advisor && isPlanCommand(typed)) || (about?.asksDays && about.saysCard && about.name)
+      ? null : everydayCommand(typed);
 
     if (hasPendingDelete(sessao) && typed && !parseDeleteAnswer(typed, sessao.pendingDelete.candidates)) {
       await clearPendingDeleteSession(phone, sessao);

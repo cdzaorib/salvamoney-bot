@@ -1,11 +1,15 @@
 'use strict';
 
-const { computeCycle, validDay } = require('./card-cycle');
+const { addMonthsIso, computeCycle, validDay } = require('./card-cycle');
+const { readCardTalk } = require('./card-talk');
 const { formatDateBr, normalizedCommand } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
+const { titleCase } = require('./text-utils');
 const { sessionTag, userPath } = require('./user-data');
 
 const MAX_CARDS = 10;
+// Criado sozinho a partir do vencimento do perfil, antes de a pessoa dizer o nome do cartão.
+const UNNAMED_CARD = 'Cartão principal';
 const SENSITIVE_CARD_PATTERN = /\b(cvv|cvc|codigo de seguranca|validade|vencimento do plastico)\b/;
 
 // Só guardamos apelido, dia estimado de fechamento, dia de vencimento e o
@@ -30,11 +34,6 @@ function cleanCardName(raw) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 20);
-}
-
-function titleCase(value) {
-  return String(value || '').split(' ').filter(Boolean)
-    .map((word) => `${word[0].toUpperCase()}${word.slice(1)}`).join(' ');
 }
 
 function parseCardCommand(text) {
@@ -69,31 +68,42 @@ function parseCardCommand(text) {
     return { action: 'remove', name: match[1] };
   }
 
-  match = command.match(/^(?:(?:a|minha|a minha)\s+fatura|(?:o|meu|o meu)\s+cartao)\s+(fecha|vence)\s+(?:sempre\s+)?(?:todo\s+)?(?:no\s+)?(?:dia\s+)?(\d{1,2})$/);
-
-  if (match) {
-    return { action: 'update_day', day: validDay(Number(match[2])), field: match[1] === 'vence' ? 'diaVencimento' : 'diaFechamento', name: '' };
-  }
-
-  match = command.match(/^(?:a\s+|minha\s+)?fatura\s+(?:do\s+|da\s+|de\s+)?(?:cartao\s+)?(.+?)\s+fechou\s+(hoje|ontem|dia\s+\d{1,2})$/) ||
-    command.match(/^(?:o\s+)?(?:cartao\s+)?(.+?)\s+fechou\s+(hoje|ontem|dia\s+\d{1,2})$/);
-
-  if (match) {
-    return { action: 'closed', name: match[1], when: match[2] };
-  }
-
-  match = command.match(/^(?:a\s+fatura\s+(?:do\s+|da\s+)?)?(?:cartao\s+)?(.+?)\s+(vence|fecha)\s+(?:todo\s+)?(?:dia\s+)?(\d{1,2})$/);
-
-  if (match && !/^(meu|minha|o meu)$/.test(match[1]) && !/^meu\s+cartao/.test(command)) {
-    return {
-      action: 'update_day',
-      day: validDay(Number(match[3])),
-      field: match[2] === 'vence' ? 'diaVencimento' : 'diaFechamento',
-      name: match[1],
-    };
-  }
-
   return null;
+}
+
+// "Nubank" acha o "Nubank Ultravioleta", se for o único com esse nome.
+function matchCard(cards, name, { exactly = false } = {}) {
+  const wanted = normalizeNickname(name).replace(/^cartao\s+/, '');
+  const exact = cards.find((card) => normalizeNickname(card.apelido) === wanted);
+  const words = wanted.split(' ').filter((word) => !['banco', 'bank'].includes(word));
+  const similar = words.length && !exactly ? cards.filter(({ apelido }) => {
+    const nickname = normalizeNickname(apelido).split(' ');
+
+    return words.every((word) => nickname.includes(word)) || nickname.every((word) => words.includes(word));
+  }) : [];
+
+  return exact || (similar.length === 1 ? similar[0] : null);
+}
+
+// Qual cartão a frase cita. O primeiro nome que a pessoa diz é o do cartão criado só com o vencimento.
+function cardInTalk(cards, { dueDay, label, name, saysCard }) {
+  const [first] = cards;
+  const found = name ? matchCard(cards, name) : cards.length === 1 && first;
+  const isFirstName = !found && Boolean(name) && saysCard && cards.length === 1 && first.apelido === UNNAMED_CARD &&
+    (!dueDay || dueDay === first.diaVencimento);
+
+  return { card: found || (isFirstName ? first : null), rename: isFirstName ? label : null };
+}
+
+// Sem o fechamento, ele costuma ser uns sete dias antes do vencimento.
+function cardRecord({ closingDay, dueDay, isDefault, name }, now) {
+  return {
+    apelido: name,
+    atualizadoEm: now.toISOString(),
+    diaFechamento: closingDay || (((dueDay - 7 - 1 + 31) % 31) + 1),
+    diaVencimento: dueDay,
+    padrao: isDefault,
+  };
 }
 
 function cardLine(card, index) {
@@ -121,9 +131,7 @@ function createCardService({
   }
 
   async function findCard(tag, name) {
-    const normalized = normalizeNickname(name).replace(/^cartao\s+/, '');
-
-    return (await listCards(tag)).find((card) => normalizeNickname(card.apelido) === normalized) || null;
+    return matchCard(await listCards(tag), name);
   }
 
   function cardPath(tag, id) {
@@ -155,25 +163,18 @@ function createCardService({
       return `Você já tem ${MAX_CARDS} cartões cadastrados. Remova um antes de adicionar outro.`;
     }
 
-    const estimatedClosing = !command.closingDay;
-    const closingDay = command.closingDay || (((command.dueDay - 7 - 1 + 31) % 31) + 1);
-    const id = idGenerator();
     const isDefault = cards.length === 0;
+    const isUnnamed = command.name === UNNAMED_CARD;
+    const card = cardRecord({ ...command, isDefault }, now());
 
-    await update(ref(db), {
-      [cardPath(tag, id)]: {
-        apelido: command.name,
-        atualizadoEm: now().toISOString(),
-        diaFechamento: closingDay,
-        diaVencimento: command.dueDay,
-        padrao: isDefault,
-      },
-    });
+    await update(ref(db), { [cardPath(tag, idGenerator())]: card });
 
     return [
-      `Cartão ${command.name} cadastrado ✅${isDefault ? ' (padrão)' : ''}`,
-      `Fechamento estimado: dia ${closingDay}${estimatedClosing ? ' (estimei 7 dias antes do vencimento)' : ''} · Vencimento: dia ${command.dueDay}`,
-      `Quando a fatura fechar, você pode corrigir: minha fatura ${command.name} fechou hoje`,
+      `Cartão ${isUnnamed ? '' : `${command.name} `}cadastrado ✅${isDefault && !isUnnamed ? ' (padrão)' : ''}`,
+      `Fechamento estimado: dia ${card.diaFechamento}${command.closingDay ? '' : ' (estimei 7 dias antes do vencimento)'} · Vencimento: dia ${command.dueDay}`,
+      isUnnamed
+        ? `Para dar um nome a ele: *Nubank vence dia ${command.dueDay}*`
+        : `Quando a fatura fechar, você pode corrigir: minha fatura ${command.name} fechou hoje`,
     ].join('\n');
   }
 
@@ -205,7 +206,7 @@ function createCardService({
     }
 
     const remaining = (await listCards(tag)).filter((item) => item.id !== card.id);
-    const multipath = { [cardPath(tag, card.id)]: null };
+    const multipath = { [cardPath(tag, card.id)]: null, [`${userPath(tag)}/faturasInformadas/${card.id}`]: null };
 
     if (card.padrao && remaining.length) {
       multipath[`${cardPath(tag, remaining[0].id)}/padrao`] = true;
@@ -216,39 +217,11 @@ function createCardService({
     return `Cartão ${card.apelido} removido. Divisões e cobranças já registradas continuam com as datas calculadas.`;
   }
 
-  async function closed(session, command) {
-    const tag = sessionTag(session);
-    const card = await findCard(tag, command.name);
-
-    if (!card) {
-      return null;
-    }
-
-    const today = dateUtils.todayIso(now());
-    let closingIso = today;
-
-    if (command.when === 'ontem') {
-      closingIso = dateUtils.todayIso(new Date(now().getTime() - 24 * 60 * 60 * 1000));
-    } else if (/^dia/.test(command.when)) {
-      const day = validDay(Number(command.when.replace(/\D/g, '')));
-
-      if (!day) {
-        return 'Informe um dia entre 1 e 31.';
-      }
-
-      closingIso = `${today.slice(0, 8)}${String(day).padStart(2, '0')}`;
-
-      if (closingIso > today) {
-        return 'Esse dia ainda não chegou neste mês. Informe quando a fatura realmente fechou.';
-      }
-    }
-
+  async function closed(session, card, date) {
+    const closingIso = date || dateUtils.todayIso(now());
     const day = Number(closingIso.slice(8, 10));
 
-    await update(ref(db), {
-      [`${cardPath(tag, card.id)}/diaFechamento`]: day,
-      [`${cardPath(tag, card.id)}/atualizadoEm`]: now().toISOString(),
-    });
+    await updateCard(session, card, { diaFechamento: day });
 
     const result = await onCardClosed(session, { ...card, diaFechamento: day }, closingIso);
     const dayBefore = new Date(`${closingIso}T12:00:00Z`);
@@ -263,43 +236,119 @@ function createCardService({
       result?.closed
         ? `${result.closed} cobrança(s) ligada(s) a esse cartão agora estão disponíveis para pagamento.`
         : 'Nenhuma cobrança aguardava esse fechamento.',
+      date ? '' : `Se foi em outro dia: *${card.apelido} fechou dia ${day > 1 ? day - 1 : 28}*.`,
     ].filter(Boolean).join('\n');
   }
 
-  async function updateDay(session, command) {
-    const tag = sessionTag(session);
-    // "Minha fatura fecha dia 5" não diz o cartão: só vale quando existe um.
-    const cards = command.name ? [] : await listCards(tag);
-    const card = command.name ? await findCard(tag, command.name) : cards.length === 1 && cards[0];
+  async function updateCard(session, card, fields) {
+    const path = cardPath(sessionTag(session), card.id);
 
-    // Sem cartão cadastrado, o vencimento continua indo para o perfil financeiro.
-    if (!card && (command.name || (!cards.length && command.field === 'diaVencimento'))) {
+    await update(ref(db), Object.fromEntries(Object.entries({ ...fields, atualizadoEm: now().toISOString() })
+      .map(([field, value]) => [`${path}/${field}`, value])));
+  }
+
+  async function updateDays(session, card, { closingDay, dueDay, rename }) {
+    await updateCard(session, card, {
+      ...(rename ? { apelido: rename } : {}),
+      ...(closingDay ? { diaFechamento: closingDay } : {}),
+      ...(dueDay ? { diaVencimento: dueDay } : {}),
+    });
+
+    const name = rename || card.apelido;
+
+    if (closingDay && dueDay) {
+      return `*${name}* fecha perto do dia ${closingDay} e vence dia ${dueDay} ✅`;
+    }
+
+    return `${name}: ${dueDay ? 'vencimento' : 'fechamento estimado'} agora é dia ${dueDay || closingDay} ✅`;
+  }
+
+  // Responde com a data da próxima fatura, e não só com o dia: é o que a pessoa quer saber.
+  function describeCard(card, { wantsBestDay }) {
+    const today = dateUtils.todayIso(now());
+    const open = computeCycle(card, today);
+    const closing = computeCycle(card, addMonthsIso(today, -1));
+
+    if (!open) {
+      return `*${card.apelido}*: ainda não sei os dias. Me conte: *${card.apelido} fecha dia 3 e vence dia 10*.`;
+    }
+
+    return wantsBestDay
+      ? `🛒 No *${card.apelido}*, compre a partir do dia ${card.diaFechamento}: a compra entra na fatura seguinte. Hoje ela entra na que vence em ${formatDateBr(open.vencimento)}.`
+      : [
+        `💳 *${card.apelido}* fecha perto do dia ${card.diaFechamento} e vence dia ${card.diaVencimento}.`,
+        ...(closing.vencimento >= today ? [`A fatura fechada vence em ${formatDateBr(closing.vencimento)}.`] : []),
+        `O que você comprar hoje entra na que vence em ${formatDateBr(open.vencimento)}.`,
+      ].join('\n');
+  }
+
+  async function closedByTalk(session, said, { card, cards, name }) {
+    if (card) {
+      return await closed(session, card, said.closed.date);
+    }
+
+    const day = Number((said.closed.date || dateUtils.todayIso(now())).slice(8));
+
+    return cards.length && !name
+      ? `De qual cartão? Por exemplo: *${cards[0].apelido} fechou ${said.closed.date ? `dia ${day}` : 'hoje'}*.`
+      : `Para eu saber em qual fatura cada compra entra, me conte os dias: *${name || 'Nubank'} fecha dia ${day} e vence dia ${(day + 6) % 31 + 1}*.`;
+  }
+
+  // "Nubank fecha dia 10 e vence dia 17", "que dia fecha o nubank?", "minha fatura fechou hoje".
+  async function talk(session, text) {
+    const said = readCardTalk(text, dateUtils.todayIso(now()));
+    const hasDays = said?.closingDay || said?.dueDay;
+
+    if (!said || said.amount !== null || (said.isQuestion && !said.asksDays) || !(hasDays || said.closed || said.asksDays)) {
       return null;
     }
 
-    if (!command.day) {
+    const cards = await listCards(sessionTag(session));
+    const { card, rename } = cardInTalk(cards, said);
+    const name = said.label;
+
+    // Uma loja também "fecha" e uma conta também "vence".
+    if (!card && !said.saysCard && !(said.closingDay && said.dueDay)) {
+      return null;
+    }
+
+    if (said.asksDays) {
+      if (card || (!name && cards.length)) {
+        return (card ? [card] : cards).map((item) => describeCard(item, said)).join('\n\n');
+      }
+
+      return name ? `Ainda não sei os dias do *${name}*. Me conte assim: *${name} fecha dia 3 e vence dia 10*.` : null;
+    }
+
+    if (said.closed) {
+      return await closedByTalk(session, said, { card, cards, name });
+    }
+
+    if (!said.isValid) {
       return 'Informe um dia entre 1 e 31.';
     }
 
-    if (!card) {
-      return cards.length
-        ? `De qual cartão? Por exemplo: *${cards[0].apelido} fecha dia ${command.day}*.`
-        : `Para eu saber em qual fatura cada compra entra, cadastre o cartão: *adicionar cartão Nubank fecha dia ${command.day} vence dia ${(command.day + 6) % 31 + 1}*.`;
+    if (card) {
+      return await updateDays(session, card, { ...said, rename });
     }
 
-    await update(ref(db), {
-      [`${cardPath(tag, card.id)}/${command.field}`]: command.day,
-      [`${cardPath(tag, card.id)}/atualizadoEm`]: now().toISOString(),
-    });
+    if (!name && cards.length) {
+      return `De qual cartão? Por exemplo: *${cards[0].apelido} ${said.closingDay ? `fecha dia ${said.closingDay}` : `vence dia ${said.dueDay}`}*.`;
+    }
 
-    return `${card.apelido}: ${command.field === 'diaVencimento' ? 'vencimento' : 'fechamento estimado'} agora é dia ${command.day} ✅`;
+    if (said.dueDay && (name || said.closingDay)) {
+      return await addCard(session, { ...said, name: name || UNNAMED_CARD });
+    }
+
+    // Sem cartão cadastrado e sem o nome, o vencimento continua indo para o perfil financeiro.
+    return said.dueDay ? null : `Para eu saber em qual fatura cada compra entra, falta o vencimento. Me conte: *${name || 'Nubank'} fecha dia ${said.closingDay} e vence dia ${(said.closingDay + 6) % 31 + 1}*.`;
   }
 
   async function process(session, text) {
     const command = parseCardCommand(text);
 
     if (!command) {
-      return null;
+      return await talk(session, text);
     }
 
     if (command.action === 'add') {
@@ -318,19 +367,7 @@ function createCardService({
       return await setDefault(session, command.name);
     }
 
-    if (command.action === 'remove') {
-      return await removeCard(session, command.name);
-    }
-
-    if (command.action === 'closed') {
-      return await closed(session, command);
-    }
-
-    if (command.action === 'update_day') {
-      return await updateDay(session, command);
-    }
-
-    return null;
+    return await removeCard(session, command.name);
   }
 
   return {
@@ -341,7 +378,10 @@ function createCardService({
 }
 
 module.exports = {
+  UNNAMED_CARD,
+  cardInTalk,
+  cardRecord,
   createCardService,
   hasSensitiveCardData,
-  parseCardCommand,
+  matchCard,
 };

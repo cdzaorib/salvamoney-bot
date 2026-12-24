@@ -65,6 +65,41 @@ test('gasto de ontem no dia 1º entra no mês passado', async () => {
   assert.equal(expenses(chat, '2026_10').length, 0);
 });
 
+test('"apagar último" apaga o que acabou de ser anotado, mesmo em outro mês, e deixa o que veio do banco', async () => {
+  const imported = { ...spent('2026-12-22', 'padaria', 12), bancoId: 'b1', createdAt: '2026-12-22T15:00:30.000Z', origem: 'banco' };
+  const chat = harness({ gastos: { '2026_11': { a: spent('2026-12-20', 'dentista', 300), b: imported } } });
+
+  await chat.say(ana, 'gastei 200 no mercado em agosto');
+  assert.equal(expenses(chat, '2026_7').length, 1);
+  assert.match(await chat.say(ana, 'apagar último'), /mercado/);
+  assert.equal(expenses(chat, '2026_7').length, 0);
+  assert.deepEqual(expenses(chat).map(({ desc }) => desc), ['dentista', 'padaria']);
+});
+
+test('conta que chegou só vira gasto depois de a pessoa dizer que pagou', async () => {
+  const chat = harness();
+
+  assert.match(await chat.say(ana, 'a conta de luz veio 120'), /já pagou\? Responda \*SIM\*/);
+  assert.equal(expenses(chat).length, 0);
+  assert.match(await chat.say(ana, 'luz 120 vence dia 10'), /\*Luz\*, R\$ 120 todo dia 10\?/);
+  await chat.say(ana, 'sim');
+  assert.deepEqual(Object.values(chat.userValue(ana, 'fixos')).map(({ desc, dia, value }) => [desc, value, dia]), [['Luz', 120, 10]]);
+  assert.match(await chat.say(ana, 'chegou o boleto da faculdade 900'), /\*Boleto da faculdade\*, R\$ 900: já pagou\?/);
+  await chat.say(ana, 'sim');
+  assert.deepEqual(expenses(chat).map(({ desc, value }) => [desc, value]), [['boleto da faculdade', 900]]);
+});
+
+test('dinheiro que ainda vai chegar não muda a renda nem o saldo', async () => {
+  const chat = harness({ perfilFinanceiro: { rendaMensal: 4000 } });
+
+  assert.match(await chat.say(ana, 'recebo 500 semana que vem'), /Esses R\$ 500 ainda vão chegar, então não mudei nada/);
+  assert.match(await chat.say(ana, 'recebo 800 dia 20 e 2200 dia 5'), /Some tudo o que entra por mês/);
+  assert.equal(chat.userValue(ana, 'perfilFinanceiro/rendaMensal'), 4000);
+  await chat.say(ana, 'meu cartão fecha dia 10 e vence dia 17');
+  await chat.say(ana, 'tenho 500 no nubank e 300 na carteira');
+  assert.equal(chat.userValue(ana, 'saldoInformado/valor'), 800);
+});
+
 test('parcelamento usa o cartão citado e "apagar último" desfaz todas as parcelas depois do SIM', async () => {
   const chat = harness({ cartoes: { c1: { apelido: 'Nubank', ativo: true, diaFechamento: 3, diaVencimento: 10 } } });
 

@@ -5,10 +5,11 @@ const { detectarCategoria } = require('./categories');
 const { ESTADOS } = require('./charge-state');
 const { formatCents, formatDateBr, fromCents, normalizedCommand } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
-const { relativeDateIso } = require('./relative-date');
+const { takeWhen } = require('./relative-date');
 const { parseSplitMessage } = require('./split-parser');
 const { sessionTag, userPath } = require('./user-data');
 
+const ALREADY_SPLIT = /\b(?:dividi|dividimos|rachei|rachamos|cobrei|paguei|pagamos|gastei|gastamos|comprei|foi|deu)\b/i;
 const METHOD_LABELS = {
   cartao: 'Cartão',
   debito: 'Débito',
@@ -71,7 +72,9 @@ function createSplitService({
     const tag = sessionTag(session);
     const friends = await friendService.activeFriends(tag);
     const cards = await cardsFor(tag);
-    const parsed = parseSplitMessage(text, { cards, friends });
+    // "Dia 10" diz quando foi: não é o nome da compra nem a parte do amigo.
+    const when = takeWhen(text, today());
+    const parsed = parseSplitMessage(when.rest, { cards, friends });
 
     if (!parsed) {
       return null;
@@ -83,7 +86,8 @@ function createSplitService({
 
     const draft = {
       ...parsed.draft,
-      date: relativeDateIso(text, today()),
+      // "Dividi dia 28", dito no dia 25, é do mês passado. "Dividir dia 28" ainda não tem data: fica hoje.
+      date: when.date && (!when.ahead || ALREADY_SPLIT.test(text)) ? when.date : today(),
       installmentMode: parsed.draft.installments ? null : 'unica',
     };
 
@@ -185,7 +189,7 @@ function createSplitService({
       const names = [draft.includePayer ? 'você' : null, ...draft.participants.map((person) => person.apelido)].filter(Boolean);
 
       lines.push(
-        `🧾 ${draft.description} — total ${formatCents(draft.totalCents)}`,
+        `🧾 ${draft.description} — total ${formatCents(draft.totalCents)}${draft.date === today() ? '' : ` em ${formatDateBr(draft.date)}`}`,
         `👥 Participantes: ${names.join(', ')}${draft.includePayer ? '' : ' (você só pagou)'}`,
         `• Você: ${formatCents(draft.payerCents)}${draft.includePayer ? ' (sua parte)' : draft.payerCents > 0 ? ' (arredondamento)' : ''}`,
         ...draft.participants.map((person) => `• ${person.apelido}: ${formatCents(person.cents)} a cobrar${person.mode === 'igual' ? '' : ` (${person.mode})`}`),

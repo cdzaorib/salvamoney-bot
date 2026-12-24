@@ -61,7 +61,7 @@ const TOPICS = [
     lines: [
       'meu cartão vence dia 12',
       'gastei 50 no mercado no cartão',
-      'minha fatura',
+      'minha fatura · minha fatura está em 800',
       'prévia fatura (e cole o arquivo CSV)',
       ['cards', 'adicionar cartão Nubank fecha dia 3 vence dia 10'],
       ['cards', 'meus cartões'],

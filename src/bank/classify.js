@@ -19,13 +19,23 @@ const TIPOS = {
 const DAY_MS = 86400000;
 const SAME_PAYMENT_DAYS = 20;
 const UTILITIES = /\b(?:energia|luz|agua|gas|internet|telefone|telefonia|celular|movel|claro|vivo|tim|oi|net|sky|enel|cemig|copel|light|sabesp|copasa|condominio|escola|faculdade|plano de saude)\b/;
-const ISSUER_NAMES = 'nubank|nu pagamentos|nu financeira|itau|itaucard|bradesco|bradescard|santander|c6|inter|xp|btg|caixa|ourocard|bb|neon|next|pan|will|digio|credicard|porto|carrefour|picpay|mercado pago|renner|riachuelo|cea|latam';
+// Um nome destes sozinho já fala do cartão. Os outros também são lojas, seguradoras e companhias.
+const BANK_NAMES = 'nubank|nu pagamentos|nu financeira|itau|itaucard|bradesco|bradescard|santander|c6|inter|xp|btg|ourocard|banco do brasil|bb|neon|next|digio|credicard';
+const ISSUER_NAMES = `${BANK_NAMES}|caixa|pan|will|porto|carrefour|picpay|mercado pago|renner|riachuelo|cea|latam`;
+const FLAGS = 'visa|master|mastercard|elo|amex|hipercard';
 const ISSUER = new RegExp(`\\b(?:${ISSUER_NAMES})\\b`);
-const ISSUERS = new RegExp(`\\b(?:${ISSUER_NAMES}|visa|master|mastercard|elo|amex|hipercard)\\b`);
+const ISSUERS = new RegExp(`\\b(?:${ISSUER_NAMES}|${FLAGS})\\b`);
+const ISSUER_WORDS = new RegExp(`\\b(?:${ISSUER_NAMES}|${FLAGS}|banco|bank|card|black|gold|platinum|infinite|internacional|ultravioleta)\\b`, 'g');
 const PAYMENT = '(?:pagamento|pagto|pgto|pag|paga|debito|deb|quitacao)';
 const BILL_CARD = /\bcart(?:ao|oes)?(?: de)? cred(?:ito)?\b|\bfat(?:ura)?s? (?:do |de |da )?cart(?:ao)?\b|\bcredit card payment\b/;
 const BILL_ALONE = new RegExp(`^(?:${PAYMENT}\\s+)?(?:efetuado |automatico |antecipado |online )?(?:de |da )?fatura(?: (?:efetuado|automatico|paga))?$`);
 const BILL_PAYMENT = new RegExp(`\\b${PAYMENT}\\b.*\\bfat(?:ura)?\\b|\\bfatura paga\\b`);
+// "Parte da fatura de setembro" e "o mínimo do cartão" ainda são a fatura.
+const BILL_WORDS = new RegExp(`\\b(?:${[
+  'faturas?', 'cart(?:ao|oes)', 'credito', 'boleto', 'd?[aeo]s?', 'n[ao]', 'meu', 'minha', 'valor', 'minimo', 'total', 'parcial', 'parte', 'resto', 'restante', 'metade', 'tod[ao]', 'inteir[ao]',
+  'mes', 'd?est[ea]', 'd?ess[ea]', 'atual', 'passad[ao]', 'anterior', 'atrasad[ao]', 'vencid[ao]', 'abert[ao]', 'fechad[ao]',
+  'janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
+].join('|')})\\b`, 'g');
 // Dentro do cartão, "PAG*LOJA" é compra pelo PagSeguro; pagamento vem por extenso.
 const CARD_PAYMENT = /\b(?:pagamentos?|pagto|pgto)\b|\bpag (?:de |da )?fat(?:ura)?\b/;
 const OWN_TRANSFER = /\b(?:transferencia|transf|pix|ted|tef)\b.*\b(?:entre (?:minhas |suas )?contas|mesma titularidade|mesmo titular|contas? proprias?)\b|\btransfer between own accounts\b/;
@@ -49,12 +59,38 @@ function isCardBillPayment(text) {
   return BILL_PAYMENT.test(text) && ISSUERS.test(text) && !UTILITIES.test(text);
 }
 
-// Como a pessoa escreve: "fatura nubank", "fatura do cartão" ou só "fatura".
+// "Fatura da luz" e "fatura da Claro" são contas da casa, não a fatura do cartão.
+function isUtility(value) {
+  return UTILITIES.test(clean(value));
+}
+
+// "Nubank", "banco inter" e "itaú black": só o nome de quem emite o cartão.
+function isIssuerName(value) {
+  const text = clean(value);
+
+  return ISSUERS.test(text) && !text.replace(ISSUER_WORDS, '').trim();
+}
+
+// Quem escreve "paguei o nubank 1200" está pagando a fatura.
+function isBankName(value) {
+  return new RegExp(`^(?:banco |cartao )?(?:${BANK_NAMES}|nu)(?: bank)?$`).test(clean(value));
+}
+
+// Onde a pessoa deixa dinheiro: "tenho 500 no picpay". Loja e bandeira de cartão ficam de fora.
+function isAccountName(value) {
+  return isBankName(value) || /^(?:banco )?(?:caixa(?: economica| tem)?|pan|will|picpay|mercado pago|pagbank|pagseguro|sicoob|sicredi|banrisul)$/.test(clean(value));
+}
+
+// Como a pessoa escreve: "fatura nubank", "cartão", "fatura de setembro" ou só "fatura".
 function isBillDescription(value) {
   const text = clean(value);
 
-  return isCardBillPayment(text) || (/\bfaturas?\b/.test(text) && !UTILITIES.test(text) &&
-    (/\bcart(?:ao|oes)\b/.test(text) || ISSUERS.test(text)));
+  if (UTILITIES.test(text.replace(ISSUER_WORDS, ' '))) {
+    return false;
+  }
+
+  return isCardBillPayment(text) || (/\bfaturas?\b/.test(text) && (/\bcart(?:ao|oes)\b/.test(text) || ISSUERS.test(text))) ||
+    (/\b(?:faturas?|cart(?:ao|oes))\b/.test(text) && !text.replace(ISSUER_WORDS, ' ').replace(BILL_WORDS, ' ').trim());
 }
 
 function isRefundDescription(value) {
@@ -233,9 +269,13 @@ module.exports = {
   classifyMovement,
   classifyMovements,
   daysBetween,
+  isAccountName,
+  isBankName,
   isBillDescription,
+  isIssuerName,
   isRefundDescription,
   isRoughlySame,
   isSameBillPayment,
+  isUtility,
   namesIssuer,
 };

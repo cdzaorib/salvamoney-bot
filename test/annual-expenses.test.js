@@ -45,6 +45,25 @@ test('entende a despesa anual escrita de vários jeitos', () => {
   ['gastei 30 no mercado', 'quanto pago de IPVA por ano?', 'ipva 1800', 'fechamento anual'].forEach((text) => assert.equal(short(text), null, text));
 });
 
+test('conta com o mês no futuro vira despesa anual ou meta, e nunca gasto de hoje', async () => {
+  const chat = conversation('2026-09-25');
+  const spent = () => filled(chat.userValue(ana, 'gastos')).flatMap(filled);
+
+  assert.match(await chat.say('ipva 1200 em janeiro'), /\*IPVA\*: R\$ 1\.200 em janeiro, todo ano[^]*SIM/);
+  await chat.say('sim');
+  assert.deepEqual(filled(chat.userValue(ana, 'despesasAnuais')).map(({ mes, nome, valor }) => [nome, valor, mes]), [['IPVA', 1200, 1]]);
+
+  assert.match(await chat.say('pago 900 de iptu todo ano'), /Em que mês vence \*IPTU\*\?/);
+  assert.match(await chat.say('fevereiro'), /\*IPTU\* anotado: R\$ 900 por ano/);
+  assert.match(await chat.say('passagem 800 em janeiro'), /Ainda não é gasto[^]*\*Passagem\*: R\$ 800 até 31\/01\/2027, uns R\$ 200 por mês/);
+  assert.match(await chat.say('vou gastar 300 com dentista semana que vem'), /\*Dentista\*, R\$ 300, é para 02\/10: ainda não anotei/);
+  assert.deepEqual(spent(), []);
+
+  // O que já passou é gasto, com a data do mês citado.
+  await chat.say('o ipva foi 1100 em janeiro');
+  assert.deepEqual(spent().map(({ date, value }) => [date, value]), [['2026-01-31', 1100]]);
+});
+
 test('acha o próximo vencimento e divide o valor pelos salários até lá', () => {
   const ipva = { cents: 180000, dia: 10, id: 'x', mes: 3 };
   const saved = [{ cents: 45000, date: '2026-12-20', destino: 'anual', para: 'x' }];

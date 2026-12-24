@@ -289,7 +289,7 @@ test('o limite por dia do plano da semana é o mesmo de "quanto posso gastar?"',
 test('dia da fatura sem dizer o cartão vale quando só existe um', async () => {
   const chat = chatWith();
 
-  assert.match(await chat.say(ana, 'minha fatura fecha dia 5'), /cadastre o cartão/);
+  assert.match(await chat.say(ana, 'minha fatura fecha dia 5'), /falta o vencimento[^]*fecha dia 5 e vence dia 12/);
   await chat.say(ana, 'adicionar cartão Nubank fecha dia 3 vence dia 10');
   assert.match(await chat.say(ana, 'minha fatura fecha dia 5'), /Nubank: fechamento estimado agora é dia 5/);
   assert.match(await chat.say(ana, 'minha fatura vence dia 12'), /Nubank: vencimento agora é dia 12/);
