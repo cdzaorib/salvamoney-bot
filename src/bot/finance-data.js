@@ -61,8 +61,9 @@ function createFinanceData({ dateUtils, db, firebaseOps, now = () => new Date() 
     return value === undefined ? null : JSON.parse(JSON.stringify(value));
   }
 
-  // `changes` usa caminhos dentro do usuário; null apaga.
-  async function commit(tag, changes, { undoPath = null, undoInfo = {} } = {}) {
+  // `changes` usa caminhos dentro do usuário; null apaga. `ownerOf` diz de qual registro cada
+  // mudança depende, para o desfazer não mexer no que já foi resolvido depois.
+  async function commit(tag, changes, { ownerOf = () => null, undoPath = null, undoInfo = {} } = {}) {
     const paths = Object.keys(changes);
 
     if (!paths.length) {
@@ -78,13 +79,23 @@ function createFinanceData({ dateUtils, db, firebaseOps, now = () => new Date() 
       multipath[`${root}/${undoPath}`] = clean({
         ...undoInfo,
         criadoEm: now().toISOString(),
-        itens: items.map(({ c, v }) => (v === null ? { c } : { c, v: JSON.stringify(v) })),
+        itens: items.map(({ c, v }) => ({
+          c, ...(v === null ? {} : { v: JSON.stringify(v) }), ...(ownerOf(c) ? { d: ownerOf(c) } : {}),
+        })),
       });
     }
 
     await update(ref(db), multipath);
   }
 
+  // Devolver o valor de um gasto que já foi apagado criaria um gasto sem nome nem data.
+  function ownerPath({ c, d, v }) {
+    const [, expense, field] = c.match(/^(gastos\/[^/]+\/[^/]+)(\/.+)?$/) || [];
+
+    return d || (field || v === undefined ? expense : null) || null;
+  }
+
+  // Devolve o registro com `apagados`: os gastos criados pela operação que saíram agora.
   async function undo(tag, undoPath) {
     const record = await read(tag, undoPath);
     const items = Object.values(record?.itens || {});
@@ -93,11 +104,18 @@ function createFinanceData({ dateUtils, db, firebaseOps, now = () => new Date() 
       return null;
     }
 
-    const changes = Object.fromEntries(items.map(({ c, v }) => [c, v === undefined ? null : JSON.parse(v)]));
+    const owners = await snapshotOf(tag, items.map(ownerPath).filter(Boolean));
+    const gone = new Set(owners.filter(({ v }) => v === null).map(({ c }) => c));
+    const changes = Object.fromEntries(items.filter((item) => !gone.has(ownerPath(item)))
+      .map(({ c, v }) => [c, v === undefined ? null : JSON.parse(v)]));
 
     await commit(tag, { ...changes, [undoPath]: null });
 
-    return record;
+    return {
+      ...record,
+      apagados: Object.entries(changes).filter(([path, value]) => value === null && /^gastos\/[^/]+\/[^/]+$/.test(path))
+        .map(([path]) => path.split('/').pop()),
+    };
   }
 
   return {

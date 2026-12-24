@@ -57,6 +57,10 @@ function isBillDescription(value) {
     (/\bcart(?:ao|oes)\b/.test(text) || ISSUERS.test(text)));
 }
 
+function isRefundDescription(value) {
+  return REFUND.test(clean(value));
+}
+
 function sameHolder(row) {
   const { holder, counterpart } = row;
 
@@ -230,6 +234,7 @@ module.exports = {
   classifyMovements,
   daysBetween,
   isBillDescription,
+  isRefundDescription,
   isRoughlySame,
   isSameBillPayment,
   namesIssuer,

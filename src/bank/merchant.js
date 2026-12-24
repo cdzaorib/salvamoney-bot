@@ -8,14 +8,15 @@ const MAX_INSTALLMENTS = 60;
 const SAME_NAME = 0.6;
 
 // Intermediadores de pagamento: o nome da loja vem depois do asterisco.
-const GATEWAY = /^(?:pag(?:seguro|s)?|mp|mercado ?pago|mercpago|ifd|ifood|pg|pagar ?me|sumup|stone|ton|zp|ec|ebw|htm|hotmart|kiwify|eduzz|picpay|nupay|asaas|iugu|cielo|rede|getnet|payu|paypal|ebanx|dl|dm|google|vindi|pagbank)\s*\*\s*/;
+const GATEWAY = /^(?:(?:compra|cartao|cart|debito|deb|credito|cred|aprovada|nacional|no|de|com)\s+)*(?:pag(?:seguro|s)?|mp|mercado ?pago|mercpago|ifd|ifood|pg|pagar ?me|sumup|stone|ton|zp|ec|ebw|htm|hotmart|kiwify|eduzz|picpay|nupay|asaas|iugu|cielo|rede|getnet|payu|paypal|ebanx|dl|dm|google|vindi|pagbank)\s*\*\s*/;
 
 // Palavras do banco, não da loja.
 const LEADING_NOISE = new Set([
-  'a', 'agendado', 'aprovada', 'aut', 'automatico', 'boleto', 'cartao', 'code', 'com', 'compra', 'compras', 'conta',
-  'credito', 'de', 'deb', 'debito', 'doc', 'efetuada', 'efetuado', 'em', 'emitido', 'enviada', 'enviado', 'est',
-  'estabelecimento', 'internacional', 'nacional', 'no', 'na', 'pagamento', 'pagto', 'para', 'pgto', 'pix', 'qr',
-  'qrcode', 'qrs', 'realizada', 'realizado', 'recebido', 'saida', 'ted', 'titulo', 'transf', 'transferencia', 'via',
+  'a', 'agendado', 'aprovada', 'aut', 'automatico', 'boleto', 'cancelada', 'cancelamento', 'cartao', 'code', 'com', 'compra',
+  'compras', 'conta', 'credito', 'de', 'deb', 'debito', 'devolucao', 'doc', 'efetuada', 'efetuado', 'em', 'emitido', 'enviada',
+  'enviado', 'est', 'estabelecimento', 'estornada', 'estorno', 'internacional', 'nacional', 'no', 'na', 'pagamento', 'pagto',
+  'para', 'pgto', 'pix', 'qr', 'qrcode', 'qrs', 'realizada', 'realizado', 'recebido', 'reembolso', 'saida', 'ted', 'titulo',
+  'transf', 'transferencia', 'via',
 ]);
 const TRAILING_NOISE = new Set(['br', 'bra', 'brasil', 'com', 'eireli', 'epp', 'ltda', 'me', 'sa']);
 const DROPPED = new Set(['www', 'http', 'https', 'help', 'ltda', 'eireli', 'epp', 'filial', 'lj']);
@@ -34,6 +35,8 @@ const SYNONYMS = [
   ['lanchonete', /^lanch\w*$/],
   ['pizzaria', /^pizz\w*$/],
 ];
+// "IFD*RESTAURANTE SABOR" é o pedido que a pessoa anota como "ifood".
+const IFOOD_ORDER = /(?:^|\s)(?:ifd|ifood)\s*\*/;
 const CITY_COUNTRY = /\b(?:sao paulo|rio de janeiro|belo horizonte|porto alegre|curitiba|brasilia|salvador|fortaleza|recife|osasco|barueri|campinas|guarulhos|florianopolis|goiania)\s+(?:br|bra|brasil)\s*$/;
 
 const INSTALLMENT_PATTERNS = [
@@ -141,6 +144,10 @@ function tokensMatch(a, b) {
   return (short.length >= 4 && long.startsWith(short)) || (short.length >= 5 && long.includes(short));
 }
 
+function isFoodOrder(description, otherKey) {
+  return otherKey === 'ifood' && IFOOD_ORDER.test(normalizeText(description));
+}
+
 // 0 = nada em comum, 1 = mesmo estabelecimento.
 function merchantSimilarity(a, b) {
   const keyA = merchantKey(a);
@@ -150,7 +157,7 @@ function merchantSimilarity(a, b) {
     return 0;
   }
 
-  if (keyA === keyB) {
+  if (keyA === keyB || isFoodOrder(a, keyB) || isFoodOrder(b, keyA)) {
     return 1;
   }
 

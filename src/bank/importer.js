@@ -4,7 +4,7 @@ const { addMonthsIso } = require('../bot/card-cycle');
 const { fromCents, toCents } = require('../bot/finance-utils');
 const { isShared } = require('../services/transaction-store');
 const { daysBetween } = require('./classify');
-const { installmentOf, purchaseDate } = require('./match');
+const { installmentOf, purchaseDate, roundingOf } = require('./match');
 const { merchantKey, merchantLabel, sameMerchant } = require('./merchant');
 const { shortHash } = require('./pluggy-client');
 
@@ -81,6 +81,7 @@ function createImporter({ expenses = [], monthKeyOf, now, source = 'banco', tag 
   const plans = existingPlans(expenses);
   const newPlans = [];
   const adjusted = [];
+  const connected = [];
   const timestamp = now.toISOString();
 
   function baseExpense(item) {
@@ -127,16 +128,44 @@ function createImporter({ expenses = [], monthKeyOf, now, source = 'banco', tag 
   // Liga um lançamento que já existia à movimentação, sem mexer em nome ou categoria.
   // O valor anotado sem os centavos passa a ser o do banco, menos na conta dividida.
   function connect(expense, item) {
+    const gap = Math.abs(toCents(expense.value) - toCents(item.valor));
+
     changes[`${expense.path}/${link}`] = item.key;
     changes[`${expense.path}/conta`] = item.conta;
     changes[`${expense.path}/contaId`] = item.contaId || expense.contaId || null;
 
-    if (toCents(expense.value) !== toCents(item.valor) && !isShared(expense)) {
+    if (gap && !isShared(expense)) {
       changes[`${expense.path}/value`] = item.valor;
+    }
+
+    // Centavos de diferença entre parcelas são do banco, não de quem anotou.
+    if (gap > (item.parcela?.total || 0) && !isShared(expense)) {
       adjusted.push({ antes: Number(expense.value), desc: expense.desc, valor: item.valor });
     }
 
+    connected.push({ expense, item });
     remember(item);
+  }
+
+  // Quem arredondou o total errou todas as parcelas: as que ainda vêm seguem o valor cobrado.
+  function adjustNextInstallments() {
+    const paths = new Set(connected.map(({ expense }) => expense.path));
+    const latest = new Map();
+
+    connected.filter(({ expense, item }) => item.parcela && expense.parcelaId && !isShared(expense)).forEach((entry) => {
+      const { num } = latest.get(entry.expense.parcelaId)?.item.parcela || { num: 0 };
+
+      if (entry.item.parcela.num > num) {
+        latest.set(entry.expense.parcelaId, entry);
+      }
+    });
+    latest.forEach(({ item: { parcela, valor } }, id) => {
+      expenses.filter((next) => next.parcelaId === id && Number(next.parcelaNum) > parcela.num && !next[link] &&
+        !paths.has(next.path) && Math.abs(toCents(next.value) - toCents(valor)) > parcela.total &&
+        roundingOf(next, toCents(valor), parcela.total)).forEach((next) => {
+        changes[`${next.path}/value`] = valor;
+      });
+    });
   }
 
   function remember(item) {
@@ -154,7 +183,7 @@ function createImporter({ expenses = [], monthKeyOf, now, source = 'banco', tag 
     changes[`gastos/${monthKeyOf(item.data)}/${expenseId(item)}`] = expense;
     remember(item);
 
-    return expense;
+    return { ...expense, id: expenseId(item) };
   }
 
   // O banco confirmou uma parcela prevista: vale a cobrança real, com o nome e a categoria já escolhidos.
@@ -173,6 +202,7 @@ function createImporter({ expenses = [], monthKeyOf, now, source = 'banco', tag 
   function finish() {
     const planned = [];
 
+    adjustNextInstallments();
     newPlans.forEach((plan) => {
       const { last } = plan;
 

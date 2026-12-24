@@ -1,10 +1,11 @@
 'use strict';
 
 const { daysBetween, isBillDescription } = require('../bank/classify');
+const { bestFirst } = require('../bank/match');
 const { isCardPurchase, isImported } = require('../services/transaction-store');
 const { nameMatches } = require('./annual-expense');
 const { addDaysIso } = require('./card-cycle');
-const { closeness, looksRepeated } = require('./duplicate-finder');
+const { compareExpenses } = require('./duplicate-finder');
 const { MONEY_TEXT, formatCents, formatDateBr, formatMoney, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { normalizeText } = require('./text-utils');
 const { sessionTag } = require('./user-data');
@@ -236,12 +237,16 @@ function createExpenseGuard({ dateUtils, financeData, findBillPayment = async ()
     const expenses = await financeData.listExpenses(sessionTag(session), {
       from: addDaysIso(manual.date, -TWIN_DAYS), to: manual.date,
     });
-    const twins = expenses.filter((other) => isImported(other) && !other.previsto && looksRepeated(manual, other));
-    const twin = twins.find((other) => closeness(manual, other) === 'exact') || twins[0];
+    const [twin] = expenses.filter((other) => isImported(other) && !other.previsto)
+      .map((other) => ({ ...compareExpenses(manual, other), other })).filter(({ tipo }) => tipo).sort(bestFirst);
 
-    return twin
-      ? `⚠️ ${closeness(manual, twin) === 'exact' ? 'Esse valor' : `Uma compra de ${formatMoney(twin.value)}`} já ${twin.origem === 'banco' ? 'veio do banco' : 'veio da fatura'} em ${formatDateBr(twin.date).slice(0, 5)} como *${twin.desc}*. Se for a mesma compra, envie *revisar*.`
-      : '';
+    if (!twin) {
+      return '';
+    }
+
+    const { other, rounding } = twin;
+
+    return `⚠️ ${rounding ? `Uma compra de ${formatMoney(other.value)}` : 'Esse valor'} já ${other.origem === 'banco' ? 'veio do banco' : 'veio da fatura'} em ${formatDateBr(other.date).slice(0, 5)} como *${other.desc}*. Se for a mesma compra, envie *revisar*.`;
   }
 
   return { askMissing, beforeExpense, completeExpense, duplicateWarning, process, replyBill, withCard };

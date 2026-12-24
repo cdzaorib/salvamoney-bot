@@ -51,7 +51,7 @@ O bot procura nos três últimos meses, com ou sem banco conectado:
 
 - o mesmo parcelamento ou a mesma parcela lançados duas vezes;
 - a compra anotada inteira e também em parcelas;
-- a mesma compra anotada à mão e trazida pelo banco ou pela fatura em CSV, mesmo que a pessoa tenha arredondado o valor;
+- a mesma compra anotada à mão e trazida pelo banco ou pela fatura em CSV, mesmo que a pessoa tenha arredondado o valor, usado outro nome ou anotado dias depois. Ficam o nome e a categoria que ela escolheu, com o valor exato;
 - a conta anotada inteira e depois dividida com alguém. Nesse caso, o bot pergunta logo depois da divisão;
 - a mesma mensagem enviada duas vezes em poucos minutos;
 - duas cobranças iguais do mesmo lugar no mesmo dia, para conferir com a loja;
@@ -192,7 +192,7 @@ Antes do envio, o bot confere cada valor, porcentagem e taxa do texto. Se algum 
 - `simular compra 1200 em 6x gastos 1800 guardando 500 ou à vista 1100` compara o custo total e a folga mês a mês. Inclua gastos habituais sem as parcelas já cadastradas, que já entram na projeção. Sem `gastos`, o bot usa a média de dois ou três meses fechados com lançamentos. Sem `guardando`, usa a meta cadastrada em cada mês. Acrescente `mês que vem` após `6x` para deslocar a primeira parcela. O orçamento cadastrado vira um segundo limite da simulação.
 - `acompanhar PETR4` salva um código e `minha lista de ações` abre a lista com a página oficial de empresas da B3. `parar de acompanhar PETR4` remove o código. A lista serve para consultar demonstrações e fatos relevantes.
 - `gastos do banco` consulta a conexão cadastrada para aquele titular. [Configuração do Meu Pluggy](pluggy-preview.md).
-- `prévia fatura` aceita um CSV UTF-8 anexado com essa legenda, quando o webhook da Evolution entrega o Base64, ou colado abaixo do comando. Use `data;descricao;valor` com compras positivas. A prévia exclui créditos, pagamentos, repetições e possíveis duplicatas por data e valor, e mostra o valor exato do que você anotou arredondado. Confira as linhas e responda *SIM* ou use o código da resposta para confirmar. A prévia fica em memória por 15 minutos. Para voltar atrás: `desfazer importação`.
+- `prévia fatura` aceita um CSV UTF-8 anexado com essa legenda, quando o webhook da Evolution entrega o Base64, ou colado abaixo do comando. Use `data;descricao;valor` com compras positivas. A prévia exclui créditos, pagamentos, repetições e possíveis duplicatas por data e valor, e mostra o valor exato do que você anotou arredondado. Compra devolvida na própria fatura não entra; se ela já estava nos seus gastos, o bot pergunta se é para tirar. Confira as linhas e responda *SIM* ou use o código da resposta para confirmar. A prévia fica em memória por 15 minutos. Para voltar atrás: `desfazer importação`.
 - `quanto posso gastar saldo 1000 extras 150 guardando 200` calcula a folga a partir do saldo informado hoje e do próximo dia de pagamento cadastrado. Considere em “extras” as contas que ainda não estão no SalvaMoney.
 
 ## Qwen por Ollama

@@ -63,6 +63,22 @@ function parseSyncCommand(text) {
   return /^(?:meus )?gastos do banco$|^meu mes no banco$/.test(command) ? { action: 'summary' } : null;
 }
 
+// De qual lançamento depende cada movimentação conferida. Quem apagou ou juntou o gasto depois
+// não o vê voltar ao desfazer, e pergunta já respondida não é refeita.
+function ownersOf(changes) {
+  const owners = new Map();
+
+  Object.entries(changes).forEach(([path, value]) => {
+    const key = path.endsWith('/bancoId') ? value : path.startsWith('gastos/') && value?.bancoId;
+
+    if (key) {
+      owners.set(`banco/movimentos/${key}`, path.replace(/\/bancoId$/, ''));
+    }
+  });
+
+  return (path) => (path.startsWith('revisao/pendentes/') ? path : owners.get(path) || null);
+}
+
 // O que a pessoa anotou sem os centavos e agora tem o valor certo.
 function exactValues(adjusted, source) {
   const shown = adjusted.slice(0, 3).map(({ antes, desc, valor }) => `${desc} ${formatShort(toCents(antes))} → ${formatMoney(valor)}`);
@@ -156,7 +172,11 @@ function createBankSyncService({
       'banco/estado/ate': snapshot.to,
       'banco/estado/iniciadoEm': plan.state.iniciadoEm || now().toISOString(),
       'banco/estado/sincronizadoEm': now().toISOString(),
-    }, changed ? { undoPath: UNDO_PATH, undoInfo: { importadas: plan.importadas.length, ligadas: plan.ligadas } } : {});
+      // Com a autorização renovada, o histórico anterior aponta para ids que não existem mais.
+      ...(plan.renovadas && !changed ? { [UNDO_PATH]: null } : {}),
+    }, changed ? {
+      ownerOf: ownersOf(plan.changes), undoInfo: { importadas: plan.importadas.map(({ id }) => id), ligadas: plan.ligadas }, undoPath: UNDO_PATH,
+    } : {});
   }
 
   function unavailableMessage(snapshot) {
@@ -395,6 +415,7 @@ function createBankSyncService({
       return 'Não há conciliação recente para desfazer.';
     }
 
+    const removed = Object.values(record.importadas || {}).filter((id) => record.apagados.includes(id)).length;
     const { automatica } = (await financeData.read(tag, 'banco/estado')) || {};
 
     if (automatica) {
@@ -402,8 +423,8 @@ function createBankSyncService({
     }
 
     return [
-      record.importadas
-        ? `↩️ Desfiz a última conciliação: ${plural(record.importadas, 'compra saiu', 'compras saíram')} do SalvaMoney. O que você anotou à mão continua lá.`
+      removed
+        ? `↩️ Desfiz a última conciliação: ${plural(removed, 'compra saiu', 'compras saíram')} do SalvaMoney. O que você anotou à mão continua lá.`
         : '↩️ Desfiz a última conciliação. O que você anotou voltou a ficar como antes.',
       ...(automatica ? ['Desliguei também a conciliação automática para ela não lançar tudo de novo.'] : []),
     ].join('\n');

@@ -53,6 +53,15 @@ test('estabelecimento é o mesmo com intermediador, filial, parcela, data ou nom
   assert.equal(sameMerchant('uber', 'UBER *EATS'), false);
 });
 
+test('pedido do iFood e nome de estorno levam à mesma loja', () => {
+  assert.equal(merchantLabel('COMPRA DEBITO IFD*RESTAURANTE SABOR'), 'Restaurante Sabor');
+  assert.ok(sameMerchant('ifood', 'IFD*RESTAURANTE SABOR'));
+  assert.ok(sameMerchant('Restaurante Sabor', 'IFD*RESTAURANTE SABOR'));
+  assert.equal(sameMerchant('ifood', 'RESTAURANTE SABOR'), false);
+  assert.equal(merchantLabel('ESTORNO DE COMPRA LOJA AZUL'), 'Loja Azul');
+  assert.equal(merchantKey('ESTORNO'), '');
+});
+
 test('o nome salvo continua casando com a mesma linha do extrato', () => {
   ['MP *MERCADOLIVRE', 'UBER *TRIP HELP.UBER.COM', 'C&A MODAS', '7 ELEVEN', 'PIX ENVIADO - MARIA DA SILVA', 'DEB AUT CLARO',
     'IFD*RESTAURANTE DO ZE', 'AmazonPrimeBR', 'HBO MAX', '99* POP 12DEZ'].forEach((description) => {
@@ -163,13 +172,35 @@ test('valor anotado sem os centavos é a mesma compra; na dúvida, pergunta', ()
   assert.deepEqual(outcome(market({ date: '2026-12-13' }), expense('mercado', 92)), [[], [9235], []]);
   assert.deepEqual(outcome(card('LOJA XPTO', 7990), expense('presente', 80)), [[], [7990], []]);
   assert.deepEqual(outcome(market(), expense('mercado', 90)), [[], [9235], []]);
-  assert.deepEqual(outcome(card('RESTAURANTE SABOR', 3247), { ...lunch, value: 30 }), [[], [], [3247]]);
+  assert.deepEqual(outcome(card('RESTAURANTE SABOR', 3247), { ...lunch, value: 30 }), [[], [3247], []]);
   // Outro tipo de gasto, valor distante e dois restaurantes parecidos no dia.
   assert.deepEqual(outcome(card('POSTO SHELL', 3247), lunch), [[], [], [3247]]);
   assert.deepEqual(outcome(market(), expense('mercado', 80)), [[], [], [9235]]);
   assert.deepEqual(outcome([card('REST AZUL', 3247), card('REST VERDE', 3190)], lunch), [[], [3247, 3190], []]);
   // O valor exato fica com quem tem o valor exato.
   assert.deepEqual(outcome([card('UBER *TRIP', 1540), card('UBER *TRIP', 1500)], expense('uber', 15)), [[1500], [], [1540]]);
+});
+
+test('gasto anotado dias depois, com o nome que a pessoa dá, vira pergunta e não compra nova', () => {
+  const asked = (row, ...expenses) => run([row], expenses).duvidas.map(({ tipo }) => tipo);
+  const dinner = card('RESTAURANTE SABOR', 6767, { date: '2026-12-07' });
+  const food = { cat: 'Alimentação' };
+
+  assert.deepEqual(asked(dinner, expense('janta', 67.67, food)), ['duplicada']);
+  assert.deepEqual(asked(dinner, expense('janta', 68, food)), ['duplicada']);
+  assert.deepEqual(asked(dinner, expense('janta', 70, food)), ['duplicada']);
+  // Cerveja no bar cabe em Alimentação e em Lazer; gasolina, não.
+  assert.deepEqual(asked(card('BAR DO LUIZ', 9592, { date: '2026-12-07' }), expense('cerveja', 96, food)), ['duplicada']);
+  assert.deepEqual(asked(dinner, expense('gasolina', 68, { cat: 'Transporte' })), []);
+});
+
+test('parcelamento anotado pelo total redondo casa com as parcelas do banco', () => {
+  const sofa = (value, total) => expense('sofá', value, { cat: 'Moradia', parcelaId: 'p', parcelaNum: 1, parcelaTotal: total });
+  const linked = (cents, saved) => run([card('CASAS BAHIA', cents, { parcela: { num: 1, total: saved.parcelaTotal } })], [saved]).ligacoes.length;
+
+  // "3011 em 2x" são duas de R$ 1.505,50; o banco cobra R$ 1.505,64.
+  assert.equal(linked(150564, sofa(1505.5, 2)), 1);
+  assert.equal(linked(150564, sofa(1300, 2)), 0);
 });
 
 test('conta dividida é reconhecida pelo valor cheio que saiu do banco', () => {
@@ -234,6 +265,27 @@ test('estorno anula a compra do período ou pergunta sobre a que já estava lan�
 
   assert.deepEqual([together.novas.length, together.duvidas.length], [0, 0]);
   assert.equal(saved.duvidas[0].tipo, 'estorno');
+});
+
+test('estorno encontra a compra anotada de cabeça e deixa as outras em paz', () => {
+  const purchase = card('SUPERMERCADO BOM DIA', 9235);
+  const refund = card('ESTORNO SUPERMERCADO BOM DIA', 9235, { date: '2026-12-15', flow: 'entrada' });
+  const noted = expense('mercado', 92);
+  const both = run([purchase, refund], [noted]);
+
+  assert.deepEqual(both.duvidas.map(({ candidatos, compra, tipo }) => [tipo, candidatos, compra.ligada]), [['estorno', [noted], true]]);
+  assert.deepEqual(both.novas, []);
+
+  // Duas compras iguais e uma devolvida: a anotação fica com a que valeu.
+  const twice = run([purchase, card('SUPERMERCADO BOM DIA', 9235), refund], [noted]);
+
+  assert.deepEqual([twice.ligacoes.length, twice.duvidas.length, twice.novas.length, twice.anuladas.length], [1, 0, 0, 1]);
+
+  // A compra já tinha sido conferida em outro dia.
+  const [known, back] = classifyMovements([purchase, refund]);
+  const later = reconcile({ expenses: [{ ...noted, bancoId: known.key }], known: [{ expense: noted, row: known }], linkState: () => 'ocupado', rows: [back] });
+
+  assert.deepEqual(later.duvidas.map(({ candidatos, compra }) => [candidatos, compra]), [[[noted], null]]);
 });
 
 test('lançamento já ligado a outra movimentação não esconde uma compra nova igual', () => {

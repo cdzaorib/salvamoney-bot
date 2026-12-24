@@ -1,5 +1,6 @@
 'use strict';
 
+const { isRefundDescription } = require('../bank/classify');
 const { parseBrlCents } = require('./brl-cents');
 const { normalizeText } = require('./text-utils');
 
@@ -11,7 +12,8 @@ const HEADERS = {
   amount: ['valor', 'amount', 'valor brl'],
   type: ['tipo', 'type'],
 };
-const NON_EXPENSE = /^(?:pagamento (?:da |de )?fatura|pagamento recebido|recebemos seu pagamento|estorno\b|credito em fatura\b)/;
+const BILL_PAYMENT = /^(?:pagamento (?:da |de )?fatura|pagamento recebido|recebemos seu pagamento)/;
+const CREDIT = /^(?:estorno|credito em fatura)\b/;
 
 function decodeAttachment(base64) {
   if (typeof base64 !== 'string' || base64.length > Math.ceil(MAX_BYTES / 3) * 4 ||
@@ -92,6 +94,7 @@ function parseInvoiceCsv(source) {
   if (['date', 'description', 'amount'].some((key) => cols[key] === -1)) return null;
 
   const rows = [];
+  const credits = [];
   let excluded = 0;
   let invalid = 0;
   for (const fields of records) {
@@ -99,13 +102,19 @@ function parseInvoiceCsv(source) {
     const description = fields[cols.description]?.replace(/\s+/g, ' ').trim();
     const amount = fields[cols.amount] ?? '';
     const type = normalizeText(fields[cols.type] || '');
-    const credit = /^(?:credito|estorno|pagamento|transferencia|refund|credit|payment)$/.test(type);
+    const label = normalizeText(description || '');
+    const isPayment = BILL_PAYMENT.test(label) || /^(?:pagamento|transferencia|payment)$/.test(type);
+    const isCredit = amount.startsWith('-') || CREDIT.test(label) || /^(?:credito|estorno|refund|credit)$/.test(type);
     const knownType = !type || /^(?:compra|debito|despesa|purchase|debit)$/.test(type);
-    if (amount.startsWith('-') || credit || NON_EXPENSE.test(normalizeText(description || ''))) {
+    const absolute = amount.replace(/^-\s*/, '');
+    const cents = parseBrlCents(/^\d+\.\d{1,2}$/.test(absolute) ? absolute.replace('.', ',') : absolute);
+    if (isPayment || isCredit) {
       excluded += 1;
+      if (!isPayment && date && description && cents) {
+        credits.push({ date, description, cents, named: isRefundDescription(description) || /^(?:estorno|refund)$/.test(type) });
+      }
       continue;
     }
-    const cents = parseBrlCents(/^\d+\.\d{1,2}$/.test(amount) ? amount.replace('.', ',') : amount);
     if (fields.length !== head.length || !date || !description || description.length > 100 ||
         !cents || cents > 100000000 || !knownType) {
       invalid += 1;
@@ -113,7 +122,10 @@ function parseInvoiceCsv(source) {
     }
     rows.push({ date, description, cents });
   }
-  return { rows, excluded, invalid };
+  // Só o sinal de menos não basta: há bancos que exportam as próprias compras com valor negativo.
+  const refunds = credits.filter(({ named }) => named || credits.length <= rows.length)
+    .map(({ named: _named, ...row }) => row);
+  return { rows, refunds, excluded, invalid };
 }
 
 module.exports = { decodeAttachment, parseInvoiceCsv };

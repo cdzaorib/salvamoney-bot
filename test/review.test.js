@@ -191,16 +191,63 @@ test('avisa na hora quando o gasto digitado já veio do banco', async () => {
 
 test('gasto digitado sem os centavos também é comparado com o que já veio do banco', async () => {
   const fromBankAt = (id, desc, value, cat) => expense(id, desc, value, '2026-12-22', { bancoId: id, cat, origem: 'banco' });
-  const { ids, say } = setup({
+  const { ids, say, userValue } = setup({
     ...fromBankAt('m', 'Supermercado Bom Dia', 92.35, 'Alimentação'), ...fromBankAt('r', 'Restaurante Sabor', 32.47, 'Alimentação'),
   });
 
   assert.match(await say(ana, 'mercado 92'), /Uma compra de R\$ 92,35 já veio do banco em 22\/12 como \*Supermercado Bom Dia\*/);
   assert.doesNotMatch(await say(ana, 'remédio 32'), /veio do banco/);
   assert.match(await say(ana, 'revisar'), /1 de 1.*R\$ 92,35 · veio do banco|1 de 1.*R\$ 92,00 · anotado por você/s);
-  assert.match(await say(ana, 'sim'), /tirei R\$ 92,00 repetidos/);
+  assert.match(await say(ana, 'sim'), /tirei R\$ 92,35 repetidos/);
   assert.equal(ids().length, 3);
-  assert.ok(ids().includes('m'));
+  assert.ok(!ids().includes('m'));
+
+  // Fica o nome que a pessoa deu, com o valor e o vínculo do banco.
+  const { bancoId, value } = Object.values(userValue(ana, 'gastos/2026_11')).find((item) => item?.desc === 'mercado');
+
+  assert.deepEqual([bancoId, value], ['m', 92.35]);
+});
+
+test('a mesma mensagem mandada duas vezes é percebida mesmo depois de o banco acertar os centavos', () => {
+  assert.deepEqual(find({
+    ...expense('a', 'cinema', 67.89, '2026-12-20', { bancoId: 'k', conta: 'cartao' }), ...expense('b', 'cinema', 68, '2026-12-20'),
+  }), [['gasto_repetido', ['a', 'b']]]);
+  // Duas corridas parecidas em horários diferentes são duas corridas.
+  assert.deepEqual(find({
+    ...expense('a', 'uber', 15.4, '2026-12-20', { bancoId: 'k', cat: 'Transporte' }),
+    ...expense('b', 'uber', 15, '2026-12-20', { cat: 'Transporte', createdAt: '2026-12-20T21:00:00.000Z' }),
+  }), []);
+
+  const dates = ['2026-12-10', '2027-01-10'];
+
+  assert.deepEqual(find({
+    ...plan('p1', 'sofá', 1505.64, 2, dates, { bancoId: 'k1' }), ...plan('p2', 'sofá', 1505.5, 2, dates),
+  })[0], ['parcelamento_repetido', ['p1_1', 'p2_1']]);
+});
+
+test('gasto anotado depois do banco, com outro nome, aparece na revisão', () => {
+  const fromBank = expense('r', 'Restaurante Sabor', 67.67, '2026-12-17', { bancoId: 'r', cat: 'Alimentação', origem: 'banco' });
+  const food = { cat: 'Alimentação' };
+
+  assert.deepEqual(find({ ...fromBank, ...expense('n', 'janta', 67.67, '2026-12-20', food) }), [['gasto_repetido', ['r', 'n']]]);
+  assert.deepEqual(find({ ...fromBank, ...expense('n', 'janta', 70, '2026-12-20', food) }), [['gasto_repetido', ['r', 'n']]]);
+  assert.deepEqual(find({ ...fromBank, ...expense('n', 'gasolina', 68, '2026-12-20', { cat: 'Transporte' }) }), []);
+});
+
+test('o que já foi respondido não esconde outra repetida nem volta no mês seguinte', () => {
+  const twins = { ...expense('a', 'mercado', 80, '2026-12-20'), ...expense('b', 'mercado', 80, '2026-12-20') };
+  const [first] = findDuplicates(Object.entries(twins).map(([id, item]) => ({ id, ...item })));
+  const ignored = { [first.id]: '2026-12-21' };
+
+  assert.deepEqual(find(twins, { ignored }), []);
+  assert.equal(find({ ...twins, ...expense('c', 'mercado', 80, '2026-12-20') }, { ignored }).length, 1);
+
+  // O caso é do parcelamento: a pergunta tem o mesmo identificador com menos parcelas carregadas.
+  const dates = ['2026-11-10', '2026-12-10', '2027-01-10'];
+  const plans = { ...plan('tv1', 'TV', 400, 3, dates), ...plan('tv2', 'tv', 400, 3, dates) };
+  const idOf = (from) => findDuplicates(Object.entries(plans).filter(([, { date }]) => date >= from).map(([id, item]) => ({ id, ...item })))[0].id;
+
+  assert.equal(idOf('2026-11-01'), idOf('2026-12-01'));
 });
 
 test('ao juntar com a fatura em CSV, fica o nome anotado e o valor exato', async () => {
@@ -225,7 +272,7 @@ test('fatura em CSV pergunta sobre a possível repetida e reserva as parcelas se
   ].join('\n'));
 
   assert.match(preview, /1 compra\(s\) nova\(s\) · R\$ 120,00/);
-  assert.match(preview, /Possíveis duplicatas para você confirmar: 1/);
+  assert.match(preview, /Para você confirmar: 1/);
   assert.match(await say(ana, 'sim'), /Importei 1 compra.*É a mesma compra\?.*Fatura: 12\/12/s);
   assert.match(await say(ana, '1'), /gasolina\* fica uma vez só/);
   assert.equal(ids().length, 4);
@@ -259,6 +306,56 @@ test('fatura só com compras já anotadas mostra os centavos antes de acertar e 
   assert.doesNotMatch(await say(ana, csv), /SIM/);
   assert.match(await say(ana, 'desfazer importação'), /voltou a ficar como antes/);
   assert.equal(value(), 92);
+});
+
+test('compra devolvida na própria fatura não entra, e a já anotada vira pergunta', async () => {
+  const csv = [
+    'prévia fatura', 'data;descricao;valor', '10/12/2026;LOJA TENIS;300,00', '15/12/2026;Estorno de Loja Tenis;-300,00',
+    '12/12/2026;LIVRARIA AZUL;60,00', '20/12/2026;Pagamento recebido;-900,00',
+  ].join('\n');
+  const fresh = setup({});
+
+  assert.match(await fresh.say(ana, csv), /1 compra\(s\) nova\(s\) · R\$ 60,00.*Não entram, porque a loja devolveu: LOJA TENIS R\$ 300,00/s);
+  await fresh.say(ana, 'sim');
+  assert.equal(fresh.ids().length, 1);
+
+  const noted = setup({ ...expense('t', 'tênis', 300, '2026-12-10') });
+
+  await noted.say(ana, csv);
+  assert.match(await noted.say(ana, 'sim'), /O banco devolveu esta compra\?.*📝 Compra: 10\/12 · tênis · R\$ 300,00/s);
+  assert.match(await noted.say(ana, 'sim'), /Tirei \*tênis\*/);
+  assert.ok(!noted.ids().includes('t'));
+});
+
+test('fatura exportada com as compras negativas não é confundida com devolução', async () => {
+  const { ids, say } = setup({ ...expense('m', 'mercado', 92.35, '2026-12-10'), ...expense('l', 'livraria', 60, '2026-12-12') });
+  const answer = await say(ana, 'prévia fatura\ndata;descricao;valor\n10/12/2026;Mercado Bom Dia;-92,35\n12/12/2026;Livraria Azul;-60,00\n20/12/2026;Pagamento recebido;900,00');
+
+  assert.match(answer, /0 compra\(s\) nova\(s\).*Para você confirmar: 0/s);
+  assert.deepEqual(ids(), ['l', 'm']);
+});
+
+test('linha da fatura que o banco já trouxe não é perguntada de novo', async () => {
+  const { fetchImpl } = fakePluggy({ accounts: [CARD, BANK], pages: [[onCard('a', 'RESTAURANTE SABOR', 29.92, '2026-12-20')]] });
+  const { ids, say } = setup({}, { env: connectedEnv(ana), fetchImpl });
+
+  await say(ana, 'almoço 29,92');
+  assert.match(await say(ana, 'conciliar banco'), /É a mesma compra\?/);
+  await say(ana, 'sim');
+  assert.match(await say(ana, 'prévia fatura\ndata;descricao;valor\n20/12/2026;Restaurante Sabor;29,92'),
+    /0 compra\(s\) nova\(s\).*Já registradas ou repetidas no CSV: 1\. Para você confirmar: 0/s);
+  assert.equal(ids().length, 1);
+});
+
+test('responder "são diferentes" ao banco vale também para a revisão', async () => {
+  const { fetchImpl } = fakePluggy({ accounts: [CARD, BANK], pages: [[onCard('a', 'LOJA XPTO', 80, '2026-12-21')]] });
+  const { ids, say } = setup({}, { env: connectedEnv(ana), fetchImpl });
+
+  await say(ana, 'presente 80');
+  assert.match(await say(ana, 'conciliar banco'), /É a mesma compra\?/);
+  assert.match(await say(ana, '2'), /como compra separada/);
+  assert.equal(ids().length, 2);
+  assert.match(await say(ana, 'revisar'), /Não encontrei compra repetida/);
 });
 
 test('a mesma compra vinda da fatura e depois do banco fica uma vez só', async () => {

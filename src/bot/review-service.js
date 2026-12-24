@@ -189,9 +189,10 @@ function describeIssue(issue) {
   }
 }
 
+// Conta dividida e cobrança têm acertos ligados a elas; nunca são as descartadas. Depois vale o que
+// a pessoa anotou, com o nome e a categoria que ela escolheu: do banco vêm o vínculo e o valor.
 function keepScore(expense) {
-  // Conta dividida e cobrança têm acertos ligados a elas; nunca são as descartadas.
-  return (isShared(expense) ? 100 : 0) + (expense.parcelaId ? 20 : 0) +
+  return (isShared(expense) ? 100 : 0) + (expense.parcelaId ? 20 : 0) + (isImported(expense) ? 0 : 15) +
     (expense.bancoId ? 10 : 0) + (expense.previsto ? -5 : 0);
 }
 
@@ -211,7 +212,8 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
   function issuesFrom({ expenses, ignored, pending, preferences }) {
     const byPath = new Map(expenses.map((expense) => [expense.path, expense]));
     const fromBank = Object.entries(pending).flatMap(([key, item]) => {
-      const free = (expense) => expense && (!expense.bancoId || ['estorno', 'sumiu'].includes(item.tipo));
+      const link = item?.origem === 'fatura_csv' ? 'faturaId' : 'bancoId';
+      const free = (expense) => expense && (!expense[link] || ['estorno', 'sumiu'].includes(item.tipo));
       const itens = Object.values(item?.candidatos || {}).map((path) => byPath.get(path)).filter(free);
 
       return item?.data ? [{ cents: toCents(item.valor), id: key, item: { ...item, key }, itens, tipo: item.tipo }] : [];
@@ -284,8 +286,9 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
     }
 
     const confirmed = ({ itens }) => itens.filter(({ bancoId }) => bancoId).length;
-    // O parcelamento dividido com alguém fica sempre; sem isso, vale o que o banco mais confirmou.
-    const [keep, drop] = (isShared(b.itens[0]) - isShared(a.itens[0]) || confirmed(b) - confirmed(a)) > 0 ? [b, a] : [a, b];
+    // Mesma ordem de `keepScore`; entre dois iguais, fica o que o banco mais confirmou.
+    const [keep, drop] = (isShared(b.itens[0]) - isShared(a.itens[0]) || isImported(a.itens[0]) - isImported(b.itens[0]) ||
+      confirmed(b) - confirmed(a)) > 0 ? [b, a] : [a, b];
     let removed = 0;
 
     drop.itens.forEach((expense) => {
@@ -325,19 +328,41 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
       }).length;
   }
 
+  // Quem respondeu que são compras diferentes não ouve a mesma pergunta quando elas estiverem lado a lado.
+  function ignoreAnswered(changes, asked, expenses) {
+    const added = Object.entries(changes).filter(([path, value]) => value && path.startsWith('gastos/'))
+      .map(([path, value]) => ({ ...value, id: path.split('/').pop(), path }));
+
+    asked.forEach((expense) => {
+      const known = expense.parcelaId ? expenses.filter(({ parcelaId }) => parcelaId === expense.parcelaId) : [expense];
+
+      findDuplicates([...known, ...added]).forEach(({ id }) => {
+        changes[`revisao/ignorados/${id}`] = today();
+      });
+    });
+  }
+
   async function resolvePending(tag, issue, action, target, expenses) {
     const { item, itens, tipo } = issue;
     const fromBank = item.origem !== 'fatura_csv';
     const changes = { [`revisao/pendentes/${item.key}`]: null };
     const chosen = itens.find(({ id }) => id === target) || itens[0];
     const leaveOut = () => {
-      if (fromBank) {
-        changes[`banco/movimentos/${item.key}`] = record(item, 'fora');
+      if (!fromBank) {
+        return;
+      }
+
+      changes[`banco/movimentos/${item.key}`] = record(item, 'fora');
+
+      // A compra devolvida sai junto com o estorno, menos quando ela é a anotação que fica.
+      if (item.compra && (action === 'remover' || !item.compra.ligada)) {
+        changes[`banco/movimentos/${item.compra.key}`] = record(item.compra, 'fora');
       }
     };
 
     if (action === 'diferente' || action === 'gasto') {
       Object.assign(changes, importChanges(tag, item, expenses));
+      ignoreAnswered(changes, itens, expenses);
 
       if (action === 'gasto') {
         Object.assign(changes, rules.changesFor(item.desc, { natureza: TIPOS.GASTO }));

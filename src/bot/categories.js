@@ -38,6 +38,34 @@ const CATEGORIAS = {
     'hortifruti',
     'lanchonete',
     'rappi',
+    'acougue',
+    'agua de coco',
+    'agua mineral',
+    'bolo',
+    'cachorro quente',
+    'cerveja',
+    'chope',
+    'chopp',
+    'coxinha',
+    'esfiha',
+    'esfirra',
+    'frango',
+    'fruta',
+    'hot dog',
+    'janta',
+    'marmitex',
+    'mercearia',
+    'pao',
+    'pipoca',
+    'refrigerante',
+    'sacolao',
+    'salgadinho',
+    'suco',
+    'sushi',
+    'tapioca',
+    'verdura',
+    'vinho',
+    'vinhos',
   ],
   Transporte: [
     'combustivel',
@@ -106,6 +134,7 @@ const CATEGORIAS = {
     'wifi',
     'moradia',
     'casa',
+    'casas bahia',
   ],
   Educacao: [
     'faculdade',
@@ -143,6 +172,9 @@ const CATEGORIAS = {
     'whey',
   ],
 };
+
+// Só valem como palavra inteira: "casaco" não é moradia, "símbolo" não é bolo, "Flavinho" não é vinho.
+const WHOLE_WORDS = new Set(['bolo', 'casa', 'vinho', 'vinhos']);
 
 const CATEGORIAS_VALIDAS = [
   'Alimentacao',
@@ -246,7 +278,7 @@ function matchWords(normalizedText, words = []) {
   for (const word of words) {
     const normalizedWord = normalizeText(word);
 
-    if (normalizedWord.length <= 3) {
+    if (normalizedWord.length <= 3 || WHOLE_WORDS.has(normalizedWord)) {
       if (new RegExp(`(^|\\W)${escapeRE(normalizedWord)}(\\W|$)`, 'i').test(normalizedText)) {
         return true;
       }

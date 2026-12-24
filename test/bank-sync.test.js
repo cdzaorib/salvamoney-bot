@@ -216,6 +216,9 @@ test('renovar a autorização troca os identificadores e não relança nada', as
   world.pages = [world.pages[0].map((row) => ({ ...row, accountId: `${row.accountId}2`, id: `${row.id}-novo` }))];
   assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
   assert.deepEqual(summary(expenses()), before);
+  // O histórico anterior usava os ids antigos: desfazer agora perderia as compras de vez.
+  assert.match(await say(ana, 'desfazer conciliação'), /Não há conciliação recente/);
+  assert.deepEqual(summary(expenses()), before);
 });
 
 test('pré-autorização cancelada vira pergunta depois de alguns dias', async () => {
@@ -270,6 +273,70 @@ test('estorno de compra já lançada pergunta antes de tirar dos gastos', async 
   assert.match(await say(ana, 'conciliar banco'), /O banco devolveu esta compra\?/);
   await say(ana, '1');
   assert.deepEqual(expenses(), []);
+});
+
+test('compra anotada e devolvida sai dos gastos e não volta na conferência seguinte', async () => {
+  for (const [answer, left] of [['1', []], ['2', [['2026-12-22', 'mercado', 92.35]]]]) {
+    const { expenses, say } = setup([
+      onCard('a', 'SUPERMERCADO BOM DIA', 92.35, '2026-12-21'),
+      onCard('volta', 'ESTORNO SUPERMERCADO BOM DIA', -92.35, '2026-12-22', { type: 'CREDIT' }),
+    ]);
+
+    await say(ana, 'mercado 92');
+    assert.match(await say(ana, 'conciliar banco'), /O banco devolveu esta compra\?\n↩️ Devolução: 22\/12 · Supermercado Bom Dia/);
+    await say(ana, answer);
+    assert.deepEqual(summary(expenses()), left);
+    assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
+    assert.deepEqual(summary(expenses()), left);
+  }
+});
+
+test('compra devolvida que ninguém anotou nem entra nos gastos', async () => {
+  const { expenses, say } = setup([
+    onCard('a', 'LOJA TENIS', 300, '2026-12-10'), onCard('volta', 'ESTORNO LOJA TENIS', -300, '2026-12-21', { type: 'CREDIT' }),
+  ]);
+
+  assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
+  assert.deepEqual(expenses(), []);
+});
+
+test('desfazer não devolve o que a pessoa apagou ou juntou depois', async () => {
+  const { expenses, say, world } = setup([onCard('a', 'SUPERMERCADO BOM DIA', 92.35, '2026-12-22')]);
+
+  await say(ana, 'mercado 92');
+  await say(ana, 'conciliar banco');
+  await say(ana, 'apagar mercado');
+  await say(ana, '1');
+  assert.deepEqual(expenses(), []);
+  await say(ana, 'desfazer conciliação');
+  // Antes sobrava um gasto só com o valor, sem nome nem data.
+  assert.deepEqual(expenses(), []);
+  assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
+
+  world.pages[0].push(onCard('b', 'RESTAURANTE SABOR', 67.67, '2026-12-20'));
+  await say(ana, 'conciliar banco');
+  await say(ana, 'sim');
+  await say(ana, 'janta 67,67');
+  await say(ana, 'revisar');
+  assert.match(await say(ana, 'sim'), /tirei R\$ 67,67 repetidos/);
+  // A compra do banco virou a anotação "janta", que é da pessoa e fica.
+  assert.match(await say(ana, 'desfazer conciliação'), /O que você anotou voltou a ficar como antes/);
+  assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
+  assert.deepEqual(expenses().map(({ desc, value }) => [desc, value]), [['janta', 67.67]]);
+});
+
+test('parcelas seguintes de um total arredondado acompanham o valor cobrado', async () => {
+  const { expenses, say } = setup([
+    onCard('p1', 'CASAS BAHIA 01/03', 400.33, '2026-12-22', installment(1, 3, '2026-12-22')),
+  ]);
+  const values = () => expenses().map(({ value }) => value);
+
+  await say(ana, 'comprei geladeira 1200 em 3x no cartão');
+  assert.deepEqual(values(), [400, 400, 400]);
+  await say(ana, 'conciliar banco');
+  assert.deepEqual(values(), [400.33, 400.33, 400.33]);
+  await say(ana, 'desfazer conciliação');
+  assert.deepEqual(values(), [400, 400, 400]);
 });
 
 test('modo automático lança sem perguntar e desfazer também o desliga', async () => {

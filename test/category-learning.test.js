@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { detectarCategoria } = require('../src/bot/categories');
 const { findCategory, parseCategoryCommand } = require('../src/bot/category-command');
 const { createCategoryLearningService } = require('../src/bot/category-learning-service');
 const { USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
@@ -242,4 +243,13 @@ test('se as regras não puderem ser lidas, o gasto é registrado do mesmo jeito'
 
   assert.equal(await service.learnedCategory({ tag: ana.tag }, 'Uber'), null);
   assert.deepEqual(errors, ['[categorias] falha ao ler as regras.']);
+});
+
+test('palavras de comida do dia a dia têm categoria, sem confundir quem só se parece', () => {
+  const food = ['água de coco', 'pão', 'janta', 'cerveja', 'pipoca do cinema', 'bolo da festa', 'vinho', 'frutas', 'açougue'];
+
+  assert.deepEqual(food.filter((desc) => detectarCategoria(desc) !== 'Alimentação'), []);
+  assert.equal(detectarCategoria('conta de água'), 'Moradia');
+  assert.equal(detectarCategoria('coisas de casa'), 'Moradia');
+  assert.deepEqual(['casaco', 'presente de casamento', 'presente do Flavinho', 'símbolo'].map(detectarCategoria), ['Outros', 'Outros', 'Outros', 'Outros']);
 });

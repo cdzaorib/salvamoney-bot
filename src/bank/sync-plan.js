@@ -14,7 +14,7 @@ function buildSyncPlan({
   bank = {}, categoryOf, expenses = [], monthKeyOf, natureOf, now, pending = {}, snapshot, tag, today,
 }) {
   const changes = {};
-  const records = { ...(bank?.movimentos || {}) };
+  const records = Object.fromEntries(Object.entries(bank?.movimentos || {}).filter(([, saved]) => saved));
   const rows = classifyMovements(snapshot.rows, snapshot.bills, natureOf);
   const seen = new Set(rows.map((row) => row.key));
   const linked = new Map(expenses.filter((expense) => expense.bancoId).map((expense) => [expense.bancoId, expense]));
@@ -26,7 +26,15 @@ function buildSyncPlan({
     changes[`banco/movimentos/${row.key}`] = record(itemOf(row), state);
   };
 
+  // Compra que já tem lançamento nunca entra de novo.
+  rows.filter((row) => !records[row.key] && linked.has(row.key)).forEach((row) => {
+    records[row.key] = record(itemOf(row), 'gasto');
+    remember(row, 'gasto');
+  });
+
   // Renovar a autorização troca o id de tudo. A mesma linha com id novo herda a decisão antiga.
+  let renewed = 0;
+
   rows.filter((row) => !records[row.key]).forEach((row) => {
     const { marca } = itemOf(row);
     const old = [...missing].find((key) => records[key].f === marca);
@@ -35,6 +43,7 @@ function buildSyncPlan({
       return;
     }
 
+    renewed += 1;
     missing.delete(old);
     records[row.key] = records[old];
     changes[`banco/movimentos/${old}`] = null;
@@ -49,9 +58,14 @@ function buildSyncPlan({
     }
   });
 
+  if (renewed) {
+    changes['revisao/ultimo'] = null;
+  }
+
   const result = reconcile({
     categoryOf,
     expenses,
+    known: rows.filter(({ key }) => records[key] && linked.has(key)).map((row) => ({ expense: linked.get(row.key), row })),
     linkState: ({ bancoId }) => {
       if (!bancoId) {
         return 'livre';
@@ -82,18 +96,15 @@ function buildSyncPlan({
 
   Object.assign(changes, importedChanges);
 
-  [...result.faturas, ...result.transferencias, ...result.investimentos, ...result.inteiras, ...result.faturasParceladas]
-    .forEach((row) => remember(row, 'fora'));
-  result.estornos.filter(({ lancamento }) => !lancamento).forEach(({ compra, row }) => {
-    remember(row, 'fora');
+  [
+    ...result.faturas, ...result.transferencias, ...result.investimentos, ...result.inteiras, ...result.faturasParceladas,
+    ...result.anuladas, ...result.estornos.filter(({ lancamento }) => !lancamento).map(({ row }) => row),
+  ].forEach((row) => remember(row, 'fora'));
 
-    if (compra) {
-      remember(compra, 'fora');
-    }
-  });
-
-  const doubts = result.duvidas.map(({ candidatos, row, tipo }) => ({
-    ...itemOf(row), candidatos: candidatos.map(({ path }) => path), tipo,
+  // A compra devolvida que ainda não foi conferida vai junto da pergunta, para sair com o estorno.
+  const purchaseOf = ({ ligada, row }) => ({ data: row.date, key: row.key, ligada, marca: itemOf(row).marca });
+  const doubts = result.duvidas.map(({ candidatos, compra, row, tipo }) => ({
+    ...itemOf(row), candidatos: candidatos.map(({ path }) => path), ...(compra ? { compra: purchaseOf(compra) } : {}), tipo,
   }));
 
   // Compra que o banco mostrava e parou de mostrar costuma ser pré-autorização cancelada.
@@ -156,6 +167,7 @@ function buildSyncPlan({
     movimentos: rows,
     parcelamentos: newPlans,
     previstas: planned,
+    renovadas: renewed,
     rendas: result.rendas,
     transferencias: result.transferencias,
   };
