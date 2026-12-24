@@ -158,8 +158,8 @@ test('desejo, conta anual e lembrete viram um comando pronto, feito só depois d
 test('o comando montado precisa ser lido de volta igual', () => {
   assert.equal(goalCommand({ nome: 'Viagem', prazo: '2027-07-31', valor: 3000 }, TODAY), 'criar meta Viagem 3000 até 31/07/2027');
   assert.equal(goalCommand({ nome: 'iPhone 15', valor: 5000 }, TODAY), null, 'o 15 seria lido como valor');
-  assert.equal(annualCommand({ mes: 1, nome: 'IPVA', valor: 1800.5 }), 'despesa anual IPVA 1800,5 em janeiro');
-  assert.equal(fixedCommand({ dia: 10, nome: 'internet', valor: 99.9 }), 'gasto fixo internet 99,9 dia 10');
+  assert.equal(annualCommand({ mes: 1, nome: 'IPVA', valor: 1800.5 }), 'despesa anual IPVA 1800,50 em janeiro');
+  assert.equal(fixedCommand({ dia: 10, nome: 'internet', valor: 99.9 }), 'gasto fixo internet 99,90 dia 10');
   assert.equal(fixedCommand({ dia: 40, nome: 'internet', valor: 99.9 }), null);
 });
 

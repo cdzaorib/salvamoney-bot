@@ -288,14 +288,19 @@ function createAssistantService({
       return 'Tudo bem, cancelado. Nada foi alterado.';
     }
 
+    if (pending.tipo === 'ai_expense') {
+      // A pergunta respondida fecha antes: anotar o gasto pode abrir outra.
+      await clearPending(phone, session);
+
+      return await once(session, `pending:${pending.id}`, 'gasto_ia', () => registrarGasto(session, pending.expense, 'ia'));
+    }
+
     let message = null;
 
     if (pending.tipo === 'friend_remove') {
       message = await once(session, `pending:${pending.id}`, 'amizade', () => friendService.confirmRemoval(session, pending.friendTag));
     } else if (['inform_payment', 'confirm_receipt', 'approve_suggestion', 'cancel_charge'].includes(pending.tipo)) {
       message = await once(session, `pending:${pending.id}`, pending.tipo, () => obligationService.executePending(session, pending));
-    } else if (pending.tipo === 'ai_expense') {
-      message = await once(session, `pending:${pending.id}`, 'gasto_ia', () => registrarGasto(session, pending.expense, 'ia'));
     }
 
     await clearPending(phone, session);

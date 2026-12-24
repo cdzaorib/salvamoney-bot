@@ -1,9 +1,9 @@
 'use strict';
 
 const { isPendingChargeCommitment } = require('../services/transaction-store');
+const { unpaidBills } = require('./bill-payment');
 const { addMonthsIso } = require('./card-cycle');
 const { toCents } = require('./finance-utils');
-const { unpaidFixed } = require('./free-balance');
 const { fixedOccurrences } = require('./payday');
 const { normalizeText } = require('./text-utils');
 
@@ -53,7 +53,7 @@ function monthSpending(expenses, fixed, month) {
   // Conta fixa que ficou sem anotar também saiu do bolso.
   return [
     ...paid.map(({ cat, value }) => ({ cat: cat || 'Outros', cents: toCents(value) })),
-    ...unpaidFixed(fixedOccurrences(fixed, month, next), paid).map(({ cat, cents }) => ({ cat, cents })),
+    ...unpaidBills(fixedOccurrences(fixed, month, next), paid).map(({ cat, cents }) => ({ cat, cents })),
   ];
 }
 

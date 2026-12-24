@@ -1,8 +1,10 @@
 'use strict';
 
+const { billKind } = require('../bank/bill-kinds');
 const { daysBetween } = require('../bank/classify');
 const { sameMerchant } = require('../bank/merchant');
 const { isPendingChargeCommitment } = require('../services/transaction-store');
+const { isWithin } = require('./bill-payment');
 const { addDaysIso, addMonthsIso, isoFrom, monthsBetween, parseIso } = require('./card-cycle');
 const { MONTH, monthNumber } = require('./date-text');
 const { MONEY_TEXT, fromCents, parsePositiveMoney, toCents } = require('./finance-utils');
@@ -97,6 +99,21 @@ function installmentsOf(expense, expectedCents) {
   return marked > 1 || !closes ? marked : guess;
 }
 
+// Quanto do ano este gasto paga, ou null se ele é de outra coisa. O IPTU sai do banco como "Prefeitura":
+// sem o nome certo, o valor precisa fechar.
+function yearTotal(expense, { cents, nome }) {
+  const parcelas = installmentsOf(expense, cents);
+  const total = toCents(expense.value) * parcelas;
+
+  if (nameMatches(expense.desc, nome)) {
+    return total >= cents * 0.3 && total <= cents * 3 ? total : null;
+  }
+
+  const kind = billKind(expense.desc, nome);
+
+  return kind && isWithin(total, cents) && parcelas <= Math.max(kind.parcelas || 1, Number(expense.parcelaTotal) || 1) ? total : null;
+}
+
 // Enquanto as parcelas de um ano não terminam, elas não são o pagamento do ano seguinte.
 function planEnd(pagamento) {
   return pagamento?.parcelas > 1 ? addDaysIso(addMonthsIso(pagamento.data, pagamento.parcelas - 1), INSTALLMENT_SLACK_DAYS) : '';
@@ -111,22 +128,28 @@ function nextDue({ dia, mes, pagamento }, today) {
     .find((due) => due >= addDaysIso(today, -OVERDUE_DAYS) && due > settledUntil);
 }
 
-function isPaymentOf(expense, { cents, nome, pagamento }, due) {
+function isPaymentOf(expense, item, due) {
   const days = daysBetween(expense.date, due);
-  const total = toCents(expense.value) * installmentsOf(expense, cents);
 
-  return days >= -PAID_LATE_DAYS && days <= PAID_EARLY_DAYS && expense.date > planEnd(pagamento) && !isPendingChargeCommitment(expense) &&
-    nameMatches(expense.desc, nome) && total >= cents * 0.3 && total <= cents * 3;
+  return days >= -PAID_LATE_DAYS && days <= PAID_EARLY_DAYS && expense.date > planEnd(item.pagamento) && !isPendingChargeCommitment(expense) &&
+    yearTotal(expense, item) !== null;
 }
 
-function isInstallmentOf(expense, { nome, pagamento }) {
+// "Prefeitura" de R$ 150 é a parcela do IPTU quando a primeira também foi de R$ 150.
+function isPayeeOf(expense, { nome, pagamento }) {
+  return nameMatches(expense.desc, nome) || (Boolean(billKind(expense.desc, nome)) && isWithin(toCents(expense.value), toCents(pagamento.valorParcela)));
+}
+
+function isInstallmentOf(expense, item) {
+  const { pagamento } = item;
+
   if (expense.id === pagamento.gasto) {
     return true;
   }
 
   return pagamento.parcelaId
     ? expense.parcelaId === pagamento.parcelaId
-    : expense.date > pagamento.data && expense.date <= planEnd(pagamento) && nameMatches(expense.desc, nome);
+    : expense.date > pagamento.data && expense.date <= planEnd(pagamento) && isPayeeOf(expense, item);
 }
 
 function sumCents(savings) {
@@ -223,7 +246,7 @@ function installmentsDue(item, expenses, { payday, today }) {
 
   return Array.from({ length: pagamento.parcelas - 1 }, (_, index) => ({ date: addMonthsIso(pagamento.data, index + 1), number: index + 2 }))
     .filter(({ date }) => date < payday && date >= addDaysIso(today, -OVERDUE_DAYS) && !expenses.some((expense) =>
-      nameMatches(expense.desc, nome) && Math.abs(daysBetween(expense.date, date)) <= HALF_MONTH_DAYS))
+      isPayeeOf(expense, item) && Math.abs(daysBetween(expense.date, date)) <= HALF_MONTH_DAYS))
     .map(({ date, number }) => {
       const cents = toCents(pagamento.valorParcela);
       const covered = Math.min(reservedCents, cents);

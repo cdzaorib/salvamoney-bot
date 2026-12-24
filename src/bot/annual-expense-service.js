@@ -50,7 +50,7 @@ function settledText({ isNew, item, usedCents }) {
 
 // Despesa que vem uma vez por ano, como IPVA e seguro: separa um pouco em cada salário e
 // percebe quando ela foi paga, pelo banco, pela fatura ou por mensagem.
-function createAnnualExpenseService({ dateUtils, financeData, now = () => new Date(), registerExpense }) {
+function createAnnualExpenseService({ dateUtils, financeData, now = () => new Date() }) {
   const today = () => dateUtils.todayIso(now());
 
   function lastPayday(profile) {
@@ -179,7 +179,7 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
   }
 
   async function show(session) {
-    const { items } = await load(sessionTag(session));
+    const { items, settled } = await load(sessionTag(session));
 
     if (!items.length) {
       return `Você ainda não tem despesas anuais. ${HOW_TO}\nEu separo um pouco em cada salário para não pesar de uma vez.`;
@@ -195,6 +195,7 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
         `${item.balanceCents ? `Guardado: ${formatShort(item.balanceCents)}. ` : ''}${planLine(item)}`,
       ]),
       ...(items.length > 1 && missing ? ['', `No total, separe *${formatShort(missing)}* deste salário.`] : []),
+      ...settled.flatMap((item) => ['', settledText(item)]),
     ].join('\n');
   }
 
@@ -271,7 +272,7 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
     const command = normalizedCommand(text).replace(/ reais$/, '');
     const value = yes ? pending.valor : /^(?:r\$ ?)?\d[\d.,]*$/.test(command) && parsePositiveMoney(command);
 
-    return value ? { clear: true, message: await registerExpense(session, { desc: pending.nome, valor: value }) } : null;
+    return value ? { clear: true, expense: { desc: pending.nome, valor: value } } : null;
   }
 
   async function process(session, text) {

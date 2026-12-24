@@ -4,8 +4,10 @@ const { findBrand } = require('../bank/brands');
 const { daysBetween, isBillDescription } = require('../bank/classify');
 const { merchantKey, merchantLabel, sameMerchant } = require('../bank/merchant');
 const { isCardPurchase, isPendingChargeCommitment } = require('../services/transaction-store');
+const { EARLY_DAYS, LATE_DAYS: PAID_LATE_DAYS, matchPayments } = require('./bill-payment');
 const { addDaysIso, addMonthsIso } = require('./card-cycle');
-const { toCents } = require('./finance-utils');
+const { fromCents, toCents } = require('./finance-utils');
+const { fixedOccurrences } = require('./payday');
 
 // Um mês com folga para fim de semana e feriado.
 const MIN_GAP_DAYS = 25;
@@ -74,6 +76,7 @@ function describe(chain, charges) {
   return {
     cat: last.cat,
     cents: varies ? Math.round(recent.reduce((total, { cents }) => total + cents, 0) / recent.length) : last.cents,
+    cobrancas: recent,
     grupo: brand?.assinatura || SUBSCRIPTION_CATEGORIES.has(last.cat) ? 'assinatura' : 'conta',
     key: last.key,
     label: merchantLabel(last.desc),
@@ -87,8 +90,9 @@ function describe(chain, charges) {
   };
 }
 
-// Encontra o que é cobrado todo mês e ainda está ativo, da maior para a menor.
-function findRecurring(expenses, today) {
+// Encontra o que é cobrado todo mês e ainda está ativo, da maior para a menor. `activeFrom` é até
+// que dia uma cobrança que não apareceu ainda pode aparecer.
+function findRecurring(expenses, today, activeFrom = addDaysIso(today, -LATE_DAYS)) {
   const places = new Map();
 
   expenses.filter((expense) => expense.date <= today && !expense.parcelaId && !expense.previsto &&
@@ -97,29 +101,40 @@ function findRecurring(expenses, today) {
 
     if (key) {
       places.set(key, [...(places.get(key) || []), {
-        cat: expense.cat || 'Outros', cents: toCents(expense.value), date: expense.date, desc: expense.desc, key, noCartao: isCardPurchase(expense),
+        cat: expense.cat || 'Outros', cents: toCents(expense.value), date: expense.date, desc: expense.desc, key, noCartao: isCardPurchase(expense), origem: expense.origem,
       }]);
     }
   });
 
   return [...places.values()].flatMap((charges) => chainsOf(charges).map((chain) => describe(chain, charges)).filter(Boolean))
-    .filter(({ nextDate }) => today <= addDaysIso(nextDate, LATE_DAYS))
+    .filter(({ nextDate }) => nextDate >= activeFrom)
     .sort((a, b) => b.cents - a.cents || a.label.localeCompare(b.label));
+}
+
+// "Enel" todo dia 14 é a conta de luz do dia 15, e o Pix de R$ 900,00 para o mesmo nome é o aluguel.
+function billsPaidBy(recurring, fixed) {
+  const charges = recurring.flatMap((item) => item.cobrancas.map((charge) => ({ ...charge, item, value: fromCents(charge.cents) })));
+  const bills = charges.flatMap(({ date }) => fixedOccurrences(fixed, addDaysIso(date, -PAID_LATE_DAYS), addDaysIso(date, EARLY_DAYS + 1)));
+
+  return matchPayments(bills, charges, { idOf: ({ id }) => id, ownerOf: ({ item }) => item });
 }
 
 // Junta a conta fixa cadastrada: ela não é contada duas vezes e pode estar com o valor antigo.
 function withFixed(recurring, fixed) {
   const entries = Object.entries(fixed || {}).filter(([, item]) => item?.desc && toCents(item.value) > 0);
+  const named = new Map(recurring.map((item) => [item, entries.find(([, { desc }]) => sameMerchant(desc, item.label))]).filter(([, entry]) => entry));
+  const isFree = (id) => ![...named.values()].some(([used]) => used === id);
+  const paid = [...billsPaidBy(recurring.filter((item) => !named.has(item)), Object.fromEntries(entries.filter(([id]) => isFree(id))))];
 
   return recurring.map((item) => {
-    const [id, saved] = entries.find(([, { desc }]) => sameMerchant(desc, item.label)) || [];
+    const [id, saved] = named.get(item) || entries.find(([key]) => paid.some(([bill, payer]) => bill === key && payer === item)) || [];
     const savedCents = toCents(saved?.value);
     const isOutdated = saved && !item.varia && Math.abs(item.cents - savedCents) >= Math.max(MIN_CHANGE_CENTS, savedCents * MIN_CHANGE);
 
     return saved
-      ? { ...item, fixo: { desatualizado: Boolean(isOutdated), id }, mudou: isOutdated ? { antes: savedCents, data: item.lastDate } : item.mudou }
+      ? { ...item, fixo: { desatualizado: Boolean(isOutdated), id, nome: saved.desc }, mudou: isOutdated ? { antes: savedCents, data: item.lastDate } : item.mudou }
       : item;
   });
 }
 
-module.exports = { SUBSCRIPTION_CATEGORIES, findRecurring, withFixed };
+module.exports = { LATE_DAYS, SUBSCRIPTION_CATEGORIES, findRecurring, withFixed };

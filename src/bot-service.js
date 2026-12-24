@@ -644,9 +644,10 @@ function createBotService({
       }
 
       const repeated = await copilot.afterExpense(session, expense);
-
-      return await appendPersonalityComment(
+      const saved = await appendPersonalityComment(
         await appendAlertMessages([response, repeated].filter(Boolean).join('\n\n'), session), session);
+
+      return [saved, await copilot.askAfterPaying(session)].filter(Boolean).join('\n\n');
     });
   }
 
@@ -688,7 +689,9 @@ function createBotService({
         `Se algum estiver errado: *apagar ${typed[0].desc}*`,
       ].join('\n') : '';
 
-      return await appendAlertMessages([summary, ...notes].filter(Boolean).join('\n\n'), session);
+      return [
+        await appendAlertMessages([summary, ...notes].filter(Boolean).join('\n\n'), session), await copilot.askAfterPaying(session),
+      ].filter(Boolean).join('\n\n');
     });
   }
 

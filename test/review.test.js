@@ -150,7 +150,7 @@ test('sem compras do cartão o bot pergunta uma vez e lembra a resposta', async 
 
   assert.match(await first.say(ana, 'paguei 1200 fatura do cartão'), /Você já anota aqui as compras desse cartão\?/);
   assert.deepEqual(first.ids(), []);
-  assert.match(await first.say(ana, '2'), /registrado.*próximas faturas como gasto/s);
+  assert.match(await first.say(ana, '2'), /próximas faturas como gasto.*registrado/s);
   assert.equal(first.ids().length, 1);
   assert.match(await first.say(ana, 'paguei 500 fatura do cartão'), /registrado/);
 

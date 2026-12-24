@@ -164,6 +164,25 @@ test('o pagamento que veio do banco é reconhecido e avisado', async () => {
   assert.match(await say('fechamento semanal'), /\*IPVA\* deste ano: pago ✅/);
 });
 
+test('o imposto sai do banco com o nome da prefeitura ou da Sefaz', async () => {
+  const user = { despesasAnuais: { a: { dia: 14, mes: 12, nome: 'IPTU', valor: 1200 }, b: { dia: 14, mes: 12, nome: 'IPVA', valor: 1800 } } };
+  const paid = async (...rows) => {
+    const { fetchImpl } = fakePluggy({ accounts: [BANK], pages: [rows.map(([name, value], index) => fromBank(`i${index}`, name, -value, '2026-12-14'))] });
+    const { say } = conversation('2026-12-15', { env: connectedEnv(ana), fetchImpl, user });
+    const before = await say('quanto posso gastar?');
+
+    await say('conciliar banco');
+    await say('sim');
+
+    return { before, list: await say('despesas anuais') };
+  };
+  const whole = await paid(['PREFEITURA MUN SAO PAULO', 1200], ['SEFAZ SP', 600]);
+
+  assert.doesNotMatch(whole.before, /IPTU|IPVA/);
+  assert.match(whole.list, /\*IPTU\* deste ano: pago ✅[^]*\*IPVA\* deste ano: 1ª de 3 parcelas paga/);
+  assert.match((await paid(['PREFEITURA MUN SAO PAULO', 85], ['DETRAN SP', 160])).before, /14\/12 · IPTU · R\$ 1\.200,00/, 'uma taxa não é o imposto');
+});
+
 test('vencida sem pagamento avisa, e apagar mantém o dinheiro nas economias', async () => {
   const { goTo, say, userValue } = conversation();
 

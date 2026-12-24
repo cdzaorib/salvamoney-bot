@@ -73,17 +73,18 @@ function createCopilotService({
   const review = createReviewService({ dateUtils, financeData, now, rules });
   const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, rules });
   const expenseGuard = createExpenseGuard({
-    dateUtils, financeData, findBillPayment: bankSync.findBillPayment, now, openInvoices: async (session, phone) => await balances.openInvoices(session, phone), registerExpense,
+    dateUtils, financeData, findBillPayment: bankSync.findBillPayment, now, openInvoices: async (session, phone) => await balances.openInvoices(session, phone),
   });
-  const annual = createAnnualExpenseService({ dateUtils, financeData, now, registerExpense });
+  const annual = createAnnualExpenseService({ dateUtils, financeData, now });
   const subscriptions = createSubscriptionService({ dateUtils, financeData, now });
   const balances = createFreeBalanceService({
     bankSync,
     dateUtils,
     extrasFor: async (tag, period) => {
-      const sources = [await subscriptions.upcoming(tag, period), await annual.commitments(tag, period)];
+      const { recebedores, ...repeated } = await subscriptions.upcoming(tag, period);
+      const sources = [repeated, await annual.commitments(tag, period)];
 
-      return Object.fromEntries(['items', 'labels', 'notes'].map((key) => [key, sources.flatMap((source) => source[key] || [])]));
+      return { recebedores, ...Object.fromEntries(['items', 'labels', 'notes'].map((key) => [key, sources.flatMap((source) => source[key] || [])])) };
     },
     financeData,
     now,
@@ -161,7 +162,16 @@ function createCopilotService({
       return result || null;
     }
 
-    const next = result.review ? await review.start(session) : null;
+    // A pergunta respondida fecha antes: anotar o gasto pode abrir outra.
+    if (result.expense) {
+      if (result.clear) {
+        await writePending(phone, session, null);
+      }
+
+      return [result.message, await registerExpense(session, result.expense)].filter(Boolean).join('\n\n');
+    }
+
+    const next = (result.review && await review.start(session)) || (result.paid && await balances.askAlreadyOut(session, phone)) || null;
     const pending = next?.pending || result.pending;
     const message = [result.message, next?.pending ? next.message : ''].filter(Boolean).join('\n\n');
 
@@ -236,16 +246,11 @@ function createCopilotService({
 
       const completed = expenseGuard.completeExpense(pending, answer.text, answer);
 
-      if (!completed?.expense) {
-        return completed;
-      }
-
-      await writePending(phone, session, null);
-
-      return await registerExpense(session, completed.expense);
+      return completed?.expense ? { ...completed, clear: true } : completed;
     },
     guardar: async (phone, session, pending, answer) => await savings.reply(session, pending, answer),
     investir: async (phone, session, pending, answer) => await investments.reply(session, pending, answer),
+    ja_saiu: async (phone, session, pending, answer) => await balances.replyAlreadyOut(session, phone, pending, answer),
     meta: async (phone, session, pending, answer) => await goals.reply(session, pending, answer),
     renda: async (phone, session, pending, answer) => await savings.replyIncome(session, pending, answer),
     revisar: async (phone, session, pending, answer) => await review.reply(session, pending, answer),
@@ -430,6 +435,16 @@ function createCopilotService({
     return notes.filter(Boolean).join('\n\n');
   }
 
+  // Uma conta paga no dia em que a pessoa contou o saldo: pergunta se o dinheiro já tinha saído dele.
+  async function askAfterPaying(session) {
+    try {
+      return hasValidAccessSession(session) ? await respond(session.phone, session, await balances.askAlreadyOut(session, session.phone)) || '' : '';
+    } catch {
+      logger.error?.('[saldo] falha ao conferir se o pagamento já tinha saído.');
+      return '';
+    }
+  }
+
   // Depois que a pessoa conta quanto ganha: quanto é bom, muito bom e excelente guardar.
   async function afterIncome(session, { received = false } = {}) {
     try {
@@ -450,6 +465,7 @@ function createCopilotService({
     afterExpense,
     afterIncome,
     afterSplit,
+    askAfterPaying,
     askExpense,
     askMissing,
     askUpcoming,

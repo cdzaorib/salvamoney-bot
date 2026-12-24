@@ -65,7 +65,7 @@ test('duas assinaturas no mesmo lugar são acompanhadas em separado', () => {
 test('a conta fixa cadastrada com valor antigo é apontada', () => {
   const [item] = withFixed(findRecurring(GYM, TODAY), { f1: { desc: 'academia fit', value: 89.9 } });
 
-  assert.deepEqual([item.fixo, item.mudou.antes], [{ desatualizado: true, id: 'f1' }, 8990]);
+  assert.deepEqual([item.fixo, item.mudou.antes], [{ desatualizado: true, id: 'f1', nome: 'academia fit' }, 8990]);
 });
 
 test('entende os pedidos sobre assinaturas', () => {

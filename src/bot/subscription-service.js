@@ -6,7 +6,7 @@ const { shortHash } = require('../bank/pluggy-client');
 const { nameMatches } = require('./annual-expense');
 const { addDaysIso, addMonthsIso, validDay } = require('./card-cycle');
 const { formatCents, fromCents, normalizedCommand, toCents } = require('./finance-utils');
-const { SUBSCRIPTION_CATEGORIES, findRecurring, withFixed } = require('./recurring');
+const { LATE_DAYS, SUBSCRIPTION_CATEGORIES, findRecurring, withFixed } = require('./recurring');
 const { sessionTag } = require('./user-data');
 
 const NODE = 'assinaturas';
@@ -72,7 +72,7 @@ function createSubscriptionService({ dateUtils, financeData, now = () => new Dat
   }
 
   // `expenses` traz o que o banco mostrou e ainda não foi lançado.
-  async function load(tag, { expenses = [], fixed = null } = {}) {
+  async function load(tag, { activeFrom, expenses = [], fixed = null } = {}) {
     const day = today();
     const [history, savedFixed, saved, annual] = await Promise.all([
       financeData.listExpenses(tag, { from: addMonthsIso(day, -HISTORY_MONTHS), to: day }),
@@ -86,21 +86,27 @@ function createSubscriptionService({ dateUtils, financeData, now = () => new Dat
 
     return {
       fixed: savedFixed || {},
-      items: withFixed(findRecurring([...history, ...expenses.filter(({ path }) => !path)], day), savedFixed)
+      items: withFixed(findRecurring([...history, ...expenses.filter(({ path }) => !path)], day, activeFrom), savedFixed)
         .filter((item) => !isIgnored(rules, item) && !annualNames.some((name) => nameMatches(item.label, name))),
       warned: saved?.avisos || {},
     };
   }
 
-  // O que ainda vai ser cobrado até o próximo salário. Conta fixa já entra por outro caminho.
-  async function upcoming(tag, { expenses, fixed, payday, today: day }) {
-    const { items } = await load(tag, { expenses, fixed });
+  // O que ainda vai ser cobrado até o próximo salário. Conta fixa já entra por outro caminho. Sem o banco,
+  // `unseenFrom` é o dia da última conta que a pessoa fez: a cobrança de antes já saiu do saldo, e a de
+  // depois que não foi anotada continua separada.
+  async function upcoming(tag, { expenses, fixed, payday, today: day, unseenFrom = null }) {
+    const [activeFrom] = [addDaysIso(day, -LATE_DAYS), unseenFrom].filter(Boolean).sort();
+    const { items } = await load(tag, { activeFrom, expenses, fixed });
+    const isUnpaid = ({ fixo, nextDate, noCartao }) => !fixo && nextDate < payday && (noCartao || !unseenFrom || nextDate >= unseenFrom);
 
     return {
-      items: items.filter(({ fixo, nextDate }) => !fixo && nextDate < payday).map(({ cents, label, nextDate, noCartao }) => ({
+      items: items.filter(isUnpaid).map(({ cents, label, nextDate, noCartao }) => ({
         cents, date: nextDate < day ? day : nextDate, desc: label, noCartao, tipo: 'conta',
       })),
       labels: items.map(({ label }) => label),
+      // Quem recebe cada conta fixa: "Joao da Silva" é o aluguel, mesmo depois do reajuste.
+      recebedores: Object.fromEntries(items.filter(({ fixo }) => fixo).map(({ fixo, label }) => [fixo.id, label])),
     };
   }
 
@@ -142,7 +148,7 @@ function createSubscriptionService({ dateUtils, financeData, now = () => new Dat
     const registered = Object.entries(fixed).filter(([id, item]) => item?.desc && toCents(item.value) > 0 &&
       !items.some(({ fixo }) => fixo?.id === id) && (findBrand(merchantKey(item.desc))?.assinatura || SUBSCRIPTION_CATEGORIES.has(item.cat)))
       .map(([id, item]) => ({
-        cents: toCents(item.value), day: validDay(item.dia), fixo: { desatualizado: false, id }, grupo: 'assinatura',
+        cents: toCents(item.value), day: validDay(item.dia), fixo: { desatualizado: false, id, nome: item.desc }, grupo: 'assinatura',
         key: merchantKey(item.desc), label: item.desc, mudou: null, varia: false,
       }));
     const all = [...items.map((item) => ({ ...item, day: Number(item.lastDate.slice(8)) })), ...registered];
@@ -166,7 +172,7 @@ function createSubscriptionService({ dateUtils, financeData, now = () => new Dat
     const bills = items.slice(subscriptions.length);
     const total = subscriptions.reduce((sum, { cents }) => sum + cents, 0);
     const outdated = items.filter(({ fixo }) => fixo?.desatualizado);
-    const names = outdated.map(({ cents, label }) => `*${label}* para ${formatCents(cents)}`).join(' e ');
+    const names = outdated.map(({ cents, fixo }) => `*${fixo.nome}* para ${formatCents(cents)}`).join(' e ');
 
     return {
       message: [

@@ -220,13 +220,13 @@ function billsOf(card, period) {
 }
 
 // Sem saber quando a fatura vence, cada parcela conta no próprio dia e o resto vira aviso.
-function withoutDates({ nome, reading, rows }, { payday, today }) {
+function withoutDates({ nome, reading, rows }, { payday, since, today }) {
   const isRecent = ({ date }) => date <= today && date > addMonthsIso(today, -1);
   const recent = reading && isRecent(reading) ? reading.cents
     : signedTotal(rows.filter((row) => isRecent(row) && !(row.anotada && row.parcela)));
 
   return {
-    items: rows.filter(({ anotada, date, parcela }) => anotada && parcela && date >= today && date < payday)
+    items: rows.filter(({ anotada, date, parcela }) => anotada && parcela && date >= since && date < payday)
       .map(({ cents, date, desc }) => ({ cents, date, desc, tipo: 'parcela' })),
     unknown: recent > 0 ? [{ cents: recent, nome: nome || 'Seu cartão' }] : [],
   };
@@ -364,15 +364,17 @@ function unnotedBills({ from, payday, payments = [], spent = [], ...data }) {
 }
 
 // Quanto cada cartão cobra até o próximo salário. `purchases` são as compras do SalvaMoney, com
-// `visto` nas que o banco já mostrou; `payments`, os pagamentos que a pessoa avisou; e `readings`, o
-// valor da fatura que ela contou, por cartão.
-function cardBills({ bank = null, payday, payments = [], today, ...data }) {
+// `visto` nas que o banco já mostrou; `payments`, os pagamentos que a pessoa avisou; `readings`, o
+// valor da fatura que ela contou, por cartão; e `since`, o dia do saldo: a fatura que venceu depois
+// dele sem pagamento anotado continua a pagar.
+function cardBills({ bank = null, payday, payments = [], today, since = today, ...data }) {
   const all = cardsWithRows({ ...data, bank, today });
   const names = all.map(({ nome }) => nome);
   const loose = [...unseenPayments(payments, bank), ...unconfirmedPayments(bank)];
-  const period = { bankRows: bank?.rows || [], from: addDaysIso(today, -LATE_PAYMENT_DAYS), names, payday, payments: loose, today };
-  const bills = all.flatMap((card) => billsOf(card, period).map((bill) => ({ ...bill, nome: card.nome })))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const period = { bankRows: bank?.rows || [], from: addDaysIso(today, -LATE_PAYMENT_DAYS), names, payday, payments: loose, since, today };
+  const bills = all.flatMap((card) => billsOf(card, period).map((bill) => ({
+    ...bill, atrasada: bill.atrasada || (bill.date < today && bill.date >= since), nome: card.nome,
+  }))).sort((a, b) => a.date.localeCompare(b.date));
   const undated = all.filter((card) => !card.bills.length && !card.settings).map((card) => withoutDates(card, period));
 
   return {

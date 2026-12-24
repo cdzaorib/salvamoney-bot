@@ -59,7 +59,7 @@ function answeredName(text) {
 // Cuida do gasto digitado: pagar a fatura não é gastar de novo e o que já veio do
 // banco não deve entrar outra vez.
 function createExpenseGuard({
-  dateUtils, financeData, findBillPayment = async () => null, now = () => new Date(), openInvoices = async () => ({ invoices: [] }), registerExpense,
+  dateUtils, financeData, findBillPayment = async () => null, now = () => new Date(), openInvoices = async () => ({ invoices: [] }),
 }) {
   function paymentChanges({ data, desc, valor }) {
     const id = `m${now().getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -125,7 +125,7 @@ function createExpenseGuard({
     if (preference === false || await hasCardPurchases(tag, payment.data)) {
       await financeData.commit(tag, paymentChanges(payment));
 
-      return savedMessage(payment);
+      return { message: savedMessage(payment), paid: true };
     }
 
     return {
@@ -151,7 +151,7 @@ function createExpenseGuard({
     if (sure || command === '1') {
       await financeData.commit(tag, { ...paymentChanges(pending), [PREFERENCE]: false });
 
-      return { clear: true, message: savedMessage(pending) };
+      return { clear: true, message: savedMessage(pending), paid: true };
     }
 
     if (no || command === '2') {
@@ -159,7 +159,8 @@ function createExpenseGuard({
 
       return {
         clear: true,
-        message: `${await registerExpense(session, { data: pending.data, desc: pending.desc, valor: pending.valor })}\n\nVou contar as próximas faturas como gasto também. Para mudar: *não contar fatura como gasto*.`,
+        expense: { data: pending.data, desc: pending.desc, valor: pending.valor },
+        message: 'Certo. Vou contar as próximas faturas como gasto também. Para mudar: *não contar fatura como gasto*.',
       };
     }
 
@@ -241,10 +242,10 @@ function createExpenseGuard({
 
     await financeData.commit(tag, changes);
 
-    return [
-      ...(recent ? [await registerExpense(session, { data: recent[1].data, desc: recent[1].desc, valor: recent[1].valor }), ''] : []),
-      'Certo. A fatura paga passa a contar como gasto. Para não contar duas vezes, não anote as compras desse cartão.',
-    ].join('\n');
+    return {
+      ...(recent ? { expense: { data: recent[1].data, desc: recent[1].desc, valor: recent[1].valor } } : {}),
+      message: 'Certo. A fatura paga passa a contar como gasto. Para não contar duas vezes, não anote as compras desse cartão.',
+    };
   }
 
   // Avisa na hora, em vez de esperar o fechamento da semana.

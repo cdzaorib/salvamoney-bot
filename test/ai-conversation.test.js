@@ -141,6 +141,18 @@ test('o gasto dito de um jeito solto usa as palavras da pessoa e espera o SIM', 
   assert.equal(september(chat).find(({ desc }) => /boliche/i.test(desc)).date, '2026-09-24');
 });
 
+test('a pergunta aberta ao gravar um gasto da IA não some com o SIM', async () => {
+  const chat = chatWith([{ categoria: 'Moradia', intent: 'register_expense', nome: 'aluguel', valor: 1200 }]);
+
+  // O mercado de todo mês (R$ 300) já fica separado.
+  assert.match(await chat.say(ana, 'meu saldo é 3000'), /R\$ 2\.700 livres/);
+  chat.clock.now = new Date(chat.clock.now.getTime() + 60000);
+  assert.match(await chat.say(ana, 'lá se foram os 1200 do aluguel para a conta do dono'), /Registrar este gasto\? Aluguel/);
+  assert.match(await chat.say(ana, 'sim'), /registrado[^]*Esse pagamento já tinha saído dos \*R\$ 3\.000\*/);
+  assert.match(await chat.say(ana, 'sim'), /não descontei de novo[^]*R\$ 2\.700 livres/);
+  assert.equal(chat.left(), 0);
+});
+
 test('apagar pela IA só lista os parecidos e espera a escolha', async () => {
   const chat = chatWith([{ intent: 'delete_expense', nome: 'uber' }]);
 

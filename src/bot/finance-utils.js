@@ -26,9 +26,11 @@ function roundMoney(value) {
   return fromCents(toCents(value));
 }
 
-// Do jeito que a pessoa digita: 99,9 e 1200.
+// Do jeito que a pessoa digita: 99,90 e 1200.
 function plainValue(value) {
-  return String(roundMoney(value)).replace('.', ',');
+  const amount = roundMoney(value);
+
+  return (Number.isInteger(amount) ? String(amount) : amount.toFixed(2)).replace('.', ',');
 }
 
 function formatMoney(value) {

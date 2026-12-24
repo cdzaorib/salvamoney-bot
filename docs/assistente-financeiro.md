@@ -22,7 +22,13 @@ Desse valor saem a fatura do cartão que vence antes do salário, as contas fixa
 
 A fatura ainda aberta já conta o que vai entrar até ela fechar: parcelas, assinaturas do cartão e compras anotadas que o banco ainda não mostrou. A mensagem diz quanto falta entrar, para o número bater com o aplicativo do cartão.
 
-Com o banco conectado, o bot também avisa quando uma conta fixa ou uma fatura venceu e o pagamento não apareceu, e espera o salário por até cinco dias se ele atrasar. O vencimento da fatura vem do cartão cadastrado ou, na falta dele, do próprio banco.
+**A conta que venceu sem ser paga continua separada.** Ela aparece com o aviso “venceu e não achei o pagamento” e a frase pronta para contar que já foi paga. Assim o valor livre não sobe sozinho no dia seguinte ao vencimento. Com o banco conectado, esse aviso dura cinco dias, ou vinte quando o banco já mostrou o pagamento do mês anterior.
+
+**O extrato não usa os mesmos nomes que a pessoa.** O bot sabe que “Enel” paga a conta de luz, “Sabesp” a de água e “Prefeitura” o IPTU, mesmo com o valor um pouco diferente. Um Pix para o dono do imóvel conta como o aluguel quando tem o valor exato e cai perto do vencimento. Depois de três meses para a mesma pessoa, conta também com o reajuste.
+
+**Conta paga antes de olhar o saldo.** Quem informa o saldo e, no mesmo dia, anota que pagou uma conta recebe uma pergunta: esse dinheiro já tinha saído? Com a resposta, o valor não é descontado duas vezes.
+
+Com o banco conectado, o bot espera o salário por até cinco dias se ele atrasar. O vencimento da fatura vem do cartão cadastrado ou, na falta dele, do próprio banco.
 
 ### Valor da fatura sem conectar o banco
 
@@ -134,7 +140,7 @@ Nada é apagado sem resposta. Duas corridas iguais no mesmo dia são comuns e n�
 - Conta de luz, água ou escola pode variar: aparece com a média das três últimas.
 - Quando o valor muda pelo menos R$ 1 e 2%, o aviso sai na hora (se a pessoa anotou o gasto) e no fechamento da semana. Se houver conta fixa cadastrada com o valor antigo, o bot oferece atualizar.
 - O que vence até o próximo salário já sai do valor livre. Conta fixa cadastrada não é contada duas vezes.
-- A despesa anual é dividida pelos salários que faltam. O pagamento é reconhecido pelo nome, de 75 dias antes a 45 dias depois do vencimento, vindo do banco, da fatura ou de uma mensagem. Ele usa a reserva e passa para o ano seguinte com o valor novo.
+- A despesa anual é dividida pelos salários que faltam. O pagamento é reconhecido pelo nome (ou por “Prefeitura” e “Sefaz”, quando o valor fecha), de 75 dias antes a 45 dias depois do vencimento, vindo do banco, da fatura ou de uma mensagem. Ele usa a reserva e passa para o ano seguinte com o valor novo.
 - Um pagamento que cabe de 2 a 12 vezes no valor cadastrado é tratado como carnê: 600 de um IPVA de 1.800 é a primeira de três. As próximas entram nas contas do mês, menos o que a reserva cobre.
 - Apagar o lançamento do pagamento devolve o dinheiro à reserva.
 
