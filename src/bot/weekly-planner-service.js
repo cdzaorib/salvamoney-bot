@@ -2,6 +2,8 @@
 
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { fromCents } = require('./finance-utils');
+const { goalGapCents, headline } = require('./free-balance-service');
 const { monthGoal } = require('./month-goal');
 const { rewriteWithAi } = require('./reply-check');
 const { normalizeText } = require('./text-utils');
@@ -122,7 +124,7 @@ function monthlySpendingLimit({ orcamentoMensal, rendaMensal, valorMeta }) {
 
 function buildWeeklyPlannerData({
   alerts,
-  dailyLimit = null,
+  balance = null,
   dateUtils,
   expenses,
   fixedExpenses,
@@ -138,10 +140,8 @@ function buildWeeklyPlannerData({
   const vencimentoCartao = Number(profile?.vencimentoCartao);
   const valorMeta = activeGoal(goal);
   const { diasAteDomingo, diasRestantesMes } = dateMetrics(dateUtils, referenceDate);
-  const economiaProjetada = rendaMensal ? roundMoney(rendaMensal - totalMesAtual) : null;
   const limiteMensal = monthlySpendingLimit({ orcamentoMensal, rendaMensal, valorMeta });
   const saldoDisponivel = limiteMensal === null ? null : roundMoney(Math.max(limiteMensal - totalMesAtual, 0));
-  const limiteDiarioMes = saldoDisponivel === null ? null : roundMoney(saldoDisponivel / diasRestantesMes);
 
   return {
     totalMesAtual,
@@ -152,15 +152,12 @@ function buildWeeklyPlannerData({
       ? vencimentoCartao
       : null,
     valorMeta,
-    economiaProjetada,
     diasAteDomingo,
     diasRestantesMes,
+    livreAteSalario: balance ? fromCents(balance.livreCents) : null,
     // Dividir o dinheiro do mês pelos dias até domingo deixaria o resto do mês sem nada.
-    limiteDiarioSemana: dailyLimit ?? limiteDiarioMes,
-    limiteDiarioMes,
-    quantoFaltaMeta: rendaMensal && valorMeta
-      ? roundMoney(Math.max(valorMeta - economiaProjetada, 0))
-      : null,
+    limiteDiarioSemana: balance ? fromCents(balance.porDiaCents) : saldoDisponivel === null ? null : roundMoney(saldoDisponivel / diasRestantesMes),
+    faltaParaMeta: balance ? fromCents(goalGapCents(balance)) : null,
     gastosFixosTotal,
     alertasAtivos: normalizeActiveAlerts(alerts),
     perguntaUsuario: String(question || '').trim(),
@@ -188,6 +185,7 @@ function buildWeeklyPlannerPrompt(data) {
         'Use somente os números e categorias recebidos.',
         'Não invente números, categorias, datas ou percentuais.',
         'Os cálculos já foram feitos; não refaça os cálculos principais.',
+        'livreAteSalario é o que sobra depois de separar as contas e a meta. Negativo quer dizer que falta.',
         'Dê no máximo 5 ações práticas.',
         'Não recomende investimentos específicos.',
         'Não dê aconselhamento financeiro profissional.',
@@ -205,7 +203,7 @@ function buildWeeklyPlannerPrompt(data) {
   ];
 }
 
-function buildDeterministicWeeklyPlan(data) {
+function buildDeterministicWeeklyPlan(data, balance = null) {
   if (!hasPlannerData(data)) {
     return 'Ainda tenho poucos dados para montar um plano. Comece registrando gastos e me diga sua renda com: recebo 3000 todo dia 5';
   }
@@ -220,11 +218,17 @@ function buildDeterministicWeeklyPlan(data) {
     lines.push(`Sua maior categoria é ${data.categoriasTop[0].categoria}.`);
   }
 
+  if (balance) {
+    lines.push(headline(balance));
+  }
+
   lines.push('', 'Sugestão para esta semana:');
 
   const actions = [];
 
-  if (data.limiteDiarioSemana !== null) {
+  if (balance && data.limiteDiarioSemana < 1) {
+    actions.push('Deixe para depois do salário tudo o que puder esperar.');
+  } else if (data.limiteDiarioSemana !== null) {
     actions.push(`Limite gastos variáveis a ${formatMoney(data.limiteDiarioSemana)} por dia até domingo.`);
   } else {
     actions.push('Defina um teto simples para os gastos variáveis até domingo.');
@@ -251,13 +255,13 @@ function buildDeterministicWeeklyPlan(data) {
   return lines.join('\n');
 }
 
-// `loadDailyLimit` traz quanto dá para gastar por dia até o salário, já sem contas e parcelas.
+// `loadFreeBalance` traz o saldo livre até o salário, já sem contas, parcelas e meta.
 function createWeeklyPlannerService({
   aiProviderRouter,
   dateUtils,
   db,
   firebaseOps,
-  loadDailyLimit = async () => null,
+  loadFreeBalance = async () => null,
   now = () => new Date(),
   transactionStore: providedTransactionStore,
 }) {
@@ -290,8 +294,8 @@ function createWeeklyPlannerService({
     }
 
     const referenceDate = now();
-    const [dailyLimit, expenses, fixedExpenses, profile, goal, alerts] = await Promise.all([
-      loadDailyLimit(session),
+    const [balance, expenses, fixedExpenses, profile, goal, alerts] = await Promise.all([
+      loadFreeBalance(session),
       transactionStore.listMonthlyExpensesWithIds({ date: referenceDate, group: DEFAULT_GROUP, user: session.user }),
       transactionStore.listFixedExpensesWithIds({ group: DEFAULT_GROUP, user: session.user }),
       readUserChild(session, 'perfilFinanceiro'),
@@ -300,7 +304,7 @@ function createWeeklyPlannerService({
     ]);
     const plannerData = buildWeeklyPlannerData({
       alerts,
-      dailyLimit,
+      balance,
       dateUtils,
       expenses,
       fixedExpenses,
@@ -309,7 +313,7 @@ function createWeeklyPlannerService({
       question: text,
       referenceDate,
     });
-    const fallback = buildDeterministicWeeklyPlan(plannerData);
+    const fallback = buildDeterministicWeeklyPlan(plannerData, balance);
 
     if (!hasPlannerData(plannerData)) {
       return fallback;

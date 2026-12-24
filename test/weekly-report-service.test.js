@@ -195,9 +195,8 @@ test('weekly report reads the previous month and calculates structured weekly an
   assert.equal(reportData.percentualRendaSemana, 7);
   assert.equal(reportData.percentualOrcamentoSemana, 20);
   assert.equal(reportData.valorMeta, 500);
-  assert.equal(reportData.economiaProjetada, 2850);
-  assert.equal(reportData.statusMeta, 'acima_da_meta');
-  assert.equal(reportData.quantoFaltaMeta, 0);
+  assert.equal(reportData.livreAteSalario, null, 'sem saldo nem renda por perto, não inventa quanto sobra');
+  assert.equal(reportData.faltaParaMeta, null);
   assert.equal(reportData.periodoInicio, '2026-05-28');
   assert.equal(reportData.periodoFim, '2026-06-03');
   assert.deepEqual(reportData.alertasAtivos, [{

@@ -12,6 +12,8 @@ const INCOME_TAX = [{ rate: 22.5, upToDays: 180 }, { rate: 20, upToDays: 360 }, 
 const TRIGGER = /^(?:(?:simular|simule|simula) (?:um |o |meu )?(?:investimento|investir|investindo|aplicacao|rendimento)|quanto (?:rende|rendem|renderia|vai render))\b/;
 // Perguntas que também servem para outros assuntos: precisam falar em guardar e em tempo.
 const QUESTION = /^(?:quanto (?:vou ter|terei|teria|junto|juntaria|fica|ficaria|da)|(?:e )?se eu (?:guardar|investir|aplicar|juntar|poupar)|(?:guardando|investindo|aplicando|juntando))\b/;
+// "Simular 300 por mês por 24 meses", sem dizer que é investimento.
+const JUST_VALUES = /^(?:simular|simule|simula) (?:(?:guardar|juntar|poupar|depositar|aplicar) )?(?:r\$ ?)?\d/;
 const SAVING_VERB = /\b(?:guard|invest|aplic|junt|poup)\w+/;
 // A poupança rende por outra regra, que não dá para calcular com a Selic.
 const NOT_HERE = /\bpoupanca\b|\b\d{1,3} ?x\b|\bpor (?:dia|semana)\b/;
@@ -52,7 +54,7 @@ function parsePeriod(command) {
 function parseInvestmentSimulation(text) {
   const command = normalizedCommand(text);
 
-  const isQuestion = QUESTION.test(command) && SAVING_VERB.test(command);
+  const isQuestion = (QUESTION.test(command) && SAVING_VERB.test(command)) || JUST_VALUES.test(command);
 
   if (!(TRIGGER.test(command) || isQuestion) || NOT_HERE.test(command)) {
     return null;

@@ -5,9 +5,12 @@ const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { normalizeText } = require('./text-utils');
 const { BRL_AMOUNT, formatBrlCents, parseBrlCents } = require('./brl-cents');
+const { formatShort, fromCents, plainValue, toCents } = require('./finance-utils');
+const { incomeInfo } = require('./financial-planner');
+const { moneyLine, setAsideLine } = require('./free-balance-service');
 const { listSavings, monthGoal, savedTowardsGoal } = require('./month-goal');
 const { rewriteWithAi } = require('./reply-check');
-const { savingsScenarios, validRates } = require('./savings-scenarios');
+const { roundFriendly, savingsLadder, validRates } = require('./savings-ladder');
 
 const SAVINGS_GOAL_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
 const MONEY_PATTERN_TEXT = '(?:R\\$\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:[,.]\\d{1,2})?';
@@ -85,6 +88,7 @@ function topCategory(expenses) {
     .sort((a, b) => b.total - a.total || a.categoria.localeCompare(b.categoria))[0] || null;
 }
 
+const MIN_INCOME_CENTS = 10000;
 const SIMULATION_USAGE = [
   'Informe a renda líquida do mês e os gastos já comprometidos (contas, parcelas e outras despesas do mês).',
   'Exemplo: simular economia 4000 gastos 3500',
@@ -108,32 +112,37 @@ function parseSavingsSimulationCommand(text) {
   }
   const netIncomeCents = match[1] ? parseBrlCents(match[1]) : undefined;
   const committedCents = parseBrlCents(match[2]);
-  if ((match[1] && !netIncomeCents) || committedCents === null) {
+  if ((match[1] && !(netIncomeCents >= MIN_INCOME_CENTS)) || committedCents === null) {
     return { action: 'simulate', error: SIMULATION_USAGE };
   }
   return { action: 'simulate', netIncomeCents, committedCents };
 }
 
-function savingsSimulationMessage(command) {
-  const { availableCents, deficitCents, scenarios } = savingsScenarios(command);
-  let remainingLine = `Sobra com os gastos informados: ${formatBrlCents(availableCents)}.`;
-  if (deficitCents > 0) {
-    remainingLine = `Os gastos informados superam a renda em ${formatBrlCents(deficitCents)}. Nenhuma meta cabe agora.`;
+// As mesmas faixas de "quanto devo guardar?", comparadas com os gastos que a pessoa informou.
+function savingsSimulationMessage({ committedCents, netIncomeCents }, customRates) {
+  const leftCents = netIncomeCents - committedCents;
+  const opening = `Com ${formatShort(netIncomeCents)} por mês e ${formatShort(committedCents)} de gastos,`;
+
+  if (leftCents <= 0) {
+    return [
+      '🎯 *Simulação de economia*',
+      `${opening} ${leftCents ? `faltam ${formatShort(-leftCents)}` : 'não sobra nada'}. Ainda não dá para guardar.`,
+      'O primeiro passo é abrir uma folga: *onde posso economizar?*',
+    ].join('\n');
   }
-  const visibleScenarios = command.useSurplus && !availableCents ? [] : scenarios;
+
+  const levels = savingsLadder(netIncomeCents, customRates);
+  const best = levels.filter(({ cents }) => cents <= leftCents).pop();
+  const target = best ? best.cents : roundFriendly(leftCents / 2, Math.floor);
 
   return [
-    '🎯 Simulação de economia do mês',
-    `Renda líquida: ${formatBrlCents(command.netIncomeCents)}. Gastos comprometidos: ${formatBrlCents(command.committedCents)}.`,
-    remainingLine,
+    '🎯 *Simulação de economia*',
+    `${opening} sobram ${formatShort(leftCents)}.`,
     '',
-    ...visibleScenarios.map(({ label, rate, targetCents, gapCents, fits }) => {
-      const status = deficitCents > 0 ? 'não cabe' : fits ? 'cabe' : `faltam ${formatBrlCents(gapCents)} de folga`;
-      const basis = command.useSurplus ? 'da sobra' : 'da renda';
-      return `${label} (${rate}% ${basis}): ${formatBrlCents(targetCents)} — ${status}.`;
-    }),
+    ...levels.map(({ cents, nivel }) => `• guardar ${formatShort(cents)} é *${nivel}*: ${cents <= leftCents ? 'cabe' : `faltam ${formatShort(cents - leftCents)}`}`),
     '',
-    'É uma simulação; nenhuma meta foi salva.',
+    ...(target < leftCents ? [`${best ? 'Para usar como meta' : 'Dá para começar com menos'}: *guardar ${plainValue(fromCents(target))} por mês*.`] : []),
+    'Isto é só uma simulação: não mudei nada.',
   ].join('\n');
 }
 
@@ -206,9 +215,9 @@ function cancelGoalMessage(goal) {
   return `Meta cancelada: ${formatMoney(goal.valorMeta)} este mês.`;
 }
 
-function deterministicTip({ rendaMensal, topCategoryInfo }) {
-  if (topCategoryInfo) {
-    return `mantenha atenção em ${topCategoryInfo.categoria}, que é sua maior categoria.`;
+function deterministicTip({ maiorCategoria, rendaMensal }) {
+  if (maiorCategoria) {
+    return `mantenha atenção em ${maiorCategoria.categoria}, que é sua maior categoria.`;
   }
 
   if (!rendaMensal) {
@@ -216,23 +225,6 @@ function deterministicTip({ rendaMensal, topCategoryInfo }) {
   }
 
   return 'acompanhe os gastos variáveis antes de assumir novas compras.';
-}
-
-function buildGoalAnalysis({ expenses, goal, profile }) {
-  const totalGasto = roundMoney(expenses.reduce((total, expense) => total + Number(expense.value || 0), 0));
-  const rendaMensal = validPositiveNumber(profile?.rendaMensal);
-  const economiaProjetada = rendaMensal ? roundMoney(rendaMensal - totalGasto) : null;
-  const diferencaMeta = rendaMensal ? roundMoney(economiaProjetada - Number(goal.valorMeta || 0)) : null;
-
-  return {
-    economiaProjetada,
-    diferencaMeta,
-    rendaMensal,
-    status: rendaMensal && diferencaMeta >= 0 ? 'acima' : 'abaixo',
-    topCategoryInfo: topCategory(expenses),
-    totalGasto,
-    valorMeta: Number(goal.valorMeta || 0),
-  };
 }
 
 function buildGoalPrompt(data) {
@@ -243,6 +235,7 @@ function buildGoalPrompt(data) {
         'Você escreve apenas uma dica curta para acompanhar uma meta de economia do SalvaMoney.',
         'Responda em português brasileiro.',
         'Use somente os números e categorias recebidos.',
+        'livreAteSalario é o que sobra depois de separar as contas e a meta. Negativo quer dizer que falta.',
         'Não invente números, datas ou categorias.',
         'Não recomende investimentos específicos.',
         'Não dê aconselhamento financeiro profissional.',
@@ -268,45 +261,38 @@ async function buildGoalTip({ aiProviderRouter, fallbackTip, tipData }) {
   });
 }
 
-function goalStatusLine(analysis) {
-  if (!analysis.rendaMensal) {
-    return 'Para calcular melhor, me diga sua renda com: recebo 3000 todo dia 5';
+function savedLine(savedCents, missingCents) {
+  if (savedCents <= 0) {
+    return [];
   }
 
-  if (analysis.diferencaMeta >= 0) {
-    return `Você está acima da meta por enquanto ✅${analysis.diferencaMeta > 0 ? ` Sobra prevista: ${formatMoney(analysis.diferencaMeta)}.` : ''}`;
-  }
-
-  return `Ainda faltam ${formatMoney(Math.abs(analysis.diferencaMeta))} para bater a meta.`;
+  return [`Você já guardou ${formatBrlCents(savedCents)}${missingCents > 0 ? ` e faltam ${formatBrlCents(missingCents)}.` : '. Meta batida! 🎉'}`];
 }
 
-function goalProgressMessage({ analysis, goal, savedCents = 0, tip }) {
-  const lines = [
-    `Sua meta de economia este mês é ${formatMoney(goal.valorMeta)}.`,
-    ...(savedCents > 0 ? [`Você já guardou ${formatBrlCents(savedCents)}.`] : []),
+// O que sobra é o mesmo número de "quanto posso gastar?", já sem as contas e sem a meta.
+function goalProgressMessage({ balance, data, savedCents, tip }) {
+  return [
+    `Sua meta de economia este mês é ${formatMoney(data.valorMeta)}.`,
+    ...savedLine(savedCents, toCents(data.valorMeta) - savedCents),
     '',
-  ];
-
-  if (analysis.rendaMensal) {
-    lines.push(`Renda mensal: ${formatMoney(analysis.rendaMensal)}`);
-  }
-
-  lines.push(`Gasto até agora: ${formatMoney(analysis.totalGasto)}`);
-
-  if (analysis.economiaProjetada !== null) {
-    lines.push(`Economia projetada: ${formatMoney(analysis.economiaProjetada)}`);
-  }
-
-  lines.push('', goalStatusLine(analysis), '', `Dica: ${tip}`);
-
-  return lines.join('\n');
+    ...(data.rendaMensal ? [`Renda mensal: ${formatMoney(data.rendaMensal)}`] : []),
+    `Gasto até agora: ${formatMoney(data.totalGasto)}`,
+    '',
+    ...(balance
+      ? [moneyLine(balance), setAsideLine(balance), ...(balance.metaTotalCents > 0 ? [] : ['Essa meta começa a contar no próximo salário.'])]
+      : ['Para calcular melhor, me diga sua renda com: recebo 3000 todo dia 5']),
+    '',
+    `Dica: ${tip}`,
+  ].join('\n');
 }
 
+// `loadFreeBalance` traz o saldo livre até o salário, já sem contas, parcelas e meta.
 function createSavingsGoalService({
   aiProviderRouter,
   dateUtils,
   db,
   firebaseOps,
+  loadFreeBalance = async () => null,
   now = () => new Date().toISOString(),
   transactionStore: providedTransactionStore,
 }) {
@@ -352,29 +338,6 @@ function createSavingsGoalService({
     return savedTowardsGoal(listSavings((await get(userRef(session, 'economias'))).val()), { from: month });
   }
 
-  async function installmentGoalImpact(session, date) {
-    if (!hasValidAccessSession(session)) {
-      return null;
-    }
-
-    const goal = await readCurrentGoal(session, date);
-    if (!goal || goal.ativo === false || !validPositiveNumber(goal.valorMeta)) {
-      return null;
-    }
-    const [expenses, profile] = await Promise.all([
-      transactionStore.listMonthlyExpensesWithIds({ group: DEFAULT_GROUP, user: session.user, date }),
-      readProfile(session),
-    ]);
-    const { rendaMensal, diferencaMeta } = buildGoalAnalysis({ expenses, goal, profile });
-    if (!rendaMensal || !Number.isFinite(diferencaMeta)) {
-      return null;
-    }
-    const detail = diferencaMeta < 0
-      ? `você está ${formatMoney(Math.abs(diferencaMeta))} abaixo da meta, considerando os gastos registrados.`
-      : `ainda cabem ${formatMoney(diferencaMeta)} em gastos sem comprometer a meta, considerando os gastos registrados.`;
-    return `🎯 Neste mês, com essa parcela: ${detail}`;
-  }
-
   async function createGoal(session, parsedGoal) {
     const existingGoal = await readCurrentGoal(session);
     const timestamp = now();
@@ -398,27 +361,25 @@ function createSavingsGoalService({
       return noActiveGoalMessage();
     }
 
-    const [expenses, profile, savedCents] = await Promise.all([
+    const [balance, expenses, profile, savedInMonth] = await Promise.all([
+      loadFreeBalance(session),
       transactionStore.listMonthlyExpensesWithIds({ group: DEFAULT_GROUP, user: session.user }),
       readProfile(session),
       readSavedCents(session),
     ]);
-    const analysis = buildGoalAnalysis({ expenses, goal, profile });
-    const fallbackTip = deterministicTip(analysis);
-    const tip = await buildGoalTip({
-      aiProviderRouter,
-      fallbackTip,
-      tipData: {
-        valorMeta: analysis.valorMeta,
-        totalGasto: analysis.totalGasto,
-        rendaMensal: analysis.rendaMensal,
-        economiaProjetada: analysis.economiaProjetada,
-        diferencaMeta: analysis.diferencaMeta,
-        maiorCategoria: analysis.topCategoryInfo,
-      },
-    });
+    // O guardado desde o último salário é o que o saldo livre já descontou da meta.
+    const savedCents = balance?.metaTotalCents > 0 ? balance.guardadoCents : savedInMonth;
+    const data = {
+      jaGuardado: fromCents(savedCents),
+      livreAteSalario: balance ? fromCents(balance.livreCents) : null,
+      maiorCategoria: topCategory(expenses),
+      rendaMensal: validPositiveNumber(profile?.rendaMensal),
+      totalGasto: roundMoney(expenses.reduce((total, expense) => total + Number(expense.value || 0), 0)),
+      valorMeta: Number(goal.valorMeta || 0),
+    };
+    const tip = await buildGoalTip({ aiProviderRouter, fallbackTip: deterministicTip(data), tipData: data });
 
-    return goalProgressMessage({ analysis, goal, savedCents, tip });
+    return goalProgressMessage({ balance, data, savedCents, tip });
   }
 
   async function cancelGoal(session) {
@@ -458,18 +419,17 @@ function createSavingsGoalService({
     if (command.action === 'rates') {
       const tag = normalizeAccessTag(session.tag || session.user);
       await update(ref(db, `grupos/${DEFAULT_GROUP}/usuarios/${tag}/perfilFinanceiro`), { faixasEconomia: command.rates });
-      return `Faixas salvas sobre a renda líquida. Boa: ${command.rates[0]}% · Muito boa: ${command.rates[1]}% · Excelente: ${command.rates[2]}%.`;
+      const [good, better, best] = command.rates;
+      return `Faixas salvas, em parte da sua renda: *bom* ${good}% · *muito bom* ${better}% · *excelente* ${best}%.\nPara ver em reais: *quanto devo guardar?*`;
     }
 
     if (command.action === 'simulate') {
       const profile = await readProfile(session);
-      const netIncomeCents = command.netIncomeCents ?? Math.round(Number(profile.rendaMensal) * 100);
-      if (!Number.isSafeInteger(netIncomeCents) || netIncomeCents <= 0) {
+      const netIncomeCents = command.netIncomeCents ?? toCents(incomeInfo(profile).conservadora);
+      if (netIncomeCents <= 0) {
         return 'Informe sua renda líquida na simulação ou cadastre a renda com: recebo 3000 todo dia 5.';
       }
-      const rates = validRates(profile.faixasEconomia) ? profile.faixasEconomia : undefined;
-      const useSurplus = !rates && command.netIncomeCents === undefined;
-      return savingsSimulationMessage({ ...command, netIncomeCents, rates, useSurplus });
+      return savingsSimulationMessage({ ...command, netIncomeCents }, profile.faixasEconomia);
     }
 
     if (command.action === 'create') {
@@ -488,14 +448,12 @@ function createSavingsGoalService({
   }
 
   return {
-    installmentGoalImpact,
     processarMetaEconomia,
   };
 }
 
 module.exports = {
   SAVINGS_GOAL_REQUIRED_MESSAGE,
-  buildGoalAnalysis,
   createSavingsGoalService,
   parseSavingsGoalCommand,
 };

@@ -388,4 +388,4 @@ function cardBills({ bank = null, payday, payments = [], today, ...data }) {
   };
 }
 
-module.exports = { NO_CARD, cardBills, isAbout, isSameCard, unnotedBills, unseenPayments };
+module.exports = { NO_CARD, cardBills, isAbout, isSameCard, settingsFromDue, unnotedBills, unseenPayments };

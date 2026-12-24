@@ -187,7 +187,6 @@ test('meta que não existe vira um convite, e "minha meta" é a do mês', async 
 });
 
 test('uma palavra que só diz o assunto recebe a resposta ou a ajuda do assunto', async () => {
-  const chat = harness({ perfilFinanceiro: { diaRecebimento: 5, rendaMensal: 3000 } });
   const answers = {
     banco: /Banco e compras repetidas/, 'cartão': /💳 \*Cartão\*/, contas: /luz 120 todo dia 10/, 'dívidas': /Não achei dívida/, duplicadas: /Não encontrei compra repetida/,
     economias: /O que você já guardou/, gastos: /📝 \*Gastos\*/, guardar: /é \*bom\*/, investir: /investi|perguntas rápidas/i, 'meu cartão': /💳 \*Cartão\*/,
@@ -195,10 +194,11 @@ test('uma palavra que só diz o assunto recebe a resposta ou a ajuda do assunto'
   };
 
   for (const [text, answer] of Object.entries(answers)) {
-    assert.match(await chat.say(ana, text), answer, text);
-  }
+    const chat = harness({ perfilFinanceiro: { diaRecebimento: 5, rendaMensal: 3000 } });
 
-  assert.equal(expenses(chat).length, 0);
+    assert.match(await chat.say(ana, text), answer, text);
+    assert.equal(expenses(chat).length, 0, text);
+  }
 });
 
 test('perguntar o saldo mostra de onde veio o número', async () => {

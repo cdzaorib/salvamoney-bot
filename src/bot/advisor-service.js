@@ -1,7 +1,11 @@
 'use strict';
 
-const { MONEY_TEXT, formatMoney, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
+const { isAccountName } = require('../bank/classify');
+const { parsearGasto, parsearVariosGastos } = require('../expense-parser');
+const { validDay } = require('./card-cycle');
+const { MONEY_TEXT, formatMoney, fromCents, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
 const { buildPlan, debtLabel, incomeInfo, missingForPlan, planMessage, reserveMonths } = require('./financial-planner');
+const { isShortAnswer } = require('./open-question');
 const { frame } = require('./personality-service');
 const { sessionTag } = require('./user-data');
 
@@ -262,85 +266,141 @@ function parseProfileUpdate(text) {
   return null;
 }
 
-// Interpreta a resposta curta a uma pergunta do onboarding.
-function parseAnswer(field, text) {
-  const command = normalizedCommand(text);
+// ─── RESPOSTAS DA ENTREVISTA ──────────────────────────────
+// Só vale como resposta o que fala do que foi perguntado: "comprei tv 1200 em 6x", dito no meio da
+// conversa, é uma compra.
+const SPENDING = /^(?:(?:eu|ja|hoje|ontem|agora) )*(?:gastei|gastamos|paguei|pagamos|comprei|compramos|parcelei|parcelamos|quitei|torrei)\b|\b\d{1,2} ?x\b/;
+const FILLER = 'a|ai|acho|agora|aproximadamente|ao|cada|cerca|com|contos?|d[aeo]|da|deve|e|em|entao|eu|fica|gente|gira|hoje|ja|la|mais|media|menos|mes(?:es)?|mensa(?:l|is)|' +
+  'mesmo|momento|n[ao]|o|ou|pel[ao]|perto|por|quase|que|reais|sao|ser|sim|so|tem|todo|torno|total|tudo|umas?|uns|valor|volta';
+const ANSWER_WORDS = {
+  despesasEssenciais: 'basico|contas?|despesas?|essencia(?:l|is)|gast(?:os?|amos)|pag(?:o|amos)',
+  renda: 'bruto|entra|fix[ao]|ganh(?:o|amos)|liquid[ao]s?|meu|minha|receb(?:o|emos)|renda|salario|tiro',
+  reservaAtual: 'aplicad[ao]s?|banco|caixinha|cdb|cofrinho|conta|dinheiro|emergencia|guard(?:ad[ao]s?|ei)|investid[ao]s?|junt(?:ad[ao]s?|ei)|meu|minha|poupanca|reserva|selic|temos|tenho|tesouro',
+};
+const WITH_LABELS = new RegExp(`^(\\D{0,20}${MONEY_TEXT}(?: reais)?(?: (?:por|ao) mes)?) (?:com|somando|contando|incluindo|juntando|entre) \\D+$`, 'i');
+const WITH_PAYDAY = /^(.*\d.*?) (?:(?:e|cai|caindo|recebo|no|todo) )*dia (\d{1,2})$/;
+const NOTHING_SAVED = /^(?:(?:eu )?(?:ainda )?nao(?: tenho)?(?: (?:ainda|nada|nenhum[ao]?|reserva|dinheiro))*(?: guardad[ao])?|n|nada(?: ainda)?|zero|(?:r\$ ?)?0|nenhuma?(?: reserva)?|sem reserva)$/;
+const NO_DEBTS = /^(?:nao(?: tenho| devo)?(?: (?:nada|nenhuma|dividas?))*|n|nenhuma|zero|nada|sem dividas?)$/;
+const DEBT_ANSWER = new RegExp(`^(?:(?:sim|tenho|uma?|[ao]|eu|devo|(?:estou|to|tou) devendo|de|no|meu|minha)(?: |$))*(?:(?:divida|cartao|rotativo|fatura|cheque especial|emprestimo|consignado|financiamento)\\b.{0,60}|${MONEY_TEXT}(?: reais)?(?: (?:n[oa]|d[eoa]|em) .{1,40})?)?$`, 'i');
+// "Sou menor" e "tenho 17" começam como um sim, mas dizem o contrário.
+const ADULT = /^(?:eu )?(?:(?:sim|ss?|claro|ja|tenho|sou|com certeza)(?: |$))+(?:(?:de )?maior(?: de idade)?|mais de 18(?: anos)?)?$|^(?:(?:de )?maior(?: de idade)?|mais de 18(?: anos)?|nao sou (?:de )?menor(?: de idade)?)$/;
+const MINOR = /\bmenor\b|\bmenos de 18\b|\b(?:quase|fazer|faco|completo|nao tenho) 18\b|^(?:n|(?:ainda )?nao(?: (?:tenho|sou))?(?: ainda)?)$/;
+const AGE = /^(?:(?:sim|nao|so|eu|tenho|estou com|ja) )*(\d{1,3})(?: anos?)?$/;
+
+function amountOnly(command, field) {
+  const value = money(command);
+  const rest = command.replace(MONEY, ' ').replace(new RegExp(`\\b(?:${FILLER}|${ANSWER_WORDS[field]})\\b`, 'g'), ' ').replace(/[\s,.:;~$]+/g, '');
+
+  return rest ? null : value;
+}
+
+function ageFrom(command) {
+  const age = Number((command.match(AGE) || [])[1]);
+
+  if (ADULT.test(command)) {
+    return 'maior';
+  }
+
+  if (MINOR.test(command) || (age > 0 && age < 18)) {
+    return 'menor';
+  }
+
+  return age >= 18 && age <= 120 ? 'maior' : null;
+}
+
+// Uma conta sozinha não é o total do mês, e também pode ser um gasto de agora. A lista de contas é.
+function essentialsFrom(command, text, justAsked) {
+  const bills = justAsked && !SPENDING.test(command) ? parsearVariosGastos(text) || [parsearGasto(text)].filter(Boolean) : [];
+  const [first, second] = bills;
+  const value = second
+    ? fromCents(bills.reduce((total, { valor }) => total + toCents(valor), 0))
+    : amountOnly((command.match(WITH_LABELS) || [])[1] || command, 'despesasEssenciais');
+
+  if (value) {
+    return { despesasEssenciais: value };
+  }
+
+  return first ? {
+    message: [
+      'Aqui eu preciso do total do mês, somando moradia, contas, mercado, transporte e saúde. Por exemplo: *2200*.',
+      `Se *${first.desc}* foi um gasto de agora, envie *gastei ${plainValue(first.valor)} ${first.desc}*.`,
+    ].join('\n'),
+  } : null;
+}
+
+function debtFrom(command, text) {
+  const [, name] = command.match(/^(\D+?) (?:de )?(?:r\$ ?)?\d/) || [];
+  const isIssuer = Boolean(name) && isAccountName(name);
+
+  if (NO_DEBTS.test(command)) {
+    return { dividasInformadas: true };
+  }
+
+  if (!isIssuer && !DEBT_ANSWER.test(command)) {
+    return null;
+  }
+
+  const { divida } = parseProfileUpdate(/divida/.test(command) ? text : `dívida ${isIssuer ? 'cartão ' : ''}${text}`) || {};
+
+  return divida ? { divida } : { message: 'Quanto falta pagar no total? Por exemplo: *cartão 2000 juros 12% ao mês*.' };
+}
+
+// Interpreta a resposta curta a uma pergunta da entrevista. Devolve { message } quando ainda falta
+// uma parte e null quando a pessoa fala de outra coisa. `justAsked` diz que a pergunta acabou de ser feita.
+function parseAnswer(field, text, { justAsked = false } = {}) {
+  const command = normalizedCommand(String(text || '').replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f]/gu, ' ')).replace(/[,;](?=\s|$)/g, '');
+  const one = (key, value) => (value === null ? null : { [key]: value });
+
+  if (field === 'despesasEssenciais') {
+    return essentialsFrom(command, text, justAsked);
+  }
+
+  if (field === 'dividas') {
+    return debtFrom(command, text);
+  }
+
+  if (SPENDING.test(command)) {
+    return null;
+  }
 
   if (field === 'renda') {
-    const profile = parseProfileUpdate(text);
+    const profile = parseProfileUpdate(/^entre\b/.test(command) ? `ganho ${command}` : text);
+    const [, before, day] = command.match(WITH_PAYDAY) || [];
+    const value = amountOnly(before || command, field);
 
     if (profile?.fields?.tipoRenda) {
       return profile.fields;
     }
 
-    const value = money(command);
-
-    return value ? { rendaMensal: value, tipoRenda: 'fixa' } : null;
-  }
-
-  if (field === 'despesasEssenciais') {
-    const value = money(command);
-
-    return value ? { despesasEssenciais: value } : null;
+    return value ? { ...(validDay(day) ? { diaRecebimento: Number(day) } : {}), rendaMensal: value, tipoRenda: 'fixa' } : null;
   }
 
   if (field === 'reservaAtual') {
-    if (/\b(nao tenho|nada|zero|nenhuma?)\b/.test(command)) {
-      return { reservaAtual: 0 };
-    }
-
-    const value = money(command);
-
-    return value !== null ? { reservaAtual: value } : null;
-  }
-
-  if (field === 'dividas') {
-    if (/^(nao|nao tenho|nenhuma|nao tenho dividas?|zero)$/.test(command)) {
-      return { dividasInformadas: true };
-    }
-
-    const parsed = parseProfileUpdate(/divida/.test(command) ? text : `dívida ${text}`);
-
-    return parsed?.divida ? { divida: parsed.divida } : null;
+    return one('reservaAtual', NOTHING_SAVED.test(command) ? 0 : amountOnly(command, field));
   }
 
   if (field === 'idade') {
-    if (/^(sim|s|tenho|sou maior|maior)/.test(command) || /mais de 18/.test(command)) {
-      return { idadeConfirmada: 'maior' };
-    }
-
-    if (/^(nao|n|sou menor|menor)/.test(command) || /menos de 18/.test(command)) {
-      return { idadeConfirmada: 'menor' };
-    }
-
-    const age = command.match(/(\d{1,3})/);
-
-    return age ? { idadeConfirmada: Number(age[1]) >= 18 ? 'maior' : 'menor' } : null;
+    return one('idadeConfirmada', ageFrom(command));
   }
 
   if (field === 'perfilRisco') {
-    const match = command.match(/\b(conservador|moderado|arrojado|agressivo)\b/);
-
-    return match ? { perfilRisco: RISK_PROFILES[match[1]] } : null;
+    return one('perfilRisco', RISK_PROFILES[(command.match(/\b(conservador|moderado|arrojado|agressivo)\b/) || [])[1]] || null);
   }
 
   if (field === 'objetivo') {
     const tipo = goalTypeFrom(command);
+    const isGoal = tipo || (command.length >= 3 && !/[\d?]/.test(text) && !isShortAnswer(text));
 
-    return tipo || command.length >= 3 ? { objetivoInvestimento: tipo || 'outro' } : null;
+    return isGoal ? { objetivoInvestimento: tipo || 'outro' } : null;
   }
 
   if (field === 'prazo') {
-    const months = monthsFrom(command);
-
-    return months ? { prazoMeses: months } : null;
+    return one('prazoMeses', monthsFrom(command));
   }
 
   if (field === 'liquidez') {
-    const liquidity = liquidityFrom(command.startsWith('liquidez') ? command : `liquidez ${command}`) ||
-      (/^(sim|preciso)/.test(command) ? 'alta' : /^(nao|n)$/.test(command) ? 'baixa' : null);
-
-    return liquidity ? { liquidezNecessaria: liquidity } : null;
+    return one('liquidezNecessaria', liquidityFrom(command.startsWith('liquidez') ? command : `liquidez ${command}`) ||
+      (/^(?:sim|preciso)\b/.test(command) ? 'alta' : /^(?:nao|n)$/.test(command) ? 'baixa' : null));
   }
 
   return null;
@@ -503,17 +563,17 @@ function createAdvisorService({
     return frame(personality, 'advice', planMessage(buildPlan(profile, { now: now() })), { closing: true });
   }
 
-  async function answer(session, pending, text) {
+  async function answer(session, pending, text, { justAsked = false } = {}) {
     const tag = sessionTag(session);
 
     if (['cancelar', 'cancela', 'depois', 'agora nao'].includes(normalizedCommand(text))) {
       return { clearPending: true, message: 'Tudo bem, seguimos depois.' };
     }
 
-    const parsed = parseAnswer(pending.campo, text);
+    const parsed = parseAnswer(pending.campo, text, { justAsked });
 
-    if (!parsed) {
-      return null;
+    if (!parsed || parsed.message) {
+      return parsed;
     }
 
     const { divida, ...fields } = parsed;

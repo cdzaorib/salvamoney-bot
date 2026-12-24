@@ -102,7 +102,7 @@ No painel da Evolution API:
 | `painel` | Envia o link do painel (com `FEATURE_WEB_PANEL=true`) |
 | `ajuda` · `ajuda guardar` | Mostra os assuntos ou os comandos de um deles |
 
-Não é preciso decorar comandos. O bot também entende perguntas do dia a dia, como “tô gastando muito com delivery?”, “dá pra comprar um celular de 1500 em 10x?” e “o que é CDB?”.
+Não é preciso decorar comandos. O bot também entende perguntas do dia a dia, como “tô gastando muito com delivery?”, “dá pra comprar um celular de 1500 em 10x?”, “vou fechar o mês no azul?” e “o que é CDB?”.
 
 A lista completa está no [guia](docs/assistente-financeiro.md) e nas seções abaixo.
 

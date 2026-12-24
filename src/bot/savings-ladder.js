@@ -1,7 +1,5 @@
 'use strict';
 
-const { validRates } = require('./savings-scenarios');
-
 const LEVELS = ['bom', 'muito bom', 'excelente'];
 // Quem ganha pouco gasta quase tudo com o básico; quem ganha mais consegue guardar uma fatia maior.
 // Entre dois pontos a porcentagem sobe aos poucos, sem salto de um salário para o outro.
@@ -19,6 +17,12 @@ function roundFriendly(cents, round = Math.round) {
   const [, step] = STEPS.find(([limit]) => cents < limit);
 
   return Math.max(round(cents / step) * step, step);
+}
+
+// As faixas que a própria pessoa definiu: três porcentagens da renda, em ordem crescente.
+function validRates(rates) {
+  return Array.isArray(rates) && rates.length === LEVELS.length &&
+    Array.from(rates).every((rate, index) => Number.isInteger(rate) && rate >= 1 && rate <= 100 && (index === 0 || rate > rates[index - 1]));
 }
 
 function ratesFor(incomeCents) {
@@ -46,4 +50,4 @@ function savingsLadder(incomeCents, customRates) {
   });
 }
 
-module.exports = { roundFriendly, savingsLadder };
+module.exports = { roundFriendly, savingsLadder, validRates };

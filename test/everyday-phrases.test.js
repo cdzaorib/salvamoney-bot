@@ -19,6 +19,13 @@ const QUESTIONS = {
   'quando vence minha fatura?': 'minha fatura',
   'que contas vencem essa semana?': 'contas a pagar',
   'quais são meus gastos fixos?': 'listar fixos',
+  'meus fixos': 'listar fixos',
+  'relatório semanal': 'resumo da semana',
+  'planejamento da semana': 'plano da semana',
+  'como está meu orçamento?': 'quanto posso gastar?',
+  'minha saúde financeira': 'fechamento semanal',
+  'minha renda': 'meu perfil financeiro',
+  'posso pagar a fatura?': 'minha fatura',
   'tem algo duplicado?': 'revisar duplicadas',
   'quais assinaturas eu pago?': 'minhas assinaturas',
   'o spotify aumentou?': 'minhas assinaturas',
@@ -31,6 +38,11 @@ const QUESTIONS = {
   'pra onde tá indo meu dinheiro?': 'resumo do mês',
   'qual minha situação financeira?': 'fechamento semanal',
   'vai sobrar dinheiro esse mês?': 'quanto posso gastar?',
+  'saldo do mês': 'quanto posso gastar?',
+  'vou fechar o mês no azul?': 'quanto posso gastar?',
+  'o dinheiro vai dar até o salário?': 'quanto posso gastar?',
+  'quantos dias faltam para o salário?': 'quanto posso gastar?',
+  'previsão do mês': 'quanto posso gastar?',
   'qto posso gastar hj?': 'quanto posso gastar?',
   'posso pedir ifood hoje?': 'quanto posso gastar?',
   'to devendo quanto?': 'quanto eu devo?',
@@ -49,6 +61,11 @@ test('perguntas do dia a dia viram o comando que responde cada uma', () => {
     ...QUESTIONS,
     'bom dia': 'oi',
     'dá pra comprar um celular de 1500 em 10x?': 'simular compra 1500 em 10x',
+    'posso comprar celular 1500 em 10x ou 1300 à vista?': 'simular compra 1500 em 10x ou à vista 1300',
+    'posso comprar tv de 2000 à vista ou em 5x de 450?': 'simular compra 2250 em 5x ou à vista 2000',
+    'posso parcelar 900 em 3x a partir do mês que vem?': 'simular compra 900 em 3x mês que vem',
+    'simular 1200 em 6x': 'simular compra 1200 em 6x',
+    'simular sofá de 2400 em 12 vezes': 'simular compra 2400 em 12x',
     'lazer no máximo 300': 'me avise quando eu gastar mais de 300 com lazer',
     'me segura nos rolês, no máximo 400': 'me avise quando eu gastar mais de 400 com roles',
     'não quero gastar mais de 2000 no mês': 'me avise quando eu gastar mais de 2000 no mês',
@@ -72,7 +89,8 @@ test('um comando pronto não vira outro comando', () => {
 test('gasto, renda, resposta e pedido com dados passam direto', () => {
   ['gastei 50 no mercado', 'paguei a luz', 'meu salário é 3000', 'uber 20', 'sim', '1', 'conta de luz 120', 'minha fatura fecha dia 5', 'fatura 850',
     'paguei a fatura', 'guardei 200', 'minha mãe me deu 100', 'cobrar 50 da tag 123456', 'aluguel', 'apagar mercado', 'quero viajar em julho',
-    'posso comprar 600 em 2x guardando 500?', 'gastei 50\nuber 20', 'x'.repeat(200)]
+    'posso comprar 600 em 2x guardando 500?', 'saldo do mês 1000', 'saldo do cartão', 'vou fechar a conta', 'fechar o painel', 'previsão do tempo',
+    'gastei 50\nuber 20', 'x'.repeat(200)]
     .forEach((text) => assert.equal(everydayCommand(text), null, text));
 });
 
@@ -137,6 +155,9 @@ test('o glossário explica o termo e não atende o que é outra coisa', () => {
     'devo comprar bitcoin?': 'Criptomoedas',
     'regra 50 30 20': 'Regra 50-30-20',
     'como sair das dívidas?': 'Como sair das dívidas',
+    'não vou conseguir pagar a fatura toda, o que faço?': 'Quando a fatura não cabe no mês',
+    'devo pagar só o mínimo da fatura?': 'Quando a fatura não cabe no mês',
+    'vale a pena parcelar a fatura de 900 em 3x?': 'Quando a fatura não cabe no mês',
     'quitar a dívida ou investir?': 'Quitar a dívida ou investir?',
     'parcelar ou à vista?': 'Parcelar ou pagar à vista?',
     'comprei ações': null,

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseProfileUpdate } = require('../src/bot/advisor-service');
+const { parseAnswer, parseProfileUpdate } = require('../src/bot/advisor-service');
 const { buildPlan, incomeInfo, missingForPlan } = require('../src/bot/financial-planner');
 const { USERS, createHarness } = require('./helpers/assistant-harness');
 
@@ -72,6 +72,73 @@ test('onboarding progressivo pergunta só o próximo dado necessário e monta o 
   assert.match(plan, /5\) Investimentos: depois das etapas anteriores/);
   assert.match(plan, /não é recomendação personalizada/);
   assert.deepEqual(missingForPlan(harness.userValue(USERS.ana, 'perfilFinanceiro')), null);
+});
+
+test('idade só é confirmada por quem diz que tem 18 anos ou mais', () => {
+  const age = (text) => parseAnswer('idade', text)?.idadeConfirmada || null;
+  const rows = {
+    maior: ['sim', 's', 'Sim! 👍', 'tenho', 'sim, tenho', 'sou maior', 'sou de maior', 'sim, sou maior de idade', 'mais de 18', '18', 'tenho 25', 'sim, tenho 30 anos', 'não sou menor'],
+    menor: ['não', 'n', 'ainda não', 'sou menor', 'sou menor de idade', 'sou de menor', 'tenho 17', 'tenho 17 anos', '16', 'não, tenho 17', 'não tenho 18', 'tenho menos de 18', 'quase 18', 'faço 18 mês que vem'],
+    null: ['semana que vem', 'saldo', 'tenho 500 na conta', 'tenho uma dúvida', 'sou estudante', 'por quê?', 'talvez'],
+  };
+
+  Object.entries(rows).forEach(([expected, texts]) => {
+    texts.forEach((text) => assert.equal(String(age(text)), expected, text));
+  });
+});
+
+test('gasto dito no meio da entrevista é anotado e não vira resposta', async () => {
+  const harness = createHarness();
+  const spent = () => Object.values(harness.userValue(USERS.ana, 'gastos') || {}).flatMap((month) => Object.values(month)).map(({ value }) => value);
+
+  await harness.say(USERS.ana, 'orientação financeira');
+  assert.match(await harness.say(USERS.ana, 'gastei 50 no mercado'), /mercado\* registrado/);
+  assert.match(await harness.say(USERS.ana, '4000'), /essencial/);
+  assert.match(await harness.say(USERS.ana, 'comprei tv 1200 em 6x no cartão'), /6x de R\$ 200,00/);
+  assert.deepEqual(spent(), [50, 200, 200, 200, 200, 200, 200]);
+  assert.equal(harness.userValue(USERS.ana, 'perfilFinanceiro/despesasEssenciais'), undefined);
+  assert.match(await harness.say(USERS.ana, 'uns 2 mil por mês'), /dívidas/);
+  assert.equal(harness.userValue(USERS.ana, 'perfilFinanceiro/despesasEssenciais'), 2000);
+  assert.match(await harness.say(USERS.ana, 'ifood 45'), /ifood\* registrado/);
+  assert.equal(harness.userValue(USERS.ana, 'perfilFinanceiro/dividas'), undefined);
+  assert.match(await harness.say(USERS.ana, 'cartão'), /Quanto falta pagar/);
+  assert.match(await harness.say(USERS.ana, 'nubank 1500'), /reserva/);
+  assert.deepEqual(Object.values(harness.userValue(USERS.ana, 'perfilFinanceiro/dividas')).map(({ saldo, tipo }) => [tipo, saldo]), [['cartao', 1500]]);
+});
+
+test('quem lista as contas do mês recebe a soma, e uma conta só não vale como total', async () => {
+  const harness = createHarness();
+
+  await harness.say(USERS.ana, 'orientação financeira');
+  await harness.say(USERS.ana, '4000');
+  assert.match(await harness.say(USERS.ana, 'aluguel 1200'), /total do mês[\s\S]*gastei 1200 aluguel/);
+  assert.match(await harness.say(USERS.ana, 'aluguel 1200, mercado 800, luz 150'), /dívidas/);
+  assert.equal(harness.userValue(USERS.ana, 'perfilFinanceiro/despesasEssenciais'), 2150);
+  assert.equal(harness.userValue(USERS.ana, 'gastos'), undefined);
+});
+
+test('resposta com outras palavras continua valendo', () => {
+  const rows = [
+    ['renda', 'ganho uns 3000 por mês', { rendaMensal: 3000, tipoRenda: 'fixa' }],
+    ['renda', '3000 todo dia 5', { diaRecebimento: 5, rendaMensal: 3000, tipoRenda: 'fixa' }],
+    ['renda', 'entre 2000 e 3000', { rendaMedia: 2500, rendaMinima: 2000, tipoRenda: 'variavel' }],
+    ['renda', 'mercado 80', null],
+    ['despesasEssenciais', 'R$ 2.200,50, mais ou menos', { despesasEssenciais: 2200.5 }],
+    ['despesasEssenciais', '2200 com aluguel, mercado e luz', { despesasEssenciais: 2200 }],
+    ['despesasEssenciais', 'gastei 1200 com aluguel', null],
+    ['reservaAtual', 'tenho 5000 guardados na poupança', { reservaAtual: 5000 }],
+    ['reservaAtual', 'não tenho nada guardado', { reservaAtual: 0 }],
+    ['reservaAtual', 'não tenho certeza', null],
+    ['dividas', 'não, nenhuma', { dividasInformadas: true }],
+    ['dividas', 'devo 2000 no cartão', { divida: { jurosMensal: null, parcela: null, saldo: 2000, tipo: 'cartao' } }],
+    ['objetivo', 'comprar uma casa', { objetivoInvestimento: 'casa' }],
+    ['objetivo', 'gastei 50 no mercado', null],
+    ['objetivo', 'sim', null],
+    ['prazo', '2 anos', { prazoMeses: 24 }],
+    ['liquidez', 'não', { liquidezNecessaria: 'baixa' }],
+  ];
+
+  rows.forEach(([field, text, expected]) => assert.deepEqual(parseAnswer(field, text), expected, text));
 });
 
 test('perfil de investidor pede revisão após 6 meses ou mudança importante', async () => {

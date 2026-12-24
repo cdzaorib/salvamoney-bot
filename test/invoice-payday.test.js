@@ -42,7 +42,7 @@ test('webhook recognizes a CSV attachment and passes its bytes to the invoice pr
   assert.equal(userValue(USERS.ana, 'gastos'), undefined);
 });
 
-test('orçamento até o salário reserva fixos futuros, parcelas e valores informados', async () => {
+test('saldo informado na pergunta separa fixos futuros, parcelas, extras e o que a pessoa quer guardar', async () => {
   const { say } = createHarness({ now, seed: baseSeed({
     [USERS.ana.tag]: {
       perfilFinanceiro: { diaRecebimento: 20 },
@@ -55,7 +55,6 @@ test('orçamento até o salário reserva fixos futuros, parcelas e valores infor
     },
   }) });
   const result = await say(USERS.ana, 'quanto posso gastar saldo 1000 extras 150 guardando 200');
-  assert.match(result, /20\/12\/2026 \(6 dias\)/);
-  assert.match(result, /separei R\$ 300,00/);
-  assert.match(result, /Sobra estimada de R\$ 350,00/);
+  assert.match(result, /\*R\$ 350 livres\* até o dia 20/);
+  assert.match(result, /Separei R\$ 450 para contas, parcelas e gastos extras e R\$ 200 para a sua meta/);
 });

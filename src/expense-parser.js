@@ -1,7 +1,12 @@
 'use strict';
 
+const { daysBetween } = require('./bank/classify');
+const { isMonthlyName } = require('./bot/bill-names');
 const { takeWhen } = require('./bot/relative-date');
 const { normalizeText } = require('./bot/text-utils');
+
+const RECENT_DAYS = 7;
+const FAR_DAYS = 14;
 
 function parseMoney(raw) {
   const c = String(raw || '')
@@ -51,7 +56,7 @@ const LINK_WORDS = /^(?:(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[ao]|para) )+(?:(?:os
 // "O ipva foi 1800 em janeiro" já aconteceu. "Pago 1800 de ipva em janeiro" conta um costume.
 const HAPPENED = /\b(?:foi|foram|deu|deram|custou|custaram|ficou|saiu)\b/;
 const HABIT = /^(?:gasto|pago)\b/i;
-const UNIT = /^(?:dias?|m[eê]s|meses|anos?|horas?|vezes|parcelas?|por cento)\b/i;
+const UNIT = /^(?:dias?|m[eê]s|meses|anos?|horas?|vezes|parcelas?|por (?:cento|dia|semana|m[eê]s|ano)|ao m[eê]s|mensa(?:l|is)|(?:tod[oa]s?|cada)(?: (?:os|o|as|a))?(?: (?:dias?|semanas?|m[eê]s|meses|anos?))?$)/i;
 const ANOTHER_AMOUNT = /(?:^|\s)(?:e|mais|\+)\s+(?:R\$\s*)?\d|,\s+(?:R\$\s*)?\d/i;
 // "mercado 50, uber 20 e feira" é uma lista, não o nome de um lugar.
 const LIST_LEFTOVER = /\D\d.*(?:,| e ).|(?:,| e ).*\d/i;
@@ -119,19 +124,26 @@ function amountAndName(text, isExplicit) {
 
 // Só o que já passou é a data do gasto: em "paguei o aluguel do mês que vem", o mês fica no nome.
 function readDate(texto, hoje) {
-  const { ahead = false, date = null, rest } = hoje ? takeWhen(texto, hoje) : {};
+  const { ahead = false, date = null, due = null, rest } = hoje ? takeWhen(texto, hoje) : {};
+  // No dia 2, "mercado 50 dia 30" é de dias atrás. A conta que vence dia 30 ainda vai chegar.
+  const isRecent = Boolean(date && due) && daysBetween(date, hoje) <= RECENT_DAYS && daysBetween(hoje, due) > FAR_DAYS && !isMonthlyName(rest);
 
-  return { ahead, date, rest: date ? rest : String(texto || '').trim() };
+  return { ahead, date, isRecent, rest: date ? rest : String(texto || '').trim() };
+}
+
+// "Uber 20 dia 28", dito no dia 22, ainda não é gasto. "Gastei 20 no uber dia 28" é do mês passado.
+function isStillToCome({ ahead, isRecent, rest }, verb) {
+  return ahead && (/^pago\b/i.test(verb) || (!isRecent && (verb ? HABIT.test(verb) : !HAPPENED.test(normalizeText(rest)))));
 }
 
 // Lê um gasto escrito do jeito de cada pessoa. Com `hoje`, entende também "ontem", "dia 20" e "em agosto".
 function parsearGasto(texto, hoje = '') {
-  const { ahead, date, rest } = readDate(texto, hoje);
+  const when = readDate(texto, hoje);
+  const { date, rest } = when;
   const opened = rest.replace(OPENING, '');
   const verb = opened.match(SPENT) || (opened !== rest && /acab[eo]i? de/i.test(rest) && opened.match(JUST_SPENT));
-  const isStillToCome = ahead && (verb ? HABIT.test(verb[0]) : !HAPPENED.test(normalizeText(rest)));
 
-  if (isStillToCome || (!verb && NOT_SPENT.test(normalizeText(texto)))) {
+  if (isStillToCome(when, verb ? verb[0] : '') || (!verb && NOT_SPENT.test(normalizeText(texto)))) {
     return null;
   }
 
@@ -156,6 +168,13 @@ function isClearExpense(texto, hoje = '') {
   const opened = rest.replace(OPENING, '');
 
   return opened !== rest || SPENT.test(opened) || cleanText(opened).split(' ').length <= MAX_CLEAR_WORDS;
+}
+
+// "Presente de aniversário da minha mãe 120" é longo, mas é um gasto. "Troquei de firma, agora são 5200" é conversa.
+const TALK = /,|\b(?:sao|esta|estao|era|eram|agora|nao|mas|porque|que|se|eu|ele|ela|voce|nos|a gente)\b|\b[a-z]{2,}(?:ei|ou|aram|iram|ando|endo|indo)\b/;
+
+function soundsLikeTalk(texto, hoje = '') {
+  return !isClearExpense(texto, hoje) && TALK.test(normalizeText(readDate(texto, hoje).rest));
 }
 
 const VAGUE = /\b(?:muito|demais|pouco|tudo|nada|menos|mais|bastante|tanto|besteiras?|gastos?|despesas?|compras?|cobrancas?|dinheiro|errado|algo|algum\w*|coisas?|isso|isto|aqui)\b/;
@@ -193,9 +212,15 @@ const NEXT_EXPENSE = /\s*(?:\n|;|,(?!\d)|\s(?:e|mais|\+)\s(?:mais\s)?)\s*/i;
 // clara, nada é lido: anotar metade seria pior do que perguntar.
 function parsearVariosGastos(texto, hoje = '') {
   const list = String(texto || '').trim().replace(/^[^\n\d]*:\s*\n/, '');
-  const { date, rest } = readDate(list, list.includes('\n') ? '' : hoje);
+  const when = readDate(list, list.includes('\n') ? '' : hoje);
+  const { date, rest } = when;
   const opened = rest.replace(OPENING, '');
   const verb = opened.match(SPENT)?.[0] || '';
+
+  if (isStillToCome(when, verb)) {
+    return null;
+  }
+
   const parts = opened.slice(verb.length).split(NEXT_EXPENSE).map((part) => part.replace(/^[-•*]\s*/, '').trim()).filter(Boolean);
   const expenses = parts.map((part) => {
     const said = part.replace(SPENT, '');
@@ -242,4 +267,5 @@ module.exports = {
   parsearGastoIncompleto,
   parsearParcelamento,
   parsearVariosGastos,
+  soundsLikeTalk,
 };

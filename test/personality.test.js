@@ -67,7 +67,7 @@ test('Econômico: só critica com orçamento, meta ou prioridade e explica o imp
 
   assert.match(budget, /92% do orçamento do mês\. Restam R\$ 80,00/);
   assert.equal(containsForbiddenWord(budget), false);
-  assert.match(economicoComment('economico', { economiaProjetada: 200, totalMes: 100, valorMeta: 500 }), /abaixo da meta/);
+  assert.match(economicoComment('economico', { faltaParaMeta: 300, totalMes: 100, valorMeta: 500 }), /faltam R\$ 300,00 para guardar os R\$ 500,00/);
   assert.match(economicoComment('economico', { prioridades: ['quitar o carro'], totalMes: 100 }), /quitar o carro/);
 });
 

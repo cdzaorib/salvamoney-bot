@@ -2,6 +2,8 @@
 
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { fromCents } = require('./finance-utils');
+const { moneyLine } = require('./free-balance-service');
 const { rewriteWithAi } = require('./reply-check');
 const { sameStretch } = require('./spending-habit');
 const { normalizeText } = require('./text-utils');
@@ -138,6 +140,7 @@ function isFinancialAdvisorCommand(value) {
 
 function buildFinancialAdvisorData({
   activeAlerts,
+  balance = null,
   currentExpenses,
   fixedExpenses,
   previousExpenses,
@@ -167,6 +170,7 @@ function buildFinancialAdvisorData({
     maioresGastos,
     gastosFixosTotal: roundMoney(gastosFixosTotal),
     rendaMensal,
+    livreAteSalario: balance ? fromCents(balance.livreCents) : null,
     orcamentoMensal,
     percentualRendaUsado: rendaMensal
       ? Math.round((currentSummary.total / rendaMensal) * 100)
@@ -192,6 +196,7 @@ function buildAdvisorPrompt(advisorData) {
         'Responda em português brasileiro, de forma direta, prática e amigável.',
         'Use somente os números recebidos nos dados calculados.',
         'totalMesAnterior é o que foi gasto no mês passado até este mesmo dia, não o mês inteiro.',
+        'livreAteSalario é o que sobra depois de separar as contas e a meta. Negativo quer dizer que falta.',
         'Não invente valores, categorias, percentuais ou datas.',
         'Se faltarem dados, diga que a análise é limitada.',
         'Dê no máximo 3 recomendações práticas.',
@@ -240,7 +245,7 @@ function comparisonLine(data) {
     : `Seus gastos estão ${Math.abs(data.variacaoPercentual)}% abaixo do mesmo período do mês passado.`;
 }
 
-function buildDeterministicAdvice(data) {
+function buildDeterministicAdvice(data, balance = null) {
   if (!data.quantidadeRegistros) {
     return [
       'Você ainda não tem gastos anotados neste mês.',
@@ -250,6 +255,7 @@ function buildDeterministicAdvice(data) {
 
   const topCategory = data.categoriasMesAtual[0];
   const lines = [
+    ...(balance ? [moneyLine(balance), ''] : []),
     '📊 Pelo que você anotou neste mês:',
     `Total do mês: ${formatMoney(data.totalMesAtual)}`,
     `Registros: ${data.quantidadeRegistros}`,
@@ -294,6 +300,7 @@ function createFinancialAdvisorService({
   dateUtils,
   db,
   firebaseOps,
+  loadFreeBalance = async () => null,
   savingSpots = async () => null,
   transactionStore: providedTransactionStore,
 }) {
@@ -322,7 +329,8 @@ function createFinancialAdvisorService({
     }
 
     const previousDate = previousMonthDate(dateUtils);
-    const [currentExpenses, previousExpenses, fixedExpenses, profile, activeAlerts, spots] = await Promise.all([
+    const [balance, currentExpenses, previousExpenses, fixedExpenses, profile, activeAlerts, spots] = await Promise.all([
+      loadFreeBalance(session),
       transactionStore.listMonthlyExpensesWithIds({ group: DEFAULT_GROUP, user: session.user }),
       transactionStore.listMonthlyExpensesWithIds({ date: previousDate, group: DEFAULT_GROUP, user: session.user }),
       transactionStore.listFixedExpensesWithIds({ group: DEFAULT_GROUP, user: session.user }),
@@ -333,6 +341,7 @@ function createFinancialAdvisorService({
     const advisorData = {
       ...buildFinancialAdvisorData({
         activeAlerts,
+        balance,
         currentExpenses,
         fixedExpenses,
         previousExpenses: sameStretch(previousExpenses, dateUtils.todayIso()),
@@ -341,7 +350,7 @@ function createFinancialAdvisorService({
       }),
       ...(spots?.cuts?.length ? { cortesPossiveis: spots.cuts } : {}),
     };
-    const deterministicMessage = spots?.message || buildDeterministicAdvice(advisorData);
+    const deterministicMessage = spots?.message || buildDeterministicAdvice(advisorData, balance);
 
     return await buildAiAdvice({
       aiProviderRouter,

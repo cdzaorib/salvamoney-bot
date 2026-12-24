@@ -8,7 +8,8 @@ const { createBalanceReportService } = require('./balance-report-service');
 const { createCardService } = require('./card-service');
 const { createConsentService } = require('./consent-service');
 const { createConversationService } = require('./conversation-service');
-const { normalizedCommand } = require('./finance-utils');
+const { fromCents, normalizedCommand } = require('./finance-utils');
+const { goalGapCents } = require('./free-balance-service');
 const { createFriendService } = require('./friend-service');
 const { createInvestmentResearchService } = require('./investment-research-service');
 const { monthGoal } = require('./month-goal');
@@ -41,6 +42,7 @@ function createAssistantService({
   firebaseOps,
   idempotencyStore,
   loadFacts,
+  loadFreeBalance = async () => null,
   logger = console,
   notificationSender,
   now = () => new Date(),
@@ -227,7 +229,7 @@ function createAssistantService({
     return reply;
   }
 
-  async function answerPending(phone, session, pending, { no, text, yes }) {
+  async function answerPending(phone, session, pending, { justAsked, no, text, yes }) {
     if (pending.tipo === 'split') {
       const reply = await splitService.handleReply(session, pending, { no, text, yes });
 
@@ -251,7 +253,7 @@ function createAssistantService({
     }
 
     if (pending.tipo === 'advisor_question') {
-      const answer = await advisorService.answer(session, pending, text);
+      const answer = await advisorService.answer(session, pending, text, { justAsked });
 
       if (!answer) {
         return null;
@@ -439,15 +441,16 @@ function createAssistantService({
     ]);
     const { paidExpenses } = splitExpensesByPaymentStatus(expenses);
     const total = paidExpenses.reduce((sum, expense) => sum + Number(expense.value || 0), 0);
-    const renda = Number(profile?.rendaMensal) || null;
     const goal = monthGoal(profile, savedGoal);
+    const hasGoal = goal && goal.ativo !== false;
+    const balance = hasGoal ? await loadFreeBalance(session) : null;
 
     return economicoComment(personality, {
-      economiaProjetada: renda ? renda - total : null,
+      faltaParaMeta: balance ? fromCents(goalGapCents(balance)) : null,
       orcamentoMensal: profile?.orcamentoMensal,
       prioridades: profile?.prioridades,
       totalMes: total,
-      valorMeta: goal && goal.ativo !== false ? goal.valorMeta : null,
+      valorMeta: hasGoal ? goal.valorMeta : null,
     });
   }
 

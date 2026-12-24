@@ -266,7 +266,23 @@ const PAIRS = [
 ];
 
 const LEAVE_DEBT = '(?:sair d[aeo]s? (?:dividas?|rotativo|cheque especial)|(?:pagar|quitar|negociar|renegociar|resolver)(?: as?| minhas?)? dividas?|limpar (?:o )?(?:meu )?nome)';
+const INVOICE = '(?:(?:as?|os?|minhas?|meu|d[aeo]) )*(?:faturas?|cartao)(?: (?:de credito|toda|tudo|inteir[ao]|total|completa|(?:d?esse|d?este|do) mes|do cartao))*(?: de (?:r\\$ ?)?\\d[\\d.,]*)?(?: (?:toda|tudo|inteir[ao]))?';
+const IN_PARTS = 'em \\d{1,2} ?(?:x|vezes|parcelas)';
+const SHOULD = '(?:(?:eu )?(?:devo|posso|da para|quero|queria|vou|preciso|consigo|como|e (?:bom|ruim|melhor)|vale a pena|compensa)(?: posso| faco para)? )?';
 const CHOICES = [
+  {
+    lines: [
+      'Pagar só o mínimo costuma ser a saída mais cara: o resto vira uma dívida com um dos juros mais altos do mercado.',
+      '1. Pague o máximo que der, mesmo que não seja tudo.',
+      '2. Peça ao banco o *custo total* de parcelar a fatura e compare com um empréstimo pessoal ou consignado.',
+      '3. Se tem dinheiro guardado, usar uma parte quase sempre sai mais barato do que pagar esses juros.',
+      '4. Pare de usar esse cartão até terminar de pagar.',
+    ],
+    next: 'Com o valor que o banco cobrar no total, eu digo se as parcelas cabem: *simular compra 1100 em 3x*.\nPara ver por onde começar: *como sair das dívidas*.',
+    pattern: new RegExp(`^(?:${SHOULD}(?:parcelar|financiar) ${INVOICE}(?: ${IN_PARTS})?|${SHOULD}pagar ${INVOICE} ${IN_PARTS}|${SHOULD}pagar (?:so |apenas )*(?:o )?(?:valor )?minimo(?: ${INVOICE})?` +
+      `|(?:eu )?nao (?:consigo|consegui|vou conseguir|vou poder|posso|tenho como|tenho dinheiro|da|vai dar)(?: para)? pagar ${INVOICE})(?: (?:e (?:bom|ruim)|compensa|vale a pena|tem juros|e agora|o que (?:eu )?faco|o que fazer))*$`),
+    title: 'Quando a fatura não cabe no mês',
+  },
   {
     lines: [
       '• *Tem desconto à vista* e o dinheiro não vai fazer falta: pague à vista.',

@@ -1,7 +1,7 @@
 'use strict';
 
 const { findBrand } = require('../bank/brands');
-const { MONEY_TEXT, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
+const { MONEY_TEXT, normalizedCommand, parsePositiveMoney, plainValue } = require('./finance-utils');
 const { topicOf } = require('./help');
 const { readAnswer } = require('./open-question');
 
@@ -76,7 +76,8 @@ const TAIL = '(?: .{1,35})?';
 const REPEATED = '(?:repetid[ao]s?|duplicad[ao]s?|em dobro|em duplicidade|duplicidade|duas vezes|2 ?x|2 vezes|de novo)';
 const BILL_VERB = '(?:vence|vencem|vencer|vencendo|vencid[ao]s?|vai vencer|vao vencer|falta pagar|faltam pagar|tenho (?:para|que|de) pagar|preciso pagar|devo pagar|para pagar|a pagar|em aberto|pendentes?|atrasad[ao]s?)';
 
-const WHEN = '(?: (?:hoje|amanha|agora|(?:n?ess|n?est)[ea] (?:fim de semana|fds|semana|mes)|n?o (?:fim de semana|fds|sabado|domingo)|(?:n?ess|n?est)e (?:sabado|domingo)|por dia|ate (?:sexta|sabado|domingo)))?';
+const WHEN = '(?: (?:hoje|amanha|agora|(?:n?ess|n?est)[ea] (?:fim de semana|fds|semana|mes)|n?o (?:fim de semana|fds|sabado|domingo)|(?:n?ess|n?est)e (?:sabado|domingo)|por (?:dia|semana)|ate (?:sexta|sabado|domingo)))?';
+const UNTIL_PAYDAY = '(?:(?:fim|final) d[eo] mes|(?:proximo )?(?:salario|pagamento)|dia \\d{1,2})';
 
 const PHRASES = [
   ['minha média de gastos', [
@@ -108,6 +109,7 @@ const PHRASES = [
     `(?:o )?(?:valor|total) da (?:minha )?fatura${TAIL}`,
     `(?:quanto|o que) (?:gastei|tem|estou gastando|esta)(?: d?[ao])? ?n?o cartao(?: de credito)?${MONTH}`,
     '(?:a |minha )?fatura (?:do |da |de )?(?!.*(?:fech|venc|pag|zer))[a-z ]{2,20}',
+    '(?:quero|posso|consigo|vou|preciso|da para) (?:ver e )?pagar (?:a |minha )*fatura(?: toda| do cartao)?',
   ]],
   ['contas a pagar', [
     '(?:contas|(?:meus )?boletos)',
@@ -121,7 +123,7 @@ const PHRASES = [
     '(?:paguei|esta|estao)(?: ja)? (?:tudo|todas as contas|todos os boletos|as contas|tudo pago|as contas pagas)(?: d[eo]s?t?e? mes| em dia)?',
     '(?:falta|faltou|esqueci)(?: de)? (?:pagar )?(?:alguma conta|algum boleto|alguma coisa para pagar)(?: d[eo]s?t?e? mes)?',
   ]],
-  ['listar fixos', ['(?:quais|que|quanto)(?: sao| dao| somam| e)?(?: os| as)?(?: meus| minhas)? (?:gastos?|contas?|despesas?|custos?) fix[oa]s?(?: tenho| cadastrad[oa]s?)?(?: por mes)?|(?:meus|minhas) (?:gastos|contas|despesas|custos) fix[oa]s']],
+  ['listar fixos', ['(?:quais|que|quanto)(?: sao| dao| somam| e)?(?: os| as)?(?: meus| minhas)? (?:gastos?|contas?|despesas?|custos?) fix[oa]s?(?: tenho| cadastrad[oa]s?)?(?: por mes)?|(?:ver |mostrar )?(?:os )?meus fixos|(?:meus|minhas) (?:gastos|contas|despesas|custos) fix[oa]s']],
   ['revisar duplicadas', [
     `(?:acho que )?(?:estou|fui|foi|me|cobraram|paguei|pagaram|pagando)\\b(?!.*\\d{2}).{0,35}\\b${REPEATED}${TAIL}`,
     `(?:tem|ha|existe|verifi\\w+|confer\\w+|chec\\w+|procur\\w+|ve|veja|olh\\w+|busc\\w+|ach\\w+|encontr\\w+)(?: se)?\\b.{0,40}\\b(?:errad[ao]s?|estranh[ao]s?|${REPEATED}|duplicatas?)${TAIL}`,
@@ -171,17 +173,22 @@ const PHRASES = [
     `(?:um )?resumo(?: d[eo]s[st]e| do| meu)? mes`,
     `(?:onde|no que|em que|com o que|para onde)(?: que)? (?:(?:foi|foi parar|vai|esta indo|esta)(?: todo)?(?: o)?(?: meu)? (?:dinheiro|salario)|(?:estou |ando )?(?:gastando|gasto|gastei)(?: mais| tanto| meu dinheiro)?|mais (?:gasto|gastei))${MONTH}`,
   ]],
-  ['resumo da semana', ['(?:um )?resumo(?: d[ea]s[st]a| da| da minha) semana']],
+  ['resumo da semana', ['(?:um )?resumo(?: d[ea]s[st]a| da| da minha) semana|(?:(?:meu |ver o )?(?:relatorio|resumo)) semanal']],
+  ['plano da semana', ['(?:(?:me )?(?:faz|faca|monta|monte|cria|crie|quero|ver|fazer|montar) )?(?:um |o |meu |o meu )?(?:plano|planejamento) (?:da semana|d[ea]sta semana|d[ea]ssa semana|semanal|para (?:a |esta |essa )?semana)']],
   ['fechamento semanal', [
-    '(?:qual|como)(?: e| esta| anda| vai)?(?: a)?(?: minha)? (?:situacao|vida|saude) financeira',
+    '(?:(?:qual|como)(?: e| esta| anda| vai)? )?(?:a )?(?:minha )?(?:situacao|vida|saude) financeira',
     'como (?:esta|estao|vao|vai|anda|andam|estou)(?: de)?(?: as?| o)?(?: minhas?| meu)? (?:financas|contas|dinheiro|grana|bolso)',
     'o que (?:e que )?(?:preciso|tenho que|tenho para|devo|precisa)(?: d[ae] minha)? (?:ver|olhar|fazer|resolver|revisar|atencao)(?: (?:n?ess|n?est)a semana| hoje| agora)?',
   ]],
   ['quanto posso gastar?', [
-    '(?:(?:qual|quanto|como)(?: e| esta)?(?: o)? |ver (?:o )?|mostrar (?:o )?)?(?:meu )?saldo(?: (?:atual|hoje|de hoje|agora|disponivel|(?:na|da)(?: minha)? conta|(?:no|do)(?: meu)? banco))*',
+    '(?:como (?:esta|anda|vai|ficou) )?(?:o )?(?:meu )?orcamento(?: (?:ate|para)(?: o)? (?:(?:proximo )?(?:pagamento|salario)|dia \\d{1,2}|(?:fim|final) d[eo] mes)| (?:agora|hoje))|como (?:esta|anda|vai|ficou) (?:o )?(?:meu )?orcamento',
+    '(?:(?:qual|quanto|como)(?: e| esta)?(?: o)? |ver (?:o )?|mostrar (?:o )?)?(?:meu )?saldo(?: (?:atual|hoje|de hoje|agora|disponivel|livre|(?:do|d?este|d?esse|no|neste|nesse) mes|(?:na|da)(?: minha)? conta|(?:no|do)(?: meu)? banco))*',
     'quanto(?: dinheiro)?(?: eu)? (?:tenho|tem|sobrou|resta)(?: de saldo| de dinheiro)? (?:na|em)(?: minha)? conta(?: (?:hoje|agora))?|quanto(?: dinheiro)?(?: eu)? (?:tenho|tem)(?: de saldo)? no (?:meu )?banco(?: (?:hoje|agora))?',
-    '(?:o )?(?:meu )?(?:dinheiro|salario|grana|saldo) (?:vai|da|aguenta|dura)(?: dar| durar| aguentar| sobrar| chegar)?(?: (?:ate|para)(?: o)? (?:(?:fim|final) d[eo] mes|proximo (?:salario|pagamento)|dia \\d{1,2}))?',
-    '(?:vai|vou) (?:dar|conseguir|chegar|fechar)(?: para)?(?: chegar| fechar)?(?: (?:ate|no|o))?(?: (?:fim|final))?(?: d?[eo])? mes(?: no azul)?',
+    `(?:o )?(?:meu )?(?:dinheiro|salario|grana|saldo) (?:vai|da|aguenta|dura)(?: dar| durar| aguentar| sobrar| chegar)?(?: (?:ate|para)(?: o)? ${UNTIL_PAYDAY})?`,
+    `(?:vai|vou) (?:dar|conseguir|chegar)(?: para)?(?: chegar)? (?:(?:ate|para)(?: o)? ${UNTIL_PAYDAY}|(?:no|ao) (?:fim|final) d[eo] mes)`,
+    '(?:(?:vou|vai dar para|vou conseguir) )?(?:fechar|terminar)(?: (?:o|esse|este) mes)? no (?:azul|vermelho)|(?:vou|vai dar para|vou conseguir) (?:fechar|terminar) (?:o|esse|este) mes(?: bem| mal)?|estou no azul|como vou (?:fechar|terminar) (?:o|esse|este) mes',
+    '(?:quanto|quantos dias)(?: tempo)? faltam?(?: ate| para)(?: o)? (?:meu |proximo )*(?:salario|pagamento)|quantos dias faltam(?: ate| para)(?: eu)? receber',
+    '(?:qual(?: e)?(?: a)? )?(?:minha )?(?:projecao|previsao)(?: (?:do|d[eo]ste|d[eo]sse|para (?:o|este|esse)) mes| de (?:gastos?|saldo)| do saldo)*|quanto vou gastar(?: ate o fim)?(?: d?[eo]?(?:ste|sse)?) mes',
     `(?:vai|esta) sobra(?:r|ndo)(?: (?:quanto|dinheiro|algum dinheiro|alguma coisa|algo|grana))?${TAIL}`,
     `quanto(?: dinheiro)? (?:vai |deve )?(?:me )?(?:sobra|sobrar|sobrando|resta|tenho(?: sobrando| disponivel| livre| para gastar| de sobra)?)${MONTH}`,
     `posso gastar (?:quanto|mais|hoje)${MONTH}`,
@@ -211,7 +218,7 @@ const PHRASES = [
   ['minhas metas', ['como (?:esta|estao|vai|vao|anda|andam) (?:as )?(?:minhas?|nossas?) metas?(?: d[eo] casal)?|quais (?:sao )?(?:as )?(?:minhas|nossas) metas']],
   ['minhas categorias', ['(?:quais|que) (?:sao )?(?:as )?(?:minhas )?categorias(?: (?:existem|tem|tenho|posso usar))?']],
   ['meus alertas', ['quanto (?:gastei|usei|falta|resta|tenho)(?: d?[eo]?)?(?: para)?(?: o)?(?: meu)? limites?(?: d[ae] .{2,20})?', '(?:quais (?:sao )?)?(?:os )?meus (?:limites|avisos)', '(?:passei|estourei|estou perto)(?: d?o)?(?: meu)? limite']],
-  ['meu perfil financeiro', ['(?:quando|que dia|qual dia) (?:cai|entra|chega|recebo|vem|sai)(?: o)?(?: meu)?(?: proximo)? ?(?:salario|pagamento)?(?: d[eo]s?t?e? mes)?', '(?:qual|quanto)(?: e)?(?: o)?(?: meu| minha)? (?:salario|renda|ganho|recebo)(?: por mes)?|(?:que|qual) dia (?:recebo|cai meu salario)']],
+  ['meu perfil financeiro', ['(?:ver )?(?:a |o )?(?:minha renda|meu salario)', '(?:quando|que dia|qual dia) (?:cai|entra|chega|recebo|vem|sai)(?: o)?(?: meu)?(?: proximo)? ?(?:salario|pagamento)?(?: d[eo]s?t?e? mes)?', '(?:qual|quanto)(?: e)?(?: o)?(?: meu| minha)? (?:salario|renda|ganho|recebo)(?: por mes)?|(?:que|qual) dia (?:recebo|cai meu salario)']],
   ['minha tag', ['(?:esqueci|perdi|nao lembro)(?: d?a)?(?: minha)? (?:tag|senha|codigo)|qual(?: e)?(?: o)? meu codigo']],
   ['site', [
     '(?:tem|qual|existe|manda|onde (?:fica|esta|vejo))(?: e)?(?: o| um| algum)?(?: seu)? (?:site|app|aplicativo|link)(?: do site)?(?: para .{1,30}| do salvamoney| disso)?',
@@ -231,10 +238,13 @@ const SUBSCRIPTIONS = /^(?:assinaturas?|mensalidades?|streamings?)$/;
 const PURCHASE_COMMAND = /^(?:simular compra|posso comprar) (?:r\$ ?)?\d/;
 const PAID_FOR = /^quanto (?:pago|custa|e|esta|gasto|vem)(?: d?[ea]| no| na| o| com| em| por)?(?: minha| meu)? (.{2,25}?)(?: por mes| todo mes)?$/;
 const PRICE_UP = /^(?:minha |meu |o |a )?(.{2,25}?) (?:aumentou|subiu|ficou mais car[ao])(?: de preco)?$/;
-const WANTS = '(?:posso|consigo|devo|da para|daria para|vale a pena|cabe|quero|queria|penso em|pensando em|estou pensando em|estou querendo|se)';
-const INSTALLMENTS = new RegExp(`^(?:e )?${WANTS}\\b.*\\b(?:comprar|parcelar|pagar|financiar|pegar|fazer)\\b`);
+const WANTS = '(?:posso|consigo|devo|vou|vamos|da para|daria para|vale(?: mais)? a pena|compensa|(?:e )?melhor|cabe|quero|queria|gostaria de|pretendo|penso em|pensando em|estou pensando em|estou querendo|se)';
+const INSTALLMENTS = new RegExp(`^(?:e )?(?:${WANTS}\\b.*\\b(?:comprar|parcelar|pagar|financiar|pegar|fazer)\\b|cabe\\b)`);
 const TOTAL_FIRST = new RegExp(`(?<![\\d.,])(${MONEY_TEXT})(?: reais)?\\b.*?\\b(?:em|de|por) (\\d{1,2}) ?(?:x|vezes|parcelas)\\b`, 'i');
 const EACH_FIRST = new RegExp(`(?<![\\d.,])(\\d{1,2}) ?(?:x|vezes|parcelas) de (${MONEY_TEXT})`, 'i');
+// "Simular 1200 em 6x" e "simular tv de 1200 em 6x".
+const SIMULATES = /^(?:simul(?:ar?|e)|faz(?:er)? (?:um|uma) simulacao de) (?!compra (?:r\$ ?)?\d)/;
+const AT_ONCE = new RegExp(`,? ?(?:\\b(?:ou|e) )?(?:(${MONEY_TEXT})(?: reais)? (?:a vista|de uma vez)|(?:a vista|de uma vez)(?: (?:por|sai|fica|e|custa|de|sao))*(?: r\\$)? ?(${MONEY_TEXT}))(?: reais)?(?: (?:ou|e)\\b)?`, 'i');
 
 // "Quem ganha 3000 deve guardar quanto?" e "quanto é bom guardar ganhando 3000?".
 const EARNS = `(?:(?:ganh(?:o|a|am|ando|ar|asse)|receb(?:o|e|em|endo|er|esse))(?: (?:um )?(?:salario|renda) de)?|(?:com|tenho|tem) (?:um |uma )?(?:salario|renda) de)(?: uns| umas)? (${MONEY_TEXT})(?: reais)?(?: (?:por|ao|todo) mes)?`;
@@ -265,16 +275,22 @@ const WHOLE_MONTH = /^(?:mes|total|tudo|geral|(?:todos os )?(?:meus )?gastos)$/;
 
 // "dá pra comprar um celular de 1500 em 10x?" pergunta se cabe; ainda não é uma compra.
 function installmentQuestion(plain) {
-  if (!INSTALLMENTS.test(plain) || PURCHASE_COMMAND.test(plain)) {
+  if (!(INSTALLMENTS.test(plain) || SIMULATES.test(plain)) || PURCHASE_COMMAND.test(plain) || /\b(?:faturas?|dividas?|emprestimos?)\b/.test(plain)) {
     return null;
   }
 
-  const each = plain.match(EACH_FIRST);
-  const total = !each && plain.match(TOTAL_FIRST);
+  const atOnce = plain.match(AT_ONCE);
+  const cash = atOnce && parsePositiveMoney(atOnce[1] || atOnce[2]);
+  const text = atOnce ? plain.replace(atOnce[0], ' ') : plain;
+  const each = text.match(EACH_FIRST);
+  const total = !each && text.match(TOTAL_FIRST);
   const count = Number(each ? each[1] : total?.[2]);
   const value = each ? parsePositiveMoney(each[2]) * count : total && parsePositiveMoney(total[1]);
+  const later = /\b(?:mes que vem|proximo mes)\b/.test(text) ? ' mês que vem' : '';
 
-  return value && count >= 1 && count <= 99 ? `simular compra ${String(Math.round(value * 100) / 100).replace('.', ',')} em ${count}x` : null;
+  return value && count >= 1 && count <= 99
+    ? `simular compra ${plainValue(value)} em ${count}x${later}${cash ? ` ou à vista ${plainValue(cash)}` : ''}`
+    : null;
 }
 
 function limitIn(plain) {

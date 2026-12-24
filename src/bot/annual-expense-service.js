@@ -105,6 +105,14 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
     };
   }
 
+  // Quanto separar em cada mês (AAAA-MM-DD) para todas elas. Depois do vencimento, começa a do ano seguinte.
+  async function monthlyShare(tag) {
+    const { items } = await load(tag);
+
+    return (month) => items.reduce((total, { cents, due, monthlyCents }) =>
+      total + (month.slice(0, 7) <= due.slice(0, 7) ? monthlyCents : Math.ceil(cents / 12)), 0);
+  }
+
   async function afterExpense(session, { desc }) {
     const tag = sessionTag(session);
     const saved = Object.values((await financeData.read(tag, NODE)) || {});
@@ -301,7 +309,7 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
     return parsed.falta ? HOW_TO : await add(session, parsed);
   }
 
-  return { afterExpense, commitments, deposit, load, process, reply };
+  return { afterExpense, commitments, deposit, load, monthlyShare, process, reply };
 }
 
 module.exports = { createAnnualExpenseService };

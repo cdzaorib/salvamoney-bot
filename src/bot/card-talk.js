@@ -14,6 +14,8 @@ const DUE = 'vence|vencer|vencimento|vencendo';
 const PAID = /\b(?:paguei|pagamos|pago|paga|pagou|quitei|quitamos|quitad[oa]|parcelei|parcelar|gastei|comprei)\b/;
 // O valor de uma fatura que ainda vai ser paga: "minha fatura veio 1200", "o cartão deu 1200".
 const TELLS = /\b(?:veio|vem|vir|deu|chegou|fechou|virou|bateu|ficou|esta|ta|estava|tava|e|vai|foi|tenho|temos|devo|preciso|vence|atual|zerada|zerou)\b/;
+// "Fatura 1200 para o dia 10" também fala da que vai ser paga.
+const FOR_DAY = /\b(?:para|pra|pro)(?: o)? dia \d/;
 // Sem dizer "fatura": "o nubank veio 1200" fala dela, e "foi 50 no nubank" é uma compra.
 const BEFORE_NAME = /^(?:(?:e|o|a|meu|minha|ja|hoje|agora|esse|este|nesse|neste|mes) )+/;
 const NAME_TELLS = /^ (?:ja )?(?:veio|vem|deu|chegou|fechou|virou|bateu|ficou|foi|esta|ta|estava|tava|vai (?:dar|vir|ficar|ser))\b/;
@@ -114,7 +116,7 @@ function readCardTalk(text, today) {
   }
 
   // Só conta como valor da fatura o que a frase diz que é: "fatura 1200" sozinho é o pagamento.
-  const tells = hasWord ? TELLS.test(command) || /^(?:a )?minha fatura\b/.test(command) : nameTells || Boolean(days.dueDay);
+  const tells = hasWord ? [TELLS, FOR_DAY, /^(?:a )?minha fatura\b/].some((pattern) => pattern.test(command)) : nameTells || Boolean(days.dueDay);
 
   return {
     amount: value !== null && tells && !HAS_THERE.test(command) ? value : null,

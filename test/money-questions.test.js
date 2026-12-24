@@ -91,7 +91,7 @@ test('onde economizar usa os maiores gastos em que dá para mexer', async () => 
 test('a reserva de emergência usa o gasto real e o prazo para completar', async () => {
   const chat = chatWith();
 
-  assert.match(await chat.say(ana, 'quanto guardar para emergências?'), /Você gasta uns R\$ 2\.000 por mês\. 6 meses são \*R\$ [\d.]+\*[^]*você completa em/);
+  assert.match(await chat.say(ana, 'quanto guardar para emergências?'), /Você gasta uns R\$ 1\.990 por mês\. 6 meses são \*R\$ 11\.940\*[^]*você completa em/);
   assert.match(await createHarness({ features: {}, seed: baseSeed() }).say(ana, 'minha reserva de emergência'), /Com um mês de gastos anotados, eu calculo o seu valor/);
 });
 

@@ -2710,8 +2710,7 @@ test('consults a monthly savings goal with income and current month expenses', a
   assert.match(resposta, /Sua meta de economia este mês é R\$ 500,00\./);
   assert.match(resposta, /Renda mensal: R\$ 3\.000,00/);
   assert.match(resposta, /Gasto até agora: R\$ 1\.500,00/);
-  assert.match(resposta, /Economia projetada: R\$ 1\.500,00/);
-  assert.match(resposta, /Você está acima da meta por enquanto ✅/);
+  assert.match(resposta, /Você ainda tem \*R\$ 1\.000 livres\* até o fim do mês/);
   assert.match(resposta, /Alimentação/);
   assertNoFirebaseWrites(firebase);
 });
@@ -5674,7 +5673,7 @@ test('parcelamento informa o fim, preserva o mês e explica o impacto na meta', 
 
   const resposta = await service.processarMensagem('5511999999999', 'parcelei 100 compra em 3x');
   assert.match(resposta, /última parcela está prevista para fevereiro\/2027/);
-  assert.match(resposta, /R\$ 13,34 abaixo da meta/);
+  assert.match(resposta, /faltam \*R\$ 13,34\* para guardar o que você planejou/);
   assert.deepEqual(firebase.pushes.map((push) => push.value.date), [
     '2026-12-31', '2027-01-31', '2027-02-28',
   ]);

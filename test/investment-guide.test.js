@@ -38,9 +38,10 @@ test('a simulação entende o jeito de falar e não pega outras contas', () => {
     initialCents: 100000, monthlyCents: 20000, months: 24, rate: { annual: 10 },
   });
   assert.equal(parse('se eu guardar 500 por mês quanto terei em 1 ano e meio?').months, 18);
+  assert.deepEqual(parse('simular 300 por mês por 24 meses'), { initialCents: 0, monthlyCents: 30000, months: 24, rate: null });
   assert.deepEqual(parse('quanto rende 1000 a 110% do CDI em 6 meses').rate, { ofSelic: 110 });
   assert.equal(Math.round(parse('quanto rende 1000 a 1% ao mês em 6 meses').rate.annual * 100), 1268);
-  ['quanto dá 30 mais 20', 'quanto fica 1200 em 6x', 'quanto rende 1000 na poupança', 'se eu guardar 500', 'quanto gastei em 2 meses']
+  ['quanto dá 30 mais 20', 'quanto fica 1200 em 6x', 'simular 1200 em 6x', 'quanto rende 1000 na poupança', 'se eu guardar 500', 'quanto gastei em 2 meses']
     .forEach((text) => assert.equal(parse(text), null, text));
   assert.deepEqual(parse('simular investimento'), { error: true });
   assert.deepEqual(parse('simular investimento 100 por 900 meses'), { error: true });

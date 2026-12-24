@@ -10,8 +10,8 @@ const { createCategoryLearningService } = require('./category-learning-service')
 const { createDebtsView } = require('./debts-view');
 const { createExpenseGuard } = require('./expense-guard');
 const { createFinanceData } = require('./finance-data');
-const { fromCents, normalizedCommand, plainValue } = require('./finance-utils');
-const { createFreeBalanceService } = require('./free-balance-service');
+const { formatShort, normalizedCommand, plainValue, toCents } = require('./finance-utils');
+const { createFreeBalanceService, moneyLine } = require('./free-balance-service');
 const { createGoalService } = require('./goal-service');
 const { parseAmountAnswer } = require('./goals');
 const { createInvestmentGuideService } = require('./investment-guide-service');
@@ -23,13 +23,14 @@ const { createMonthlyBills } = require('./monthly-bills');
 const { createNotifier } = require('./notifier');
 const { createOpenQuestion, questionOf } = require('./open-question');
 const { createPanelService } = require('./panel-service');
+const { createPurchaseSimulation } = require('./purchase-simulation');
 const { createReviewService, isReviewCommand, isUndoReviewCommand } = require('./review-service');
 const { createSavingsAdviceService } = require('./savings-advice-service');
 const { createSavingsSpots } = require('./savings-spots');
 const { createSerialQueue } = require('./serial-queue');
 const { createSpendingView } = require('./spending-view');
 const { createSubscriptionService } = require('./subscription-service');
-const { createSuggestions } = require('./suggestions');
+const { SIM, createSuggestions } = require('./suggestions');
 const { createToldInvoiceService } = require('./told-invoice-service');
 const { createUserDataStore, hasOpenQuestion, hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyClosingService } = require('./weekly-closing-service');
@@ -43,6 +44,8 @@ const NO_SAVES = new Set(['fatura_manual', 'investir', 'revisar']);
 const ALONE = [
   [/^(?:gastei|comprei|paguei|gasto|novo gasto|anot(?:ar|a|e)|registr(?:ar|a|e)|lancar)(?: (?:um |uma )?(?:gasto|compra|conta|coisa))?$/, 'Quanto foi, e com o quê? Exemplo: *50 no mercado*.'],
   [/^(?:recebi|ganhei|entrou|caiu)(?: (?:um )?(?:dinheiro|pix|deposito))?$/, 'Quanto entrou? Exemplo: *recebi 500 de freela*.\nSe foi o salário, conte assim: *recebo 3000 todo dia 5*.'],
+  [/^(?:r\$ ?)?\d[\d.,]*(?: mil)?(?: reais)? (?:todo (?:santo )?dia \d{1,2}|(?:todo|por|ao|cada) mes|mensa(?:l|is))$/,
+    'Esse valor é o seu salário ou uma conta?\n• Salário: *recebo 3000 todo dia 5*\n• Conta: *aluguel 900 todo dia 10*'],
 ];
 
 // Conduz as conversas de várias etapas do assistente financeiro: conciliação,
@@ -112,11 +115,21 @@ function createCopilotService({
   const toldInvoices = createToldInvoiceService({
     balances, canSaveCards: features.cards === true, dateUtils, financeData, now, registerExpense,
   });
+  const purchases = createPurchaseSimulation({ annual, balances, dateUtils, financeData, now });
   const spending = createSpendingView({ dateUtils, financeData, loadSituation, now });
   const debts = createDebtsView({ canRegister: features.advisor === true, dateUtils, financeData, now });
   const bills = createMonthlyBills({ dateUtils, financeData, now, register: runElsewhere });
   const suggestions = createSuggestions({
-    canCharge: features.splits === true && features.friends === true, canSpend: balances.process, dateUtils, now,
+    canCharge: features.splits === true && features.friends === true,
+    canSpend: balances.process,
+    dateUtils,
+    financeData,
+    moneyLeft: async (session) => {
+      const balance = await freeBalance(session);
+
+      return balance ? moneyLine(balance) : '';
+    },
+    now,
   });
   const panelAccess = createPanelAccess({ baseUrl: panelUrl, db, firebaseOps, getSession, now });
   const panel = createPanelService({
@@ -280,6 +293,7 @@ function createCopilotService({
     (session, phone, text) => toldInvoices.process(session, phone, text),
     (session, phone, text) => closing.process(session, phone, text),
     (session, phone, text) => balances.process(session, phone, text),
+    (session, phone, text) => purchases.process(session, phone, text),
     (session, phone, text) => debts.process(session, text),
     (session, phone, text) => spending.process(session, text),
     (session, phone, text) => savings.process(session, text),
@@ -329,6 +343,14 @@ function createCopilotService({
     return await inOrder(sessionTag(session), async () => await respond(session.phone, session, { message, pending }));
   }
 
+  // A frase tem um valor, mas parece conversa: só vira gasto depois do SIM.
+  async function confirmExpense(session, { valor, ...known }) {
+    return await inOrder(sessionTag(session), async () => await respond(session.phone, session, {
+      message: `Não tenho certeza se isso é um gasto. Anoto *${known.desc}*, ${formatShort(toCents(valor))}? ${SIM}\nSe for outro assunto, escreva de outro jeito ou envie *ajuda*.`,
+      pending: { ...known, acao: 'gasto', sugestao: valor, validadeMin: 10 },
+    }));
+  }
+
   // Falta o valor ou o nome do gasto: a resposta seguinte completa o que já se sabe.
   async function askExpense(session, known) {
     return known && hasValidAccessSession(session)
@@ -344,7 +366,14 @@ function createCopilotService({
       return await suggest(session, { message: 'Boa! 👏 Quanto você guardou?', template: `guardei ${VALUE_SLOT}` });
     }
 
-    return reply || await askExpense(session, parsearGastoIncompleto(text, dateUtils.todayIso(now())));
+    return reply || await askUpcoming(session, text) || await askExpense(session, parsearGastoIncompleto(text, dateUtils.todayIso(now())));
+  }
+
+  // "Aluguel 900 dia 28", dito antes do dia 28: ainda não é gasto, mas o dinheiro já pode ficar separado.
+  async function askUpcoming(session, text) {
+    return hasValidAccessSession(session)
+      ? await inOrder(sessionTag(session), async () => await respond(session.phone, session, await suggestions.upcoming(session, session.phone, text)))
+      : null;
   }
 
   // A fatura em CSV chega com quebras de linha ou anexo, antes dos comandos comuns.
@@ -411,11 +440,10 @@ function createCopilotService({
     }
   }
 
-  // Quanto dá para gastar por dia até o salário. Null quando falta renda ou saldo para calcular.
-  async function dailyLimit(session) {
-    const { balance } = await balances.calculate(session, session.phone);
-
-    return balance ? fromCents(balance.porDiaCents) : null;
+  // O mesmo número de "quanto posso gastar?" para toda resposta que fala do que sobra.
+  // Null quando falta renda ou saldo para calcular.
+  async function freeBalance(session) {
+    return (await balances.calculate(session, session.phone)).balance;
   }
 
   return {
@@ -424,9 +452,11 @@ function createCopilotService({
     afterSplit,
     askExpense,
     askMissing,
+    askUpcoming,
     beforeExpense,
-    dailyLimit,
+    confirmExpense,
     forgetCategory: categories.forgetCategory,
+    freeBalance,
     learnedCategory: categories.learnedCategory,
     moneyFacts: async (session) => await inOrder(sessionTag(session), async () => await loadFacts(session)),
     // O painel entra na mesma fila da conversa: as duas telas nunca mudam a mesma coisa ao mesmo tempo.

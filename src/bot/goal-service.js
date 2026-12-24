@@ -4,6 +4,7 @@ const { formatDateBr, formatShort, normalizedCommand, toCents } = require('./fin
 const { findFriendMentions } = require('./friend-matcher');
 const { RELATION, findGoals, goalProgress, parseAmountAnswer, parseGoalCommand } = require('./goals');
 const { listSavings, newSaving } = require('./month-goal');
+const { about } = require('./savings-spots');
 const { cleanLabel, normalizeText } = require('./text-utils');
 const { sessionTag, userPath } = require('./user-data');
 
@@ -249,17 +250,17 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
       return '';
     }
 
-    const left = formatShort(Math.floor(surplusCents / 1000) * 1000);
+    const left = `Costuma sobrar ${about(surplusCents)} por mês`;
 
     if (!goal.monthlyCents) {
       const months = Math.ceil(goal.missingCents / surplusCents);
 
-      return months <= 120 ? `Costuma sobrar uns ${left} por mês. Guardando tudo, você chega lá em ${months} ${months === 1 ? 'mês' : 'meses'}.` : '';
+      return months <= 120 ? `${left}. Guardando tudo, você chega lá em ${months} ${months === 1 ? 'mês' : 'meses'}.` : '';
     }
 
     return mine <= surplusCents
-      ? `Costuma sobrar uns ${left} por mês, então cabe. 👏`
-      : `Costuma sobrar uns ${left} por mês. Para caber, aumente o prazo ou corte um pouco dos gastos.`;
+      ? `${left}, então cabe. 👏`
+      : `${left}. Para caber, aumente o prazo ou corte um pouco dos gastos.`;
   }
 
   async function create(session, { nome, person: other, prazo, valor }) {

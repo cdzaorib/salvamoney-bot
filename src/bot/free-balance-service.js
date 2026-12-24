@@ -24,6 +24,9 @@ const VIEW = /^(?:quanto (?:eu )?(?:ainda )?(?:posso gastar|(?:me )?sobra|tenho 
 const BALANCE = new RegExp(`^(?:meu |o )?saldo(?: (?:atual|de hoje|na conta|no banco|em conta|agora))?(?: (?:e|esta|ta|ficou))?(?: (?:em|de))? (-?\\s?${MONEY_TEXT})(?: (?:reais|hoje|agora))?$`, 'i');
 const HAS = /^(?:(?:eu|hoje|agora) )*(?:tenho|estou com|to com) (.+?)(?: (?:hoje|agora))?$/;
 const IN_PLACE = new RegExp(`^(${MONEY_TEXT})(?: reais)? (?:na|no|em) (?:minha |meu )?(.+)$`, 'i');
+// Saldo, gastos que ainda não estão no bot e quanto guardar, tudo na mesma frase.
+const WITH_BALANCE = new RegExp(`^(?:quanto (?:eu )?(?:ainda )?posso gastar|saldo ate o (?:pagamento|salario))(?: com)? saldo (?:de )?(${MONEY_TEXT})(?: reais)?` +
+  `(?:,? (?:e )?extras (?:de )?(${MONEY_TEXT}))?(?:,? (?:e )?guardando (${MONEY_TEXT}))?$`, 'i');
 const NEXT_PLACE = new RegExp(`,? (?:e |mais |e mais )?(?=${MONEY_TEXT}(?: reais)? (?:na|no|em) )`, 'i');
 const OWN_PLACE = /^(?:conta(?: corrente| bancaria)?|banco|carteira|dinheiro(?: vivo)?|especie)$/;
 const CHECK = [
@@ -36,7 +39,7 @@ const INVOICE = /^(?:ver |mostrar )?(?:minhas? |a |as )?faturas?(?: (?:do (?:meu
 
 const GROUPS = [
   ['conta', 'contas'], ['fatura', 'fatura do cartão'], ['parcela', 'parcelas'], ['cobranca', 'cobranças de amigos'],
-  ['anual', 'despesas anuais'],
+  ['anual', 'despesas anuais'], ['extra', 'gastos extras'],
 ];
 
 // "Tenho 500 no nubank e 300 na carteira": o saldo é a soma dos lugares. Volta null se algum deles não guarda dinheiro.
@@ -60,6 +63,14 @@ function parseFreeBalanceCommand(text) {
 
   if (BILLS.test(command) || INVOICE.test(command)) {
     return { action: INVOICE.test(command) ? 'invoice' : 'bills' };
+  }
+
+  const [, now, extras, saving] = command.match(WITH_BALANCE) || [];
+
+  if (now) {
+    return {
+      action: 'inform', extraCents: toCents(parseMoneyToken(extras || '0')), savingCents: saving ? toCents(parseMoneyToken(saving)) : null, value: parseMoneyToken(now),
+    };
   }
 
   const [, balance] = command.match(BALANCE) || [];
@@ -109,6 +120,15 @@ function headline(balance) {
     : `⚠️ Faltam *${formatShort(-(livreCents + metaCents))}* para pagar tudo ${until}.`;
 }
 
+function moneyLine(balance) {
+  return `${balance.livreCents >= 0 ? '💰 ' : ''}${headline(balance)}`;
+}
+
+// Quanto falta para guardar a meta depois de pagar as contas.
+function goalGapCents({ livreCents, metaCents }) {
+  return Math.min(Math.max(-livreCents, 0), metaCents);
+}
+
 function setAsideLine({ contas, contasCents, metaCents }) {
   const present = GROUPS.filter(([tipo]) => contas.some((item) => item.tipo === tipo)).map(([, label]) => label);
   const goal = metaCents > 0 ? `${formatShort(metaCents)} para a sua meta` : '';
@@ -142,8 +162,12 @@ function comingText({ previstoCents }) {
 }
 
 function billLine(bill) {
-  const { anotadoCents, atrasada, cents, date, desc, guardar } = bill;
+  const { anotadoCents, atrasada, cents, date, desc, guardar, tipo } = bill;
   const detail = anotadoCents > 0 ? 'só o que faltava anotar' : comingText(bill);
+
+  if (tipo === 'extra') {
+    return `• ${desc} · ${formatCents(cents)}`;
+  }
 
   return guardar
     ? `• Guardar para ${desc} · ${formatCents(cents)}`
@@ -251,7 +275,7 @@ function createFreeBalanceService({
   // `sync` evita consultar o banco duas vezes quando quem chama já consultou. `billsUntil` lista
   // só o que vence, mesmo sem renda nem saldo, e com a fatura do cartão separada. `withReadings`
   // em falso soma a fatura só pelas compras, para comparar com o valor que a pessoa contou.
-  async function calculate(session, phone, { billsUntil = null, sync = null, withReadings = true } = {}) {
+  async function calculate(session, phone, { billsUntil = null, extraCents = 0, savingCents = null, sync = null, withReadings = true } = {}) {
     const tag = sessionTag(session);
     const bank = sync || await bankSync.refresh(session, phone);
     const { plan = null, snapshot = null } = bank?.plan ? bank : {};
@@ -285,7 +309,7 @@ function createFreeBalanceService({
       cards,
       dueDay: validDay(profile?.vencimentoCartao),
       expenses,
-      extras: extras.items,
+      extras: [...extras.items, ...(extraCents > 0 ? [{ cents: extraCents, date: today(), desc: 'Gastos extras', tipo: 'extra' }] : [])],
       fixed: fixed || {},
       goalCents: goalCents(profile, goals?.[goalMonth]),
       incomeCents: toCents(incomeInfo(profile).conservadora),
@@ -299,6 +323,7 @@ function createFreeBalanceService({
       readings: Object.fromEntries(Object.entries(readings || {}).filter(([, reading]) => withReadings && reading?.data)
         .map(([id, { data, em, nome, valor }]) => [id, { cents: toCents(valor), date: data, em, nome }])),
       recurring: extras.labels,
+      savingCents,
       savings: listSavings(savings).filter(({ date }) => date >= since && date <= today()),
       today: today(),
     });
@@ -312,8 +337,8 @@ function createFreeBalanceService({
     };
   }
 
-  async function view(session, phone) {
-    const { balance, bankFailed, notes } = await calculate(session, phone);
+  async function view(session, phone, options) {
+    const { balance, bankFailed, notes } = await calculate(session, phone, options);
 
     if (!balance) {
       return missingData(bankFailed);
@@ -322,7 +347,7 @@ function createFreeBalanceService({
     const bills = billLines(balance);
 
     return [
-      `${balance.livreCents >= 0 ? '💰 ' : ''}${headline(balance)}`,
+      moneyLine(balance),
       setAsideLine(balance),
       paceLine(balance),
       ...(bills.length ? ['', '🧾 *O que vence até lá*', ...bills] : []),
@@ -391,13 +416,13 @@ function createFreeBalanceService({
     ].join('\n');
   }
 
-  async function inform(session, phone, value) {
+  async function inform(session, phone, { extraCents, savingCents, value }) {
     // Com o banco conectado o saldo vem de lá; o informado fica como reserva se ele falhar.
     await financeData.commit(sessionTag(session), {
       saldoInformado: { data: today(), em: now().toISOString(), valor: value },
     });
 
-    return `Saldo anotado ✅\n\n${await view(session, phone)}`;
+    return `Saldo anotado ✅\n\n${await view(session, phone, { extraCents, savingCents })}`;
   }
 
   async function check(session, phone, { value, verb }) {
@@ -441,7 +466,7 @@ function createFreeBalanceService({
     const actions = {
       bills: () => bills(session, phone),
       check: () => check(session, phone, command),
-      inform: () => inform(session, phone, command.value),
+      inform: () => inform(session, phone, command),
       invoice: () => invoice(session, phone),
       view: () => view(session, phone),
     };
@@ -456,13 +481,16 @@ module.exports = {
   GROUPS,
   billLines,
   createFreeBalanceService,
+  goalGapCents,
   headline,
   hintLines,
   joinPt,
   missingData,
+  moneyLine,
   paceLine,
   parseFreeBalanceCommand,
   setAsideLine,
   sourceLine,
+  untilText,
   wholeReais,
 };

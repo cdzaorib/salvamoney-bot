@@ -23,9 +23,9 @@ test('WhatsApp personalizes savings bands and keeps each stock list independent'
   const { say } = createHarness();
   const { ana, carlos } = USERS;
   await say(ana, 'recebo 3000 todo dia 5');
-  assert.match(await say(ana, 'simular economia gastos 2000'), /Boa \(30% da sobra\): R\$ 300,00/);
+  assert.match(await say(ana, 'simular economia gastos 2000'), /guardar R\$ 150 é \*bom\*: cabe/);
   assert.match(await say(ana, 'definir faixas de economia 10 17 33'), /Faixas salvas/);
-  assert.match(await say(ana, 'simular economia gastos 2000'), /Muito boa \(17% da renda\): R\$ 510,00/);
+  assert.match(await say(ana, 'simular economia gastos 2000'), /guardar R\$ 510 é \*muito bom\*: cabe/);
   assert.match(await say(carlos, 'simular economia gastos 2000'), /Informe sua renda líquida/);
   assert.match(await say(ana, 'acompanhar PETR4'), /PETR4 está na sua lista/);
   assert.match(await say(ana, 'minha lista de ações'), /Acompanhar: PETR4/);

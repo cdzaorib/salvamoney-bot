@@ -1,7 +1,7 @@
 'use strict';
 
-const { findBrand } = require('../bank/brands');
 const { isUtility } = require('../bank/classify');
+const { isMonthlyName } = require('./bill-names');
 const { detectarCategoria } = require('./categories');
 const { fixedCommand, limitCommand } = require('./command-builder');
 const { MONTH_NAMES } = require('./date-text');
@@ -16,12 +16,6 @@ const MAX_BILLS = 12;
 const MAX_LENGTH = 300;
 const WEEKS_PER_MONTH = 52 / 12;
 
-// Com estas contas, "meu aluguel é 1200" já diz que se repete todo mês.
-const KNOWN = new RegExp(`\\b(?:${[
-  'aluguel', 'condominio', 'luz', 'energia', 'agua', 'gas', 'internet', 'wi-?fi', 'telefone', 'plano', 'convenio', 'academia', 'escola', 'colegio',
-  'creche', 'faculdade', 'curso', 'mensalidade', 'assinatura', 'streaming', 'financiamento', 'prestacao', 'parcela', 'consorcio', 'emprestimo',
-  'seguro', 'faxineira', 'diarista', 'baba', 'pensao', 'terapia',
-].join('|')})\\b`);
 // Comida e transporte também acontecem todo mês, mas não têm dia para vencer.
 const HABITS = new Set(['Alimentação', 'Lazer', 'Roupas', 'Transporte']);
 
@@ -80,7 +74,6 @@ function cut(text, pattern) {
 }
 
 const says = (text, pattern) => pattern.test(normalizeText(text));
-const isKnown = (text) => says(text, KNOWN) || Boolean(findBrand(normalizeText(text))?.assinatura);
 const countValues = (text) => (cut(text, DAY).rest.match(new RegExp(VALUE.source, 'gi')) || []).length;
 
 function billName(text) {
@@ -110,6 +103,11 @@ function splitBills(text) {
   return countValues(text) < 2 ? [text] : text.split(/\s*(?:\n|;|,(?!\d))\s*/).flatMap((part) => (countValues(part) > 1 ? part.split(/\s+e\s+/i) : [part])).map((part) => part.trim()).filter(Boolean);
 }
 
+// Cada conta de "aluguel 900 e condomínio 400 dia 28". Null no lugar do que não parece uma conta.
+function readBills(text) {
+  return splitBills(text).map(readBill);
+}
+
 // A fatura da luz é uma conta da casa. A do cartão tem o próprio assistente.
 function subjectOf(plain) {
   const said = plain.replace(UNTIL, '');
@@ -132,7 +130,7 @@ function parseMonthlyBills(value) {
   const hasDay = DAY.test(plain);
   const said = normalizeText(cut(text, DAY).rest);
   const isMonthly = isExplicit || Boolean(list.match) || EVERY_MONTH.test(plain) || EVERY_DAY_N.test(plain) || (DUE.test(plain) && hasDay) ||
-    (REGISTER.test(plain) && hasDay) || (isKnown(text) && [REGISTER, ...STATEMENTS].some((pattern) => pattern.test(said)));
+    (REGISTER.test(plain) && hasDay) || (isMonthlyName(text) && [REGISTER, ...STATEMENTS].some((pattern) => pattern.test(said)));
   const rhythm = RHYTHMS.find(({ pattern }) => pattern.test(plain));
 
   if (!isMonthly && !rhythm) {
@@ -142,14 +140,14 @@ function parseMonthlyBills(value) {
   const body = (isExplicit ? command : list).rest;
   const bills = (rhythm ? [cut(body, rhythm.pattern).rest] : splitBills(body)).map(readBill);
   // Sem o valor, só o que com certeza é uma conta: "resumo mensal" não é.
-  const isEnough = (bill) => bill && (bill.valor || (!rhythm && bills.length === 1 && (isExplicit || isKnown(bill.nome))));
+  const isEnough = (bill) => bill && (bill.valor || (!rhythm && bills.length === 1 && (isExplicit || isMonthlyName(bill.nome))));
 
   if (!bills.length || bills.length > MAX_BILLS || !bills.every(isEnough)) {
     return null;
   }
 
   const [first] = bills;
-  const isHabit = !isExplicit && bills.length === 1 && first.valor && !first.dia && !isKnown(text) && (SPENDS.test(plain) || HABITS.has(detectarCategoria(first.nome)));
+  const isHabit = !isExplicit && bills.length === 1 && first.valor && !first.dia && !isMonthlyName(text) && (SPENDS.test(plain) || HABITS.has(detectarCategoria(first.nome)));
 
   return { bills, isExplicit, kind: rhythm ? 'ritmo' : isHabit ? 'habito' : 'conta', rhythm };
 }
@@ -162,25 +160,25 @@ function billCommand({ dia = null, nome, valor = null }) {
   return bill?.nome === nome && bill.dia === dia && bill.valor === valor ? command : null;
 }
 
-function line({ dia, nome, valor }) {
+function billLine({ dia, nome, valor }) {
   return `• *${nome}*: ${formatShort(toCents(valor))}, todo dia ${dia}`;
+}
+
+function billQuestion(bills, isFirst = true) {
+  const { nome, valor } = bills.find((bill) => !bill.valor || !bill.dia);
+
+  if (!valor) {
+    return `Quanto é *${nome}* por mês?`;
+  }
+
+  return isFirst
+    ? `Que dia vence *${nome}*, ${formatShort(toCents(valor))}? Responda só o dia, como *10*. Com ele, eu já separo esse dinheiro todo mês.`
+    : `E *${nome}*, ${formatShort(toCents(valor))}: que dia vence?`;
 }
 
 // Cadastra as contas do mês do jeito que a pessoa conta. O que faltar (valor ou dia) o bot pergunta,
 // uma conta por vez, e só então grava.
 function createMonthlyBills({ dateUtils, financeData, now = () => new Date(), register }) {
-  function question(bills, isFirst) {
-    const { nome, valor } = bills.find((bill) => !bill.valor || !bill.dia);
-
-    if (!valor) {
-      return `Quanto é *${nome}* por mês?`;
-    }
-
-    return isFirst
-      ? `Que dia vence *${nome}*, ${formatShort(toCents(valor))}? Responda só o dia, como *10*. Com ele, eu já separo esse dinheiro todo mês.`
-      : `E *${nome}*, ${formatShort(toCents(valor))}: que dia vence?`;
-  }
-
   async function save(session, bills) {
     const answers = [];
 
@@ -192,7 +190,7 @@ function createMonthlyBills({ dateUtils, financeData, now = () => new Date(), re
     const endings = bills.filter(({ termina }) => termina).map(({ nome }) => `Quando terminar de pagar, envie *apagar fixo ${nome.toLowerCase()}*.`);
 
     return [
-      bills.length === 1 ? answers[0] : [`📌 *${bills.length} contas cadastradas*`, ...bills.map(line), `Total: ${formatShort(total)} por mês.`].join('\n'),
+      bills.length === 1 ? answers[0] : [`📌 *${bills.length} contas cadastradas*`, ...bills.map(billLine), `Total: ${formatShort(total)} por mês.`].join('\n'),
       ...endings,
       ...(bills.length === 1 ? [] : ['Elas já entram em *quanto posso gastar?*']),
     ].filter(Boolean).join('\n\n');
@@ -232,7 +230,7 @@ function createMonthlyBills({ dateUtils, financeData, now = () => new Date(), re
     }
 
     if (!isComplete(bills)) {
-      return { message: question(bills, true), pending: { acao: 'contas', contas: bills } };
+      return { message: billQuestion(bills), pending: { acao: 'contas', contas: bills } };
     }
 
     if (isExplicit) {
@@ -244,7 +242,7 @@ function createMonthlyBills({ dateUtils, financeData, now = () => new Date(), re
     return {
       message: bills.length === 1
         ? `Quer que eu cadastre *${nome}*, ${formatShort(toCents(valor))} todo dia ${bills[0].dia}? Responda *SIM* ou *NÃO*.`
-        : ['Quer que eu cadastre estas contas?', ...bills.map(line), 'Responda *SIM* ou *NÃO*.'].join('\n'),
+        : ['Quer que eu cadastre estas contas?', ...bills.map(billLine), 'Responda *SIM* ou *NÃO*.'].join('\n'),
       pending: { acao: 'contas', contas: bills },
     };
   }
@@ -284,10 +282,10 @@ function createMonthlyBills({ dateUtils, financeData, now = () => new Date(), re
 
     return isComplete(updated)
       ? { clear: true, message: await save(session, updated) }
-      : { message: question(updated, false), pending: { acao: 'contas', contas: updated } };
+      : { message: billQuestion(updated, false), pending: { acao: 'contas', contas: updated } };
   }
 
   return { process, reply };
 }
 
-module.exports = { billCommand, createMonthlyBills, parseMonthlyBills };
+module.exports = { billCommand, billLine, billQuestion, createMonthlyBills, parseMonthlyBills, readBills };

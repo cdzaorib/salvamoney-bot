@@ -229,11 +229,12 @@ test('comandos de saldo livre não roubam os que já existiam', () => {
   ].forEach((text) => assert.deepEqual(parseFreeBalanceCommand(text), { action: 'view' }, text));
   assert.deepEqual(parseFreeBalanceCommand('meu saldo é R$ 1.234,56'), { action: 'inform', value: 1234.56 });
   assert.deepEqual(parseFreeBalanceCommand('meu saldo está em -200'), { action: 'inform', value: -200 });
+  assert.deepEqual(parseFreeBalanceCommand('quanto posso gastar saldo 1000 extras 150'), { action: 'inform', extraCents: 15000, savingCents: null, value: 1000 });
+  assert.deepEqual(parseFreeBalanceCommand('saldo até o pagamento saldo 1000 guardando 200'), { action: 'inform', extraCents: 0, savingCents: 20000, value: 1000 });
   assert.deepEqual(parseFreeBalanceCommand('posso comprar um tênis de R$ 300?'), { action: 'check', value: 300, verb: 'gastar' });
   assert.deepEqual(parseFreeBalanceCommand('posso guardar 500?'), { action: 'check', value: 500, verb: 'guardar' });
   [
-    'meu saldo', 'quanto posso gastar por dia?', 'quanto posso gastar saldo 1000 extras 150', 'posso comprar 1200 em 6x', 'gastei 30 no mercado',
-    'saldo até o pagamento saldo 1000', 'devo comprar petr4',
+    'meu saldo', 'quanto posso gastar por dia?', 'posso comprar 1200 em 6x', 'gastei 30 no mercado', 'devo comprar petr4',
   ].forEach((text) => assert.equal(parseFreeBalanceCommand(text), null, text));
 });
 

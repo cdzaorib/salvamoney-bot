@@ -64,7 +64,7 @@ function createOpenQuestion({ getSession, now = () => new Date(), saveSession })
     const answer = readAnswer(text, { justAsked: !moved });
     const { later, leave, no, sure } = answer;
 
-    return { ...answer, unclear: moved && !later && !leave && (sure || (no && noSaves)) };
+    return { ...answer, justAsked: !moved, unclear: moved && !later && !leave && (sure || (no && noSaves)) };
   }
 
   // O bot acabou de falar da pergunta outra vez, então a próxima mensagem ainda pode ser a resposta.

@@ -34,6 +34,7 @@ Quem não anota todas as compras do cartão pode contar o valor que aparece no a
 | `fatura 1200 vence dia 10` | O mesmo, já com o vencimento |
 | `minha fatura` | Valor, vencimento e se a fatura ainda está aberta |
 | `paguei a fatura` | Sugere o valor que estava em aberto. Basta responder `sim` |
+| `não consigo pagar a fatura` ou `devo parcelar a fatura?` | Explica o que costuma sair mais barato |
 
 - Compras no cartão anotadas depois dessa mensagem somam na fatura aberta. Depois de paga, um valor novo é da próxima.
 - Se falta o vencimento ou há mais de um cartão, o bot pergunta só isso.
@@ -55,6 +56,7 @@ O valor livre só fica certo se o bot conhece as contas. Dá para contar do jeit
 - Cadastrar de novo com o mesmo nome corrige o valor e o dia. Não cria uma segunda conta.
 - A conta cadastrada não é um gasto. Quando pagar, anote `paguei aluguel 1200`, e o bot para de separar aquele valor.
 - O que ainda vai ser pago não entra nos gastos. Com `vou gastar 300 com dentista semana que vem`, o bot diz se cabe. Com `festa 2000 em dezembro`, oferece uma meta.
+- Uma conta com dia que ainda não chegou, como `aluguel 900 dia 28` dita no dia 20, não vira gasto. O bot oferece cadastrar e já separa o dinheiro.
 - “Gasto uns 800 de mercado por mês” é um hábito, sem dia para vencer. O bot oferece um aviso se passar desse valor.
 
 ## Compras e parcelas repetidas
@@ -204,14 +206,14 @@ Antes do envio, o bot confere cada valor, porcentagem e taxa do texto. Se algum 
 ## Outros comandos
 
 - `salário líquido 2026 3000 dependentes 0` estima a remuneração CLT mensal para um vínculo em 2026. A simulação mostra INSS e IRRF em separado, com as faixas da [Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026) e do [INSS](https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal/). A renda cadastrada permanece como foi informada.
-- `simular economia gastos 2000`, com a renda cadastrada, sugere guardar R$ 300, R$ 500 ou R$ 1.000 (30%, 50% e 100% da sobra). Informe os gastos já comprometidos, com contas e parcelas incluídas uma vez. Também dá para informar a renda na hora com `simular economia 3000 gastos 2000`.
-- `definir faixas de economia 10 17 33` salva três percentuais da renda líquida por usuário. A simulação informa se cada faixa cabe e quanto falta para alcançá-la.
-- `parcelei 100 compra em 3x` registra as parcelas em centavos, informa o último mês e confere o impacto sobre uma meta cadastrada. `minhas parcelas` mostra os lançamentos parcelados para o mês atual e os próximos cinco, incluindo parcelas registradas que já foram pagas.
-- `simular compra 1200 em 6x gastos 1800 guardando 500 ou à vista 1100` compara o custo total e a folga mês a mês. Inclua gastos habituais sem as parcelas já cadastradas, que já entram na projeção. Sem `gastos`, o bot usa a média de dois ou três meses fechados com lançamentos. Sem `guardando`, usa a meta cadastrada em cada mês. Acrescente `mês que vem` após `6x` para deslocar a primeira parcela. O orçamento cadastrado vira um segundo limite da simulação.
+- `simular economia gastos 2000` compara as mesmas faixas de `quanto devo guardar?` com os gastos que você informar, sem mudar nada. Inclua contas e parcelas uma vez. Também dá para informar a renda na hora: `simular economia 3000 gastos 2000`.
+- `definir faixas de economia 10 17 33` troca as três porcentagens da renda que valem como bom, muito bom e excelente. Só mudam para você.
+- `parcelei 100 compra em 3x` registra as parcelas em centavos, informa o último mês e mostra quanto ainda sobra até o salário. `minhas parcelas` mostra os lançamentos parcelados para o mês atual e os próximos cinco, incluindo parcelas registradas que já foram pagas.
+- `posso comprar celular 1500 em 10x?` diz se a compra cabe, qual mês aperta mais e quanto sobra em cada um. O mês atual usa o mesmo saldo livre de `quanto posso gastar?`. Os outros descontam da renda os gastos de sempre, as parcelas, a reserva das despesas anuais e a meta. Com o vencimento do cartão cadastrado, a primeira parcela entra no mês da fatura certa. Dá para completar com outros dados: `simular compra 1200 em 6x mês que vem gastos 1800 guardando 500 ou à vista 1100`. Aceita até 72 parcelas.
 - `acompanhar PETR4` salva um código e `minha lista de ações` abre a lista com a página oficial de empresas da B3. `parar de acompanhar PETR4` remove o código. A lista serve para consultar demonstrações e fatos relevantes.
 - `gastos do banco` consulta a conexão cadastrada para aquele titular. [Configuração do Meu Pluggy](pluggy-preview.md).
 - `prévia fatura` aceita um CSV UTF-8 anexado com essa legenda, quando o webhook da Evolution entrega o Base64, ou colado abaixo do comando. Use `data;descricao;valor` com compras positivas. A prévia exclui créditos, pagamentos, repetições e possíveis duplicatas por data e valor, e mostra o valor exato do que você anotou arredondado. Compra devolvida na própria fatura não entra; se ela já estava nos seus gastos, o bot pergunta se é para tirar. Confira as linhas e responda *SIM* ou use o código da resposta para confirmar. A prévia fica em memória por 15 minutos. Para voltar atrás: `desfazer importação`.
-- `quanto posso gastar saldo 1000 extras 150 guardando 200` calcula a folga a partir do saldo informado hoje e do próximo dia de pagamento cadastrado. Considere em “extras” as contas que ainda não estão no SalvaMoney.
+- `quanto posso gastar saldo 1000 extras 150 guardando 200` salva o saldo de hoje e mostra quanto fica livre até o salário, com a mesma conta de `quanto posso gastar?`. Considere em “extras” as contas que ainda não estão no SalvaMoney.
 
 ## Qwen por Ollama
 

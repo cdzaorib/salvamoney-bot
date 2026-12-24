@@ -35,23 +35,22 @@ const { formatDateBr, formatMoney } = require('./bot/finance-utils');
 const { createFinancialAdvisorService } = require('./bot/financial-advisor-service');
 const { createFinancialProfileService } = require('./bot/financial-profile-service');
 const { createFixedExpenseService } = require('./bot/fixed-expense-service');
+const { moneyLine } = require('./bot/free-balance-service');
 const { createHelp } = require('./bot/help');
 const { createIntentRouterService } = require('./bot/intent-router-service');
 const { glossaryReply } = require('./bot/money-glossary');
 const { createMonthlySummaryService, isMonthlySummaryCommand } = require('./bot/monthly-summary-service');
 const { createOpenQuestion, isShortAnswer } = require('./bot/open-question');
-const { createPaydayBudget } = require('./bot/payday-budget');
 const { payrollReply } = require('./bot/payroll-service');
-const { createPurchaseSimulation } = require('./bot/purchase-simulation');
 const { createInstallmentProjection, isInstallmentProjectionCommand } = require('./bot/installment-projection');
 const { createSavingsGoalService } = require('./bot/savings-goal-service');
 const { normalizeText } = require('./bot/text-utils');
 const { createWeeklyPlannerService } = require('./bot/weekly-planner-service');
-const { createUserDataStore, hasOpenQuestion } = require('./bot/user-data');
+const { hasOpenQuestion } = require('./bot/user-data');
 const { createWatchlistService } = require('./bot/watchlist-service');
 const { createWeeklyReportPreferencesService } = require('./bot/weekly-report-preferences-service');
 const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/weekly-report-service');
-const { isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos } = require('./expense-parser');
+const { isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, soundsLikeTalk } = require('./expense-parser');
 const { createIdempotencyStore } = require('./services/idempotency-store');
 const { createTransactionStore } = require('./services/transaction-store');
 const {
@@ -392,15 +391,7 @@ function createBotService({
     registrarParcelamento,
   } = expenseService;
   const listExpenses = ({ group, user, date }) => getGastosMesComIds(group, user, date);
-  const userData = createUserDataStore({ db, firebaseOps: { get, ref } });
   const projectInstallments = createInstallmentProjection({ dateUtils, listExpenses, now });
-  const simulatePurchase = createPurchaseSimulation({
-    dateUtils,
-    listExpenses,
-    now,
-    userData,
-  });
-  const paydayBudget = createPaydayBudget({ dateUtils, listExpenses, now, userData });
   const fixedExpenseService = createFixedExpenseService({
     dateUtils,
     db,
@@ -431,11 +422,14 @@ function createBotService({
     db,
     firebaseOps: { get, ref },
   });
+  // Toda resposta que fala do que sobra usa o mesmo saldo livre.
+  const loadFreeBalance = async (session) => await copilot.freeBalance(session);
   const financialAdvisorService = createFinancialAdvisorService({
     aiProviderRouter,
     dateUtils,
     db,
     firebaseOps: { get, ref },
+    loadFreeBalance,
     savingSpots: (session, text) => copilot.savingSpots(session, text),
   });
   const intentRouterService = createIntentRouterService({
@@ -447,6 +441,7 @@ function createBotService({
     dateUtils,
     db,
     firebaseOps: { get, ref, update },
+    loadFreeBalance,
     now: () => now().toISOString(),
   });
   const weeklyPlannerService = createWeeklyPlannerService({
@@ -454,7 +449,7 @@ function createBotService({
     dateUtils,
     db,
     firebaseOps: { get, ref },
-    loadDailyLimit: async (session) => await copilot.dailyLimit(session),
+    loadFreeBalance,
     now,
   });
   const weeklyReportService = createWeeklyReportService({
@@ -462,6 +457,7 @@ function createBotService({
     dateUtils,
     db,
     firebaseOps: { get, ref },
+    loadFreeBalance,
     now,
   });
   const weeklyReportPreferencesService = createWeeklyReportPreferencesService({
@@ -538,6 +534,7 @@ function createBotService({
     firebaseOps: { get, push, ref, remove, set, transaction, update },
     idempotencyStore,
     loadFacts: copilot.moneyFacts,
+    loadFreeBalance,
     logger,
     notificationSender,
     now,
@@ -704,16 +701,12 @@ function createBotService({
         return response;
       }
 
-      let withGoalImpact = response;
-      try {
-        const impact = await savingsGoalService.installmentGoalImpact(session, date);
-        if (impact) {
-          withGoalImpact = [response, impact].join('\n\n');
-        }
-      } catch (err) {
-        console.error('Erro ao verificar impacto do parcelamento na meta:', errorSummary(err));
-      }
-      return await appendAlertMessages(withGoalImpact, session);
+      const balance = await loadFreeBalance(session).catch((err) => {
+        console.error('Erro ao calcular o saldo livre depois do parcelamento:', errorSummary(err));
+        return null;
+      });
+
+      return await appendAlertMessages([response, balance && moneyLine(balance)].filter(Boolean).join('\n\n'), session);
     });
   }
 
@@ -1105,16 +1098,6 @@ function createBotService({
     if (payroll) return payroll;
     const watchlist = await watchlistService.process(sessao, msg);
     if (watchlist) return watchlist;
-    try {
-      const simulation = await simulatePurchase(sessao, msg);
-      if (simulation) return simulation;
-      const toPayday = await paydayBudget(sessao, msg);
-      if (toPayday) return toPayday;
-    } catch (err) {
-      console.error('Erro ao simular compra:', errorSummary(err));
-      return 'Não consegui carregar os dados da simulação. Tente novamente em instantes.';
-    }
-
     if (isInstallmentProjectionCommand(msg)) {
       if (!hasValidAccessSession(sessao)) {
         return 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -1402,13 +1385,17 @@ ${SITE_URL}`;
     const gasto = isParcelamento(msg) ? null : parsearGasto(msg, todayIso());
 
     if (gasto) {
-      // Com a IA ligada, ela desempata a frase que só parece um gasto. Sem ela, vale o que foi lido.
+      // Com a IA ligada, ela desempata a frase que só parece um gasto. Se nem assim ficar claro, o bot pergunta.
       const outroPedido = options.understood || isClearExpense(msg, todayIso())
         ? null
         : await assistantService.processFallback(phone, sessaoComPhone, msg, { unlessExpense: true });
 
       if (outroPedido) {
         return outroPedido;
+      }
+
+      if (!options.understood && soundsLikeTalk(msg, todayIso())) {
+        return await copilot.confirmExpense(sessaoComPhone, gasto);
       }
 
       const category = await classificarCategoriaDoGastoParseado(sessaoComPhone, msg, gasto.desc);
@@ -1420,7 +1407,7 @@ ${SITE_URL}`;
       }, 'texto');
     }
 
-    const faltaAlgo = isParcelamento(msg) ? null : await copilot.askMissing(sessaoComPhone, msg);
+    const faltaAlgo = isParcelamento(msg) ? await copilot.askUpcoming(sessaoComPhone, msg) : await copilot.askMissing(sessaoComPhone, msg);
 
     if (faltaAlgo) {
       return faltaAlgo;

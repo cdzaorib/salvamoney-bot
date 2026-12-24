@@ -13,8 +13,8 @@ function priorityAndActions(data, balances) {
   if (balances && balances.aPagarCents > 0) {
     priority = `Acertar pendências com amigos (${formatCents(balances.aPagarCents)} a pagar).`;
     actions.push('Enviar os pagamentos pendentes e informar com: paguei cobrança N');
-  } else if (data.statusMeta === 'abaixo_da_meta' && data.quantoFaltaMeta > 0) {
-    priority = `Recuperar a meta do mês: faltam ${formatMoney(data.quantoFaltaMeta)}.`;
+  } else if (data.faltaParaMeta > 0) {
+    priority = `Recuperar a meta do mês: faltam ${formatMoney(data.faltaParaMeta)}.`;
   } else if (data.orcamentoMensal && data.percentualOrcamentoSemana !== null && data.percentualOrcamentoSemana > 25) {
     priority = `Segurar o ritmo: a semana usou ${formatPercent(data.percentualOrcamentoSemana)} do orçamento mensal.`;
   } else if (top && data.variacaoPercentual !== null && data.variacaoPercentual > 15) {

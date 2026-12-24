@@ -172,12 +172,11 @@ test('weekly planner calculates deterministic limits, profile, goal, categories 
   assert.equal(plannerData.orcamentoMensal, 2000);
   assert.equal(plannerData.vencimentoCartao, 12);
   assert.equal(plannerData.valorMeta, 500);
-  assert.equal(plannerData.economiaProjetada, 2150);
   assert.equal(plannerData.diasAteDomingo, 5);
   assert.equal(plannerData.diasRestantesMes, 12);
   assert.equal(plannerData.limiteDiarioSemana, 95.83, 'o dinheiro do mês não pode acabar no domingo');
-  assert.equal(plannerData.limiteDiarioMes, 95.83);
-  assert.equal(plannerData.quantoFaltaMeta, 0);
+  assert.equal(plannerData.livreAteSalario, null);
+  assert.equal(plannerData.faltaParaMeta, null);
   assert.equal(plannerData.gastosFixosTotal, 99);
   assert.deepEqual(plannerData.alertasAtivos, [{
     categoria: 'Alimentação',

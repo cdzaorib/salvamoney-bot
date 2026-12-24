@@ -303,8 +303,8 @@ function economicoComment(id, impact = {}) {
     }
   }
 
-  if (hasGoal && Number.isFinite(Number(impact.economiaProjetada)) && Number(impact.economiaProjetada) < Number(impact.valorMeta)) {
-    return `Impacto na meta: a economia projetada está em ${formatMoney(impact.economiaProjetada)}, abaixo da meta de ${formatMoney(impact.valorMeta)}.`;
+  if (hasGoal && Number(impact.faltaParaMeta) > 0) {
+    return `Impacto na meta: faltam ${formatMoney(impact.faltaParaMeta)} para guardar os ${formatMoney(impact.valorMeta)} que você planejou.`;
   }
 
   if (hasPriority && !hasBudget && !hasGoal) {

@@ -1,14 +1,17 @@
 'use strict';
 
 const { daysBetween } = require('../bank/classify');
-const { parsearGasto } = require('../expense-parser');
-const { YEARLY, dateIn } = require('./annual-expense');
+const { parsearGasto, parsearParcelamento } = require('../expense-parser');
+const { YEARLY, dateIn, nameMatches } = require('./annual-expense');
+const { isMonthlyName } = require('./bill-names');
 const { monthsBetween, parseIso } = require('./card-cycle');
 const { annualCommand, fixedCommand, goalCommand, savedCommand } = require('./command-builder');
 const { MONTH_NAMES, parseWishDeadline } = require('./date-text');
 const { MONEY_TEXT, formatDateBr, formatShort, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
-const { takeDate, takeWhen } = require('./relative-date');
+const { billLine, billQuestion, readBills } = require('./monthly-bills');
+const { shiftIso, takeDate, takeWhen } = require('./relative-date');
 const { cleanLabel, normalizeText } = require('./text-utils');
+const { sessionTag } = require('./user-data');
 
 const MAX_LENGTH = 140;
 const MAX_VALUE = 100000000;
@@ -50,6 +53,8 @@ const PUT_ASIDE = [
   new RegExp(`^(?:mais )?(?<value>${MONEY_TEXT})(?: reais)? (?:em|n[oa]s?|para|pr[ao]) (?:minha |meu |[oa]s? )?(?<place>${PIGGY_BANK})$`, 'iu'),
   new RegExp(`^(?<place>${PIGGY_BANK}):?(?: de)? (?<value>${MONEY_TEXT})(?: reais)?$`, 'iu'),
 ];
+
+const clean = (value) => String(value || '').normalize('NFC').trim().replace(/[?!.]+$/g, '').replace(/[^\S\n]+/g, ' ');
 
 function exampleMonth(today, months = 6) {
   return MONTH_NAMES[(parseIso(today).monthIndex + months) % 12];
@@ -94,11 +99,12 @@ function goalSuggestion({ nome, prazo, valor }, today, intro = '🎯 Que tal jun
   }
 
   const cents = toCents(valor);
-  const monthly = prazo ? Math.ceil(cents / Math.max(monthsBetween(today, prazo), 1) / 100) * 100 : 0;
+  const months = prazo ? monthsBetween(today, prazo) : 0;
+  const monthly = months > 1 ? `, uns ${formatShort(Math.ceil(cents / months / 100) * 100)} por mês` : '';
 
   return {
     message: [
-      `${intro} *${name}*: ${formatShort(cents)}${prazo ? ` até ${formatDateBr(prazo)}, uns ${formatShort(monthly)} por mês` : ''}.`,
+      `${intro} *${name}*: ${formatShort(cents)}${prazo ? ` até ${formatDateBr(prazo)}${monthly}` : ''}.`,
       `Quer que eu crie essa meta? ${SIM}`,
     ].join('\n'),
     pending: { acao: 'comando', comando: goalCommand({ nome: name, prazo, valor }, today) },
@@ -166,18 +172,14 @@ function yearlyBill(text, today) {
 }
 
 // "Dentista 300 mês que vem" e "vou pagar 900 de condomínio dia 30" têm valor, mas ainda não são gasto.
-function readLater(text, today) {
-  const { ahead, due, rest } = takeWhen(text, today);
-
-  if (!ahead || parsearGasto(text, today)) {
-    return null;
-  }
-
+function readUpcoming({ due, rest }, text, today) {
   const body = rest.replace(DUE_WORD, '');
   const [, owed] = body.match(WILL_PAY) || [];
   const expense = parsearGasto(owed ? `gastei ${owed}` : body, today);
 
-  return expense && expense.valor <= MAX_VALUE ? { due, isHabit: HABIT.test(body), nome: cleanLabel(expense.desc), valor: expense.valor } : null;
+  return expense && expense.valor <= MAX_VALUE
+    ? { due, hasDay: takeDate(text, today).ahead || due === shiftIso(today, 1), isHabit: HABIT.test(body), nome: cleanLabel(expense.desc), valor: expense.valor }
+    : null;
 }
 
 // "A conta de luz veio 120" ainda pode estar por pagar: anotar sem perguntar contaria duas vezes depois.
@@ -223,8 +225,8 @@ function personalDebt(text, canCharge) {
 }
 
 // Desejos, contas futuras e lembretes ditos do jeito da pessoa. O bot mostra o que entendeu,
-// com o comando pronto, e só faz depois do SIM.
-function createSuggestions({ canCharge = false, canSpend, dateUtils, now = () => new Date() }) {
+// com o comando pronto, e só faz depois do SIM. `moneyLeft` escreve o saldo livre em uma linha.
+function createSuggestions({ canCharge = false, canSpend, dateUtils, financeData, moneyLeft, now = () => new Date() }) {
   async function purchase(session, phone, { nome, prazo, valor }, today) {
     if (!valor) {
       return nome ? `Quanto custa? Com o preço eu digo se cabe agora: *posso comprar ${nome.toLowerCase()} de 300?*\nPara juntar aos poucos: *criar meta ${nome} 300 até ${exampleMonth(today)}*.` : null;
@@ -241,9 +243,60 @@ function createSuggestions({ canCharge = false, canSpend, dateUtils, now = () =>
     ].join('\n\n');
   }
 
+  // "Aluguel 900 dia 28": a conta que vem todo mês fica cadastrada, e o dinheiro dela já sai do saldo livre.
+  async function monthlyBill(session, { due, hasDay, nome, valor }) {
+    const dia = hasDay ? parseIso(due).day : null;
+    const bills = Object.values((await financeData.read(sessionTag(session), 'fixos')) || {}).filter((bill) => bill?.desc);
+    const saved = bills.find(({ desc }) => nameMatches(nome, desc) || nameMatches(desc, nome));
+    const amount = formatShort(toCents(valor));
+
+    if (!saved) {
+      const bill = { dia, nome, termina: false, valor };
+
+      return isMonthlyName(nome) && fixedCommand({ dia: dia || 1, nome, valor }) ? {
+        message: dia
+          ? `📅 *${nome}*, ${amount}, é para ${formatDateBr(due).slice(0, 5)}. Ainda não é gasto, então não anotei.\nQuer que eu cadastre para todo dia ${dia} e já separe esse dinheiro? ${SIM}`
+          : `📅 Ainda não é gasto, então não anotei.\n${billQuestion([bill])}`,
+        pending: { acao: 'contas', contas: [bill] },
+      } : null;
+    }
+
+    const isSame = toCents(saved.value) === toCents(valor) && (!dia || dia === saved.dia);
+    const command = !isSame && fixedCommand({ dia: dia || saved.dia, nome: saved.desc, valor });
+
+    return command ? {
+      message: `📅 *${saved.desc}* está nas suas contas com ${formatShort(toCents(saved.value))}, todo dia ${saved.dia}.\nQuer que eu mude para ${amount}, todo dia ${dia || saved.dia}? ${SIM}`,
+      pending: { acao: 'comando', comando: command },
+    } : [
+      `📅 *${saved.desc}*, ${formatShort(toCents(saved.value))}, já está nas suas contas, todo dia ${saved.dia}. Quando pagar, envie *${saved.desc.toLowerCase()} ${plainValue(valor)}*.`,
+      await moneyLeft(session),
+    ].filter(Boolean).join('\n');
+  }
+
+  // "Aluguel 900 e condomínio 400 dia 28": um dia só vale para todas.
+  function severalBills(bills, { date, due }) {
+    const days = bills.map((bill) => bill?.dia).filter(Boolean);
+    const contas = bills.map((bill) => bill && { ...bill, dia: bill.dia || (days.length === 1 ? days[0] : null) });
+
+    if (!contas.every((bill) => bill?.valor && isMonthlyName(bill.nome))) {
+      return [
+        '📅 Esse dia ainda não chegou, então não anotei nada.',
+        ...(date ? [`Se já pagou, diga também o mês: *dia ${formatDateBr(date).slice(0, 5)}*.`] : []),
+        `Se vai pagar, envie uma conta por vez: *aluguel 900 dia ${parseIso(due).day}*.`,
+      ].join('\n');
+    }
+
+    return {
+      message: contas.every(({ dia }) => dia)
+        ? `📅 Ainda não é gasto, então não anotei. Quer que eu cadastre estas contas e já separe o dinheiro todo mês?\n${contas.map(billLine).join('\n')}\n${SIM}`
+        : `📅 Ainda não é gasto, então não anotei.\n${billQuestion(contas)}`,
+      pending: { acao: 'contas', contas },
+    };
+  }
+
   // Longe, dá para juntar antes. Perto, o que importa é se cabe.
   async function later(session, phone, { due, isHabit, nome, valor }, today) {
-    if (daysBetween(today, due) > SOON_DAYS) {
+    if (due.slice(0, 7) !== today.slice(0, 7) && daysBetween(today, due) > SOON_DAYS) {
       return isHabit
         ? annualSuggestion({ mes: parseIso(due).monthIndex + 1, nome, valor })
         : goalSuggestion({ nome, prazo: due, valor }, today, '📅 Ainda não é gasto, então não anotei. Que tal juntar antes?');
@@ -255,16 +308,38 @@ function createSuggestions({ canCharge = false, canSpend, dateUtils, now = () =>
     ].join('\n\n');
   }
 
+  // Tem valor e um dia que ainda vai chegar. Só responde depois que nenhum comando entendeu a frase.
+  async function upcoming(session, phone, value) {
+    const text = clean(value);
+    const today = dateUtils.todayIso(now());
+    const when = takeWhen(text, today);
+
+    if (!when.ahead || text.length > MAX_LENGTH) {
+      return null;
+    }
+
+    const plan = parsearParcelamento(when.rest);
+    const bills = readBills(text);
+    const coming = readUpcoming(when, text, today);
+
+    if (plan) {
+      const purchase = `${plainValue(plan.valor)} em ${plan.parcelas}x`;
+
+      return `📅 Esse dia ainda não chegou, então não anotei. Se já comprou, envie *comprei ${plan.desc} ${purchase}*.\nPara ver se cabe: *simular compra ${purchase}*.`;
+    }
+
+    return bills.length > 1 ? severalBills(bills, when) : coming && (await monthlyBill(session, coming) || await later(session, phone, coming, today));
+  }
+
   async function process(session, phone, value) {
-    const text = String(value || '').normalize('NFC').trim().replace(/[?!.]+$/g, '').replace(/\s+/g, ' ');
+    const text = clean(value).replace(/\s+/g, ' ');
 
     if (!text || text.length > MAX_LENGTH || String(value).includes('\n')) {
       return null;
     }
 
     const today = dateUtils.todayIso(now());
-    const coming = readLater(text, today);
-    const special = putAside(text) || arrivedBill(text) || yearlyBill(text, today) || reminder(text) || (coming && await later(session, phone, coming, today)) || personalDebt(text, canCharge);
+    const special = putAside(text) || arrivedBill(text) || yearlyBill(text, today) || reminder(text) || personalDebt(text, canCharge);
 
     if (special) {
       return special;
@@ -296,7 +371,7 @@ function createSuggestions({ canCharge = false, canSpend, dateUtils, now = () =>
       : `Quanto você quer juntar, e até quando? Exemplo: *criar meta ${wish.nome} 5000 até ${exampleMonth(today)}*.`;
   }
 
-  return { process };
+  return { process, upcoming };
 }
 
 module.exports = { SIM, annualSuggestion, createSuggestions, fixedSuggestion, goalSuggestion, savedSuggestion };

@@ -163,10 +163,12 @@ function billExpenses(expenses, { isSeen, today }) {
 // da renda e desconta o que já foi gasto desde o último pagamento. `savings` é o que a pessoa
 // anotou que guardou no período; `movedCents`, o que o banco mostrou indo para a poupança;
 // `extras`, o que não está cadastrado como conta fixa; `recurring`, os nomes do que se repete;
-// `readings`, o valor da fatura que ela contou, por cartão.
+// `readings`, o valor da fatura que ela contou, por cartão; `savingCents`, quanto ela disse que
+// quer guardar agora, no lugar do que falta para a meta.
 function freeBalance({
   bank = null, cards = [], dueDay = null, expenses = [], extras = [], fixed = {}, goalCents = 0, incomeCents = 0,
-  informed = null, linked = new Set(), movedCents = 0, payday, payments = [], previousPayday, readings = {}, recurring = [], savings = [], today,
+  informed = null, linked = new Set(), movedCents = 0, payday, payments = [], previousPayday, readings = {}, recurring = [],
+  savingCents = null, savings = [], today,
 }) {
   const isSeen = (expense) => Boolean(expense.bancoId || linked.has(expense.path));
   const base = availableBase({
@@ -228,7 +230,7 @@ function freeBalance({
   const contasCents = sumCents(contas);
   const forGoal = savedTowardsGoal(savings, { from: previousPayday });
   const savedCents = Math.max(forGoal, movedCents - (sumCents(savings) - forGoal), 0);
-  const metaCents = Math.max(goalCents - savedCents, 0);
+  const metaCents = savingCents ?? Math.max(goalCents - savedCents, 0);
   const livreCents = baseCents - contasCents - metaCents;
   const dias = Math.max(daysBetween(today, payday), 1);
 
@@ -237,8 +239,10 @@ function freeBalance({
     contas,
     contasCents,
     dias,
+    guardadoCents: savedCents,
     livreCents,
     metaCents,
+    metaTotalCents: goalCents,
     pagamento: payday,
     porDiaCents: Math.max(Math.floor(livreCents / dias), 0),
     ritmoCents: dailyPace(expenses, [...Object.values(fixed).map((item) => item?.desc), ...recurring], today),

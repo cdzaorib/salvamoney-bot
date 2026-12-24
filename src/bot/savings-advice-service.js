@@ -5,6 +5,7 @@ const { MONEY_TEXT, formatShort, fromCents, normalizedCommand, parsePositiveMone
 const { debtLabel } = require('./financial-planner');
 const { newSaving, savedTowardsGoal } = require('./month-goal');
 const { roundFriendly, savingsLadder } = require('./savings-ladder');
+const { about } = require('./savings-spots');
 const { sessionTag } = require('./user-data');
 
 const MIN_INCOME_CENTS = 10000;
@@ -108,15 +109,15 @@ function habitLines(levels, { habit, surplusCents }) {
     return ['Quando você tiver um mês de gastos anotados, eu digo qual deles cabe no seu bolso.'];
   }
 
-  const spent = `${monthsText(habit)} você gastou uns ${formatShort(roundFriendly(habit.cents))} por mês`;
+  const spent = `${monthsText(habit)} você gastou ${about(habit.cents)} por mês`;
 
   if (surplusCents <= 0) {
     return [`${spent}, ${surplusCents < 0
-      ? `uns ${formatShort(roundFriendly(-surplusCents))} a mais do que recebe. Antes de guardar, o primeiro passo é zerar essa diferença.`
+      ? `${about(-surplusCents)} a mais do que recebe. Antes de guardar, o primeiro passo é zerar essa diferença.`
       : 'tudo o que recebe. Antes de guardar, o primeiro passo é abrir uma folga.'}${cutLine(habit)}`];
   }
 
-  const left = `${spent}, então sobram uns ${formatShort(roundFriendly(surplusCents, Math.floor))}.`;
+  const left = `${spent}, então sobram ${about(surplusCents)}.`;
   const fits = levels.filter(({ cents }) => cents <= surplusCents).pop();
   const next = levels[levels.indexOf(fits) + 1];
 
@@ -126,7 +127,7 @@ function habitLines(levels, { habit, surplusCents }) {
 
   return [
     `${left} O *${fits.nivel}* já cabe no seu mês. 👏`,
-    ...(next ? [`Para chegar ao *${next.nivel}*, faltam uns ${formatShort(roundFriendly(next.cents - surplusCents))}.${cutLine(habit)}`] : []),
+    ...(next ? [`Para chegar ao *${next.nivel}*, faltam ${about(next.cents - surplusCents)}.${cutLine(habit)}`] : []),
   ];
 }
 
@@ -255,7 +256,7 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
       message: [
         `Meta definida ✅ Guardar *${formatShort(cents)} por mês*. Em um ano, são ${formatShort(cents * 12)}.`,
         ...(surplusCents !== null && surplusCents < cents
-          ? [`⚠️ Pelos seus gastos recentes, vai precisar gastar uns ${formatShort(roundFriendly(cents - Math.max(surplusCents, 0)))} a menos por mês.`]
+          ? [`⚠️ Pelos seus gastos recentes, vai precisar gastar ${about(cents - Math.max(surplusCents, 0))} a menos por mês.`]
           : []),
         '',
         'Esse valor já fica separado quando você perguntar *quanto posso gastar?*.',

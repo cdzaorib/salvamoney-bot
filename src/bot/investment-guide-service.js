@@ -8,7 +8,8 @@ const {
 const { debtLabel, reserveMonths } = require('./financial-planner');
 const { educationMessage, prohibitedMessage } = require('./investment-research-service');
 const { parseInvestmentSimulation, simulateInvestment } = require('./investment-simulation');
-const { roundFriendly, savingsLadder } = require('./savings-ladder');
+const { savingsLadder } = require('./savings-ladder');
+const { about } = require('./savings-spots');
 const { sessionTag } = require('./user-data');
 
 const DEFAULT_PERIODS = [12, 60, 120];
@@ -30,12 +31,6 @@ const QUESTIONS = {
   dividas: 'Você tem dívida com juros, como cartão atrasado, cheque especial ou empréstimo? Responda *não* ou, por exemplo, *cartão 2000*.',
   idade: 'Você tem 18 anos ou mais? Responda *sim* ou *não*.',
   reservaAtual: 'Quanto você já tem guardado hoje? Responda um valor ou *nada*.',
-};
-// Só aceita o que parece resposta: "gastei 30 no mercado" no meio da conversa continua sendo gasto.
-const ANSWERS = {
-  dividas: /^(?:nao\b.{0,20}|nenhuma|zero|(?:sim |tenho |uma |a )*(?:divida|devo|cartao|rotativo|fatura|cheque especial|emprestimo|consignado|financiamento)\b.{0,60})$/,
-  idade: /^(?:sim|s|nao|n|tenho(?: .{1,20})?|sou (?:maior|menor).{0,20}|\d{1,2}(?: anos)?)$/,
-  reservaAtual: new RegExp(`^(?:nada|nao|n|zero|nenhum(?:a|dinheiro)?|nao tenho(?: nada| reserva)?|(?:(?:ja |eu )?tenho |uns |cerca de |mais ou menos )*(?:${MONEY_TEXT})(?: reais)?(?: (?:guardad[oa]s?|de reserva|na (?:poupanca|reserva|conta)))?)$`, 'i'),
 };
 
 function missingFields(profile, skipped = []) {
@@ -115,7 +110,7 @@ function reserveMessage({ goalCents, habit, incomeCents, profile }) {
   const months = reserveMonths(profile);
   const monthCents = toCents(profile.despesasEssenciais) || habit?.cents || 0;
   const reserveCents = toCents(profile.reservaAtual);
-  const targetCents = monthCents * months;
+  const targetCents = Math.round(monthCents / 1000) * 1000 * months;
   const missing = targetCents - reserveCents;
   const pace = goalCents || (incomeCents > 0 ? savingsLadder(incomeCents, profile.faixasEconomia)[0].cents : 0);
   const has = reserveCents > 0 ? `Você já tem ${formatShort(reserveCents)}.` : '';
@@ -131,10 +126,10 @@ function reserveMessage({ goalCents, habit, incomeCents, profile }) {
 
   return [
     '🛟 *Sua reserva de emergência*',
-    `Você gasta uns ${formatShort(roundFriendly(monthCents))} por mês. ${months} meses são *${formatShort(roundFriendly(targetCents))}*.`,
+    `Você gasta ${about(monthCents)} por mês. ${months} meses são *${formatShort(targetCents)}*.`,
     has,
     ...(missing > 0 ? [
-      ...(reserveCents < monthCents ? [`Comece por 1 mês: ${formatShort(roundFriendly(monthCents))}. Isso já segura a maioria dos sustos.`] : []),
+      ...(reserveCents < monthCents ? [`Comece por 1 mês, ${about(monthCents)}. Isso já segura a maioria dos sustos.`] : []),
       ...(pace && missing / pace <= 600 ? [`Guardando ${formatShort(pace)} por mês, você completa em ${durationText(Math.ceil(missing / pace))}.`] : []),
       'Deixe onde rende todo dia e dá para sacar na hora. Quando guardar, me avise: *guardei 100 na reserva*.',
     ] : ['Sua reserva está completa. 👏 Para o próximo passo: *como investir*.']),
@@ -255,14 +250,10 @@ function createInvestmentGuideService({ canResearch = false, currentSelic, dateU
       return { message: 'Qual é a dívida e quanto falta pagar? Por exemplo: *cartão 2000 juros 12% ao mês*.' };
     }
 
-    if (!ANSWERS[field]?.test(sure ? 'sim' : command)) {
-      return null;
-    }
-
     const answer = field === 'reservaAtual' && no ? { reservaAtual: 0 } : parseAnswer(field, sure ? 'sim' : text);
 
-    if (!answer) {
-      return { message: QUESTIONS[field] };
+    if (!answer || answer.message) {
+      return answer;
     }
 
     const { divida, ...fields } = answer;
