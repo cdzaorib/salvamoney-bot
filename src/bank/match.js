@@ -60,7 +60,8 @@ function roundingBetween(spokenCents, exactCents, leftover = 0) {
   const isNear = (step, limit, maxGap = step) => gap > 0 && gap < maxGap + leftover ** 2 && gap <= exactCents * limit &&
     Math.abs(spokenCents - Math.round(spokenCents / step) * step) <= leftover;
 
-  if (isNear(100, 0.1) || isNear(10, 0.1)) {
+  // Num valor pequeno, os centavos cortados pesam mais: "pão 4" no lugar de R$ 4,90.
+  if (isNear(100, spokenCents < exactCents ? 0.2 : 0.1) || isNear(10, 0.1)) {
     return 'cents';
   }
 

@@ -39,7 +39,7 @@ Cada número aceita até cinco conexões do mesmo titular. Mantenha `itemId` no 
 - **Pagamento da fatura:** não é gasto. As compras do cartão já contaram quando foram feitas. O bot reconhece o pagamento pela descrição e também pelo valor e pela data da fatura, o que cobre boletos sem descrição clara.
 - **Transferência entre contas próprias, aplicação e resgate:** ficam fora dos gastos.
 - **Parcelas:** cada parcela conta no próprio mês. As próximas entram como previstas e são trocadas pela cobrança real quando ela chega. Se o banco também mandar a compra inteira, ela fica de fora. Quem anotou o total arredondado (`sofá 3011 em 2x`) vê as parcelas seguintes acompanharem o valor cobrado.
-- **Estorno:** anula a compra correspondente. Se a compra já estava nos gastos, trazida pelo banco ou anotada à mão, o bot pergunta antes de tirar.
+- **Estorno:** anula a compra correspondente. Se a compra já estava nos gastos, trazida pelo banco ou anotada à mão, o bot pergunta antes de tirar. Quando o banco mostra o estorno antes da compra, ele espera por ela.
 - **Compra que some do banco:** costuma ser pré-autorização cancelada. Depois de alguns dias o bot pergunta.
 
 Quando a autorização é renovada, o banco troca os identificadores das movimentações. O bot reconhece as mesmas linhas e não lança de novo.

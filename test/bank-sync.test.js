@@ -291,6 +291,35 @@ test('compra anotada e devolvida sai dos gastos e não volta na conferência seg
   }
 });
 
+test('estorno que o banco mostra antes da compra espera por ela, sem repetir o aviso', async () => {
+  const { expenses, say, world } = setup([
+    onCard('a', 'PADARIA', 20, '2026-12-19'), onCard('volta', 'ESTORNO LOJA TENIS', -300, '2026-12-21', { type: 'CREDIT' }),
+  ]);
+
+  assert.match(await say(ana, 'conciliar banco'), /1 estorno de R\$ 300,00 sem a compra correspondente/);
+  await say(ana, 'sim');
+  assert.doesNotMatch(await say(ana, 'conciliar banco'), /estorno/);
+
+  world.pages[0].push(onCard('b', 'LOJA TENIS', 300, '2026-12-20'));
+  assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
+  assert.deepEqual(summary(expenses()), [['2026-12-19', 'Padaria', 20]]);
+  assert.match(await say(ana, 'conciliar banco'), /nada novo para lançar/);
+});
+
+test('desfazer devolve a espera do estorno', async () => {
+  const { expenses, say, world } = setup([onCard('volta', 'ESTORNO LOJA TENIS', -300, '2026-12-21', { type: 'CREDIT' })]);
+
+  await say(ana, 'conciliar banco');
+  world.pages[0].push(onCard('a', 'PADARIA', 20, '2026-12-19'), onCard('b', 'LOJA TENIS', 300, '2026-12-20'));
+  await say(ana, 'conciliar banco');
+  await say(ana, 'sim');
+  await say(ana, 'desfazer conciliação');
+  assert.deepEqual(expenses(), []);
+  await say(ana, 'conciliar banco');
+  await say(ana, 'sim');
+  assert.deepEqual(summary(expenses()), [['2026-12-19', 'Padaria', 20]]);
+});
+
 test('compra devolvida que ninguém anotou nem entra nos gastos', async () => {
   const { expenses, say } = setup([
     onCard('a', 'LOJA TENIS', 300, '2026-12-10'), onCard('volta', 'ESTORNO LOJA TENIS', -300, '2026-12-21', { type: 'CREDIT' }),

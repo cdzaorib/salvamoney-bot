@@ -168,6 +168,10 @@ test('valor anotado sem os centavos é a mesma compra; na dúvida, pergunta', ()
   assert.deepEqual(outcome(market({ date: '2026-12-11' }), expense('mercado', 92)), [[9235], [], []]);
   assert.deepEqual(outcome(card('RESTAURANTE SABOR', 3247), lunch), [[3247], [], []]);
   assert.deepEqual(outcome(card('UBER *TRIP', 1590), expense('uber', 16)), [[1590], [], []]);
+  // Em valor pequeno, cortar os centavos muda muito; arredondar para cima, não.
+  assert.deepEqual(outcome(card('PADARIA DO ZE', 490), expense('padaria', 4, { cat: 'Alimentação' })), [[490], [], []]);
+  assert.deepEqual(outcome(card('PADARIA DO ZE', 410), expense('padaria', 5, { cat: 'Alimentação' })), [[], [], [410]]);
+  assert.deepEqual(outcome(card('PADARIA DO ZE', 490), expense('padaria', 3, { cat: 'Alimentação' })), [[], [], [490]]);
   // Dias depois, sem nem nome nem categoria em comum, ou arredondado para a dezena.
   assert.deepEqual(outcome(market({ date: '2026-12-13' }), expense('mercado', 92)), [[], [9235], []]);
   assert.deepEqual(outcome(card('LOJA XPTO', 7990), expense('presente', 80)), [[], [7990], []]);

@@ -8,6 +8,8 @@ const { reconcile } = require('./match');
 const KEEP_DAYS = 200;
 const VANISHED_DAYS = 4;
 const LATE_FORECAST_DAYS = 12;
+// Estorno que o banco mostrou antes da compra: fica à espera dela, sem ser anunciado de novo.
+const WAITING = 'solto';
 
 // Decide tudo sem gravar nada: `changes` são os caminhos a escrever dentro do usuário.
 function buildSyncPlan({
@@ -22,6 +24,7 @@ function buildSyncPlan({
   const missing = new Set(snapshot.partial ? [] : Object.entries(records)
     .filter(([key, saved]) => !seen.has(key) && saved?.d >= snapshot.from).map(([key]) => key));
   const itemOf = (row) => movementItem(row, categoryOf);
+  const isWaiting = ({ key }) => records[key]?.s === WAITING;
   const remember = (row, state) => {
     changes[`banco/movimentos/${row.key}`] = record(itemOf(row), state);
   };
@@ -73,7 +76,7 @@ function buildSyncPlan({
 
       return missing.has(bancoId) ? 'orfao' : 'ocupado';
     },
-    rows: rows.filter((row) => !records[row.key]),
+    rows: rows.filter((row) => !records[row.key] || isWaiting(row)),
   });
   const importer = createImporter({ expenses, monthKeyOf, now, tag });
   const imported = result.novas.map((row) => importer.add(itemOf(row)));
@@ -97,9 +100,10 @@ function buildSyncPlan({
   Object.assign(changes, importedChanges);
 
   [
-    ...result.faturas, ...result.transferencias, ...result.investimentos, ...result.inteiras, ...result.faturasParceladas,
-    ...result.anuladas, ...result.estornos.filter(({ lancamento }) => !lancamento).map(({ row }) => row),
+    ...result.faturas, ...result.transferencias, ...result.investimentos, ...result.inteiras, ...result.faturasParceladas, ...result.anuladas,
   ].forEach((row) => remember(row, 'fora'));
+  result.estornos.filter(({ compra, lancamento, row }) => !lancamento && (compra || !isWaiting(row)))
+    .forEach(({ compra, row }) => remember(row, compra ? 'fora' : WAITING));
 
   // A compra devolvida que ainda não foi conferida vai junto da pergunta, para sair com o estorno.
   const purchaseOf = ({ ligada, row }) => ({ data: row.date, key: row.key, ligada, marca: itemOf(row).marca });
@@ -156,7 +160,7 @@ function buildSyncPlan({
     changes,
     conhecidas: rows.filter((row) => bank?.movimentos?.[row.key]?.s === 'gasto').length + result.ligacoes.length,
     duvidas: doubts,
-    estornos: result.estornos,
+    estornos: result.estornos.filter(({ row }) => !isWaiting(row)),
     faturas: result.faturas,
     faturasParceladas: result.faturasParceladas,
     importadas: imported,
