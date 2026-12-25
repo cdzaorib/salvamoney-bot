@@ -38,7 +38,7 @@ const LINKS = new Set([
   'quase', 'cerca', 'mais', 'menos', 'ou', 'torno', 'volta', 'qual', 'quais', 'quando', 'ele', 'ela', 'costuma', 'normalmente', 'geralmente',
   'mudei', 'mudou', 'mudar', 'muda', 'mude', 'trocar', 'troquei', 'corrigir', 'corrija', 'alterar', 'altera', 'altere', 'definir', 'passou', 'passa',
   'veio', 'vem', 'vir', 'deu', 'dar', 'chegou', 'fechou', 'virou', 'bateu', 'ficou', 'ficar', 'fica', 'ta', 'estava', 'tava', 'vai', 'ser', 'foi',
-  'tenho', 'temos', 'devo', 'preciso', 'pagar', 'anterior', 'ultimo', 'ultima', 'alto', 'alta', 'caro', 'cara', 'baixo', 'baixa', 'pesada', 'salgada',
+  'tenho', 'temos', 'devo', 'preciso', 'pagar', 'vou', 'vamos', 'quero', 'queria', 'pretendo', 'posso', 'consigo', 'falta', 'pague', 'anterior', 'ultimo', 'ultima', 'alto', 'alta', 'caro', 'cara', 'baixo', 'baixa', 'pesada', 'salgada',
   ...MONTHS, ...`${CLOSES}|${DUE}`.split('|'),
 ]);
 const DAY = '(\\d{1,2})(?:/\\d{1,2})?(?![\\d.,/]| ?(?:reais|x|vezes|dias|mil|%))';
@@ -118,6 +118,9 @@ function readCardTalk(text, today) {
   // Só conta como valor da fatura o que a frase diz que é: "fatura 1200" sozinho é o pagamento.
   const tells = hasWord ? [TELLS, FOR_DAY, /^(?:a )?minha fatura\b/].some((pattern) => pattern.test(command)) : nameTells || Boolean(days.dueDay);
 
+  // "Vou pagar a fatura dia 28" conta quando ela será paga, e não o dia em que o cartão vence.
+  const willPay = value === null && loose.day !== null && /\bpagar\b/.test(command);
+
   return {
     amount: value !== null && tells && !HAS_THERE.test(command) ? value : null,
     asksDays: best || (isQuestion && DAY_WORDS.test(command)),
@@ -125,7 +128,7 @@ function readCardTalk(text, today) {
     closingDay: days.closingDay,
     // "Veio 1200" é a conta pronta. "Está em 1200" ainda pode crescer.
     hasClosed: Boolean(closed) || /\b(?:veio|fechada)\b/.test(command),
-    dueDay: days.dueDay || loose.day,
+    dueDay: days.dueDay || (willPay ? null : loose.day),
     // "Vence amanhã" pode ser só o fim de semana empurrando a data: não muda o dia já cadastrado.
     dueSoon: soon ? Number(addDaysIso(today, Number(soon === 'amanha')).slice(8)) : null,
     isPast: isPastInvoice(command, today),
@@ -135,6 +138,7 @@ function readCardTalk(text, today) {
     name,
     // "O roxinho veio 300" só é uma fatura para quem deu esse nome a um cartão.
     needsCard: !hasWord && !isBankName(name),
+    payDay: willPay ? loose.day : null,
     saysCard,
     wantsBestDay: best,
   };

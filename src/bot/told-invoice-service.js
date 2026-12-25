@@ -5,6 +5,7 @@ const { NO_CARD, isSameCard } = require('./card-bills');
 const { computeCycle, validDay } = require('./card-cycle');
 const { UNNAMED_CARD, cardInTalk, cardRecord, matchCard } = require('./card-service');
 const { readCardTalk } = require('./card-talk');
+const { VALUE_SLOT } = require('./command-builder');
 const { MONEY_TEXT, formatDateBr, formatShort, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
 const { takeWhen } = require('./relative-date');
 const { titleCase } = require('./text-utils');
@@ -182,6 +183,13 @@ function createToldInvoiceService({ balances, canSaveCards = false, dateUtils, f
 
   async function process(session, phone, text) {
     const said = readCardTalk(text, today());
+
+    if (said?.payDay && !said.isQuestion && said.isValid && (!said.name || isIssuerName(said.name))) {
+      return {
+        message: '💳 De quanto ela é? Responda só o valor, como *1200*, e eu deixo esse dinheiro separado até o dia do pagamento.',
+        pending: { acao: 'valor', comando: `fatura ${said.name ? `${said.name} ` : ''}${VALUE_SLOT} para o dia ${said.payDay}`, validadeMin: ANSWER_MINUTES },
+      };
+    }
 
     if (!said || said.isQuestion || said.amount === null) {
       return await paidCard(session, text);

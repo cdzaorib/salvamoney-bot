@@ -38,6 +38,7 @@ Quem não anota todas as compras do cartão pode contar o valor que aparece no a
 | --- | --- |
 | `minha fatura está em 800` ou `o nubank veio 1200` | Vira conta a pagar no vencimento, sem somar nos gastos. O bot compara com as compras anotadas e diz a diferença |
 | `fatura 1200 vence dia 10` | O mesmo, já com o vencimento |
+| `vou pagar a fatura dia 28` | Pergunta só o valor e separa o dinheiro até esse dia |
 | `minha fatura` | Valor, vencimento e se a fatura ainda está aberta |
 | `paguei a fatura` | Sugere o valor que estava em aberto. Basta responder `sim` |
 | `não consigo pagar a fatura` ou `devo parcelar a fatura?` | Explica o que costuma sair mais barato |
@@ -61,9 +62,30 @@ O valor livre só fica certo se o bot conhece as contas. Dá para contar do jeit
 
 - Cadastrar de novo com o mesmo nome corrige o valor e o dia. Não cria uma segunda conta.
 - A conta cadastrada não é um gasto. Quando pagar, anote `paguei aluguel 1200`, e o bot para de separar aquele valor.
-- O que ainda vai ser pago não entra nos gastos. Com `vou gastar 300 com dentista semana que vem`, o bot diz se cabe. Com `festa 2000 em dezembro`, oferece uma meta.
 - Uma conta com dia que ainda não chegou, como `aluguel 900 dia 28` dita no dia 20, não vira gasto. O bot oferece cadastrar e já separa o dinheiro.
 - “Gasto uns 800 de mercado por mês” é um hábito, sem dia para vencer. O bot oferece um aviso se passar desse valor.
+
+### Contas que se pagam uma vez só
+
+Um boleto ou uma consulta que ainda vai vencer não é gasto, mas o dinheiro já tem dono. O bot separa esse valor até o pagamento:
+
+| Mensagem | O que acontece |
+| --- | --- |
+| `boleto 300 dia 28` ou `dentista 200 sexta que vem` | Diz se cabe e pergunta se separa o dinheiro. Responder `todo mês` cadastra como conta fixa |
+| `conta a pagar boleto 300 dia 28` | Separa na hora |
+| `contas a pagar: pintor 400 dia 27, multa 90 dia 26` | Separa várias de uma vez |
+| `tenho que pagar 300 de dentista` ou `separar 300 para o boleto` | Pergunta só o dia |
+| `chegou um boleto de 300` | Pergunta se já foi pago. Responder `dia 28` separa o dinheiro até lá |
+| `paguei boleto 300` | Anota o gasto e tira a conta da lista |
+| `apagar conta boleto` ou `não vou mais pagar o dentista` | Tira a conta da lista, sem anotar gasto |
+
+- O valor fica fora de `quanto posso gastar?` até o pagamento, mesmo depois de vencer. Um mês depois do vencimento, a conta esquecida deixa de prender o dinheiro.
+- O que vence depois do próximo salário aparece em *Mais para frente*, no fim de `contas a pagar`, e não mexe no que está livre agora.
+- `dentista 200 sexta` pode ser a sexta que passou ou a que vem, então o bot pergunta. Já `mercado 50 sexta` é a última sexta.
+- Dito no dia 29, `boleto 300 para dia 28` é o do mês que vem. Se o boleto vence hoje ou já venceu, o bot pergunta se foi pago.
+- Com o banco conectado, o pagamento que aparece no extrato também tira a conta da lista.
+- Uma compra do dia a dia com data, como `uber 20 dia 28`, só recebe a conta de quanto sobra. Uma despesa maior e distante, como `festa 2000 em dezembro`, vira a sugestão de juntar aos poucos.
+- O bot não manda lembrete no dia do vencimento.
 
 ## Compras e parcelas repetidas
 

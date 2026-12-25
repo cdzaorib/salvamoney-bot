@@ -12,7 +12,7 @@ const YES = wordsOf(
 const AGREED = wordsOf('ok|okay|certo|certinho|beleza|blz|fechou|fechado|combinado|joia|tranquilo|demorou|(?:esta?|ta) (?:bom|certo|otimo)', 'ai|entao|sim');
 const NO = /^(?:nao|n|nn|nao nao|nao quero|nao precisa|(?:acho )?melhor nao|claro que nao|de jeito nenhum|nem pensar|negativo)$/;
 const LEAVE = /^(?:cancelar?|desist(?:ir|i|o)|esquece(?: isso)?|deixa(?: (?:para|pra) la| quieto| assim)?)$/;
-const LATER = /^(?:depois(?: eu (?:vejo|respondo|decido))?|mais tarde|outra hora|outro dia|agora nao|hoje nao|nao agora|por enquanto nao)$/;
+const LATER = /^(?:depois(?: eu (?:vejo|respondo|decido))?|mais tarde|outra hora|outro dia|agora nao|hoje nao|nao agora|por enquanto nao|ainda nao|nao ainda)$/;
 const UNSURE = /^(?:talvez|acho que (?:sim|nao)|sei la|nao (?:sei|lembro|tenho certeza)|tanto faz|depende|qualquer (?:um|uma)|h[mu]+)$/;
 
 // "Sim! 👍", "isso mesmo" e "pode lançar" dizem a mesma coisa.

@@ -1,15 +1,18 @@
 'use strict';
 
 const { MONTH_NAMES } = require('./date-text');
-const { MONEY_TEXT, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
+const { MONEY_TEXT, TELL_VERB, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
 const { normalizeText } = require('./text-utils');
 
 const FIFTH_WORKDAY = 7;
 const EXAMPLE = '*recebo 3000 todo dia 5*';
-const ASK_MONTHLY = `Quanto cai na sua conta por mês, mais ou menos? Envie em reais, por exemplo: ${EXAMPLE}.`;
-const ASK_TOTAL = 'Some tudo o que entra por mês e me mande o total, para eu não esquecer nenhuma parte. Exemplo: *recebo 3800*.';
-const ASK_RAISE = 'Parabéns pelo aumento! 🎉 Quanto você recebe por mês agora? Envie, por exemplo: *recebo 3500*.';
+const ONLY_VALUE = `Responda só o valor, ou conte também o dia: ${EXAMPLE}.`;
+const ASK_MONTHLY = `Quanto cai na sua conta por mês, mais ou menos? ${ONLY_VALUE}`;
+const ASK_TOTAL = 'Some tudo o que entra por mês e me mande o total, para eu não esquecer nenhuma parte. Responda só o valor, como *3800*.';
+const ASK_RAISE = 'Parabéns pelo aumento! 🎉 Quanto você recebe por mês agora? Responda só o valor, como *3500*.';
 
+// "Mudar o dia do pagamento para 10".
+const TOLD_DAY = new RegExp(`^(?:${TELL_VERB} )?(?:(?:o|meu) )?dia d[aeo] (?:(?:meu|minha) )?(?:salario|pagamento|recebimento)(?: (?:para|e|no|o|dia|agora|mudou))* (\\d{1,2})$`);
 const OPENING = '(?:(?:oi|ola|opa|entao|olha|bom|agora|hoje|atualmente|finalmente|eu|ja|e|ai|que)[,!]? )*';
 const ABOUT = '(?:(?:uns|umas|cerca de|mais ou menos|em torno de|por volta de|quase|so|apenas|em media|na media|de|e|no valor de|agora|hoje) )*';
 // Número solto que não é valor: "2 vezes", "13º", "10%", "2 salários".
@@ -20,7 +23,13 @@ const TAIL = `(?: (?:reais|contos?))?(?=$|,| (?:${PERIOD}|limpos?|liquid[oa]s?|b
 const MONTHLY = `${ABOUT}${VALUE}${TAIL}`;
 
 const NOUN = '(?:salario|ordenado|remuneracao|pro ?labore|renda(?: mensal)?|aposentadoria|mesada|bolsa (?:de estudos?|do estagio|auxilio|familia))';
-const LINK = '(?:(?:e|de|em|agora|hoje|mensal|atual|novo|nova|liquid[oa]|brut[oa]|fix[oa]|foi|vai ser|ta|esta|fica|ficou|por mes|uns|umas|cerca de|mais ou menos|no valor de|na conta) )*';
+const LINK = '(?:(?:e|de|em|para|pra|agora|hoje|mensal|atual|novo|nova|liquid[oa]|brut[oa]|fix[oa]|foi|vai ser|ta|esta|fica|ficou|por mes|uns|umas|cerca de|mais ou menos|no valor de|na conta) )*';
+// "Cadastrar salário 3000" e "mudar o valor da minha renda para 3500". "Colocar salário na poupança" e
+// "cadastrar salário da Bia 3000" falam de outra coisa.
+const TOLD = new RegExp(`^${TELL_VERB} (?:(?:o )?valor d[oa] )?(?=(?:(?:o|a|meu|minha|novo|nova) )*(?:salario|renda(?! fixa))(?: mensal)?:?` +
+  `(?: (?:agora|atual)$| ${LINK}(?:${MONEY_TEXT}|(?:(?:no|o|todo) )?(?:dia|quinto|ultimo)\\b)|$))`);
+// "Anotar que recebi 500" e "adicionar 13º 3000" pedem a anotação de um dinheiro que entrou.
+const NOTED = /^(?:(?:quero|queria|pode) )?(?:adicion|cadastr|anot|registr|inclu|lanc|inform)\w*(?: ai)?:? (?:que )?(?:(?:eu|uma?|mais uma?|outr[oa]|o|a|meu|minha) )*/;
 const WORKPLACE = '(?:trabalho|emprego|empresa|patrao|patroa|chefe|trampo|estagio)';
 const GOT_JOB = `${OPENING}(?:consegui|arrumei|arranjei|comecei|entrei|achei)\\b.{0,30}\\b`;
 
@@ -28,7 +37,7 @@ const INCOME = [
   `^${OPENING}(?:to|tou|estou|venho) (?:recebendo|ganhando) ${MONTHLY}`,
   `^${OPENING}(?:passei|comecei|vou passar|vou comecar) a (?:receber|ganhar) ${MONTHLY}`,
   `^${OPENING}(?:o |a )?(?:meu |minha )(?:novo |nova )?${NOUN} ${LINK}${VALUE}${TAIL}`,
-  `^${OPENING}(?:novo )?salario ${LINK}${VALUE}${TAIL}`,
+  `^${OPENING}(?:[oa] )?(?:nov[oa] )?(?:salario|renda(?: mensal)?):? ${LINK}${VALUE}${TAIL}`,
   `^${OPENING}(?:o |a )?(?:meu|minha) ${WORKPLACE}(?: novo| nova| atual)? (?:me )?(?:paga|pagam|ta pagando|esta pagando) ${MONTHLY}`,
   `^${GOT_JOB}${WORKPLACE}\\b.{0,30}?\\b(?:ganhando|recebendo|paga|pagando|(?:pra|para) (?:ganhar|receber)|(?:salario|renda) de) ${MONTHLY}`,
   `^${GOT_JOB}(?:emprego|estagio|vaga)(?: novo| nova)? (?:de|por) ${MONTHLY}`,
@@ -40,7 +49,7 @@ const CHANGED = `(?:(?:o )?(?:meu )?salario .{0,20}?\\b(?:subiu|aumentou|passou|
 const NEW_VALUE = new RegExp(`^${OPENING}${CHANGED}.{0,30}? (?:para|pra) ${ABOUT}(${VALUE})`);
 const RAISE = new RegExp(`^${OPENING}(?:(?:tive|ganhei|recebi|consegui|me deram) (?:um |o )?aumento|(?:o )?(?:meu )?salario .{0,20}?\\b(?:subiu|aumentou))\\b`);
 
-const WHEN = '(?:hoje|agora|ontem|na conta|deste mes|desse mes|do mes|finalmente)';
+const WHEN = '(?:hoje|agora|ontem|na conta|(?:d|n)?es[st]e mes|do mes|finalmente)';
 const ARRIVED = '(?:caiu|entrou|pingou|chegou|saiu)';
 const REST = `(?: ${WHEN}| (?:de|no valor de|foi)| ${VALUE}(?: reais)?)*`;
 const RECEIVED = [
@@ -57,12 +66,14 @@ const EXTRA = [
   `^${OPENING}(?:n?a semana passada|n?o mes passado|(?:semana|mes) passad[oa]|anteontem|ontem),? (?:eu )?(?:recebi|ganhei|entrou|caiu) ${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: (?!de desconto)(?:d[aeo]s?|com|n[oa]) .{1,40})?$`,
 ].map((pattern) => new RegExp(pattern));
 // Dinheiro que vem de vez em quando e tem nome: "13º 3000", "minha comissão foi 500" e "800 de freela".
-const WINDFALL = '(?:(?:13[oº°]?|decimo)(?: terceiro)?(?: salario)?|bonus|plr|ppr|comiss(?:ao|oes)|rescisao|restituicao|reembolso|cashback|freelas?|freelances?|bicos?|horas? extras?|abono(?: salarial)?|pis|fgts|heranca)';
-const CAME = `(?:(?:recebi|ganhei|entrou|entraram|caiu|pingou|chegou|saiu|veio|peguei|saquei|fiz)(?: ${WHEN})? )?`;
+const WINDFALL = '(?:(?:13[oº°]?|decimo)(?: terceiro)?(?: salario)?|rendas? extras?|bonus|plr|ppr|comiss(?:ao|oes)|rescisao|restituicao|reembolso|cashback|freelas?|freelances?|bicos?|horas? extras?|abono(?: salarial)?|pis|fgts|heranca)';
+const CAME = `(?:(?:recebi|ganhei|tive|entrou|entraram|caiu|pingou|chegou|saiu|veio|peguei|saquei|fiz)(?: ${WHEN})? )?`;
 const OWNER = '(?:(?:o|a|os|as|um|uma|meu|minha|meus|minhas|do|da|de) )*';
 const NAMED_EXTRA = [
   `^${OPENING}${CAME}${OWNER}${WINDFALL}(?: (?:d[aeo]s?|n[oa]|pel[oa]) (?:(?:o|a|meu|minha) )?[a-z][a-z ]{1,24}?)?[,:]?(?: (?:e|foi|deu|veio|caiu|entrou|saiu|de|no valor de))* ${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: ${WHEN})?$`,
   `^${OPENING}${CAME}${ABOUT}(${VALUE})(?: (?:reais|contos?))? (?:d[aeo]|com|em|n[oa]) ${OWNER}${WINDFALL}(?: ${WHEN})?$`,
+  // "Receita de 500", "pix recebido 500" e só "entrada 500". A "entrada do carro 5000" e a "receita federal" são gastos.
+  `^${OPENING}${OWNER}(?:(?:receitas?(?: extras?)?|recebimentos?|(?:pix|transferencia|deposito|pagamento|dinheiro|valor) recebid[oa])(?: d[aeo]s? [a-z][a-z ]{1,24}?)?|entradas?):?(?: (?:e|foi|deu|de|no valor de))* ${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: ${WHEN})?$`,
 ].map((pattern) => new RegExp(pattern));
 
 // "Recebo 500 semana que vem" é um dinheiro que ainda vai chegar, não quanto a pessoa ganha por mês.
@@ -76,9 +87,9 @@ const COMING = [
 const ARRIVES_TODAY = new RegExp(`^${OPENING}recebo ${ABOUT}(${VALUE})(?: (?:reais|contos?))? hoje$`);
 
 // Frases que já eram aceitas. Se falta o número, vale mostrar um exemplo.
-const DIRECT = new RegExp(`^${OPENING}(?:(?:recebo|ganho)|(?:o |a )?(?:meu salario|minha renda)|renda mensal)\\b`);
+const DIRECT = new RegExp(`^${OPENING}(?:(?:recebo|ganho)|(?:o |a )?(?:meu salario|minha renda)|renda mensal|(?:(?:tenho|faco|tiro) )?(?:uma )?renda extra(?= .*\\d))\\b`);
 // Uma parte da renda não pode apagar o salário que a pessoa já contou.
-const ONE_PART = new RegExp(`${VALUE}(?: reais)? (?:de|com) (?:alugue(?:l|is)|pensao|dividendos?|comissao|bicos?|freelas?|horas? extras?)\\b`);
+const ONE_PART = new RegExp(`${VALUE}(?: reais)? (?:de|com) (?:alugue(?:l|is)|pensao|dividendos?|comissao|bicos?|freelas?|horas? extras?)\\b|\\brenda extra\\b`);
 // "Recebo 800 dia 20 e 2200 dia 5": guardar só a primeira parte deixaria a renda pela metade.
 const TWO_PARTS = new RegExp(`${MONEY_TEXT}(?: reais)? (?:no |todo )?dia \\d{1,2}\\b,?(?: e| mais)* (?:(?:recebo|ganho|outros|outra parte|mais) )*${MONEY_TEXT}(?: reais)? (?:no |todo )?dia \\d`);
 const TOLD_AGAIN = /\b(?:nao|ainda|atras\w+|gast\w+|pag(?:o|uei|ar)|compr\w+|sobr\w+|falt\w+|dev\w+|quero|queria|acab\w+)\b/;
@@ -146,7 +157,14 @@ function valueIn(command, patterns) {
 // { ask } quando falta um dado, { extra } para dinheiro que não é o salário e { coming } para o que ainda vai cair.
 // `named` diz que o dinheiro extra tem nome, como 13º.
 function parseIncome(text) {
-  const command = normalizedCommand(text);
+  const said = normalizedCommand(text);
+  const noted = said.replace(NOTED, '');
+
+  if (noted !== said && !TOLD.test(said)) {
+    return parseIncome(noted);
+  }
+
+  const command = said.replace(TOLD_DAY, 'meu salario cai dia $1').replace(TOLD, '');
   const changed = valueIn(command, [NEW_VALUE]);
   const coming = valueIn(command, COMING);
 
@@ -175,7 +193,7 @@ function parseIncome(text) {
   }
 
   const received = RECEIVED.some((pattern) => pattern.test(command));
-  const direct = DIRECT.test(command);
+  const direct = command !== said || DIRECT.test(command);
 
   if (!received && !direct && !INCOME.some((pattern) => pattern.test(command))) {
     const extra = valueIn(command, EXTRA);
@@ -196,7 +214,9 @@ function parseIncome(text) {
   }
 
   if (!found?.value) {
-    return received || day ? build({ day }, received) : { ask: `Não consegui identificar a renda ou o dia de recebimento. Exemplo: ${EXAMPLE.replace(/\*/g, '')}` };
+    const isAsked = TOLD.test(said);
+
+    return received || day ? build({ day }, received) : { ask: isAsked ? `Quanto você recebe por mês? ${ONLY_VALUE}` : `Não consegui identificar a renda ou o dia de recebimento. Exemplo: ${EXAMPLE.replace(/\*/g, '')}` };
   }
 
   if (TWO_PARTS.test(command) || (ONE_PART.test(command) && !/\bsalario\b/.test(command))) {

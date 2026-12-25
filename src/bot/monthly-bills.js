@@ -2,7 +2,7 @@
 
 const { isUtility } = require('../bank/classify');
 const { isMonthlyName } = require('./bill-names');
-const { detectarCategoria } = require('./categories');
+const { HABITS, detectarCategoria } = require('./categories');
 const { fixedCommand, limitCommand } = require('./command-builder');
 const { MONTH_NAMES } = require('./date-text');
 const { MONEY_TEXT, formatShort, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
@@ -15,9 +15,6 @@ const { sessionTag } = require('./user-data');
 const MAX_BILLS = 12;
 const MAX_LENGTH = 300;
 const WEEKS_PER_MONTH = 52 / 12;
-
-// Comida e transporte também acontecem todo mês, mas não têm dia para vencer.
-const HABITS = new Set(['Alimentação', 'Lazer', 'Roupas', 'Transporte']);
 
 const OTHER_SUBJECT = new RegExp(`\\d ?x\\b|\\b(?:${[
   'receb\\w*', 'ganh\\w*', 'salario', 'pagamento', 'guard\\w*', 'econom\\w*', 'junt\\w*', 'poup\\w*', 'separ\\w*', 'reserv\\w*', 'invest\\w*', 'aplic\\w*', 'rend\\w*',
@@ -55,9 +52,9 @@ const VALUE = new RegExp(`(?<![\\d.,/])${MONEY_TEXT}(?: reais)?(?![\\d/%])`, 'i'
 const LEAD = new RegExp(`^(?:(?:${[
   'eu', 'a gente', 'nos', 'tenho', 'temos', 'tem', 'preciso', 'vou', 'vamos', 'pago', 'pagar', 'pagando', 'estou', 'to', 'tou', 'dou', 'mando', 'gasto', 'gastamos', 'assin(?:o|ei)',
   'cadastr\\w+', 'adicion\\w+', 'inclu\\w+', 'coloc\\w+', 'que', 'de', 'd[ao]s?', 'com', 'em', 'n[oa]', 'para', 'uma?', '[oa]s?', 'meus?', 'minhas?', 'noss[oa]s?', 'uns', 'umas',
-  'contas?', 'despesas?', 'boletos?', 'faturas?', 'fix[oa]s?', 'todo', 'e',
+  'contas?', 'despesas?', 'boletos?', 'faturas?', 'fix[oa]s?', 'todo', 'e', 'venc(?:e|em)',
 ].join('|')})(?:[\\s,:]+|$))+`);
-const TAIL = /(?:(?:^|[\s,]+)(?:e|custa|fica|sai|vem|da|ta|esta|de|em|por|uns|umas|cerca|mais|ou|menos|no|valor|que|vence|vencendo|vencimento|com|todo|reais|sempre))+[\s,.:]*$/;
+const TAIL = /(?:(?:^|[\s,]+)(?:e|custa|fica|sai|vem|veio|chegou|da|ta|esta|de|em|por|uns|umas|cerca|mais|ou|menos|no|valor|que|vence|vencendo|vencimento|com|todo|reais|sempre))+[\s,.:]*$/;
 const VAGUE = /^(?:isso|isto|tudo|nada|coisas?|valor|muito|pouco|bastante|la|aqui|dinheiro|gente|pessoas?)$/;
 
 const NOT_SURE = /^(?:(?:eu )?nao (?:sei|lembro|tenho certeza)|sei la|varia|depende|tanto faz|qualquer (?:um|dia))\b/;
@@ -103,11 +100,6 @@ function splitBills(text) {
   return countValues(text) < 2 ? [text] : text.split(/\s*(?:\n|;|,(?!\d))\s*/).flatMap((part) => (countValues(part) > 1 ? part.split(/\s+e\s+/i) : [part])).map((part) => part.trim()).filter(Boolean);
 }
 
-// Cada conta de "aluguel 900 e condomínio 400 dia 28". Null no lugar do que não parece uma conta.
-function readBills(text) {
-  return splitBills(text).map(readBill);
-}
-
 // A fatura da luz é uma conta da casa. A do cartão tem o próprio assistente.
 function subjectOf(plain) {
   const said = plain.replace(UNTIL, '');
@@ -129,8 +121,10 @@ function parseMonthlyBills(value) {
   const isExplicit = Boolean(command.match);
   const hasDay = DAY.test(plain);
   const said = normalizeText(cut(text, DAY).rest);
-  const isMonthly = isExplicit || Boolean(list.match) || EVERY_MONTH.test(plain) || EVERY_DAY_N.test(plain) || (DUE.test(plain) && hasDay) ||
-    (REGISTER.test(plain) && hasDay) || (isMonthlyName(text) && [REGISTER, ...STATEMENTS].some((pattern) => pattern.test(said)));
+  // "Boleto 300 vence dia 28" e "cadastrar dentista 200 dia 10" se pagam uma vez só.
+  const isMonthly = isExplicit || Boolean(list.match) || EVERY_MONTH.test(plain) || EVERY_DAY_N.test(plain) ||
+    (hasDay && [DUE, REGISTER].some((pattern) => pattern.test(plain)) && (isMonthlyName(text) || isUtility(plain))) ||
+    (isMonthlyName(text) && [REGISTER, ...STATEMENTS].some((pattern) => pattern.test(said)));
   const rhythm = RHYTHMS.find(({ pattern }) => pattern.test(plain));
 
   if (!isMonthly && !rhythm) {
@@ -198,7 +192,8 @@ function createMonthlyBills({ dateUtils, financeData, now = () => new Date(), re
 
   const isComplete = (bills) => bills.every(({ dia, valor }) => dia && valor);
 
-  async function habit({ nome, valor }, session) {
+  // "Gasto 600 no mercado por mês" é um ritmo, não uma conta: vira um limite, se a pessoa quiser.
+  async function limitFor(session, { nome, valor }) {
     const [custom] = await financeData.readAll(sessionTag(session), ['categorias']);
     const { categoria, command } = limitCommand({ categoria: nome.toLowerCase(), valor }, custom || {});
     const intro = `Não anotei ${formatShort(toCents(valor))} de uma vez, porque conto cada gasto quando ele acontece.`;
@@ -219,7 +214,7 @@ function createMonthlyBills({ dateUtils, financeData, now = () => new Date(), re
     const [{ nome, valor }] = bills;
 
     if (kind === 'habito') {
-      return await habit(bills[0], session);
+      return await limitFor(session, bills[0]);
     }
 
     if (kind === 'ritmo') {
@@ -285,7 +280,7 @@ function createMonthlyBills({ dateUtils, financeData, now = () => new Date(), re
       : { message: billQuestion(updated, false), pending: { acao: 'contas', contas: updated } };
   }
 
-  return { process, reply };
+  return { limitFor, process, reply };
 }
 
-module.exports = { billCommand, billLine, billQuestion, createMonthlyBills, parseMonthlyBills, readBills };
+module.exports = { billCommand, billLine, billQuestion, createMonthlyBills, parseMonthlyBills, splitBills };

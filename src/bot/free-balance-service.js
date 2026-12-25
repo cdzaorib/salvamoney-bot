@@ -6,13 +6,15 @@ const { parsearGasto } = require('../expense-parser');
 const { isCardPurchase, isImported, isPendingChargeCommitment } = require('../services/transaction-store');
 const { nameMatches } = require('./annual-expense');
 const { isBillName } = require('./bill-names');
+const { isNamed } = require('./bill-payment');
 const { addDaysIso, addMonthsIso, isoFrom, parseIso, validDay } = require('./card-cycle');
 const {
-  MONEY_TEXT, formatCents, formatDateBr, formatShort, fromCents, normalizedCommand, parseMoneyToken, parsePositiveMoney, plainValue, toCents,
+  MONEY_TEXT, TELL_VERB, formatCents, formatDateBr, formatShort, fromCents, normalizedCommand, parseMoneyToken, parsePositiveMoney, plainValue, toCents,
 } = require('./finance-utils');
 const { incomeInfo } = require('./financial-planner');
 const { freeBalance } = require('./free-balance');
 const { goalCents, listSavings } = require('./month-goal');
+const { NODE: ONE_OFF_BILLS, firstDay, readOneOffs } = require('./one-off-bill');
 const { nextPayday, previousPayday } = require('./payday');
 const { normalizeText } = require('./text-utils');
 const { sessionTag } = require('./user-data');
@@ -25,10 +27,13 @@ const ALL_BILLS_SHOWN = 20;
 const BILLS_DAYS = 30;
 const INVOICE_DAYS = 45;
 const MAX_BALANCE = 10000000;
+// Respostas para "esse pagamento já tinha saído?".
+const ALREADY = /^(?:(?:sim|ja|tinham?|saido|saiu|sairam|estavam?|tava|antes)(?:[\s,]+|$))+$/;
+const CHOOSING = /^(?:so|somente|apenas|foi|foram|[oa]s?|d[oa]s?|e|ja|tinham?|saiu|sairam|saido|sim|conta|boleto|pagamento)$/;
 
 const VIEW = /^(?:quanto (?:eu )?(?:ainda )?(?:posso gastar|(?:me )?sobra|tenho livre|tenho (?:pra|para) gastar|da (?:pra|para) gastar)|(?:meu )?(?:saldo|dinheiro) livre|saldo ate o (?:pagamento|salario))(?: (?:ate|antes do?) .{1,30}| (?:este|esse|no) mes| hoje| agora)?$/;
-const BALANCE = new RegExp(`^(?:meu |o )?saldo(?: (?:atual|de hoje|na conta|no banco|em conta|agora))?(?: (?:e|esta|ta|ficou))?(?: (?:em|de))? (-?\\s?${MONEY_TEXT})(?: (?:reais|hoje|agora))?$`, 'i');
-const HAS = /^(?:(?:eu|hoje|agora) )*(?:tenho|estou com|to com) (.+?)(?: (?:hoje|agora))?$/;
+const BALANCE = new RegExp(`^(?:${TELL_VERB} )?(?:(?:meu|o|novo) )*saldo(?: (?:atual|de hoje|na conta|no banco|em conta|agora))?:?(?: (?:e|esta|ta|ficou))?(?: (?:em|de|para))? (-?\\s?${MONEY_TEXT})(?: (?:reais|hoje|agora))?$`, 'i');
+const HAS = /^(?:(?:eu|hoje|agora|so) )*(?:tenho|tem|estou com|to com) (.+?)(?: (?:hoje|agora))?$/;
 const IN_PLACE = new RegExp(`^(${MONEY_TEXT})(?: reais)? (?:na|no|em) (?:minha |meu )?(.+)$`, 'i');
 // Saldo, gastos que ainda não estão no bot e quanto guardar, tudo na mesma frase.
 const WITH_BALANCE = new RegExp(`^(?:quanto (?:eu )?(?:ainda )?posso gastar|saldo ate o (?:pagamento|salario))(?: com)? saldo (?:de )?(${MONEY_TEXT})(?: reais)?` +
@@ -36,11 +41,13 @@ const WITH_BALANCE = new RegExp(`^(?:quanto (?:eu )?(?:ainda )?posso gastar|sald
 const NEXT_PLACE = new RegExp(`,? (?:e |mais |e mais )?(?=${MONEY_TEXT}(?: reais)? (?:na|no|em) )`, 'i');
 const OWN_PLACE = /^(?:conta(?: corrente| bancaria)?|banco|carteira|dinheiro(?: vivo)?|especie)$/;
 const CHECK = [
+  new RegExp(`^(?:(?:hoje|amanha|agora) )?(?:vou|vamos|quero|queria|preciso|pretendo|tenho que) (gastar) (?:mais |uns )?(${MONEY_TEXT})(?: reais)?(?: (?:hoje|amanha|agora))?$`, 'i'),
   new RegExp(`^(?:posso|(?:da|daria) (?:pra|para)|consigo|devo|cabe) (?:eu )?(gastar|guardar|investir|separar) (?:mais )?(${MONEY_TEXT})(?: reais)?(?: (?:com|em|no|na|num|numa|nesse|nessa|hoje|agora)\\b.{0,60})?$`, 'i'),
   new RegExp(`^(?:posso|(?:da|daria) (?:pra|para)|consigo|devo) comprar()(?: .{1,50})? (?:de |por )(${MONEY_TEXT})(?: reais)?$`, 'i'),
 ];
 
-const BILLS = /^(?:(?:ver |mostrar )?(?:minhas |as )?contas (?:a|pra|para) (?:pagar|vencer)|(?:proximas|minhas proximas) contas|proximos vencimentos)$/;
+const WHEN_DUE = '(?: (?:(?:n?ess|n?est|dess|dest)[ea] (?:mes|semana)|d[ao] (?:mes|semana)|hoje|amanha|agora|(?:(?:para|n?o|ate) )*dia \\d{1,2}|ate .{3,25}|(?:(?:n|d|para )?[ao] )?(?:(?:mes|semana) que vem|proxim[ao] (?:mes|semana))))?';
+const BILLS = new RegExp(`^(?:(?:ver |mostrar )?(?:as |os )?(?:minhas |meus )?(?:contas|boletos) (?:a|pra|para|por) (?:pagar|vencer)|(?:as |os )?(?:minhas |meus )?proxim[ao]s (?:contas|boletos|vencimentos)(?: (?:a|para) (?:pagar|vencer))?)${WHEN_DUE}$`);
 const INVOICE = /^(?:ver |mostrar )?(?:minhas? |a |as )?faturas?(?: (?:do (?:meu )?cartao|atual|aberta))?$/;
 
 const GROUPS = [
@@ -146,6 +153,28 @@ function setAsideLine({ contas, contasCents, metaCents }) {
   return goal ? `Separei ${goal}. Não há contas cadastradas até lá.` : 'Não há contas nem parcelas cadastradas até lá.';
 }
 
+// Se um valor cabe no que está livre, e o que dizer disso.
+function fitOf(balance, { value, verb }) {
+  const cents = toCents(value);
+  const left = balance.livreCents - cents;
+  const perDay = Math.floor(left / balance.dias);
+  const isTight = Boolean(balance.ritmoCents) && perDay < balance.ritmoCents;
+
+  return {
+    isTight,
+    left,
+    lines: left < 0 ? [
+      `🚫 *Não cabe agora.* ${headline(balance)}`,
+      `Se ${verb} ${formatShort(cents)}, vão faltar ${formatShort(-left)}.`,
+    ] : [
+      `${isTight ? '⚠️ *Cabe, mas aperta.*' : '✅ *Cabe.*'} Depois de ${verb} ${formatShort(cents)}, sobram ${wholeReais(left)} ${untilText(balance)}.`,
+      isTight
+        ? `São ${wholeReais(perDay)} por dia, e você costuma gastar ${wholeReais(balance.ritmoCents)}.`
+        : `São ${wholeReais(perDay)} por dia, com as contas já separadas.`,
+    ],
+  };
+}
+
 // Compara o que sobra por dia com o jeito que a pessoa costuma gastar.
 function paceLine({ dias, livreCents, porDiaCents, ritmoCents }) {
   if (livreCents < 100) {
@@ -191,12 +220,15 @@ function paidCommand({ cents, desc, tipo }) {
 
 function billLines({ contas }, limit = BILLS_SHOWN) {
   const shown = contas.slice(0, limit);
-  const late = shown.filter(({ atrasada }) => atrasada).map(paidCommand).find(Boolean);
+  const late = shown.filter(({ atrasada }) => atrasada);
+  const paid = late.map(paidCommand).find(Boolean);
+  const once = late.find(({ avulsa }) => avulsa);
 
   return [
     ...shown.map(billLine),
     ...(contas.length > limit ? [`• e mais ${contas.length - limit}`] : []),
-    ...(late ? [`Já pagou? Envie *${late}* e eu acerto a conta.`] : []),
+    ...(paid ? [`Já pagou? Envie *${paid}* e eu acerto a conta.`] : []),
+    ...(once ? [`Não vai mais pagar *${once.desc}*? Envie *apagar conta ${once.desc.toLowerCase()}*.`] : []),
   ];
 }
 
@@ -225,6 +257,15 @@ function hintLines({ esperandoSalario, semDia, semVencimento }) {
 
 function isYield(row) {
   return row.operation === 'RENDIMENTO_APLIC_FINANCEIRA' || /rendimento/i.test(row.description);
+}
+
+// "Só o aluguel" escolhe um pagamento. "Apagar aluguel" e "aluguel 900" falam de outra coisa.
+function onlyNamed(text, items) {
+  const said = normalizedCommand(String(text || '').replace(/[,;]/g, ' ')).split(/\s+/);
+  const named = items.filter(({ nome }) => nameMatches(said.join(' '), nome));
+  const words = named.flatMap(({ nome }) => normalizeText(nome).split(/[^a-z0-9]+/));
+
+  return said.every((word) => words.includes(word) || CHOOSING.test(word)) ? named : [];
 }
 
 function missingData(bankFailed) {
@@ -295,16 +336,20 @@ function createFreeBalanceService({
       : { esperandoSalario: null, payday, semDia: !day, since };
   }
 
+  async function oneOffBills(tag) {
+    return readOneOffs(await financeData.read(tag, ONE_OFF_BILLS), { localDate: (iso) => dateUtils.todayIso(new Date(iso)), today: today() });
+  }
+
   // `sync` evita consultar o banco duas vezes quando quem chama já consultou. `billsUntil` lista
   // só o que vence, mesmo sem renda nem saldo, e com a fatura do cartão separada. `withReadings`
   // em falso soma a fatura só pelas compras, para comparar com o valor que a pessoa contou.
   async function calculate(session, phone, { billsUntil = null, extraCents = 0, savingCents = null, sync = null, withReadings = true } = {}) {
     const tag = sessionTag(session);
-    const bank = sync || await bankSync.refresh(session, phone);
+    const [bank, avulsas] = await Promise.all([sync || bankSync.refresh(session, phone), oneOffBills(tag)]);
     const { plan = null, snapshot = null } = bank?.plan ? bank : {};
     const movements = plan?.movimentos || [];
     const [saved, [profile, fixed, savedCards, goals, informed, payments, savings, readings]] = await Promise.all([
-      financeData.listExpenses(tag, { from: addMonthsIso(today(), -2), to: addMonthsIso(today(), 2) }),
+      financeData.listExpenses(tag, { from: [addMonthsIso(today(), -2), firstDay(avulsas)].filter(Boolean).sort()[0], to: addMonthsIso(today(), 2) }),
       financeData.readAll(tag, [
         'perfilFinanceiro', 'fixos', 'cartoes', 'metasEconomia', 'saldoInformado', 'pagamentosFatura', 'economias', 'faturasInformadas',
       ]),
@@ -325,6 +370,7 @@ function createFreeBalanceService({
       expenses, fixed: fixed || {}, payday, since, today: today(), unseenFrom: plan ? null : reading?.data || since,
     });
     const balance = freeBalance({
+      avulsas,
       bank: snapshot && {
         accounts: snapshot.accounts,
         bills: snapshot.bills,
@@ -393,9 +439,13 @@ function createFreeBalanceService({
       billsUntil: (period) => (hasPayday(period) ? period.payday : addDaysIso(today(), BILLS_DAYS)),
     });
     const until = hasPayday(balance) ? untilText(balance) : `nos próximos ${BILLS_DAYS} dias`;
+    const later = balance.adiante.length ? ['', '📅 *Mais para frente*', ...balance.adiante.map(billLine)] : [];
 
     if (!balance.contas.length) {
-      return `🎉 Não achei nenhuma conta para vencer ${until}.\nPara eu acompanhar uma conta, conte assim: *luz 120 todo dia 10*.`;
+      return [
+        `🎉 Não achei nenhuma conta para vencer ${until}.`,
+        ...(later.length ? later : ['Para eu acompanhar uma conta, conte assim: *luz 120 todo dia 10*. Se é uma vez só: *boleto 300 dia 28*.']),
+      ].join('\n');
     }
 
     return [
@@ -403,6 +453,7 @@ function createFreeBalanceService({
       ...billLines(balance, ALL_BILLS_SHOWN),
       '',
       `Total: *${formatCents(balance.contasCents)}*. Isso já fica separado no *quanto posso gastar?*.`,
+      ...later,
       ...notes.flatMap((note) => ['', note]),
       ...hintLines({ ...balance, semDia: false }),
     ].join('\n');
@@ -464,14 +515,14 @@ function createFreeBalanceService({
       return null;
     }
 
-    const [expenses, [fixed, annual, payments]] = await Promise.all([
+    const [expenses, [fixed, annual, oneOffs, payments]] = await Promise.all([
       financeData.listExpenses(tag, { from: today(), to: today() }),
-      financeData.readAll(tag, ['fixos', 'despesasAnuais', 'pagamentosFatura']),
+      financeData.readAll(tag, ['fixos', 'despesasAnuais', ONE_OFF_BILLS, 'pagamentosFatura']),
     ]);
-    const names = [...Object.values(fixed || {}).map((item) => item?.desc), ...Object.values(annual || {}).map((item) => item?.nome)].filter(Boolean);
+    const names = [fixed, annual, oneOffs].flatMap((node) => Object.values(node || {})).map((item) => item?.desc || item?.nome).filter(Boolean);
     const paid = [
       ...expenses.filter((expense) => !isCardPurchase(expense) && !isImported(expense) && !isPendingChargeCommitment(expense) &&
-        (isBillName(expense.desc) || names.some((name) => samePayee(expense.desc, name))))
+        (isBillName(expense.desc) || names.some((name) => isNamed(expense.desc, name) || samePayee(expense.desc, name))))
         .map(({ createdAt, date, desc, id }) => ({ date, em: createdAt, id, nome: desc })),
       ...Object.entries(payments || {}).map(([id, payment]) => ({ date: payment?.data, em: payment?.criadoEm, id, nome: payment?.desc })),
     ].filter(({ date, em, id }) => date === today() && Date.parse(em) > Date.parse(informed.em) && !informed.saidas?.[id]);
@@ -493,8 +544,7 @@ function createFreeBalanceService({
 
   async function replyAlreadyOut(session, phone, { itens }, { no, text, yes }) {
     const items = Object.values(itens || {});
-    const named = /\bnao\b/.test(normalizedCommand(text)) ? [] : items.filter(({ nome }) => nameMatches(text, nome));
-    const out = yes ? items : named;
+    const out = yes || ALREADY.test(normalizedCommand(text)) ? items : onlyNamed(text, items);
 
     if (!out.length && !no) {
       return null;
@@ -516,28 +566,10 @@ function createFreeBalanceService({
       return missingData(bankFailed);
     }
 
-    const cents = toCents(value);
-    const left = balance.livreCents - cents;
-    const perDay = Math.floor(left / balance.dias);
-    const until = untilText(balance);
+    const { left, lines } = fitOf(balance, { value, verb });
+    const waitUntil = balance.semDia || balance.esperandoSalario ? '' : `Se der para esperar, veja de novo no dia ${Number(balance.pagamento.slice(8))}.`;
 
-    if (left < 0) {
-      return [
-        `🚫 *Não cabe agora.* ${headline(balance)}`,
-        `Se ${verb} ${formatShort(cents)}, vão faltar ${formatShort(-left)}.`,
-        balance.semDia || balance.esperandoSalario ? '' : `Se der para esperar, veja de novo no dia ${Number(balance.pagamento.slice(8))}.`,
-      ].filter(Boolean).join('\n');
-    }
-
-    const tight = balance.ritmoCents && perDay < balance.ritmoCents;
-
-    return [
-      `${tight ? '⚠️ *Cabe, mas aperta.*' : '✅ *Cabe.*'} Depois de ${verb} ${formatShort(cents)}, sobram ${wholeReais(left)} ${until}.`,
-      tight
-        ? `São ${wholeReais(perDay)} por dia, e você costuma gastar ${wholeReais(balance.ritmoCents)}.`
-        : `São ${wholeReais(perDay)} por dia, com as contas já separadas.`,
-      sourceLine(balance),
-    ].join('\n');
+    return [...lines, left < 0 ? waitUntil : sourceLine(balance)].filter(Boolean).join('\n');
   }
 
   async function process(session, phone, text) {
@@ -565,6 +597,7 @@ module.exports = {
   GROUPS,
   billLines,
   createFreeBalanceService,
+  fitOf,
   goalGapCents,
   headline,
   hintLines,
@@ -572,6 +605,7 @@ module.exports = {
   missingData,
   moneyLine,
   paceLine,
+  paidCommand,
   parseFreeBalanceCommand,
   setAsideLine,
   sourceLine,

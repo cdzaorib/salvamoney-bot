@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { plainAmounts } = require('../src/bot/amount-text');
 const { isCancelCommand, isDeleteCommand, isParcelamento } = require('../src/bot/commands');
 const { parseIncome } = require('../src/bot/income-parser');
-const { takeDate, takeWhen } = require('../src/bot/relative-date');
+const { takeDate, takeNext, takeWhen } = require('../src/bot/relative-date');
 const {
   parsearGasto,
   parsearGastoIncompleto,
@@ -93,11 +93,64 @@ test('períodos e meses também são datas: o que passou tem dia, o que vai cheg
     ['viagem 3000 em julho de 2027', ['viagem 3000', null, '2027-07-31']],
     ['paguei a luz do mês passado 100', ['paguei a luz do mês passado 100', null, false]],
     ['comprei um maiô 80', ['comprei um maiô 80', null, false]],
+    ['quinta paguei 50 no mercado', ['paguei 50 no mercado', '2026-09-24', false]],
+    ['mercado 50 quinta', ['mercado 50', '2026-09-24', false]],
+    ['mercado quinta 50', ['mercado 50', '2026-09-24', false]],
+    ['gastei 50 no mercado quinta à noite', ['gastei 50 no mercado', '2026-09-24', false]],
+    ['gastei 50 no mercado na quinta de manhã', ['gastei 50 no mercado', '2026-09-24', false]],
+    ['churrasco 60 nesse sábado', ['churrasco 60', '2026-09-19', false]],
+    ['paguei a segunda 100', ['paguei a segunda 100', null, false]],
+    ['gastei 80 no almoço de domingo', ['gastei 80 no almoço', '2026-09-20', false]],
+    ['cerveja 80 para sábado', ['cerveja 80', null, '2026-09-26']],
+    ['dentista 200 pra segunda', ['dentista 200', null, '2026-09-28']],
+    ['uber 30 para segunda via do rg', ['uber 30 para segunda via do rg', null, false]],
+  ], read);
+
+  // Mais de um dia, ou um dia que se repete, não é a data do gasto.
+  for (const text of ['gastei 50 no mercado toda sexta', 'gastei 12 na padaria todo sábado', 'gastei 200 no mercado até domingo', 'gastei 50 no bar quinta e sexta', 'gastei 50 no bar sábado e domingo']) {
+    assert.deepEqual(read(text), [text, null, false], text);
+  }
+});
+
+test('o vencimento de uma conta é lido antes ou depois do nome dela', () => {
+  const read = (text) => {
+    const { due, isDue, rest } = takeWhen(text, TODAY, { isBill: true });
+
+    return [rest, isDue && due];
+  };
+
+  each([
+    ['boleto 300 vence dia 28', ['boleto 300', '2026-09-28']],
+    ['boleto 300 para dia 20', ['boleto 300', '2026-10-20']],
+    ['dia 28 vence o boleto de 300', ['o boleto de 300', '2026-09-28']],
+    ['sexta vence o boleto de 300', ['o boleto de 300', '2026-10-02']],
+    ['boleto 300 vence hoje', ['boleto 300', TODAY]],
+    ['quinta venceu o boleto de 300', ['o boleto de 300', '2026-09-24']],
+    ['venceu ontem o aluguel 900', ['o aluguel 900', '2026-09-24']],
+  ], read);
+});
+
+test('o dia de uma conta por vir é sempre o próximo', () => {
+  const read = (text) => {
+    const { due, rest } = takeNext(text, TODAY);
+
+    return [rest.trim(), due];
+  };
+
+  each([
+    ['boleto 300 dia 28', ['boleto 300', '2026-09-28']],
+    ['boleto 300 dia 20', ['boleto 300', '2026-10-20']],
+    ['boleto 300 dia 10/01', ['boleto 300', '2027-01-10']],
+    ['boleto 300 sexta', ['boleto 300', '2026-10-02']],
+    ['pizza 60 quinta que vem', ['pizza 60', '2026-10-01']],
+    ['boleto 300 amanhã', ['boleto 300', '2026-09-26']],
+    ['boleto 300 dia 5 do mês que vem', ['boleto 300', '2026-10-05']],
   ], read);
 });
 
 test('um gasto é lido do jeito que a pessoa escreve', () => {
   each([
+    ['comprei cerveja para sexta 80', { desc: 'cerveja', valor: 80 }],
     ['acabei de gastar 30 no uber', { desc: 'uber', valor: 30 }],
     ['paguei 600 de IPVA', { desc: 'IPVA', valor: 600 }],
     ['gastei uns 50 com gasolina', { desc: 'gasolina', valor: 50 }],
@@ -114,6 +167,11 @@ test('um gasto é lido do jeito que a pessoa escreve', () => {
     ['quitei o carnê 300', { desc: 'carnê', valor: 300 }],
     ['gastei 200 no mercado em agosto', { data: '2026-08-31', desc: 'mercado', valor: 200 }],
     ['paguei 1200 de ipva em janeiro', { data: '2026-01-31', desc: 'ipva', valor: 1200 }],
+    ['anotar uber 20', { desc: 'uber', valor: 20 }],
+    ['bota 20 de uber aí', { desc: 'uber', valor: 20 }],
+    ['coloca aí mercado 50', { desc: 'mercado', valor: 50 }],
+    ['renda para vestido 30', { desc: 'renda para vestido', valor: 30 }],
+    ['reservei 300 no hotel', { desc: 'hotel', valor: 300 }],
   ], (text) => parsearGasto(text, TODAY));
 });
 
@@ -121,7 +179,9 @@ test('frase com valor que não é um gasto não vira gasto', () => {
   for (const text of ['agora ganho 4000', 'tenho que pagar 900 de iptu', '50 reais é muito pra um almoço?', 'me lembra de pagar 100 de luz dia 10',
     'emprestei 50 pro Carlos', 'joguei 50 no lixo', 'meu saldo é 50 e a fatura 30', 'gastei 20 e 30 no lanche', '10 dias de viagem', 'viagem em 2027',
     'luz 100 dia 28', 'ipva 1200 em janeiro', 'dentista 300 mês que vem', 'vou gastar 300 com dentista semana que vem', 'show 250 no fim do mês',
-    'minha fatura veio 1200', 'a fatura está em 1200', 'chegou a conta de luz 120', 'dei 2 voltas no parque', 'comprei 2 livros de 40', 'foi 30', 'faltou 20 no caixa']) {
+    'minha fatura veio 1200', 'a fatura está em 1200', 'chegou a conta de luz 120', 'dei 2 voltas no parque', 'comprei 2 livros de 40', 'foi 30', 'faltou 20 no caixa',
+    'coloca 300 na poupança', 'adicionar 100 na reserva', 'separei 300 reais', 'marcar dentista 200', 'tem 300 na conta', 'mudar salário para 3500', 'renda 3000', 'novo saldo 500',
+    'dia 28 vence o boleto de 300', 'venceu o boleto de 300', 'vou pagar a fatura de 900 dia 28']) {
     assert.equal(parsearGasto(text, TODAY), null, text);
   }
 });
@@ -194,11 +254,28 @@ test('a renda é entendida nas frases comuns, e o que não é salário não muda
     ['ganho 500 por semana', [2000]],
     ['ganho 60000 por ano', [5000]],
     ['recebo 3000 no quinto dia útil', [3000, 7]],
+    ['mudar salário para 3500', [3500]],
+    ['atualizar minha renda para 3500', [3500]],
+    ['novo salário 3500', [3500]],
+    ['informar renda 3000', [3000]],
+    ['renda 3000', [3000]],
+    ['cadastrar salário líquido de 3000 todo dia 5', [3000, 5]],
+    ['mudar meu salário pra 3500', [3500]],
+    ['mudar meu salário', 'pergunta'],
+    ['anotar que recebi 3000 de salário', [3000, true]],
     ['caiu meu salário', [true]],
     ['recebi 3000 de salário', [3000, true]],
     ['ganhei 50', { extra: 50 }],
     ['recebi um pix de 100', { extra: 100 }],
     ['recebo 500 hoje', { extra: 500 }],
+    ['anotar que recebi 500', { extra: 500 }],
+    ['adicionar 13º de 3000', { extra: 3000 }],
+    ['cadastrar renda extra 500', { extra: 500 }],
+    ['minha renda extra foi 500', { extra: 500 }],
+    ['tive um bônus de 500 esse mês', { extra: 500 }],
+    ['pix recebido do João 500', { extra: 500 }],
+    ['registrar entrada de 500', { extra: 500 }],
+    ['receita 500', { extra: 500 }],
     ['recebo 500 semana que vem', { coming: 500 }],
     ['vou receber 1500 de décimo terceiro', { coming: 1500 }],
     ['em janeiro vou passar a ganhar 4000', { coming: 4000 }],
@@ -207,8 +284,14 @@ test('a renda é entendida nas frases comuns, e o que não é salário não muda
     ['tive um aumento', 'pergunta'],
     ['ganho 200 por dia', 'pergunta'],
     ['recebo 800 de aluguel', 'pergunta'],
+    ['tenho uma renda extra de 500 por mês', 'pergunta'],
     ['meu salário ainda não caiu', null],
     ['meu salário acabou, gastei 500', null],
+    ['cadastrar salário da minha esposa 3000', null],
+    ['colocar salário na poupança', null],
+    ['colocar renda fixa 500', null],
+    ['entrada do carro 5000', null],
+    ['receita federal 200', null],
     ['gastei 50 no mercado', null],
   ], read);
 });

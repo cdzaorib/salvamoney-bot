@@ -115,11 +115,13 @@ test('meus dados e exportação mostram os dados sem telefones', async () => {
   const harness = createHarness();
 
   await harness.say(USERS.ana, 'gastei 12 no café');
+  await harness.say(USERS.ana, 'conta a pagar boleto 300 dia 28');
 
   const view = await harness.say(USERS.ana, 'meus dados');
   const exported = await harness.say(USERS.ana, 'exportar meus dados');
 
-  assert.match(view, /Gastos: 1/);
+  assert.match(view, /Gastos: 1 · Fixos: 0 · Contas avulsas: 1/);
+  assert.match(exported, /"desc":"Boleto"/);
   assert.match(view, /Amigos: 2 · Cartões: 2/);
   assert.match(exported, /"desc":"café"/);
   assert.doesNotMatch(exported, /5511911111111/);

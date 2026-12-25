@@ -59,7 +59,7 @@ function answeredName(text) {
 // Cuida do gasto digitado: pagar a fatura não é gastar de novo e o que já veio do
 // banco não deve entrar outra vez.
 function createExpenseGuard({
-  dateUtils, financeData, findBillPayment = async () => null, now = () => new Date(), openInvoices = async () => ({ invoices: [] }),
+  dateUtils, financeData, findBillPayment = async () => null, findOpenBill = async () => null, now = () => new Date(), openInvoices = async () => ({ invoices: [] }),
 }) {
   function paymentChanges({ data, desc, valor }) {
     const id = `m${now().getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -167,7 +167,7 @@ function createExpenseGuard({
     return /^\d+$/.test(command) ? 'Responda *1* ou *2*.' : null;
   }
 
-  // O valor que a pessoa provavelmente pagou: o da conta fixa ou o da fatura que estava em aberto.
+  // O valor que a pessoa provavelmente pagou: o da conta guardada, o da conta fixa ou o da fatura em aberto.
   async function expectedValue(session, desc) {
     if (isBillDescription(desc)) {
       const { invoices } = await openInvoices(session, session.phone);
@@ -175,6 +175,12 @@ function createExpenseGuard({
         .filter(({ date }) => daysBetween(dateUtils.todayIso(now()), date) <= BILL_DAYS);
 
       return bill ? { value: fromCents(bill.cents), where: 'como estava em aberto' } : null;
+    }
+
+    const open = await findOpenBill(session, desc);
+
+    if (open) {
+      return { value: fromCents(open.cents), where: 'como nas contas a pagar' };
     }
 
     const fixed = Object.values((await financeData.read(sessionTag(session), 'fixos')) || {})

@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ACTION_INTENTS, QUESTIONS, REQUESTS, VALUE_SLOT, actionLines, resolveAction } = require('../src/bot/ai-actions');
+const { ACTION_INTENTS, QUESTIONS, REQUESTS, actionLines, resolveAction } = require('../src/bot/ai-actions');
+const { VALUE_SLOT } = require('../src/bot/command-builder');
 const { factsMessage } = require('../src/bot/money-facts');
 const { hasMadeUpNumbers } = require('../src/bot/reply-check');
 

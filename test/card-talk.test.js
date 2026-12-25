@@ -70,6 +70,14 @@ test('o valor da fatura que ainda vai ser paga é separado do pagamento e da com
   ], (text) => readCardTalk(text, TODAY)?.amount ?? null);
 });
 
+test('o dia em que a pessoa vai pagar não muda o vencimento do cartão', () => {
+  each([
+    ['vou pagar a fatura dia 28', { amount: null, dueDay: null, name: '', payDay: 28 }],
+    ['vou pagar a fatura do nubank dia 28', { amount: null, dueDay: null, name: 'nubank', payDay: 28 }],
+    ['minha fatura vence dia 28', { amount: null, dueDay: 28, name: '', payDay: null }],
+  ], read('amount', 'dueDay', 'name', 'payDay'));
+});
+
 test('sem dizer "fatura", só o nome de um banco dispensa ter o cartão cadastrado', () => {
   each([
     ['o nubank veio 300', { amount: 300, needsCard: false }],

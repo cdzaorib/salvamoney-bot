@@ -117,6 +117,7 @@ const PHRASES = [
     `(?:quais|que) (?:contas|boletos) (?:tenho|faltam?)${TAIL}`,
     `(?:o que|quanto)(?: e que)?(?: esta| de conta)? ?${BILL_VERB}(?! .*fatura)${TAIL}`,
     '(?:quanto|o que) tenho de (?:contas?|boletos?) (?:para|a) pagar',
+    `(?:ainda )?(?:tenho que|preciso|falta|tem) pagar (?:o que|que contas?|quais contas|alguma (?:coisa|conta)|mais alguma (?:coisa|conta)|algum boleto)(?: (?:ate|antes) .{2,20})?${TAIL}`,
     `minhas contas(?: ${BILL_VERB}| do mes| deste mes| desse mes)?`,
     'contas do mes',
     '(?:quando|que dia|qual dia)(?: e que)? (?:vence|vencem|tenho que pagar)(?: a| o| as| os)?(?: minhas?| meus?)? (?!.*(?:fatura|cartao)).{2,25}',
@@ -219,6 +220,8 @@ const PHRASES = [
   ['minhas categorias', ['(?:quais|que) (?:sao )?(?:as )?(?:minhas )?categorias(?: (?:existem|tem|tenho|posso usar))?']],
   ['meus alertas', ['quanto (?:gastei|usei|falta|resta|tenho)(?: d?[eo]?)?(?: para)?(?: o)?(?: meu)? limites?(?: d[ae] .{2,20})?', '(?:quais (?:sao )?)?(?:os )?meus (?:limites|avisos)', '(?:passei|estourei|estou perto)(?: d?o)?(?: meu)? limite']],
   ['meu perfil financeiro', ['(?:ver )?(?:a |o )?(?:minha renda|meu salario)', '(?:quando|que dia|qual dia) (?:cai|entra|chega|recebo|vem|sai)(?: o)?(?: meu)?(?: proximo)? ?(?:salario|pagamento)?(?: d[eo]s?t?e? mes)?', '(?:qual|quanto)(?: e)?(?: o)?(?: meu| minha)? (?:salario|renda|ganho|recebo)(?: por mes)?|(?:que|qual) dia (?:recebo|cai meu salario)']],
+  // Quem apaga precisa confirmar com uma frase exata: pedir não apaga nada.
+  ['apagar meus dados', ['(?:(?:quero|queria|como|posso|pode) )?(?:apag|exclu|delet|encerr|cancel|remov)\\w+ (?:a |o )?(?:minha conta|meu cadastro)(?: (?:do|no|da|na) .{2,20})?']],
   ['minha tag', ['(?:esqueci|perdi|nao lembro)(?: d?a)?(?: minha)? (?:tag|senha|codigo)|qual(?: e)?(?: o)? meu codigo']],
   ['site', [
     '(?:tem|qual|existe|manda|onde (?:fica|esta|vejo))(?: e)?(?: o| um| algum)?(?: seu)? (?:site|app|aplicativo|link)(?: do site)?(?: para .{1,30}| do salvamoney| disso)?',

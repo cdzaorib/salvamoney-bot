@@ -97,6 +97,18 @@ test('sem o vencimento, pergunta só o dia e guarda para as próximas', async ()
   assert.deepEqual(chat.spent(), []);
 });
 
+test('"vou pagar a fatura dia 28" pergunta o valor, e só o número completa', async () => {
+  const chat = chatOn('2026-10-04');
+
+  assert.match(await chat.say('vou pagar a fatura do nubank dia 28'), /De quanto ela é\? Responda só o valor/);
+  assert.ok(!chat.read('faturasInformadas'), 'sem o valor, nada é anotado');
+  assert.match(await chat.say('1200'), /Fatura do Nubank: \*R\$ 1\.200\*, vence em 28\/10/);
+  assert.deepEqual(Object.values(chat.read('cartoes')).filter(Boolean).map(({ apelido, diaVencimento }) => [apelido, diaVencimento]), [['Nubank', 28]]);
+  await chat.say('vou pagar a fatura dia 28');
+  assert.match(await chat.say('mercado 50'), /\*mercado\* registrado/, 'outro assunto não vira o valor da fatura');
+  assert.deepEqual(chat.spent(), [50]);
+});
+
 test('com o nome e o dia, o cartão já fica cadastrado', async () => {
   const chat = chatOn('2026-10-04');
 

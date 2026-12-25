@@ -44,9 +44,10 @@ const TOPICS = [
     ask: '(?:registr|anot|lanc|adicion|coloc|cadastr|cri|acompanh)\\w* (?:.{1,20} )?(?:contas? fixas?|(?:gastos? )?fixos?|despesas? (?:fixas?|anua(?:l|is))|assinaturas?|mensalidades?|boletos?|contas? de .{2,15})',
     lines: [
       'contas a pagar',
+      'boleto 300 dia 28 (separo o dinheiro até você pagar)',
       'aluguel 1200 todo dia 10',
       'minhas contas: luz 150, internet 99 e academia 90',
-      'listar fixos · apagar fixo internet',
+      'listar fixos · apagar fixo internet · apagar conta boleto',
       'minhas assinaturas',
       'despesa anual IPVA 1800 em janeiro',
       'despesas anuais',

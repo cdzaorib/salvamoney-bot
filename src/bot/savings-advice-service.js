@@ -10,7 +10,7 @@ const { sessionTag } = require('./user-data');
 
 const MIN_INCOME_CENTS = 10000;
 const MAX_VALUE = 10000000;
-const INCOME_ANSWER = new RegExp(`^(?:e |eh |uns |umas |cerca de |mais ou menos |recebo |ganho )*(${MONEY_TEXT})(?: reais)?(?: (?:por|todo|ao) mes)?(?: (?:todo )?dia (\\d{1,2}))?$`, 'i');
+const INCOME_ANSWER = new RegExp(`^(?:(?:agora|eu|e|eh|sao|da|uns|umas|cerca de|mais ou menos|em media|passou (?:a ser|para)|(?:subiu|foi) para|vai ser|recebo|ganho),? )*(${MONEY_TEXT})(?: reais)?(?: (?:por|todo|ao) mes)?(?: (?:todo )?dia (\\d{1,2}))?$`, 'i');
 const LEVEL_ANSWERS = [/^(?:o |a )?(?:bom|1|primeir[oa])$/, /^(?:o |a )?(?:muito bom|2|segund[oa])$/, /^(?:o |a )?(?:excelente|3|terceir[oa])$/];
 
 const EVERY_MONTH = '(?:(?:por|ao|todo|todos os|cada) (?:mes|meses)|mensal|mensais|mensalmente)';
@@ -22,15 +22,17 @@ const GOAL = [
   new RegExp(`^(?:(?:eu )?(?:quero|vou|pretendo|preciso) )?(?:guardar|poupar|juntar) (${MONEY_TEXT})(?: reais)?$`, 'i'),
   new RegExp(`^(?:mudar?|alterar?|aumentar?|diminuir|trocar?|atualizar?) (?:o valor d)?(?:a )?minha meta(?: (?:do mes|mensal|de economia))? (?:para|pra) (${MONEY_TEXT})(?: reais)?(?: ${EVERY_MONTH})?$`, 'i'),
 ];
-const SAVED = new RegExp(`^(?:eu )?(?:ja )?(guardei|poupei|juntei|economizei|separei|investi|apliquei|depositei|coloquei|botei|pus|mandei|joguei|passei|transferi) (?:mais )?(${MONEY_TEXT})(?: reais)?(?: (?:hoje|agora|ontem|(?:n?esse|n?este) (?:mes|ano)|(?:em|para|pra|pro|n[oa]s?|d[oa]s?) (.{1,60})))?$`, 'i');
+const MOVE = '(?:adicion|bot|coloc|deposit)(?:ar?|ei)|coloque|coloquei|bote|poe|ponha|pus|mandei|joguei|passei|transfer(?:i|ir)|transfere';
+const SAVED = new RegExp(`^(?:eu )?(?:ja )?(guardei|poupei|juntei|economizei|separei|reservei|investi|apliquei|${MOVE}) (?:mais )?(${MONEY_TEXT})(?: reais)?(?: (?:hoje|agora|ontem|(?:n?esse|n?este) (?:mes|ano)|(?:em|para|pra|pro|n[oa]s?|d[oa]s?) (.{1,60})))?$`, 'i');
 const TAKEN = new RegExp(`^(?:eu )?(?:tirei|usei|resgatei|saquei|retirei|peguei) (${MONEY_TEXT})(?: reais)? (?:d[oae]s?|que) (?:minhas? |meus? |que )?(?:(reserva)(?: de emergencia)?|poupanca|guardad[oa]|guardei|caixinha|cofrinho|cofre|investimentos?|economias?)$`, 'i');
 const TAKEN_FROM = new RegExp(`^(?:eu )?(?:tirei|usei|resgatei|retirei|peguei) (${MONEY_TEXT})(?: reais)? (?:d[oae]s?|que guardei para) (.{2,60})$`, 'i');
 const UNDO = /^(?:desfazer|apagar|cancelar) (?:o |a )?(?:ultim[oa] )?(?:guardado|guardei|valor guardado|economia)$/;
 const SUMMARY = /^(?:quanto (?:eu )?(?:ja )?(?:guardei|poupei|juntei|tenho guardado|consegui guardar)|minhas economias|meu guardado)(?: (?:(?:n?esse|n?este) (?:mes|ano)|ate agora))?$/;
 const SAVINGS_PLACE = /\b(?:poupanca|caixinha|cofrinho|cofre|reserva|tesouro|cdb|lc[ia]|fundos?|ac(?:ao|oes)|etfs?|fiis?|bolsa|cripto\w*|bitcoin|renda fixa|corretora|previdencia|investimentos?|banco)\b/;
+const A_GOAL = /^metas? /;
 // "economizei 50 no mercado" é ter gasto menos; "investi 500 em um curso" é gasto.
-const MOVES = new Set(['botei', 'coloquei', 'depositei', 'joguei', 'mandei', 'passei', 'pus', 'transferi']);
-const NEEDS_PLACE = new Set(['apliquei', 'economizei', 'investi', ...MOVES]);
+const MOVES = new RegExp(`^(?:${MOVE})$`);
+const NEEDS_PLACE = new RegExp(`^(?:apliquei|economizei|investi|${MOVE})$`);
 
 function parseSaved(command) {
   const match = command.match(SAVED);
@@ -42,7 +44,7 @@ function parseSaved(command) {
 
   const [, verb, , rest] = match;
   const target = rest ? rest.replace(/^(?:minha |meu |a |o |um |uma )/, '') : '';
-  const isSaving = target ? !NEEDS_PLACE.has(verb) || SAVINGS_PLACE.test(target) : !MOVES.has(verb);
+  const isSaving = target ? !NEEDS_PLACE.test(verb) || SAVINGS_PLACE.test(target) || A_GOAL.test(target) : !MOVES.test(verb);
 
   return isSaving ? { action: 'saved', target, value, verb } : null;
 }
@@ -335,15 +337,18 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
       return result;
     }
 
-    // "separei 200 para o aluguel" não é guardar.
-    if (verb === 'separei' && target && !SAVINGS_PLACE.test(target)) {
+    // "Separei 200 para o aluguel" e "reservei 300 no hotel" não são guardar.
+    if (['reservei', 'separei'].includes(verb) && target && !SAVINGS_PLACE.test(target)) {
       return null;
     }
 
     const cents = toCents(value);
     const { progress, reserveLine } = await record(session, { cents, reserve: /\breserva\b/.test(target), target });
 
-    return [`Anotado ✅ Você guardou *${formatShort(cents)}*.`, progress, reserveLine].filter(Boolean).join('\n');
+    return [
+      `Anotado ✅ Você guardou *${formatShort(cents)}*.`, progress, reserveLine,
+      A_GOAL.test(target) && `Não achei essa meta, então contei nas suas economias. Para criar: *quero juntar 5000 para ${target.replace(A_GOAL, '')}*.`,
+    ].filter(Boolean).join('\n');
   }
 
   async function take(session, { reserve, value }) {

@@ -141,6 +141,51 @@ test('contar o salário nunca vira gasto e já traz a sugestão de quanto guarda
   assert.equal(chat.userValue(ana, 'perfilFinanceiro').rendaMensal, 10000);
 });
 
+test('quando o bot pergunta quanto a pessoa ganha, a resposta pode ser só o valor', async () => {
+  const rows = [
+    ['mudar meu salário', '3500', [3500, 5]], ['tive um aumento', 'agora são 3500 todo dia 10', [3500, 10]], ['ganho 200 por dia', 'uns 4000', [4000, 5]],
+    ['recebo 800 de aluguel', '3800', [3800, 5]], ['mudar meu salário', 'não', [3000, 5]],
+  ];
+
+  for (const [text, answer, expected] of rows) {
+    const chat = harness({ perfilFinanceiro: { diaRecebimento: 5, rendaMensal: 3000 } });
+
+    assert.match(await chat.say(ana, text), /Responda só o valor/, text);
+    assert.doesNotMatch(await chat.say(ana, answer), /Não entendi/, text);
+
+    const { diaRecebimento, rendaMensal } = chat.userValue(ana, 'perfilFinanceiro');
+
+    assert.deepEqual([rendaMensal, diaRecebimento], expected, text);
+    assert.equal(expenses(chat).length, 0, text);
+  }
+
+  const chat = harness({ perfilFinanceiro: { diaRecebimento: 5, rendaMensal: 3000 } });
+
+  await chat.say(ana, 'mudar meu salário');
+  await chat.say(ana, 'gastei 50 no mercado');
+  assert.equal(expenses(chat).length, 1, 'mudar de assunto não vira a resposta');
+  assert.match(await chat.say(ana, 'mudar o dia do pagamento para 10'), /Dia de recebimento: 10/);
+  assert.equal(chat.userValue(ana, 'perfilFinanceiro/diaRecebimento'), 10);
+});
+
+test('pedir para apagar a conta leva à confirmação com a frase exata, e um "sim" solto não apaga', async () => {
+  const chat = harness({ gastos: { '2026_11': { a: spent('2026-12-20', 'Uber', 20) } } });
+
+  for (const text of ['apagar minha conta', 'excluir meu cadastro']) {
+    assert.match(await chat.say(ana, text), /apaga de forma definitiva[^]*envie exatamente:\nAPAGAR MEUS DADOS 111111/, text);
+    await chat.say(ana, 'sim');
+    assert.equal(expenses(chat).length, 1, text);
+  }
+});
+
+test('perguntar o que falta pagar mostra as contas, do jeito que for perguntado', async () => {
+  const chat = harness({ fixos: { a: { cat: 'Moradia', desc: 'Luz', dia: 28, value: 120 } } });
+
+  for (const text of ['contas a pagar esse mês', 'tenho que pagar o quê até dia 5?', 'tenho que pagar alguma coisa esse mês?', 'falta pagar o que?', 'o que vence essa semana?']) {
+    assert.match(await chat.say(ana, text), /28\/12 · Luz · R\$ 120,00/, text);
+  }
+});
+
 test('quando o salário cai, o bot lembra da meta antes de a pessoa gastar', async () => {
   const chat = harness({ perfilFinanceiro: { diaRecebimento: 20, metaMensal: 300, rendaMensal: 3000 } });
 
@@ -156,6 +201,17 @@ test('"recebi 3000" é dinheiro que entrou, e "recebi 1" continua confirmando a 
   assert.match(await chat.say(ana, 'recebi 3000'), /R\$ 3\.000/);
   assert.match(await chat.say(ana, 'recebi 1'), /cobrança/i);
   assert.equal(expenses(chat).length, 0);
+});
+
+test('anotar um dinheiro que entrou não vira gasto nem troca o salário', async () => {
+  const chat = harness({ perfilFinanceiro: { diaRecebimento: 5, rendaMensal: 3000 } });
+
+  for (const text of ['anotar que recebi 500', 'cadastrar renda extra 500', 'adicionar bônus de 500', 'pix recebido 500']) {
+    assert.match(await chat.say(ana, text), /Para esses R\$ 500 contarem no que você pode gastar/, text);
+  }
+
+  assert.equal(chat.userValue(ana, 'perfilFinanceiro/rendaMensal'), 3000);
+  assert.deepEqual(expenses(chat), []);
 });
 
 test('uma palavra só recebe um exemplo do que falta', async () => {

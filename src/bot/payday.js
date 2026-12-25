@@ -1,6 +1,6 @@
 'use strict';
 
-const { isoFrom, parseIso, validDay } = require('./card-cycle');
+const { isoFrom, monthsBetween, parseIso, validDay } = require('./card-cycle');
 const { toCents } = require('./finance-utils');
 
 // O próximo salário. No próprio dia do pagamento, já vale o do mês seguinte.
@@ -20,8 +20,9 @@ function previousPayday(payday, day) {
 // Vencimentos dos gastos fixos no período, incluindo o primeiro dia e excluindo o último.
 function fixedOccurrences(fixed, from, to) {
   const { year, monthIndex } = parseIso(from);
+  const months = Array.from({ length: Math.max(monthsBetween(from, to) + 1, 0) }, (_, offset) => offset);
 
-  return [0, 1].flatMap((offset) => Object.entries(fixed || {}).flatMap(([id, item]) => {
+  return months.flatMap((offset) => Object.entries(fixed || {}).flatMap(([id, item]) => {
     const day = validDay(item?.dia);
     const cents = toCents(item?.value);
 

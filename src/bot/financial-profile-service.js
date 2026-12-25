@@ -106,7 +106,7 @@ function parseIncomeCommand(text) {
   const income = parseIncome(text);
 
   if (!income || income.ask) {
-    return income && { error: income.ask };
+    return income && { asksIncome: true, error: income.ask };
   }
 
   if (income.coming) {
@@ -271,6 +271,7 @@ function extraMoneyMessage({ named, value }) {
 
 function createFinancialProfileService({
   afterIncome = async () => '',
+  askIncome = async (_session, question) => question,
   db,
   firebaseOps,
   now = () => new Date().toISOString(),
@@ -332,7 +333,7 @@ function createFinancialProfileService({
     }
 
     if (parsed.error) {
-      return parsed.error;
+      return parsed.asksIncome ? await askIncome(session, parsed.error) : parsed.error;
     }
 
     if (parsed.action === 'view') {

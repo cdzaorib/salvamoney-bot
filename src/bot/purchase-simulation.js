@@ -32,6 +32,7 @@ const USAGE = [
 ].join('\n');
 
 const sum = (items) => items.reduce((total, { value }) => total + toCents(value), 0);
+const sumCents = (items) => items.reduce((total, { cents }) => total + cents, 0);
 const lowest = (rows, valueOf) => rows.reduce((found, row) => (found && valueOf(found) <= valueOf(row) ? found : row), null);
 
 function parsePurchaseSimulation(text) {
@@ -211,13 +212,15 @@ function createPurchaseSimulation({ annual, balances, dateUtils, financeData, no
       const spending = Math.max(usual ?? fixedCents, sum(items) - planned) + planned + cents;
       const goal = isNow ? balance.metaCents : command.goal ?? goalCents(profile, goals?.[key]);
       const reserve = annualShare(month);
+      const bills = sumCents(balance.adiante.filter(({ date }) => date.slice(0, 7) === month.slice(0, 7)));
 
       return {
+        bills: isNow ? 0 : bills,
         budgetGap: budget > 0 ? spending - budget : 0,
         goal,
         installment: cents,
         isNow,
-        leftCents: isNow ? balance.livreCents - cents : income - spending - reserve - goal,
+        leftCents: isNow ? balance.livreCents - cents : income - spending - reserve - goal - bills,
         month,
         planned,
         reserve,
@@ -235,6 +238,7 @@ function createPurchaseSimulation({ annual, balances, dateUtils, financeData, no
       command.expenses === undefined && habit && `seus gastos de sempre (${formatShort(usual)} por mês, sem parcelas)`,
       !knowsHabit && fixedCents > 0 && `as contas fixas (${formatShort(fixedCents)})`,
       rows.some(({ planned }) => planned > 0) && 'as parcelas que já existem',
+      rows.some(({ bills }) => bills > 0) && 'as contas a pagar que você anotou',
       rows.some(({ reserve }) => reserve > 0) && 'a reserva das despesas anuais',
       goal > 0 && `${formatShort(goal)} para a sua meta`,
     ].filter(Boolean);

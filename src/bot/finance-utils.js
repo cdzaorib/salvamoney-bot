@@ -5,6 +5,9 @@ const { normalizeText } = require('./text-utils');
 
 const MONEY_TEXT = '(?:R\\$\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:[,.]\\d{1,2})?)';
 
+// "Cadastrar", "mudar", "atualizar"… no começo de um pedido, já sem acentos.
+const TELL_VERB = '(?:(?:quero|queria|pode) )?(?:adicion|cadastr|atualiz|mud|troc|alter|corrig|corrij|inform|coloc|bot|anot|registr|defin|inclu|edit|ajust)\\w*';
+
 function normalizedCommand(value) {
   return normalizeText(value)
     .trim()
@@ -100,6 +103,7 @@ function limitLines(text, maxLines = 6, maxChars = 700) {
 
 module.exports = {
   MONEY_TEXT,
+  TELL_VERB,
   firstName,
   formatCents,
   formatDateBr,

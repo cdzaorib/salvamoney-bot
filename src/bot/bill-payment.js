@@ -4,8 +4,11 @@ const { billKind, isAnotherBill } = require('../bank/bill-kinds');
 const { findBrand } = require('../bank/brands');
 const { daysBetween } = require('../bank/classify');
 const { merchantKey, sameMerchant } = require('../bank/merchant');
-const { isPendingChargeCommitment } = require('../services/transaction-store');
+const { isImported, isPendingChargeCommitment } = require('../services/transaction-store');
+const { addDaysIso } = require('./card-cycle');
+const { HABITS } = require('./categories');
 const { toCents } = require('./finance-utils');
+const { normalizeText } = require('./text-utils');
 
 // Pagar com três semanas de atraso ainda é pagar esta conta. Mais do que isso já é a do mês seguinte.
 const EARLY_DAYS = 8;
@@ -16,6 +19,8 @@ const VARIES = 2;
 // Pix de R$ 100 para alguém é comum. De R$ 900,00 bem no vencimento do aluguel, quase nunca é por acaso.
 const NOTABLE_CENTS = 15000;
 const ROUND_CENTS = 1000;
+// Nomes que servem para qualquer conta. O extrato mostra quem recebeu.
+const ANY_BILL = /^(?:(?:um |uma |o |a )?(?:boletos?|contas?|carnes?|titulos?|guias?|dividas?|pagamentos?))$/;
 
 function isWithin(cents, expected, times = STEADY) {
   return cents >= expected / times && cents <= expected * times;
@@ -27,18 +32,50 @@ function isUnknownPayment({ cat, desc, origem }, cents) {
     (cents >= NOTABLE_CENTS || cents % ROUND_CENTS !== 0);
 }
 
+// "Boleto" não é nome de loja, mas quem escreve "paguei boleto 300" fala do boleto.
+function isNamed(desc, name) {
+  return Boolean(name) && (normalizeText(desc) === normalizeText(name) || sameMerchant(desc, name));
+}
+
+// A conta do mês pode ser paga uns dias antes ou depois. A avulsa, desde que a pessoa contou dela: o
+// "dentista 200" anotado antes disso foi outra consulta.
+function isInTime(expense, { avulsa = false, date, desde, em }) {
+  const days = daysBetween(date, expense.date);
+
+  if (!avulsa) {
+    return days >= -EARLY_DAYS && days <= LATE_DAYS;
+  }
+
+  return isImported(expense) || !expense.createdAt
+    ? expense.date > desde || (expense.date === desde && days >= -EARLY_DAYS)
+    : Date.parse(expense.createdAt) >= Date.parse(em) && expense.date >= addDaysIso(desde, -EARLY_DAYS);
+}
+
+// Um ingresso em 3x ou dividido com amigos ainda paga o ingresso inteiro.
+function paidCents({ parcelaId, parcelaTotal, value, valorBruto }, { avulsa }) {
+  return avulsa ? toCents(valorBruto ?? value) * ((parcelaId && Number(parcelaTotal)) || 1) : toCents(value);
+}
+
+// O valor igual só vale perto do vencimento. Para a conta avulsa, um valor quebrado já basta em qualquer dia.
+function isSameByValue(expense, bill, cents) {
+  const isNear = Math.abs(daysBetween(bill.date, expense.date)) <= SAME_VALUE_DAYS || (bill.avulsa && cents % ROUND_CENTS !== 0);
+
+  return cents === bill.cents && isNear && !isAnotherBill(expense.desc, bill.desc) && ((expense.cat === bill.cat && bill.cat !== 'Outros') ||
+    isUnknownPayment(expense, cents) || (Boolean(bill.avulsa) && ANY_BILL.test(normalizeText(bill.desc)) && !HABITS.has(expense.cat)));
+}
+
 // Quanto o gasto parece ser o pagamento dessa conta: 0 é certeza e null, não é. A conta de luz muda
-// de valor todo mês, mas continua sendo a conta de luz. `recebedor` é quem costuma receber.
+// de valor todo mês, mas continua sendo a conta de luz. `recebedor` é quem costuma receber, e `avulsa`
+// marca a que se paga uma vez só.
 function paymentRank(expense, bill) {
-  const days = daysBetween(bill.date, expense.date);
-  const cents = toCents(expense.value);
+  const cents = paidCents(expense, bill);
   const isSame = cents === bill.cents;
 
-  if (isPendingChargeCommitment(expense) || days < -EARLY_DAYS || days > LATE_DAYS || !isWithin(cents, bill.cents, VARIES)) {
+  if (isPendingChargeCommitment(expense) || !isInTime(expense, bill) || !isWithin(cents, bill.cents, VARIES)) {
     return null;
   }
 
-  if ([bill.desc, bill.recebedor].some((name) => name && sameMerchant(expense.desc, name))) {
+  if ([bill.desc, bill.recebedor].some((name) => isNamed(expense.desc, name))) {
     return isSame ? 0 : 2;
   }
 
@@ -48,8 +85,7 @@ function paymentRank(expense, bill) {
     return isSame ? 1 : 3;
   }
 
-  return isSame && Math.abs(days) <= SAME_VALUE_DAYS && !isAnotherBill(expense.desc, bill.desc) &&
-    ((expense.cat === bill.cat && bill.cat !== 'Outros') || isUnknownPayment(expense, cents)) ? 4 : null;
+  return isSameByValue(expense, bill, cents) ? 4 : null;
 }
 
 function paysBill(expense, bill) {
@@ -64,7 +100,7 @@ function matchPayments(bills, expenses, { idOf = (bill) => bill, ownerOf = (expe
   const used = new Set();
 
   bills.flatMap((bill) => expenses.map((expense) => ({
-    bill, days: Math.abs(daysBetween(bill.date, expense.date)), expense, gap: Math.abs(toCents(expense.value) - bill.cents), rank: paymentRank(expense, bill),
+    bill, days: Math.abs(daysBetween(bill.date, expense.date)), expense, gap: Math.abs(paidCents(expense, bill) - bill.cents), rank: paymentRank(expense, bill),
   }))).filter(({ rank }) => rank !== null).sort((a, b) => a.rank - b.rank || a.gap - b.gap || a.days - b.days).forEach(({ bill, expense }) => {
     if (!payments.has(idOf(bill)) && !used.has(ownerOf(expense))) {
       payments.set(idOf(bill), ownerOf(expense));
@@ -81,4 +117,4 @@ function unpaidBills(bills, expenses) {
   return bills.filter((bill) => !payments.has(bill));
 }
 
-module.exports = { EARLY_DAYS, LATE_DAYS, isWithin, matchPayments, paysBill, unpaidBills };
+module.exports = { ANY_BILL, EARLY_DAYS, LATE_DAYS, isNamed, isWithin, matchPayments, paysBill, unpaidBills };

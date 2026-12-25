@@ -4,17 +4,17 @@ const { hasAmount } = require('./amount-text');
 const { isoFrom, parseIso } = require('./card-cycle');
 const { validCategories } = require('./categories');
 const {
-  balanceCommand, categoryCommand, deleteCommand, incomeCommand, invoiceCommand, limitCommand, monthlyGoalCommand, valueCommand,
+  VALUE_SLOT, balanceCommand, categoryCommand, deleteCommand, incomeCommand, invoiceCommand, limitCommand, monthlyGoalCommand, valueCommand,
 } = require('./command-builder');
 const { parseWishDeadline } = require('./date-text');
-const { formatShort, plainValue, roundMoney, toCents } = require('./finance-utils');
+const { formatDateBr, formatShort, plainValue, roundMoney, toCents } = require('./finance-utils');
 const { TOPICS } = require('./help');
 const { billCommand } = require('./monthly-bills');
 const { SIM, annualSuggestion, fixedSuggestion, goalSuggestion, savedSuggestion } = require('./suggestions');
 const { cleanLabel, normalizeText } = require('./text-utils');
+const { toPayCommand } = require('./upcoming-bill');
 
 const MAX_VALUE = 100000000;
-const VALUE_SLOT = '{valor}';
 // Só serve para montar o comando que espera o valor: o número é trocado por VALUE_SLOT.
 const SAMPLE = 7654.32;
 const MAX_YEARS = 40;
@@ -79,6 +79,17 @@ const REQUESTS = {
     hint: 'conta que volta todo ano (nome, valor, mes, dia)',
     prepare: ({ dia, mes, nome, valor }) => nome && mes && ready(annualSuggestion({ dia, mes, nome, valor })),
     question: 'Quanto você paga por ano?',
+  },
+  bill_to_pay: {
+    ask: ({ valor }) => `Qual é a conta${valor ? '' : ', e quanto'}? Exemplo: *conta a pagar boleto ${plainValue(valor || 300)} dia 28*.`,
+    hint: 'conta de uma vez só que ainda vai pagar (nome, valor, dia, mes)',
+    // Sem o dia ou sem o valor, o próprio comando pergunta o que falta.
+    prepare({ dia, mes, nome, valor }, { today }) {
+      const { command, due } = (nome && toPayCommand({ dia, mes, nome, valor }, today)) || {};
+
+      return due ? preview(`📅 Separo ${formatShort(toCents(valor))} para *${nome}*, até ${formatDateBr(due)}?`, command) : justRun(command);
+    },
+    withoutValue: ({ dia, mes, nome }, { today }) => nome && justRun(toPayCommand({ dia, mes, nome }, today)?.command),
   },
   change_category: {
     ask: () => 'Qual gasto, e para qual categoria? Exemplo: *mover uber para Trabalho*.',
@@ -216,7 +227,7 @@ function checkedFields(action, { customCategories, said, text, today }) {
 
 function prepareRequest({ ask, prepare, question, withoutValue }, fields, context) {
   const needsValue = Boolean(question || withoutValue);
-  const complete = fields.valor || !needsValue ? prepare(fields, context) : withoutValue?.(fields);
+  const complete = fields.valor || !needsValue ? prepare(fields, context) : withoutValue?.(fields, context);
 
   if (complete) {
     return complete;
@@ -253,4 +264,4 @@ function resolveAction(action, { customCategories = {}, features = {}, said, tex
   return { command: typeof answer === 'function' ? answer(fields) : answer };
 }
 
-module.exports = { ACTION_INTENTS, HELP_TOPICS, QUESTIONS, REQUESTS, VALUE_SLOT, actionLines, resolveAction, spokenName };
+module.exports = { ACTION_INTENTS, HELP_TOPICS, QUESTIONS, REQUESTS, actionLines, resolveAction, spokenName };

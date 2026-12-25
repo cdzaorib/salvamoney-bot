@@ -13,6 +13,9 @@ const { parseFreeBalanceCommand } = require('./free-balance-service');
 const { parseGoalCommand } = require('./goals');
 const { parseSavingsCommand } = require('./savings-advice-service');
 
+// O lugar do valor em um comando que ainda espera por ele.
+const VALUE_SLOT = '{valor}';
+
 // Monta comandos do bot a partir de dados já conferidos. Cada um é lido de volta: se o bot não
 // entender exatamente a mesma coisa, o comando não sai daqui.
 
@@ -108,6 +111,7 @@ function deleteCommand(nome) {
 }
 
 module.exports = {
+  VALUE_SLOT,
   annualCommand,
   balanceCommand,
   categoryCommand,

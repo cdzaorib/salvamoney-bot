@@ -404,6 +404,7 @@ function createBotService({
   });
   const financialProfileService = createFinancialProfileService({
     afterIncome: async (session, options) => await copilot.afterIncome(session, options),
+    askIncome: async (session, question) => await copilot.askIncome(session, question),
     db,
     firebaseOps: { get, ref, update },
     now: () => now().toISOString(),

@@ -141,6 +141,7 @@ test('guardar não se confunde com gastar', () => {
   assert.equal(action('botei 300 na poupança'), 'saved');
   assert.equal(action('economizei 100 esse mês'), 'saved');
   assert.equal(action('quero guardar 500 por mês'), 'goal');
+  ['coloca 300 na poupança', 'adicionar 100 na reserva', 'separei 300 reais'].forEach((text) => assert.equal(action(text), 'saved', text));
   ['economizei 50 no mercado', 'mandei 200 pra Bia', 'passei 80 no mercado', 'investi 500 em um curso', 'coloquei 50 de gasolina', 'transferi 200 para Bia', 'depositei 200',
     'quero economizar 500 esse mês', 'gastei 300', 'me ajude a economizar esse mês'].forEach((text) => assert.equal(action(text), null, text));
 });

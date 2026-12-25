@@ -274,6 +274,9 @@ function validCategories(customCategories = []) {
   ];
 }
 
+// Comida e transporte também acontecem todo mês, mas não têm dia para vencer.
+const HABITS = new Set(['Alimentação', 'Lazer', 'Roupas', 'Transporte']);
+
 function matchWords(normalizedText, words = []) {
   for (const word of words) {
     const normalizedWord = normalizeText(word);
@@ -330,6 +333,7 @@ function categoriaFinal(desc, categoriaSugerida, customCategories = []) {
 }
 
 module.exports = {
+  HABITS,
   categoriaFinal,
   customCategoryId,
   detectarCategoria,

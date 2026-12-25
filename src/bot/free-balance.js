@@ -8,6 +8,7 @@ const { cardBills, unnotedBills, unseenPayments } = require('./card-bills');
 const { addDaysIso, addMonthsIso } = require('./card-cycle');
 const { toCents } = require('./finance-utils');
 const { savedTowardsGoal } = require('./month-goal');
+const { payOneOffs } = require('./one-off-bill');
 const { fixedOccurrences } = require('./payday');
 
 // O banco leva alguns dias para mostrar um pagamento.
@@ -153,11 +154,11 @@ function billExpenses(expenses, { isSeen, today }) {
 // da renda e desconta o que já foi gasto desde o último pagamento. `savings` é o que a pessoa
 // anotou que guardou no período; `movedCents`, o que o banco mostrou indo para a poupança;
 // `extras`, o que não está cadastrado como conta fixa; `recurring`, os nomes do que se repete;
-// `recebedores`, o nome de quem costuma receber cada conta fixa;
+// `recebedores`, o nome de quem costuma receber cada conta fixa; `avulsas`, as contas que se pagam uma vez só;
 // `readings`, o valor da fatura que ela contou, por cartão; `savingCents`, quanto ela disse que
 // quer guardar agora, no lugar do que falta para a meta.
 function freeBalance({
-  bank = null, cards = [], dueDay = null, expenses = [], extras = [], fixed = {}, goalCents = 0, incomeCents = 0,
+  avulsas = [], bank = null, cards = [], dueDay = null, expenses = [], extras = [], fixed = {}, goalCents = 0, incomeCents = 0,
   informed = null, linked = new Set(), movedCents = 0, payday, payments = [], previousPayday, readings = {}, recebedores = {}, recurring = [],
   savingCents = null, savings = [], today,
 }) {
@@ -177,7 +178,12 @@ function freeBalance({
   const hasBills = !fromIncome && (hasBankCard || cards.length > 0 || Boolean(dueDay));
   const since = unpaidSince(base, { previousPayday, today });
   const occurrences = (from, to) => fixedOccurrences(fixed, from, to).map((bill) => ({ ...bill, recebedor: recebedores[bill.id] }));
-  const due = unpaidBills(occurrences(since, payday), expenses);
+  const paidOnce = payOneOffs(avulsas, expenses, { monthly: occurrences, today });
+  const owed = avulsas.filter((bill) => !paidOnce.has(bill));
+  const payers = new Set(avulsas.map((bill) => paidOnce.get(bill)));
+  // O gasto que pagou o boleto não é também o pagamento de uma conta do mês com o mesmo valor.
+  const others = expenses.filter((expense) => !payers.has(expense));
+  const due = unpaidBills(occurrences(since, payday), others);
   const upcoming = extras.filter(({ date }) => date < payday);
   // A mensalidade no cartão sai junto com a fatura, não do saldo de agora.
   const onCard = hasBills ? [
@@ -214,10 +220,12 @@ function freeBalance({
   const expenseItem = (tipo) => (expense) => ({
     cents: toCents(expense.value), date: expense.date, desc: expense.desc, tipo: tipo || (expense.parcelaId ? 'parcela' : 'conta'),
   });
+  const oneOffs = owed.map((bill) => ({ ...commitment('conta')(bill), avulsa: true, id: bill.id }));
   const contas = [
     ...bills,
-    ...(base.tipo === 'banco' ? overdueBills(occurrences(addDaysIso(today, -OVERDUE_DAYS), since), expenses, isSeen) : []).map(commitment('conta')),
+    ...(base.tipo === 'banco' ? overdueBills(occurrences(addDaysIso(today, -OVERDUE_DAYS), since), others, isSeen) : []).map(commitment('conta')),
     ...pending.filter(({ date }) => !fromIncome || date >= today).map(commitment('conta')),
+    ...oneOffs.filter(({ date }) => date < payday),
     ...scheduled.map((expense) => ({ ...expenseItem()(expense), anotada: true })),
     ...charges.map(expenseItem('cobranca')),
     ...upcoming.filter((item) => !onCard.includes(item)),
@@ -232,6 +240,8 @@ function freeBalance({
   const dias = Math.max(daysBetween(today, payday), 1);
 
   return {
+    // Vencem só depois do próximo salário: não mexem no que está livre agora.
+    adiante: oneOffs.filter(({ date }) => date >= payday),
     base: { ...base, cents: baseCents },
     contas,
     contasCents,
@@ -242,7 +252,7 @@ function freeBalance({
     metaTotalCents: goalCents,
     pagamento: payday,
     porDiaCents: Math.max(Math.floor(livreCents / dias), 0),
-    ritmoCents: dailyPace(expenses, [...Object.values(fixed).map((item) => item?.desc), ...recurring], today),
+    ritmoCents: dailyPace(others, [...Object.values(fixed).map((item) => item?.desc), ...recurring], today),
     semVencimento: unknown,
   };
 }

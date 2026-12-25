@@ -1,7 +1,7 @@
 'use strict';
 
-const { daysBetween } = require('./bank/classify');
-const { isMonthlyName } = require('./bot/bill-names');
+const { daysBetween, isBankName } = require('./bank/classify');
+const { isBillName, isMonthlyName } = require('./bot/bill-names');
 const { takeWhen } = require('./bot/relative-date');
 const { normalizeText } = require('./bot/text-utils');
 
@@ -30,22 +30,46 @@ function parseMoney(raw) {
 const MONEY = '(?:R\\$\\s*)?\\d{1,3}(?:\\.\\d{3})*(?:[,.]\\d{1,2})?|(?:R\\$\\s*)?\\d+(?:[,.]\\d{1,2})?';
 const OPENING = /^(?:(?:eu|e|j[aá]|tamb[eé]m|ent[aã]o|a[ií]|agora|olha|opa|oi|acabei de|acabo de)[,:]?\s+)+/i;
 const PLACE = '(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[aoô]|para)';
+// "Adicionar uber 20", "coloca 20 de uber aí" e "novo gasto: uber 20" pedem a anotação: o verbo não é parte do nome.
+const NOTE = `(?:${[
+  'anot(?:ar?|e)', 'registr(?:ar?|e)', 'lan[cç]ar?', 'marc(?:ar|a(?![- ]texto))', 'marque', 'adicion(?:ar?|e)', 'inclu(?:ir|a|i)', 'inserir', 'insira', 'cadastr(?:ar?|e)',
+  'coloca', 'coloque', 'bote', 'p[oõ]e', 'ponha', `bota(?=\\s+(?:a[ií]\\s|(?:${MONEY})\\s+(?:reais\\s+)?${PLACE}\\s))`, 'nov[oa](?=\\s+(?:gasto|despesa|compra)\\b)',
+].join('|')})\\b`;
+// "Adicionar cartão Nubank", "cadastrar renda 3000" e "coloca 300 na poupança" falam de outra coisa.
+const NOT_A_NOTE = `\\s+(?:a[ií]\\s+)?(?:(?:${MONEY})\\s+(?:reais\\s+)?(?:n[oa]|pr[ao]|para\\s+[oa])\\s+(?:minha\\s+|meu\\s+)?` +
+  '(?:poupan[cç]a|cofrinho|cofre|caixinha|reserva|carteira|metas?|conta(?!\\s+d[eoa]))' +
+  `|(?:(?:uma?|uns|umas|[oa]s?|meus?|minhas?|mais|outr[oa]|nov[oa])\\s+)*(?:${[
+    'cart(?:[aã]o|[oõ]es)', 'categorias?', 'metas?', 'amig[oa]s?', 'pessoas?', 'limites?', 'or[cç]amentos?', 'lembretes?', 'alertas?', 'rendas?', 'sal[aá]rios?', 'saldos?',
+    'cobran[cç]as?', 'divis(?:[aã]o|[oõ]es)', 'd[ií]vidas?', 'regras?', '(?:(?:gastos?|despesas?|contas?)\\s+)?(?:fix[oa]s?|anua(?:l|is))',
+  ].join('|')}))\\b`;
 // "dei 20 pro flanelinha" e "foi 30 o uber" são gastos; "dei 2 voltas" não é.
-const SPENT = new RegExp(`^(?:(?:gastei|gasto|gastamos|paguei|pago|pagamos|quitei|quitamos|assinei|assinamos|comprei|compramos|parcelei|parcelamos|lancei|registr(?:ar|e|a)|anot(?:ar|e|a))\\b(?:\\s+a[ií](?=\\s))?(?:\\s+parcelad[oa]\\b)?` +
+const SPENT = new RegExp(`^(?:(?:gastei|gasto|gastamos|paguei|pago|pagamos|quitei|quitamos|assinei|assinamos|comprei|compramos|parcelei|parcelamos|lancei)\\b(?:\\s+a[ií](?=\\s))?(?:\\s+parcelad[oa]\\b)?` +
   `|(?:passei|torrei|deixei|dei|mandei|desembolsei)(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?${PLACE}\\s)` +
+  `|reservei(?=\\s+(?:${MONEY})\\s+(?:reais\\s+)?n[oa]\\s)` +
   `|(?:foi|foram|deu|custou|ficou|saiu)(?:\\s+por)?(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?(?:[oa]s?|n[oa]s?|de)\\s)` +
-  '|(?:esqueci de|faltou)\\s+(?:anotar|lan[cç]ar|registrar|colocar|marcar)(?:\\s+(?:que\\s+)?(?:gastei|paguei|comprei))?(?=\\s))\\s*', 'i');
+  `|(?:(?:esqueci de|faltou)\\s+(?:anotar|lan[cç]ar|registrar|colocar|marcar)|${NOTE}(?!${NOT_A_NOTE}))(?:\\s+a[ií](?=[\\s:,]))?[:,]?` +
+  '(?:\\s+(?:que\\s+)?(?:eu\\s+)?(?:gastei|paguei|comprei)(?=\\s)|\\s+(?:(?:uma?|[oa]|mais uma?|meu|minha|nov[oa])\\s+)?(?:gasto|despesa|compra)(?=[\\s:,]|$)(?:\\s+parcelad[oa]\\b)?[:,]?(?:\\s+(?:com|n[oa]|d[eoa]|em)(?=\\s))?)?(?=\\s|$))\\s*', 'i');
+const NOTES = new RegExp(`^${NOTE}`, 'i');
+const isNote = (verb) => NOTES.test(verb) || /^bota\b/i.test(verb);
+// "Cadastrar boleto 300" e "adicionar luz 120": a conta entra na lista das que faltam pagar.
+const ADDS = /^(?:adicion|inclu|inserir|insira|cadastr)\S*(?:\s+a[ií])?\s*$/i;
+const A_BILL = /^(?:(?:uma?|[oa]|mais uma?|minha|meu)\s+)?contas?\b/i;
+// "Marcar dentista 200" é um compromisso.
+const APPOINTMENT = /^(?:(?:uma?|[oa]|meu|minha)\s+)?(?:dentista|consultas?|m[eé]dic[oa]|exames?)\b/i;
+const POLITE = /[\s,]+(?:a[ií]|por favor|pf+v?|(?:pra|para) mim)$/i;
 const JUST_SPENT = /^(?:gastar|pagar|comprar)\s+/i;
-// "aluguel 1200 já pago" conta o que aconteceu com a conta, não o nome dela.
+// "aluguel 1200 já pago" e "o boleto 300 vencido" contam o que aconteceu com a conta, não o nome dela.
 const ALREADY_PAID = /\s+(?:j[aá]\s+)?(?:foi\s+)?pag[oa]s?$/i;
+const PAID_LATE = /[\s,]+(?:que\s+)?(?:j[aá]\s+)?(?:(?:estava|tava)\s+)?(?:venceu|vencid[oa]s?|atrasad[oa]s?|em\s+atraso)$/i;
 const ABOUT = /^(?:uns|umas|cerca de|mais ou menos|quase|s[oó]|por volta de|em torno de)\s+(?=(?:R\$\s*)?\d)/i;
 // Sem "gastei" na frente, "35 uber" é um gasto. "Agora ganho 4000", "tenho que pagar 900 de IPTU",
 // "emprestei 50 pro Carlos" e "50 reais é muito?" têm valor, mas falam de outra coisa.
 const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:mud[ae]|tro(?:ca|que)|corri(?:ge|ja)|alter[ae]|errei|ops|na verdade|quis dizer)\\b(?! d[eoa]\\b)|\\b(?:${[
-  'ganh(?:o|a|ei|ar|ando)', 'receb(?:o|e|i|er|endo)', 'salarios?', 'emprego', 'promovid[oa]', 'entrou', 'sobrou', 'sobra',
-  'tenho', 'tem que', 'preciso', 'precisa', 'vou', 'vai', 'vamos', 'quero', 'queria', 'pretendo', 'devo', 'posso', 'consigo', 'amanha',
+  'ganh(?:o|a|ei|ar|ando)', 'receb(?:o|e|i|er|endo)', 'salarios?', 'rendas?(?! (?:para|de) [a-z])', 'emprego', 'promovid[oa]', 'entrou', 'sobrou', 'sobra',
+  'tenho', 'tem', 'preciso', 'precisa', 'vou', 'vai', 'vamos', 'quero', 'queria', 'pretendo', 'devo', 'posso', 'consigo', 'amanha',
   'lembr(?:a|ar|e|ete)', 'avis(?:a|ar|e)', 'guard(?:ei|ar|ando)', 'junt(?:ei|ar|ando)', 'economiz(?:ei|ar|ando)', 'poup(?:ei|ar)',
   'invest(?:i|ir|indo)', '(?:mov|pag|pass|tir|bot|coloc|cobr|compr|envi|mand|mud|troc|transfer)[aei]r', 'divid\\w+', 'rach\\w+',
+  'separ(?:ar?|e|ei|ando)', 'reserv(?:ar|e|ei|ando)', 'agend(?:ar|e|ei|ando)', '(?:agenda|marquei) (?:[oa] |uma? )?(?:dentista|consulta|medic[oa]|exames?|pagamento|boleto|conta)',
   'emprestei', 'joguei', 'botei', 'coloquei', 'pus', 'vendi', 'perdi', 'achei', 'cobrei', 'devolv\\w+', 'falt(?:a|ou)',
   'sera', 'quanto', 'quando', 'quais', 'qual', 'onde', 'como', 'por ?que', 'saldo', 'limite', 'no maximo', 'me segur\\w+', 'custam?',
   '(?:me|nos) (?:deu|deram|pag\\w+|mand\\w+|dev\\w+)', 'minhas? faturas?', '(?:faturas?|cartao)\\b.*\\b(?:veio|vem|esta|ta|fechou|fecha|vence)', 'chegou', 'chegaram',
@@ -122,37 +146,63 @@ function amountAndName(text, isExplicit) {
   return middle ? { desc: `${itemName(middle[1])} ${middle[3]}`, valor: parseMoney(middle[2]) } : null;
 }
 
-// Só o que já passou é a data do gasto: em "paguei o aluguel do mês que vem", o mês fica no nome.
+// O verbo do começo da frase e o resto dela. "Anota aí 20 de uber, por favor" fica só com "20 de uber".
+function readVerb(text) {
+  const opened = String(text || '').trim().replace(OPENING, '');
+  const [verb = ''] = opened.match(SPENT) || [];
+  const said = opened.slice(verb.length);
+
+  return { opened, said: isNote(verb) ? said.replace(POLITE, '') : said, verb };
+}
+
+// "Anota uber 20" não diz que o dinheiro já saiu. "Anota que gastei 20" diz.
+function hasSpent(verb) {
+  return Boolean(verb) && (!isNote(verb) || /\b(?:gastei|paguei|comprei)\b/i.test(verb));
+}
+
+// Um pedido de anotação que fala do que ainda vai ser pago.
+function isToPay(verb, said) {
+  return (ADDS.test(verb) && (isBillName(said) || A_BILL.test(said))) || (/^mar/i.test(verb) && APPOINTMENT.test(said));
+}
+
+// Só o que já passou é a data do gasto: em "paguei o aluguel do mês que vem", o mês fica no nome. O
+// vencimento também não é: "paguei o boleto que vence dia 28" foi pago hoje.
 function readDate(texto, hoje) {
-  const { ahead = false, date = null, due = null, rest } = hoje ? takeWhen(texto, hoje) : {};
+  // Sem "paguei", o "boleto 300 para sexta" ainda vai vencer.
+  const isBill = isBillName(texto) && !hasSpent(readVerb(texto).verb);
+  const { ahead = false, date = null, due = null, isDue = false, rest } = hoje ? takeWhen(texto, hoje, { isBill }) : {};
   // No dia 2, "mercado 50 dia 30" é de dias atrás. A conta que vence dia 30 ainda vai chegar.
   const isRecent = Boolean(date && due) && daysBetween(date, hoje) <= RECENT_DAYS && daysBetween(hoje, due) > FAR_DAYS && !isMonthlyName(rest);
 
-  return { ahead, date, isRecent, rest: date ? rest : String(texto || '').trim() };
+  return { ahead, date, isRecent, rest: date || isDue ? rest : String(texto || '').trim() };
 }
 
 // "Uber 20 dia 28", dito no dia 22, ainda não é gasto. "Gastei 20 no uber dia 28" é do mês passado.
 function isStillToCome({ ahead, isRecent, rest }, verb) {
-  return ahead && (/^pago\b/i.test(verb) || (!isRecent && (verb ? HABIT.test(verb) : !HAPPENED.test(normalizeText(rest)))));
+  return ahead && (/^pago\b/i.test(verb) || (!isRecent && (hasSpent(verb) ? HABIT.test(verb) : !HAPPENED.test(normalizeText(rest)))));
 }
 
 // Lê um gasto escrito do jeito de cada pessoa. Com `hoje`, entende também "ontem", "dia 20" e "em agosto".
 function parsearGasto(texto, hoje = '') {
   const when = readDate(texto, hoje);
   const { date, rest } = when;
-  const opened = rest.replace(OPENING, '');
-  const verb = opened.match(SPENT) || (opened !== rest && /acab[eo]i? de/i.test(rest) && opened.match(JUST_SPENT));
+  const spoken = readVerb(rest);
+  const { opened } = spoken;
+  const [justSpent = ''] = (!spoken.verb && opened !== rest && /acab[eo]i? de/i.test(rest) && opened.match(JUST_SPENT)) || [];
+  const verb = spoken.verb || justSpent;
 
-  if (isStillToCome(when, verb ? verb[0] : '') || (!verb && NOT_SPENT.test(normalizeText(texto)))) {
+  if (isStillToCome(when, verb) || (verb ? isToPay(verb, spoken.said) : NOTES.test(opened) || NOT_SPENT.test(normalizeText(texto)))) {
     return null;
   }
 
-  const text = cleanText(verb ? opened.slice(verb[0].length) : opened).replace(ABOUT, '').replace(ALREADY_PAID, '');
+  const said = cleanText(spoken.said.slice(justSpent.length)).replace(ABOUT, '').replace(ALREADY_PAID, '');
+  const text = verb && isBillName(said) ? said.replace(PAID_LATE, '') : said;
   const paid = takePayment(text);
   // "gastei 120 no cartão": sem o lugar, o jeito de pagar é tudo o que a pessoa contou.
   const found = [paid.rest, text].map((option) => amountAndName(option, Boolean(verb))).find((option) => option?.desc && option.valor > 0);
 
-  if (!found || ANOTHER_AMOUNT.test(found.desc) || LIST_LEFTOVER.test(found.desc)) {
+  // "Coloca 300 no nubank" leva o dinheiro de um lugar para outro.
+  if (!found || ANOTHER_AMOUNT.test(found.desc) || LIST_LEFTOVER.test(found.desc) || (isNote(verb) && isBankName(found.desc))) {
     return null;
   }
 
@@ -165,9 +215,9 @@ const MAX_CLEAR_WORDS = 5;
 // com um número no meio: "preparei o bolso e separei uns trocados, 200".
 function isClearExpense(texto, hoje = '') {
   const { rest } = readDate(texto, hoje);
-  const opened = rest.replace(OPENING, '');
+  const { opened, verb } = readVerb(rest);
 
-  return opened !== rest || SPENT.test(opened) || cleanText(opened).split(' ').length <= MAX_CLEAR_WORDS;
+  return opened !== rest || Boolean(verb) || cleanText(opened).split(' ').length <= MAX_CLEAR_WORDS;
 }
 
 // "Presente de aniversário da minha mãe 120" é longo, mas é um gasto. "Troquei de firma, agora são 5200" é conversa.
@@ -177,19 +227,19 @@ function soundsLikeTalk(texto, hoje = '') {
   return !isClearExpense(texto, hoje) && TALK.test(normalizeText(readDate(texto, hoje).rest));
 }
 
+const HALF_NOTE = /^(?:anot|registr)|\b(?:gasto|despesa|compra|gastei|paguei|comprei)\b/i;
 const VAGUE = /\b(?:muito|demais|pouco|tudo|nada|menos|mais|bastante|tanto|besteiras?|gastos?|despesas?|compras?|cobrancas?|dinheiro|errado|algo|algum\w*|coisas?|isso|isto|aqui)\b/;
 
 // "Gastei 50" e "paguei a luz": devolve o que já se sabe, para perguntar só o que falta.
 function parsearGastoIncompleto(texto, hoje = '') {
   const { date, rest } = readDate(texto, hoje);
-  const opened = rest.replace(OPENING, '');
-  const verb = opened.match(SPENT);
+  const { said, verb } = readVerb(rest);
 
   if (!verb || /\?\s*$/.test(texto)) {
     return null;
   }
 
-  const paid = takePayment(cleanText(opened.slice(verb[0].length)).replace(ABOUT, ''));
+  const paid = takePayment(cleanText(said).replace(ABOUT, ''));
   const known = { ...(date && date !== hoje ? { data: date } : {}), ...(paid.conta ? { conta: paid.conta } : {}) };
 
   if (new RegExp(`^(?:${MONEY})$`, 'i').test(paid.rest)) {
@@ -197,6 +247,11 @@ function parsearGastoIncompleto(texto, hoje = '') {
   }
 
   const desc = placeName(itemName(paid.rest));
+
+  // "Adicionar foto" e "marcar reunião" não são gastos pela metade.
+  if (isNote(verb) && !HALF_NOTE.test(verb)) {
+    return null;
+  }
 
   return desc && !/\d/.test(desc) && desc.split(' ').length <= 4 && !VAGUE.test(normalizeText(desc)) ? { ...known, desc } : null;
 }
@@ -214,14 +269,13 @@ function parsearVariosGastos(texto, hoje = '') {
   const list = String(texto || '').trim().replace(/^[^\n\d]*:\s*\n/, '');
   const when = readDate(list, list.includes('\n') ? '' : hoje);
   const { date, rest } = when;
-  const opened = rest.replace(OPENING, '');
-  const verb = opened.match(SPENT)?.[0] || '';
+  const { opened, said: listed, verb } = readVerb(rest);
 
-  if (isStillToCome(when, verb)) {
+  if (isStillToCome(when, verb) || isToPay(verb, listed) || (!verb && NOTES.test(opened))) {
     return null;
   }
 
-  const parts = opened.slice(verb.length).split(NEXT_EXPENSE).map((part) => part.replace(/^[-•*]\s*/, '').trim()).filter(Boolean);
+  const parts = listed.split(NEXT_EXPENSE).map((part) => part.replace(/^[-•*]\s*/, '').trim()).filter(Boolean);
   const expenses = parts.map((part) => {
     const said = part.replace(SPENT, '');
     const isClear = CLEAR_AMOUNT.test(readDate(said, hoje).rest);

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { TIPOS } = require('../src/bank/classify');
 const { freeBalance } = require('../src/bot/free-balance');
 const { parseFreeBalanceCommand } = require('../src/bot/free-balance-service');
-const { nextPayday, previousPayday } = require('../src/bot/payday');
+const { fixedOccurrences, nextPayday, previousPayday } = require('../src/bot/payday');
 const { USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
 const { BANK, CARD, account, connectedEnv, fakePluggy, fromBank, onCard } = require('./helpers/fake-pluggy');
 
@@ -28,6 +28,15 @@ test('o próximo salário respeita mês curto e o próprio dia do pagamento', ()
   assert.equal(nextPayday('2026-12-05', 5), '2027-01-05');
   assert.equal(nextPayday('2026-02-10', 31), '2026-02-28');
   assert.equal(previousPayday('2027-01-05', 5), '2026-12-05');
+});
+
+test('as contas fixas aparecem em cada mês do período', () => {
+  const fixed = { a: { desc: 'Aluguel', dia: 10, value: 900 }, b: { desc: 'Escola', dia: 31, value: 500 }, c: { desc: 'Sem dia', value: 10 }, d: null };
+  const dates = (from, to) => fixedOccurrences(fixed, from, to).map(({ date, desc }) => `${date} ${desc}`).sort();
+
+  assert.deepEqual(dates('2026-12-22', '2027-03-05'), ['2026-12-31 Escola', '2027-01-10 Aluguel', '2027-01-31 Escola', '2027-02-10 Aluguel', '2027-02-28 Escola']);
+  assert.deepEqual(dates('2026-12-10', '2026-12-31'), ['2026-12-10 Aluguel'], 'conta o primeiro dia e não conta o último');
+  assert.deepEqual(dates('2026-12-22', '2026-12-05'), []);
 });
 
 test('com saldo do banco desconta contas, parcelas e a meta que falta', () => {
@@ -233,6 +242,8 @@ test('comandos de saldo livre não roubam os que já existiam', () => {
   assert.deepEqual(parseFreeBalanceCommand('saldo até o pagamento saldo 1000 guardando 200'), { action: 'inform', extraCents: 0, savingCents: 20000, value: 1000 });
   assert.deepEqual(parseFreeBalanceCommand('posso comprar um tênis de R$ 300?'), { action: 'check', value: 300, verb: 'gastar' });
   assert.deepEqual(parseFreeBalanceCommand('posso guardar 500?'), { action: 'check', value: 500, verb: 'guardar' });
+  ['atualizar saldo para 500', 'novo saldo 500', 'mudar meu saldo para 500', 'saldo: 500', 'tem 500 na conta']
+    .forEach((text) => assert.deepEqual(parseFreeBalanceCommand(text), { action: 'inform', value: 500 }, text));
   [
     'meu saldo', 'quanto posso gastar por dia?', 'posso comprar 1200 em 6x', 'gastei 30 no mercado', 'devo comprar petr4',
   ].forEach((text) => assert.equal(parseFreeBalanceCommand(text), null, text));

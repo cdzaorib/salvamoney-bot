@@ -70,6 +70,7 @@ test('toda pergunta que a IA reconhece é respondida pelo bot, sem chamar a IA d
 test('todo pedido da IA mostra a prévia e só grava depois do SIM', async () => {
   const rows = {
     annual_expense: [{ mes: 1, nome: 'IPVA', valor: 1800 }, 'janeiro sempre leva 1800 de ipva', (chat) => Object.keys(chat.userValue(ana, 'despesasAnuais') || {}).length, 1],
+    bill_to_pay: [{ dia: 12, mes: 10, nome: 'pedreiro', valor: 700 }, 'o pedreiro leva 700 no dia 12 do mês dez', (chat) => Object.values(chat.userValue(ana, 'contasAvulsas') || {})[0]?.vencimento, '2026-10-12'],
     change_category: [{ categoria: 'Lazer', nome: 'uber' }, 'aquele uber conta como lazer', (chat) => september(chat).find(({ desc }) => desc === 'Uber').cat, 'Lazer'],
     change_value: [{ nome: 'uber', valor: 30 }, 'aquele uber deu 30 no fim das contas', (chat) => september(chat).find(({ desc }) => desc === 'Uber').value, 30],
     create_goal: [{ nome: 'viagem', prazo: '2027-07', valor: 5000 }, 'ver o mar ano que vem custa uns 5000', (chat) => Object.values(chat.firebase.getValue('metasCompartilhadas') || {})[0]?.nome, 'Viagem'],
@@ -124,6 +125,12 @@ test('quando falta só o valor, a resposta da pessoa completa o pedido', async (
   assert.equal(bill.userValue(ana, 'fixos'), undefined);
   assert.match(await bill.say(ana, 'lá pelo dia 10'), /Gasto fixo cadastrado/);
   assert.equal(Object.values(bill.userValue(ana, 'fixos'))[0].dia, 10);
+
+  const toPay = chatWith([{ intent: 'bill_to_pay', nome: 'pedreiro', valor: 700 }]);
+
+  assert.match(await toPay.say(ana, 'o pedreiro ainda vai me levar 700'), /Para que dia é \*Pedreiro\*, R\$ 700\?/);
+  assert.equal(toPay.userValue(ana, 'contasAvulsas'), undefined);
+  assert.match(await toPay.say(ana, 'dia 12'), /para \*Pedreiro\*, até 12\/10|\*Pedreiro\*: R\$ 700, para 12\/10/);
 
   const gaveUp = chatWith([{ intent: 'saved_money' }]);
 

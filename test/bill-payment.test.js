@@ -23,6 +23,16 @@ test('o nome do extrato é ligado à conta que a pessoa cadastrou', () => {
   ].forEach(([name, value, description, paid]) => assert.ok(isPaid(bill(name, value), onStatement(description, paid)), `${name} ← ${description}`));
 });
 
+test('uma conta chamada só de "boleto" é paga pelo mesmo nome ou pelo valor exato', () => {
+  const noted = (desc, value, date = '2026-12-14') => ({ cat: 'Outros', date, desc, origem: 'texto', value });
+
+  assert.ok(isPaid(bill('Boleto', 300), noted('boleto', 300)));
+  assert.ok(isPaid(bill('Boleto', 300), onStatement('PAGAMENTO BOLETO XPTO COBRANCAS', 300)));
+  assert.ok(isPaid(bill('Conta', 90), noted('conta', 90)));
+  assert.ok(!isPaid(bill('Boleto', 300), noted('boleto', 80)), 'outro boleto');
+  assert.ok(!isPaid(bill('Boleto', 300), noted('mercado', 300)), 'uma compra do mesmo valor');
+});
+
 test('outra conta, outro valor ou uma compra qualquer não pagam a conta', () => {
   [
     ['Luz', 150, 'SABESP', 150], ['Internet', 100, 'ENEL DISTRIBUICAO SP', 100], ['Condomínio', 450, 'ENEL DISTRIBUICAO SP', 450.5],

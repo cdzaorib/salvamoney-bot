@@ -95,6 +95,7 @@ No painel da Evolution API:
 | `quanto devo guardar?` · `guardei 300` · `como investir` | Metas de economia e investimentos |
 | `mover uber para Trabalho` | Corrige a categoria e pergunta se vale para as próximas compras |
 | `aluguel 1200 todo dia 10` · `contas a pagar` | Contas de todo mês e o que falta pagar. Sem o dia ou o valor, o bot pergunta |
+| `boleto 300 dia 28` | Separa o dinheiro de uma conta que se paga uma vez só, até o pagamento |
 | `minhas assinaturas` · `despesa anual IPVA 1800 em janeiro` | Mensalidades, aumentos e contas do ano |
 | `criar meta viagem 5000 até dezembro` | Cria uma meta e diz quanto guardar por mês |
 | `resumo do mês` · `hoje` · `lista` | Mostra os gastos anotados |
@@ -296,6 +297,7 @@ O assistente financeiro usa estes campos, também só aditivos:
 | `economias` · `metasEconomia` | Cada valor guardado e a meta do mês |
 | `metas` · `convitesMeta` | Metas de que a pessoa participa e convites recebidos |
 | `assinaturas` · `despesasAnuais` | Mensalidades ignoradas ou já avisadas e contas do ano |
+| `contasAvulsas` | Contas que se pagam uma vez só, com o valor e o vencimento |
 | `saldoInformado` · `faturasInformadas` · `pagamentosFatura` | Saldo digitado, valor da fatura contado pela pessoa e faturas pagas, que não entram como gasto |
 | `painel` | Link ativo (só o resumo SHA-256) e a última ação, para desfazer |
 
@@ -408,6 +410,7 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/bot/category-learning-service.js` · `merchant-rules-service.js` | Correções de categoria e regras por lugar |
 | `src/bot/recurring.js` · `subscription-service.js` · `annual-expense-service.js` | Assinaturas, aumentos e despesas anuais |
 | `src/bot/monthly-bills.js` · `fixed-expense-service.js` | Contas de todo mês, contadas do jeito da pessoa ou por comando |
+| `src/bot/upcoming-bill.js` · `upcoming-bill-service.js` · `one-off-bill.js` | Contas que ainda vão vencer: leitura da frase, dinheiro separado e pagamento |
 | `src/bot/goal-service.js` · `goals.js` | Metas com nome, convites e o que cada um mostra |
 | `src/bot/everyday-phrases.js` · `suggestions.js` · `help.js` · `money-glossary.js` | Frases do dia a dia, sugestões com SIM/NÃO, ajuda e explicação de termos |
 | `src/bot/ai-actions.js` · `money-facts.js` · `reply-check.js` | Pedidos que a IA pode escolher, números que ela recebe e conferência do que ela escreve |
