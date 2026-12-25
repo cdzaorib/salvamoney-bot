@@ -5,8 +5,8 @@ const { merchantKey, merchantLabel, sameMerchant } = require('../bank/merchant')
 const { isImported } = require('../services/transaction-store');
 const { addMonthsIso } = require('./card-cycle');
 const { customCategoryId, detectarCategoria, normalizeCategoryName, validCategories } = require('./categories');
-const { canBeCategory, comparable, findCategory, matchesTarget, parseCategoryCommand, parseTarget } = require('./category-command');
-const { formatCents, formatDateBr, formatMoney, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
+const { canBeCategory, comparable, findCategory, matchesTarget, newValueOf, parseCategoryCommand, parseTarget } = require('./category-command');
+const { formatCents, formatDateBr, formatMoney, normalizedCommand, toCents } = require('./finance-utils');
 const { RULES_PATH } = require('./merchant-rules-service');
 const { expenseLine, planName } = require('./review-service');
 const { normalizeText } = require('./text-utils');
@@ -97,12 +97,13 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
   // Muda a categoria das compras (com todas as parcelas) e, se pedido, guarda a regra junto.
   async function apply(tag, expenses, category, { extra = {}, learnFrom = '', undoPath = null } = {}) {
     const items = (await Promise.all(expenses.map((expense) => installmentsOf(tag, expense)))).flat();
-
-    await financeData.commit(tag, {
+    const changes = {
       ...extra,
       ...(learnFrom ? rules.changesFor(learnFrom, { cat: category }) : {}),
       ...Object.fromEntries(items.map(({ path }) => [`${path}/cat`, category])),
-    }, { undoPath });
+    };
+
+    await (undoPath ? financeData.commit(tag, changes, { undoPath }) : financeData.note(tag, changes));
   }
 
   function newCategory(name) {
@@ -180,7 +181,7 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
       return null;
     }
 
-    await financeData.commit(tag, { ...creation?.changes, [`fixos/${fixed[0]}/cat`]: category });
+    await financeData.note(tag, { ...creation?.changes, [`fixos/${fixed[0]}/cat`]: category });
 
     return `Pronto ✅ A conta fixa *${fixed[1].desc}* agora está em *${category}*.`;
   }
@@ -198,7 +199,7 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
     }
 
     if (command.always && command.explicit && canLearn(name)) {
-      await financeData.commit(tag, { ...creation?.changes, ...rules.changesFor(name, { cat: category }) });
+      await financeData.note(tag, { ...creation?.changes, ...rules.changesFor(name, { cat: category }) });
 
       return `Combinado ✅ Quando aparecer *${merchantLabel(name)}*, coloco em *${category}*.`;
     }
@@ -219,11 +220,21 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
       (!justNow || now().getTime() - Date.parse(expense.createdAt) <= JUST_NOW_MS)).sort(newestFirst).slice(0, 1);
   }
 
+  // Depois de "mudar uber para 30", "errei, foi 35" ainda fala do uber, mesmo que ele não seja o último.
+  async function lastExpense(tag, recent, target) {
+    const [newest] = findExpenses(recent, target, { justNow: true });
+    const { criadoEm, trocas = [] } = (await financeData.lastNote(tag)) || {};
+    const changed = recent.find(({ path }) => trocas.some(({ donoEm }) => donoEm === path));
+
+    return changed && criadoEm > String(newest?.createdAt || '') && now().getTime() - Date.parse(criadoEm) <= JUST_NOW_MS ? changed : newest;
+  }
+
   // Sem isto, "mudar uber para 30" viraria um gasto novo chamado "mudar uber para".
   async function changeValue(tag, command, value) {
     const target = parseTarget(command.target, today());
     const isLast = !target.names.length && !target.numbers.length;
-    const [expense] = findExpenses(await recentExpenses(tag), target, { justNow: isLast });
+    const recent = await recentExpenses(tag);
+    const expense = isLast && !target.hasDay ? await lastExpense(tag, recent, target) : findExpenses(recent, target, { justNow: isLast })[0];
 
     if (!expense) {
       return isLast ? `Qual gasto você quer corrigir? Exemplo: *mudar uber para ${command.name}*.` : null;
@@ -239,7 +250,7 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
       return `*${expense.desc}* veio ${expense.divisaoId ? 'de uma divisão' : 'do banco'}, então o valor não muda por aqui. Se esse gasto não existe, envie *apagar ${target.names.join(' ') || expense.desc}*.`;
     }
 
-    await financeData.commit(tag, { [`${expense.path}/value`]: value });
+    await financeData.note(tag, { [`${expense.path}/value`]: value });
 
     return `Pronto ✅ *${expense.desc}* de ${formatDateBr(expense.date).slice(0, 5)} agora é de *${formatMoney(value)}* (antes, ${formatMoney(expense.value)}).`;
   }
@@ -258,7 +269,7 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
 
   async function change(session, command) {
     const tag = sessionTag(session);
-    const value = /^(?:r\$ ?)?\d[\d.,]*(?: reais)?$/i.test(command.name) ? parsePositiveMoney(command.name.replace(/ reais$/i, '')) : null;
+    const value = newValueOf(command);
 
     if (value) {
       return await changeValue(tag, command, value);
@@ -503,7 +514,7 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
       return 'Não achei essa regra. Para ver todas: *minhas regras*.';
     }
 
-    await financeData.commit(tag, { [`${RULES_PATH}/${rule.id}`]: null });
+    await financeData.note(tag, { [`${RULES_PATH}/${rule.id}`]: null });
 
     return `Regra apagada ✅ Volto a escolher a categoria de *${rule.nome}* sozinho.`;
   }
@@ -513,7 +524,7 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
     const tag = sessionTag(session);
     const affected = (await rules.list(tag)).filter(({ cat }) => cat && comparable(cat) === comparable(name));
 
-    await financeData.commit(tag, Object.fromEntries(affected
+    await financeData.note(tag, Object.fromEntries(affected
       .map(({ id, natureza }) => [`${RULES_PATH}/${id}${natureza ? '/cat' : ''}`, null])));
   }
 

@@ -203,7 +203,7 @@ function createSubscriptionService({ dateUtils, financeData, now = () => new Dat
     const fixed = (await financeData.read(tag, 'fixos')) || {};
     const changes = Object.entries(pending.fixos || {}).filter(([id]) => fixed[id]);
 
-    await financeData.commit(tag, Object.fromEntries(changes.map(([id, value]) => [`fixos/${id}/value`, value])));
+    await financeData.note(tag, Object.fromEntries(changes.map(([id, value]) => [`fixos/${id}/value`, value])));
 
     return { clear: true, message: changes.length ? 'Pronto ✅ Contas fixas atualizadas com o valor novo.' : 'Essa conta fixa não existe mais.' };
   }
@@ -225,7 +225,7 @@ function createSubscriptionService({ dateUtils, financeData, now = () => new Dat
     const isOnly = items.filter(({ key }) => key === item.key).length === 1;
     const valor = isOnly ? null : fromCents(item.cents);
 
-    await financeData.commit(tag, {
+    await financeData.note(tag, {
       [`${NODE}/ignoradas/${shortHash(`${item.key}|${valor || ''}`, 16)}`]: { chave: item.key, nome: item.label, valor },
     });
 
@@ -245,7 +245,7 @@ function createSubscriptionService({ dateUtils, financeData, now = () => new Dat
     const tag = sessionTag(session);
     const ignored = Object.entries((await financeData.read(tag, `${NODE}/ignoradas`)) || {}).filter(([, item]) => item && sameMerchant(item.nome, name));
 
-    await financeData.commit(tag, Object.fromEntries(ignored.map(([id]) => [`${NODE}/ignoradas/${id}`, null])));
+    await financeData.note(tag, Object.fromEntries(ignored.map(([id]) => [`${NODE}/ignoradas/${id}`, null])));
 
     return ignored.length ? `Pronto, voltei a acompanhar *${ignored[0][1].nome}*.` : 'Essa assinatura não estava ignorada.';
   }

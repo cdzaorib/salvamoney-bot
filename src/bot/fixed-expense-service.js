@@ -158,7 +158,8 @@ function fixedExpenseListMessage(items) {
 
 function deletedFixedExpenseMessage(item) {
   return `🗑️ Gasto fixo removido:
-*${item.desc || 'Gasto fixo'}* — ${formatMoney(item.value)} — dia ${item.dia || '-'}`;
+*${item.desc || 'Gasto fixo'}* — ${formatMoney(item.value)} — dia ${item.dia || '-'}
+Se foi engano, envie *desfazer*.`;
 }
 
 function fixedExpenseSelectionMessage(candidates) {
@@ -208,6 +209,7 @@ function createFixedExpenseService({
   dateUtils,
   db,
   firebaseOps,
+  remember = async () => {},
   transactionStore: providedTransactionStore,
 }) {
   const transactionStore = providedTransactionStore || createTransactionStore({
@@ -232,12 +234,20 @@ function createFixedExpenseService({
     // O mesmo nome é a mesma conta: cadastrar de novo corrige o valor em vez de contar duas vezes.
     const saved = (await transactionStore.listFixedExpensesWithIds({ group, user })).find(({ desc }) => normalizeText(desc) === name);
 
-    await transactionStore.saveFixedExpense({
+    if (saved) {
+      await remember(session, [`fixos/${saved.id}`]);
+    }
+
+    const created = await transactionStore.saveFixedExpense({
       fixedExpense: { ...fixedExpense, cat: saved?.cat || fixedExpense.cat },
       group,
       id: saved?.id,
       user,
     });
+
+    if (!saved && created?.key) {
+      await remember(session, [`fixos/${created.key}`], { isNew: true });
+    }
 
     return savedFixedExpenseMessage({ ...fixedExpense, cat: saved?.cat || fixedExpense.cat }, saved);
   }
@@ -254,6 +264,7 @@ function createFixedExpenseService({
   }
 
   async function removerFixoSelecionado(session, fixedExpense) {
+    await remember(session, [`fixos/${fixedExpense.id}`]);
     await transactionStore.removeFixedExpenseById({
       group: session.group,
       id: fixedExpense.id,

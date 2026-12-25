@@ -125,7 +125,7 @@ function createToldInvoiceService({ askAmount, balances, canSaveCards = false, d
     const cents = toCents(said.amount);
     const before = (await balances.openInvoices(session, phone, { withReadings: false })).invoices.filter(isMine);
 
-    await financeData.commit(tag, {
+    await financeData.note(tag, {
       ...(card ? { [`faturasInformadas/${NO_CARD}`]: null } : {}),
       [`faturasInformadas/${card?.id || NO_CARD}`]: {
         data: today(), em: now().toISOString(), ...(card || !name ? {} : { nome: name }), ...(said.payDate ? { pagarEm: said.payDate } : {}), valor: said.amount,
@@ -227,7 +227,7 @@ function createToldInvoiceService({ askAmount, balances, canSaveCards = false, d
       return `Qual fatura? Envie com o nome do cartão: ${readings.map(({ nome }) => `*apagar fatura do ${nome || 'cartão'}*`).join(' ou ')}.`;
     }
 
-    await financeData.commit(tag, { [`faturasInformadas/${found.id}`]: null });
+    await financeData.note(tag, { [`faturasInformadas/${found.id}`]: null });
 
     const { balance } = await balances.calculate(session, phone);
     const label = found.nome && found.nome !== UNNAMED_CARD ? ` do ${found.nome}` : '';
@@ -237,7 +237,7 @@ function createToldInvoiceService({ askAmount, balances, canSaveCards = false, d
       `🗑️ Esqueci o valor da fatura${label}, ${formatShort(toCents(found.valor))}.`,
       noted ? `As compras anotadas nesse cartão continuam contando: ${formatShort(noted.cents)}, para ${dayMonth(noted.date)}.` : '',
       balance ? moneyLine(balance) : '',
-      `Se foi engano, envie *minha fatura${label} está em ${plainValue(found.valor)}*.`,
+      'Se foi engano, envie *desfazer*.',
     ].filter(Boolean).join('\n');
   }
 

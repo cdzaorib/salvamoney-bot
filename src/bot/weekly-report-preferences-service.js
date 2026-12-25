@@ -3,6 +3,7 @@
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { normalizeText } = require('./text-utils');
 
+const PREFERENCE = 'preferencias/relatorioSemanal';
 const DEFAULT_WEEKLY_REPORT_PREFERENCE = {
   ativo: true,
   diaSemana: 0,
@@ -98,6 +99,7 @@ function createWeeklyReportPreferencesService({
   db,
   firebaseOps,
   now = () => new Date().toISOString(),
+  remember = async () => {},
 }) {
   const { get, ref, update } = firebaseOps;
 
@@ -108,7 +110,7 @@ function createWeeklyReportPreferencesService({
   }
 
   function preferencePath(session) {
-    return `grupos/${DEFAULT_GROUP}/usuarios/${session.user}/preferencias/relatorioSemanal`;
+    return `grupos/${DEFAULT_GROUP}/usuarios/${session.user}/${PREFERENCE}`;
   }
 
   async function processarPreferenciaRelatorioSemanal(session, text) {
@@ -143,6 +145,7 @@ function createWeeklyReportPreferencesService({
         updatedAt: now(),
       };
 
+      await remember(session, [PREFERENCE]);
       await update(ref(db, path), preference);
 
       return command.type === 'configure'
@@ -151,6 +154,7 @@ function createWeeklyReportPreferencesService({
     }
 
     if (command.type === 'deactivate') {
+      await remember(session, [PREFERENCE]);
       await update(ref(db, path), {
         ativo: false,
         updatedAt: now(),

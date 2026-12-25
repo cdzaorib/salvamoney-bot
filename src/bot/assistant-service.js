@@ -48,6 +48,7 @@ function createAssistantService({
   now = () => new Date(),
   questions,
   registrarGasto,
+  remember = async () => {},
   runCommand,
   saveSession,
   suggestCommand,
@@ -60,10 +61,10 @@ function createAssistantService({
   const userData = createUserDataStore({ db, firebaseOps });
 
   const notify = createNotifier({ logger, notificationSender });
-  const consentService = createConsentService({ config, conversationContext, now, userData });
-  const personalityService = createPersonalityService({ now, userData });
+  const consentService = createConsentService({ config, conversationContext, now, remember, userData });
+  const personalityService = createPersonalityService({ now, remember, userData });
   const privacyDataService = createPrivacyDataService({ conversationContext, db, firebaseOps, now, saveSession, userData });
-  const friendService = createFriendService({ db, firebaseOps, notify, now, userData });
+  const friendService = createFriendService({ db, firebaseOps, notify, now, remember, userData });
   const obligationService = createObligationService({ dateUtils, db, firebaseOps, friendService, notify, now, userData });
   const cardService = createCardService({
     dateUtils,
@@ -73,6 +74,7 @@ function createAssistantService({
     onCardClosed: async (session, card, closingIso) => (features.splits
       ? await obligationService.closeCardCycle(session, card, closingIso)
       : { closed: 0 }),
+    remember,
     userData,
   });
   const splitService = createSplitService({
@@ -93,6 +95,7 @@ function createAssistantService({
     afterIncome,
     now,
     personalityService: features.personalities ? personalityService : null,
+    remember,
     userData,
   });
   const researchService = createInvestmentResearchService({
@@ -191,6 +194,9 @@ function createAssistantService({
     return duplicate ? DUPLICATE_MESSAGE : result;
   }
 
+  // O que envolve outra pessoa já foi avisado a ela. "Desfazer" logo depois não pode mexer em outra coisa.
+  const markFinal = async (session) => await remember(session, [], { isNew: true });
+
   async function handlePending(phone, session, text) {
     const pending = session?.pendingAction;
 
@@ -240,6 +246,7 @@ function createAssistantService({
       if (reply.execute) {
         const message = await once(session, `pending:${pending.id}`, 'divisao', () => splitService.execute(session, pending));
 
+        await markFinal(session);
         await clearPending(phone, session);
 
         return [message, await afterSplit({ ...session, phone }, splitIdOf(pending))].filter(Boolean).join('\n\n');
@@ -303,6 +310,7 @@ function createAssistantService({
       message = await once(session, `pending:${pending.id}`, pending.tipo, () => obligationService.executePending(session, pending));
     }
 
+    await markFinal(session);
     await clearPending(phone, session);
 
     return message;

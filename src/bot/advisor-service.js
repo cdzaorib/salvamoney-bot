@@ -465,6 +465,7 @@ function createAdvisorService({
   afterIncome = async () => '',
   now = () => new Date(),
   personalityService,
+  remember = async () => {},
   userData,
 }) {
   async function getProfile(tag) {
@@ -475,8 +476,14 @@ function createAdvisorService({
     const clean = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null));
 
     if (Object.keys(clean).length) {
+      await remember({ tag }, Object.keys(clean).map((field) => `perfilFinanceiro/${field}`));
       await userData.updateChild(tag, 'perfilFinanceiro', { ...clean, updatedAt: now().toISOString() });
     }
+  }
+
+  async function saveRecord(tag, path, fields) {
+    await remember({ tag }, [path]);
+    await userData.updateChild(tag, path, fields);
   }
 
   async function applyUpdate(tag, update) {
@@ -494,12 +501,12 @@ function createAdvisorService({
     }
 
     if (update.divida) {
-      await userData.updateChild(tag, debtPath(update.divida), update.divida);
+      await saveRecord(tag, debtPath(update.divida), update.divida);
       fields.dividasInformadas = true;
     }
 
     if (update.objetivo) {
-      await userData.updateChild(
+      await saveRecord(
         tag,
         `perfilFinanceiro/objetivos/o_${String(update.objetivo.tipo).replace(/\W+/g, '_')}_${Math.round(update.objetivo.valor * 100)}_${update.objetivo.prazoMeses}`,
         update.objetivo
@@ -517,7 +524,7 @@ function createAdvisorService({
         return `Não encontrei dívida "${update.payOffDebt}" em aberto. Veja: meu perfil financeiro`;
       }
 
-      await userData.updateChild(tag, `perfilFinanceiro/dividas/${match[0]}`, { quitada: true, quitadaEm: now().toISOString() });
+      await saveRecord(tag, `perfilFinanceiro/dividas/${match[0]}`, { quitada: true, quitadaEm: now().toISOString() });
     }
 
     await saveFields(tag, fields);

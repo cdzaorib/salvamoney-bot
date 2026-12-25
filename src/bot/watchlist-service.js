@@ -5,7 +5,7 @@ const { hasValidAccessSession, userPath, sessionTag } = require('./user-data');
 
 const B3_COMPANIES = 'https://sistemaswebb3-listados.b3.com.br/listedCompaniesPage/?language=pt-br';
 
-function createWatchlistService({ db, firebaseOps, now }) {
+function createWatchlistService({ db, firebaseOps, now, remember = async () => {} }) {
   const { get, ref, set, remove } = firebaseOps;
 
   async function process(session, text) {
@@ -24,6 +24,7 @@ function createWatchlistService({ db, firebaseOps, now }) {
     }
     const ticker = change[2].toUpperCase();
     const record = ref(db, `${path}/${ticker}`);
+    await remember(session, [`acoesAcompanhadas/${ticker}`]);
     if (change[1] === 'acompanhar') {
       await set(record, { addedAt: now().toISOString() });
       return `${ticker} está na sua lista de acompanhamento. Confirme o código na B3: ${B3_COMPANIES}`;

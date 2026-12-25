@@ -98,7 +98,7 @@ const TAG_ACCOUNT_REQUIRED_MESSAGE = 'Para usar o SalvaMoney, crie sua conta pel
 const INSTALLMENT_HELP = 'Para anotar um parcelamento, me diga o valor total e em quantas vezes. Exemplo: *comprei TV 1200 em 12x*.';
 const MAX_EXPENSES_PER_MESSAGE = 15;
 const DUPLICATE_MESSAGE_REPLY = '✅ Essa mensagem já foi registrada antes. Nada foi duplicado.';
-const NOTHING_TO_CANCEL = 'Não há nenhuma pergunta em aberto para cancelar.\nPara apagar o último gasto, envie *apagar último*.';
+const NOTHING_TO_CANCEL = 'Não há nenhuma pergunta em aberto para cancelar.\nPara voltar atrás no que você acabou de anotar, envie *desfazer*.';
 const AI_DISABLED_MEDIA_MESSAGE = 'Você desativou a IA, e áudio/imagem precisam dela. Envie em texto (ex.: mercado 45,90) ou reative com: ativar IA';
 
 function defaultFirebaseOps() {
@@ -363,8 +363,9 @@ function createBotService({
     timeZone: TIME_ZONE,
   });
   const { dateParts } = dateUtils;
-  const watchlistService = createWatchlistService({ db, firebaseOps: { get, ref, remove, set }, now });
   const todayIso = (date = now()) => dateUtils.todayIso(date);
+  const remember = async (session, paths, options) => await copilot.remember(session, paths, options);
+  const watchlistService = createWatchlistService({ db, firebaseOps: { get, ref, remove, set }, now, remember });
   const expenseService = createExpenseService({
     dateUtils,
     db,
@@ -372,6 +373,8 @@ function createBotService({
     learnedCategory: async (session, description) => await copilot.learnedCategory(session, description),
     now,
     onCategoryRemoved: async (session, name) => await copilot.forgetCategory(session, name),
+    onSaved: async (session, path) => await copilot.onExpenseSaved(session, path),
+    remember,
     siteUrl: SITE_URL,
   });
   const {
@@ -396,6 +399,7 @@ function createBotService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, remove, set, update },
+    remember,
   });
   const expenseQueryService = createExpenseQueryService({
     dateUtils,
@@ -408,6 +412,7 @@ function createBotService({
     db,
     firebaseOps: { get, ref, update },
     now: () => now().toISOString(),
+    remember,
     today: todayIso,
   });
   const aiProviderRouter = createAiProviderRouter({
@@ -444,6 +449,7 @@ function createBotService({
     firebaseOps: { get, ref, update },
     loadFreeBalance,
     now: () => now().toISOString(),
+    remember,
   });
   const weeklyPlannerService = createWeeklyPlannerService({
     aiProviderRouter,
@@ -464,18 +470,30 @@ function createBotService({
   const weeklyReportPreferencesService = createWeeklyReportPreferencesService({
     db,
     firebaseOps: { get, ref, update },
+    remember,
   });
   const alertService = createAlertService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, update },
     now,
+    remember,
   });
+  // O que outra pessoa já recebeu não volta atrás. O aviso fica marcado para "desfazer" não mexer em outro gasto.
+  const notifyPerson = typeof notificationSender === 'function' ? async (...args) => {
+    const context = getContext();
+
+    if (context) {
+      context.avisou = true;
+    }
+
+    return await notificationSender(...args);
+  } : notificationSender;
   const chargeService = createChargeService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, set, update },
-    notificationSender,
+    notificationSender: notifyPerson,
   });
   const userService = providedUserService || createUserService({
     db,
@@ -499,7 +517,7 @@ function createBotService({
     firebaseOps: { get, ref, update },
     getSession,
     logger,
-    notificationSender,
+    notificationSender: notifyPerson,
     now,
     panelUrl: config.panelUrl,
     questions,
@@ -537,10 +555,11 @@ function createBotService({
     loadFacts: copilot.moneyFacts,
     loadFreeBalance,
     logger,
-    notificationSender,
+    notificationSender: notifyPerson,
     now,
     questions,
     registrarGasto: registrarGastoComAlertas,
+    remember,
     // Comando montado pelo bot a partir do que a IA entendeu. Ele não volta para a IA.
     runCommand: async (session, command) => await processarMensagemInterna(session.phone, command, null, { understood: true }),
     saveSession,
@@ -687,7 +706,7 @@ function createBotService({
         ...lines,
         ...(lines.length > 1 ? [`Total: ${formatMoney(total)}`] : []),
         '',
-        `Se algum estiver errado: *apagar ${typed[0].desc}*`,
+        `Se algum estiver errado: *apagar ${typed[0].desc}*${lines.length > 1 ? '. Para tirar todos: *desfazer*' : ''}`,
       ].join('\n') : '';
 
       return [
@@ -999,6 +1018,11 @@ function createBotService({
     const context = await assistantService.requestContext(sessaoAtual, options);
     const run = () => runWithContext(context, async () => {
       const resposta = await processarMensagemInterna(phone, texto, mediaInfo, options);
+      const { anotados, avisou } = getContext();
+
+      if (avisou && !anotados) {
+        await remember(sessaoAtual, [], { isNew: true });
+      }
 
       // O áudio já chega aqui transcrito por dentro de outra mensagem: conta uma vez só.
       if (!options.nested) {

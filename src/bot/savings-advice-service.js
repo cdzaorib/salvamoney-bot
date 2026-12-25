@@ -228,7 +228,7 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
       return null;
     }
 
-    await financeData.commit(sessionTag(session), {
+    await financeData.note(sessionTag(session), {
       'perfilFinanceiro/rendaMensal': value,
       ...(validDay(day) ? { 'perfilFinanceiro/diaRecebimento': validDay(day) } : {}),
       'perfilFinanceiro/updatedAt': now().toISOString(),
@@ -244,7 +244,7 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
     const timestamp = now().toISOString();
     const value = fromCents(cents);
 
-    await financeData.commit(tag, {
+    await financeData.note(tag, {
       'perfilFinanceiro/metaMensal': value,
       [`${path}/ativo`]: true,
       [`${path}/createdAt`]: (await financeData.read(tag, `${path}/createdAt`)) || timestamp,
@@ -306,7 +306,7 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
     const destino = reserve ? 'reserva' : 'geral';
     const reserveCents = Math.max(toCents(situation.profile.reservaAtual) + cents, 0);
 
-    await financeData.commit(tag, {
+    await financeData.note(tag, {
       ...newSaving({ cents, destino, now: now(), para: target, today: situation.today }),
       ...(reserve ? { 'perfilFinanceiro/reservaAtual': fromCents(reserveCents) } : {}),
     });
@@ -369,7 +369,7 @@ function createSavingsAdviceService({ destinations = [], financeData, loadSituat
       return 'Não há nada guardado para desfazer.';
     }
 
-    await financeData.commit(tag, {
+    await financeData.note(tag, {
       [`economias/${last.id}`]: null,
       ...(last.destino === 'reserva'
         ? { 'perfilFinanceiro/reservaAtual': fromCents(Math.max(toCents(profile.reservaAtual) - last.cents, 0)) }

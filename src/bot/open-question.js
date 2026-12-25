@@ -67,6 +67,9 @@ function createOpenQuestion({ getSession, now = () => new Date(), saveSession })
     return { ...answer, justAsked: !moved, unclear: moved && !later && !leave && (sure || (no && noSaves)) };
   }
 
+  // A pergunta foi a última coisa dita na conversa?
+  const isLast = (phone, pending) => !stateOf(phone, pending).moved;
+
   // O bot acabou de falar da pergunta outra vez, então a próxima mensagem ainda pode ser a resposta.
   function keep(phone, pending) {
     waiting.set(phone, { ...stateOf(phone, pending), kept: true });
@@ -110,7 +113,7 @@ function createOpenQuestion({ getSession, now = () => new Date(), saveSession })
     await saveSession(phone, rest);
   }
 
-  return { afterMessage, keep, read, repeat };
+  return { afterMessage, isLast, keep, read, repeat };
 }
 
 module.exports = { createOpenQuestion, isShortAnswer, questionOf, readAnswer };

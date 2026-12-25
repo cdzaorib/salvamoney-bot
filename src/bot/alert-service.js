@@ -271,6 +271,7 @@ function createAlertService({
   db,
   firebaseOps,
   now = () => new Date().toISOString(),
+  remember = async () => {},
   transactionStore: providedTransactionStore,
 }) {
   const { get, push, ref, update } = firebaseOps;
@@ -323,15 +324,19 @@ function createAlertService({
 
     // Dois avisos para a mesma categoria mandariam a mesma mensagem duas vezes.
     if (current) {
+      await remember(session, [`alertas/${current.id}`]);
       await update(ref(db, alertaPath(session, current.id)), { limite: alerta.limite, ultimoDisparoMes: null, updatedAt: timestamp });
     } else {
-      await push(ref(db, alertasPath(session)), { ...alerta, ativo: true, createdAt: timestamp, updatedAt: timestamp });
+      const { key } = (await push(ref(db, alertasPath(session)), { ...alerta, ativo: true, createdAt: timestamp, updatedAt: timestamp })) || {};
+
+      await remember(session, key ? [`alertas/${key}`] : [], { isNew: true });
     }
 
     return createdAlertMessage(alerta, { changed: Boolean(current), total: totalFor(alerta, await monthExpenses(session)) });
   }
 
   async function deactivateAlert(session, alerta) {
+    await remember(session, [`alertas/${alerta.id}`]);
     await update(ref(db, alertaPath(session, alerta.id)), {
       ativo: false,
       updatedAt: new Date(now()).toISOString(),

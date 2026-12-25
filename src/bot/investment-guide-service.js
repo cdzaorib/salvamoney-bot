@@ -258,7 +258,7 @@ function createInvestmentGuideService({ canResearch = false, currentSelic, dateU
 
     const { divida, ...fields } = answer;
 
-    await financeData.commit(sessionTag(session), {
+    await financeData.note(sessionTag(session), {
       ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [`perfilFinanceiro/${key}`, value])),
       ...(divida ? { [debtPath(divida)]: divida, 'perfilFinanceiro/dividasInformadas': true } : {}),
     });

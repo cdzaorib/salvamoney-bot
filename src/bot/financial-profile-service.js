@@ -275,6 +275,7 @@ function createFinancialProfileService({
   db,
   firebaseOps,
   now = () => new Date().toISOString(),
+  remember = async () => {},
   today = () => '',
 }) {
   const { get, ref, update } = firebaseOps;
@@ -292,6 +293,7 @@ function createFinancialProfileService({
   }
 
   async function updateFinancialProfile(session, fields) {
+    await remember(session, Object.keys(fields).map((field) => `perfilFinanceiro/${field}`));
     await update(ref(db, profilePath(session)), {
       ...fields,
       updatedAt: now(),

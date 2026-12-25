@@ -182,11 +182,13 @@ function createUpcomingBills({ balances, canCharge = false, dateUtils, financeDa
       answers.push(await register(session, fixedOf(bill)));
     }
 
-    await financeData.commit(tag, Object.fromEntries(once.map(({ due, nome, valor }, index) => {
-      const old = open.find(({ cents, date, desc, id }) => id === troca || (isSameName(desc, nome) && cents === toCents(valor) && date === due));
+    if (once.length) {
+      await financeData.note(tag, Object.fromEntries(once.map(({ due, nome, valor }, index) => {
+        const old = open.find(({ cents, date, desc, id }) => id === troca || (isSameName(desc, nome) && cents === toCents(valor) && date === due));
 
-      return [`${NODE}/${old?.id || newId(index)}`, { cat: detectarCategoria(nome), criadoEm: old?.em || now().toISOString(), desc: nome, valor, vencimento: due }];
-    })));
+        return [`${NODE}/${old?.id || newId(index)}`, { cat: detectarCategoria(nome), criadoEm: old?.em || now().toISOString(), desc: nome, valor, vencimento: due }];
+      })));
+    }
 
     if (fixed.length === 1 && !once.length) {
       return answers[0];
@@ -505,15 +507,15 @@ function createUpcomingBills({ balances, canCharge = false, dateUtils, financeDa
     return nome && !isPlanned && isHabit(nome) ? await limitFor(session, { nome, valor }) : savedSuggestion({ nome, valor });
   }
 
-  async function takeOut(session, phone, { cents, date, desc, id }) {
-    await financeData.commit(sessionTag(session), { [`${NODE}/${id}`]: null });
+  async function takeOut(session, phone, { cents, desc, id }) {
+    await financeData.note(sessionTag(session), { [`${NODE}/${id}`]: null });
 
     const balance = await calculate(session, phone);
 
     return [
       `🗑️ Tirei *${desc}*, ${formatShort(cents)}, das contas a pagar.`,
       balance && moneyLine(balance),
-      `Se foi engano, envie *conta a pagar ${desc.toLowerCase()} ${plainValue(cents / 100)} dia ${dayMonth(date)}*.`,
+      'Se foi engano, envie *desfazer*.',
     ].filter(Boolean).join('\n');
   }
 

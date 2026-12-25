@@ -322,6 +322,7 @@ function containsForbiddenWord(text) {
 
 function createPersonalityService({
   now = () => new Date(),
+  remember = async () => {},
   userData,
 }) {
   async function getPersonality(sessionOrTag) {
@@ -371,6 +372,7 @@ function createPersonalityService({
       ].join('\n');
     }
 
+    await remember({ tag }, ['preferencias/personalidade']);
     await userData.updateChild(tag, 'preferencias/personalidade', {
       id: command.personality,
       atualizadoEm: now().toISOString(),

@@ -100,6 +100,7 @@ No painel da Evolution API:
 | `criar meta viagem 5000 até dezembro` | Cria uma meta e diz quanto guardar por mês |
 | `resumo do mês` · `hoje` · `lista` | Mostra os gastos anotados |
 | `apagar último` · `apagar mercado` | Apaga o último na hora; pelo nome, mostra a lista e pergunta qual |
+| `desfazer` · `errei, foi 700` | Volta atrás ou corrige o valor do que acabou de ser anotado: gasto, conta, fatura, dinheiro guardado, saldo ou salário |
 | `painel` | Envia o link do painel (com `FEATURE_WEB_PANEL=true`) |
 | `ajuda` · `ajuda guardar` | Mostra os assuntos ou os comandos de um deles |
 
@@ -302,6 +303,7 @@ O assistente financeiro usa estes campos, também só aditivos:
 | `contasAvulsas` | Contas que se pagam uma vez só, com o valor e o vencimento |
 | `saldoInformado` · `faturasInformadas` · `pagamentosFatura` | Saldo digitado, valor da fatura contado pela pessoa (com o dia em que ela vai pagar) e faturas pagas, que não entram como gasto |
 | `painel` | Link ativo (só o resumo SHA-256) e a última ação, para desfazer |
+| `ultimoRegistro` | O que a última mensagem anotou e como estava antes, para `desfazer` |
 
 Fora do usuário ficam `metasCompartilhadas/{id}` (nome, valor, prazo e participantes) e `painelAcessos/{resumo}` (validade do link).
 

@@ -25,6 +25,19 @@ const REQUEST_WORDS = new RegExp(`\\b(?:${[
   'que', 'dos', 'das', 'por favor', 'favor',
 ].join('|')})\\b`, 'g');
 
+// O que o pedido diz sobre o gasto: a data, o valor e o nome. Sem nada disso, "apagar último" e "lancei
+// errado" falam do que acabou de ser anotado.
+function readDeletion(text, today) {
+  const { date, rest } = takeDate(text, today);
+  const message = normalizeText(rest);
+  const value = parseMoney((rest.match(/(?:R\$\s*)?\d+(?:[,.]\d{1,2})?/) || [])[0]);
+  const words = message.replace(REQUEST_WORDS, ' ').replace(/[^a-z\s]+/g, ' ').split(/\s+/).filter((word) => word.length >= 3);
+
+  return { date, isLatest: MEANS_LATEST.test(message) && !date && !value && !words.length, value, words };
+}
+
+const meansLatest = (text, today) => readDeletion(text, today).isLatest;
+
 function formatMoney(value) {
   return `R$ ${Number(value || 0).toLocaleString('pt-BR', {
     minimumFractionDigits: 2,
@@ -90,7 +103,8 @@ function deletedMessage(expense) {
   }
 
   return `🗑️ Apaguei:
-*${expense.desc || 'Gasto'}* — ${formatMoney(expense.value)} (${expense.cat || 'Outros'})`;
+*${expense.desc || 'Gasto'}* — ${formatMoney(expense.value)} (${expense.cat || 'Outros'})
+Se foi engano, envie *desfazer*.`;
 }
 
 function parseInstallmentDeleteCommand(text) {
@@ -293,6 +307,8 @@ function createExpenseService({
   learnedCategory = async () => null,
   now = () => new Date(),
   onCategoryRemoved = async () => {},
+  onSaved = async () => {},
+  remember = async () => {},
   siteUrl,
   transactionStore: providedTransactionStore,
 }) {
@@ -338,6 +354,8 @@ function createExpenseService({
     if (!id) {
       return 'Informe um nome válido para a categoria.';
     }
+
+    await remember(session, [`categorias/${id}`]);
 
     if (command.action === 'remove') {
       await remove(ref(db, customCategoryPath(session.group, session.user, id)));
@@ -578,9 +596,10 @@ ${siteUrl}`;
     const recordedAt = now();
     const day = expense.data || todayIso(recordedAt);
     const isToday = day === todayIso(recordedAt);
-    await transactionStore.saveExpense({
-      // A compra de ontem fica no mês de ontem.
-      date: isToday ? recordedAt : noonOf(day),
+    // A compra de ontem fica no mês de ontem.
+    const date = isToday ? recordedAt : noonOf(day);
+    const saved = await transactionStore.saveExpense({
+      date,
       group: session.group,
       phone: session.phone,
       user: session.user,
@@ -598,6 +617,10 @@ ${siteUrl}`;
       },
     });
 
+    if (saved?.key) {
+      await onSaved(session, `gastos/${monthKey(date)}/${saved.key}`);
+    }
+
     return `✅ *${description}* registrado!
 💸 Valor: ${formatMoney(value)}${isToday ? '' : `\n📅 Data: ${formatDateBr(day)}`}${expense.conta === 'cartao' ? `\n💳 No cartão${expense.cartaoNome ? ` ${expense.cartaoNome}` : ''}` : ''}
 📂 Categoria: ${category}${category === 'Outros' ? '\nPara mudar, responda assim: _isso é lazer_' : ''}
@@ -606,6 +629,11 @@ ${siteUrl}`;
 ${siteUrl}
 
 Se foi errado: _apagar último_`;
+  }
+
+  // Guarda os gastos antes de apagar, para "desfazer" trazer de volta.
+  async function rememberExpenses(session, expenses) {
+    await remember(session, expenses.map(({ id, monthKey: month }) => `gastos/${month}/${id}`));
   }
 
   async function apagarGastoPorId(session, id, expenseMonthKey) {
@@ -652,6 +680,7 @@ Se foi errado: _apagar último_`;
   }
 
   async function apagarGastoSelecionado(session, expense) {
+    await rememberExpenses(session, [expense]);
     await transactionStore.removeExpenseById({
       group: session.group,
       user: session.user,
@@ -671,13 +700,10 @@ Se foi errado: _apagar último_`;
       return '📭 Não encontrei nenhum gasto para apagar neste mês.';
     }
 
-    const { date, rest } = takeDate(text, todayIso());
-    const message = normalizeText(rest);
-    const informedValue = parseMoney((rest.match(/(?:R\$\s*)?\d+(?:[,.]\d{1,2})?/) || [])[0]);
-    const words = message.replace(REQUEST_WORDS, ' ').replace(/[^a-z\s]+/g, ' ').split(/\s+/).filter((word) => word.length >= 3);
+    const { date, isLatest, value: informedValue, words } = readDeletion(text, todayIso());
 
     // Só vale o último quando a pessoa não disse qual: "já tinha pago a luz" fala da luz.
-    if (MEANS_LATEST.test(message) && !date && !informedValue && !words.length) {
+    if (isLatest) {
       // O que veio do banco entrou de uma vez: entre essas compras, nenhuma é a última.
       const latest = items.filter((item) => !isImported(item))
         .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
@@ -690,6 +716,7 @@ Se foi errado: _apagar último_`;
         return await confirmLatestInstallment(session, latest);
       }
 
+      await rememberExpenses(session, [latest]);
       await apagarGastoPorId(session, latest.id, latest.monthKey);
 
       return deletedMessage(latest);
@@ -766,13 +793,19 @@ Se foi errado: _apagar último_`;
   }
 
   async function apagarParcelamentoSelecionado(session, installment) {
+    const { parcelaId } = installment;
+    const shouldRemoveExpense = (expense) => installment.inteiro === true || compareExpenseDate(expense, todayIso(), monthKey()) >= 0;
+
+    await rememberExpenses(session, (await transactionStore.listExpensesByParcelaId({ group: session.group, parcelaId, user: session.user }))
+      .filter(shouldRemoveExpense));
+
     const removed = await transactionStore.removeExpensesByParcelaId({
       group: session.group,
       user: session.user,
       phone: session.phone,
-      parcelaId: installment.parcelaId,
+      parcelaId,
       removePhoneCopy: true,
-      shouldRemoveExpense: (expense) => installment.inteiro === true || compareExpenseDate(expense, todayIso(), monthKey()) >= 0,
+      shouldRemoveExpense,
     });
 
     if (!removed.length) {
@@ -817,4 +850,5 @@ Se foi errado: _apagar último_`;
 module.exports = {
   MEANS_LATEST,
   createExpenseService,
+  meansLatest,
 };

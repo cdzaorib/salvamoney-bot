@@ -1557,6 +1557,11 @@ test('user can add a custom category and use it in future expenses', async () =>
   assert.equal(firebase.pushes[0].value.cat, 'Pets');
 });
 
+// O que havia antes de cada mudança fica guardado para "desfazer", sem mexer em dado nenhum.
+function changedPaths({ updates }) {
+  return updates.filter(({ value }) => !Object.keys(value).every((path) => path.endsWith('/ultimoRegistro'))).map(({ path }) => path);
+}
+
 test('recebo 3000 por mes saves monthly income in the financial profile', async () => {
   const { firebase, service } = createService({
     seed: expenseSeed(),
@@ -1572,7 +1577,7 @@ test('recebo 3000 por mes saves monthly income in the financial profile', async 
   ].join('\n')));
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro/rendaMensal'), 3000);
   assert.equal(typeof firebase.getValue('grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro/updatedAt'), 'string');
-  assert.deepEqual(firebase.updates.map((write) => write.path), [
+  assert.deepEqual(changedPaths(firebase), [
     'grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro',
   ]);
   assert.equal(firebase.pushes.length, 0);
@@ -1669,7 +1674,7 @@ test('financial profile update does not overwrite existing financial children', 
   ].join('\n')));
   assertProtectedFinancialData(firebase);
   assert.equal(firebase.sets.some((write) => write.path === 'grupos/SALVAMONEY/usuarios/482913'), false);
-  assert.deepEqual(firebase.updates.map((write) => write.path), [
+  assert.deepEqual(changedPaths(firebase), [
     'grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro',
   ]);
 });
@@ -2640,8 +2645,7 @@ test('creates a monthly savings goal without overwriting financial data', async 
   assert.equal(goal.ativo, true);
   assert.equal(typeof goal.createdAt, 'string');
   assert.equal(typeof goal.updatedAt, 'string');
-  assert.deepEqual(firebase.updates.map((write) => write.path), [goalPath]);
-  assert.equal(firebase.updates.every((write) => write.path.includes('/metasEconomia/')), true);
+  assert.deepEqual(changedPaths(firebase), [goalPath]);
   assert.deepEqual(firebase.pushes, []);
   assert.deepEqual(firebase.sets, []);
   assert.deepEqual(firebase.removals, []);
@@ -2768,8 +2772,8 @@ test('cancels a savings goal by deactivating the month node', async () => {
   assert.equal(resposta, 'Meta cancelada: R$ 700,00 este mês.');
   assert.equal(firebase.getValue(`${goalPath}/ativo`), false);
   assert.equal(typeof firebase.getValue(`${goalPath}/updatedAt`), 'string');
-  assert.deepEqual(firebase.updates.map((write) => write.path), [goalPath]);
-  assert.deepEqual(Object.keys(firebase.updates[0].value).sort(), ['ativo', 'updatedAt']);
+  assert.deepEqual(changedPaths(firebase), [goalPath]);
+  assert.deepEqual(Object.keys(firebase.updates.at(-1).value).sort(), ['ativo', 'updatedAt']);
   assert.deepEqual(firebase.pushes, []);
   assert.deepEqual(firebase.sets, []);
   assert.deepEqual(firebase.removals, []);
@@ -2932,9 +2936,7 @@ test('weekly report automatic preference commands are integrated without touchin
     'Relatório semanal automático está desativado. Para ativar, envie: ativar relatório semanal'
   );
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/482913/gastos/${currentMonthKey()}/mercado/value`), 180);
-  assert.equal(firebase.updates.length, 2);
-  assert.equal(firebase.updates[0].path, 'grupos/SALVAMONEY/usuarios/482913/preferencias/relatorioSemanal');
-  assert.equal(firebase.updates[1].path, 'grupos/SALVAMONEY/usuarios/482913/preferencias/relatorioSemanal');
+  assert.deepEqual(changedPaths(firebase), Array(2).fill('grupos/SALVAMONEY/usuarios/482913/preferencias/relatorioSemanal'));
   assert.deepEqual(firebase.sets, []);
   assert.deepEqual(firebase.removals, []);
 });
@@ -3238,7 +3240,7 @@ test('creates a category alert without touching financial data', async () => {
   assert.equal(typeof firebase.pushes[0].value.createdAt, 'string');
   assertProtectedFinancialData(firebase);
   assert.deepEqual(firebase.sets, []);
-  assert.deepEqual(firebase.updates, []);
+  assert.deepEqual(changedPaths(firebase), []);
   assert.deepEqual(firebase.removals, []);
 });
 
@@ -3258,7 +3260,7 @@ test('creates a monthly budget alert', async () => {
   assert.equal(firebase.pushes[0].value.limite, 2500);
   assert.equal(firebase.pushes[0].value.ativo, true);
   assert.deepEqual(firebase.sets, []);
-  assert.deepEqual(firebase.updates, []);
+  assert.deepEqual(changedPaths(firebase), []);
   assert.deepEqual(firebase.removals, []);
 });
 
@@ -3325,7 +3327,7 @@ test('removes an alert by number by deactivating it', async () => {
 
   assert.equal(resposta, 'Alerta de orçamento mensal removido.');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/alertas/mensal/ativo'), false);
-  assert.deepEqual(firebase.updates.map((write) => write.path), [
+  assert.deepEqual(changedPaths(firebase), [
     'grupos/SALVAMONEY/usuarios/482913/alertas/mensal',
   ]);
   assert.equal(firebase.pushes.length, 0);
@@ -3352,7 +3354,7 @@ test('removes an alert by category by deactivating the matching alert', async ()
 
   assert.equal(resposta, 'Alerta de Alimentação removido.');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/alertas/alimentacao/ativo'), false);
-  assert.deepEqual(firebase.updates.map((write) => write.path), [
+  assert.deepEqual(changedPaths(firebase), [
     'grupos/SALVAMONEY/usuarios/482913/alertas/alimentacao',
   ]);
   assert.equal(firebase.pushes.length, 0);
@@ -3592,7 +3594,7 @@ test('syncing legacy pending charges creates the destination commitment in the o
   });
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/pendenteGastoId'), 'cob_c1');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/cobrancasEnviadas/c1/pendenteGastoMes'), monthKeyOffset(-1));
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
 });
 
 test('syncing legacy accepted charges creates an accepted pending commitment', async () => {
@@ -3865,8 +3867,7 @@ test('creates a direct charge and notifies the destination phone', async () => {
   }]);
   assert.equal(firebase.sets.some((write) => write.path === 'grupos/SALVAMONEY/usuarios/482913'), false);
   assert.equal(firebase.sets.some((write) => write.path === 'grupos/SALVAMONEY/usuarios/123456'), false);
-  assert.equal(firebase.updates.length, 1);
-  assert.equal(firebase.updates[0].path, '');
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.deepEqual(Object.keys(firebase.updates[0].value).sort(), [
     `grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/${id}`,
     `grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_${id}`,
@@ -3933,9 +3934,7 @@ test('creates a percentage charge and registers the origin expense when the user
   assert.equal(expense.value.cobrancaId, id);
   assert.equal(notifications.length, 1);
   assert.deepEqual(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/${id}`), sent[id]);
-  assert.equal(firebase.updates.length, 2);
-  assert.equal(firebase.updates[0].path, '');
-  assert.equal(firebase.updates[1].path, '');
+  assert.deepEqual(changedPaths(firebase), ['', '']);
 });
 
 test('charge creation failure does not leave one copy or an orphan origin expense', async () => {
@@ -4151,7 +4150,7 @@ test('accepting a charge updates both copies and notifies the origin', async () 
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/status'), 'aceita');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/cobrancasEnviadas/c1/status'), 'aceita');
   assert.equal(typeof firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/respondedAt'), 'string');
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/gastos/' + currentMonthKey() + '/cob_c1/cobrancaStatus'), 'aceita');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/gastos/' + currentMonthKey() + '/cob_c1/pendente'), true);
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/pendenteGastoId'), 'cob_c1');
@@ -4205,7 +4204,7 @@ test('declining a charge updates both copies and notifies the origin', async () 
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/pendente`), false);
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/cancelado`), true);
   assert.deepEqual(Object.keys(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}`)), ['cob_c1']);
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.deepEqual(notifications, [{
     phone: '5511999999999',
     message: 'Anna recusou sua cobrança de R$ 80,00 referente a Almoço.',
@@ -4252,7 +4251,7 @@ test('canceling a sent charge updates both copies and notifies the destination',
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/pendente`), false);
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/cancelado`), true);
   assert.deepEqual(Object.keys(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}`)), ['cob_c1']);
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.deepEqual(notifications, [{
     phone: '5511888888888',
     message: 'Carlos cancelou a cobrança de R$ 80,00 referente a Almoço.',
@@ -4313,7 +4312,7 @@ test('marking an accepted sent charge as paid updates both copies and notifies t
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/status'), 'paga');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/cobrancasEnviadas/c1/status'), 'paga');
   assert.equal(typeof firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/paidAt'), 'string');
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/pagamentoGastoId'), 'cob_c1');
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/cobrancaStatus`), 'paga');
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/pendente`), false);
@@ -4410,7 +4409,7 @@ test('marking an accepted received charge as paid updates both copies and notifi
       ),
     }
   );
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.deepEqual(Object.keys(firebase.updates[0].value).sort(), [
     `grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/pagamentoGastoId`,
     `grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/pagamentoGastoMes`,

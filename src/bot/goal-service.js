@@ -1,5 +1,6 @@
 'use strict';
 
+const { VALUE_SLOT } = require('./command-builder');
 const { formatDateBr, formatShort, normalizedCommand, toCents } = require('./finance-utils');
 const { findFriendMentions } = require('./friend-matcher');
 const { RELATION, findGoals, goalProgress, parseAmountAnswer, parseGoalCommand } = require('./goals');
@@ -280,6 +281,7 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
     };
 
     await write({ [`${ROOT}/${id}`]: saved, [`${userPath(tag)}/metas/${id}`]: 'ativa' });
+    await financeData.note(tag, {}, { comando: `apagar meta ${nome}`, correcao: `mudar meta ${nome} para ${VALUE_SLOT}` });
 
     const goal = { ...saved, id, ...goalProgress({ ...saved, id }, { savingsOf: () => [], today: today(), viewer: tag }) };
     const invitation = other ? await invite(session, goal, other) : null;
@@ -481,6 +483,7 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
       [`${userPath(tag)}/metas/${goal.id}`]: null,
       ...Object.fromEntries(mine.map(({ id }) => [`${userPath(tag)}/economias/${id}/destino`, 'geral'])),
     });
+    await financeData.note(tag, {});
     await notifyOthers(goal, tag, `${name} saiu da meta *${goal.nome}*. Ela continua com você. Para ver: *meta ${goal.nome}*.`);
 
     return goal.people.length > 1 ? `Você saiu da meta *${goal.nome}*.` : `Meta *${goal.nome}* apagada.`;
@@ -504,7 +507,7 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
       return `Você tem ${formatShort(me.cents)} guardados para *${goal.nome}*, então não dá para tirar ${formatShort(-cents)}.`;
     }
 
-    await financeData.commit(tag, newSaving({ cents, destino: 'meta', now: now(), para: goal.id, today: today() }));
+    await financeData.note(tag, newSaving({ cents, destino: 'meta', now: now(), para: goal.id, today: today() }));
 
     const updated = (await active(tag)).find(({ id }) => id === goal.id);
     const reached = goal.missingCents > 0 && !updated.missingCents;

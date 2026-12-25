@@ -2,7 +2,7 @@
 
 const { MONEY_TEXT, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
 
-const CANCEL = /^(?:cancela|cancelar|nao|n|nao quero|deixa|deixa pra la|desisti|nenhum|nenhuma|nenhum deles|nenhuma delas)$/;
+const CANCEL = /^(?:cancela|cancelar|desfaz|desfazer|nao|n|nao quero|deixa|deixa pra la|desisti|nenhum|nenhuma|nenhum deles|nenhuma delas)$/;
 const YES = /^(?:sim|s|ok|isso|claro|confirmo|confirmar|pode|pode sim|pode apagar|sim pode|sim pode apagar|apaga)$/;
 const ORDINALS = ['primeir', 'segund', 'terceir', 'quart', 'quint'];
 const CHOICE = new RegExp(`^(?:(?:o|a|opcao|numero|n) )?(?:(\\d{1,3})|(${ORDINALS.join('|')})[oa])$`);

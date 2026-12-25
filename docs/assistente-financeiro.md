@@ -42,6 +42,7 @@ Quem não anota todas as compras do cartão pode contar o valor que aparece no a
 | `vou pagar a fatura dia 28` | Pergunta só o valor e separa o dinheiro até esse dia |
 | `minha fatura` | Valor, vencimento e se a fatura ainda está aberta |
 | `paguei a fatura` ou `paguei o nubank` | Sugere o valor que estava em aberto. Basta responder `sim` |
+| `não paguei a fatura` ou `apagar pagamento da fatura` | Tira o pagamento anotado, e a fatura volta a ficar em aberto |
 | `apagar fatura do nubank` ou `fatura zerada` | Esquece o valor contado. As compras anotadas nesse cartão continuam contando |
 | `não consigo pagar a fatura` ou `devo parcelar a fatura?` | Explica o que costuma sair mais barato |
 
@@ -219,8 +220,12 @@ Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domíni
 | `o que é CDB?` | Explica o termo em poucas linhas |
 | `300 na poupança` · `quero comprar um notebook de 3000` | Sugere guardar ou criar a meta. Só grava depois do SIM |
 | `apagar mercado` | Mostra os gastos parecidos e pergunta qual. Só `apagar último` apaga na hora |
+| `desfazer` · `volta atrás` | Volta atrás no que a última mensagem anotou ou apagou. Enviado de novo, traz de volta |
+| `errei, foi 700` | Corrige o valor do que acabou de ser anotado |
 
 - Valor por extenso funciona: “cinquenta reais”, “dois mil e quinhentos”, “40 conto”.
+- `desfazer`, `apagar último` e `errei, foi 700` valem para gasto, conta a pagar, conta fixa, despesa anual, fatura, pagamento de fatura, dinheiro guardado, meta, saldo, salário, cartão e limite. Uma lista enviada na mesma mensagem se desfaz inteira. Depois de três dias, é preciso dizer o nome: `apagar conta boleto`.
+- O que foi avisado a outra pessoa, como uma divisão ou uma cobrança, não volta com `desfazer`: use `cancelar cobrança 1`.
 - Quando falta o valor, o bot pergunta e a resposta completa o pedido.
 - “Isso mesmo”, “pode lançar” e 👍 valem como sim. Se a resposta não der para entender, o bot repete a pergunta, e `cancelar` encerra.
 - Um “sim” enviado depois de outro assunto não executa nada: o bot mostra a pergunta antes. Depois de três mensagens sobre outra coisa, ela deixa de valer.

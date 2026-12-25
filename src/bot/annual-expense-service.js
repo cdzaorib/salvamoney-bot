@@ -136,7 +136,7 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
       return `Você tem ${formatShort(item.balanceCents)} guardados para *${item.nome}*, então não dá para tirar ${formatShort(-cents)}.`;
     }
 
-    await financeData.commit(tag, newSaving({ cents, destino: 'anual', now: now(), para: item.id, today: today() }));
+    await financeData.note(tag, newSaving({ cents, destino: 'anual', now: now(), para: item.id, today: today() }));
 
     if (cents < 0) {
       return `Anotado. Tirei *${formatShort(-cents)}* do que você tinha guardado para *${item.nome}*. Ficaram ${formatShort(savedCents)}.`;
@@ -157,7 +157,7 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
     const passed = thisYear < today() && !(existing?.pagamento?.data > thisYear);
     const id = existing?.id || `a${now().getTime().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
-    await financeData.commit(tag, {
+    await financeData.note(tag, {
       [`${NODE}/${id}`]: {
         criadoEm: existing?.criadoEm || now().toISOString(),
         dia,
@@ -211,7 +211,7 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
     // O dinheiro guardado continua guardado, só perde o destino.
     const own = savings.filter(({ destino, para }) => destino === 'anual' && para === item.id);
 
-    await financeData.commit(tag, {
+    await financeData.note(tag, {
       [`${NODE}/${item.id}`]: null,
       ...Object.fromEntries(own.map(({ id }) => [`economias/${id}/destino`, 'geral'])),
     });
@@ -250,7 +250,7 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
       return await askPaid(session, name);
     }
 
-    await financeData.commit(tag, {
+    await financeData.note(tag, {
       [`${NODE}/${item.id}/pagamento/parcelas`]: 1,
       [`${NODE}/${item.id}/valor`]: item.pagamento.valorParcela,
     });

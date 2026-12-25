@@ -16,6 +16,7 @@ const BILL_DAYS = 20;
 const CARD_HISTORY_DAYS = 45;
 const TWIN_DAYS = 10;
 const SAME_PAYMENT_DAYS = 5;
+const UNPAID_DAYS = 31;
 const REVERT_MS = 60 * 60 * 1000;
 const ANSWER_MINUTES = 10;
 const CARD = 'cartão';
@@ -23,10 +24,22 @@ const CARD = 'cartão';
 const JUST_CARD = /^(?:meu )?(?:cartao(?: de credito)?|credito)$/;
 const PREFERENCE = 'preferencias/faturaComoGasto';
 
+const NOT_PAID = [
+  /^(?:(?:eu )?quero )?(?:apag(?:ar|a|ue)|cancel(?:ar|a|e)|delet(?:ar|a|e)|desfaz(?:er)?|exclu(?:ir|i|a)|remov(?:er|e|a)|tir(?:ar|a|e)) (?:o |esse |meu )?(?:ultimo )?pagamento d[aeo]s? (?:minha |meu )?(.{2,40})$/,
+  /^(?:eu )?(?:ainda )?nao (?:paguei|foi pag[ao]) (?:ainda )?(?:a |o )?(?:minha |meu )?(.{2,40})$/,
+];
+
 function parseBillPreference(text) {
   const match = normalizedCommand(text).match(/^(nao )?(?:contar|somar|conte|some) (?:a )?fatura (?:como gasto|nos gastos)$/);
 
   return match ? { count: !match[1] } : null;
+}
+
+// "Apagar pagamento da fatura do nubank" e "não paguei a fatura": qual fatura voltou a ficar em aberto.
+function readUnpaidBill(text) {
+  const command = normalizedCommand(text).replace(/ ainda$/, '');
+
+  return NOT_PAID.map((pattern) => (command.match(pattern) || [])[1]).find(Boolean) || null;
 }
 
 // "Uber no nubank" e "lanche no cartão nubank" dizem em qual fatura a compra entra.
@@ -64,7 +77,7 @@ function answeredName(text) {
 // Cuida do gasto digitado: pagar a fatura não é gastar de novo e o que já veio do
 // banco não deve entrar outra vez.
 function createExpenseGuard({
-  dateUtils, financeData, findBillPayment = async () => null, findOpenBill = async () => null, now = () => new Date(), openInvoices = async () => ({ invoices: [] }),
+  balanceLine = async () => '', dateUtils, financeData, findBillPayment = async () => null, findOpenBill = async () => null, now = () => new Date(), openInvoices = async () => ({ invoices: [] }),
 }) {
   function paymentChanges({ data, desc, valor }) {
     const id = `m${now().getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -84,6 +97,41 @@ function createExpenseGuard({
   async function findSamePayment(tag, { data, desc, valor }) {
     return Object.values((await financeData.read(tag, 'pagamentosFatura')) || {}).find((payment) => payment && toCents(payment.valor) === toCents(valor) &&
       Math.abs(daysBetween(payment.data, data)) <= SAME_PAYMENT_DAYS && isSameInvoice(payment.desc, invoiceOf(desc)));
+  }
+
+  // O pagamento mais novo do cartão, entre os que ainda podem ser desta fatura. `card` vazio vale para qualquer um.
+  async function findPayment(tag, card) {
+    const today = dateUtils.todayIso(now());
+
+    return Object.entries((await financeData.read(tag, 'pagamentosFatura')) || {}).map(([id, payment]) => ({ ...payment, id }))
+      .filter(({ data, desc }) => data && Math.abs(daysBetween(data, today)) <= UNPAID_DAYS && isSameInvoice(desc, card))
+      .sort((a, b) => b.data.localeCompare(a.data) || String(b.criadoEm).localeCompare(String(a.criadoEm)))[0] || null;
+  }
+
+  // "Apagar fatura", quando não há valor guardado, pode ser o pagamento que a pessoa anotou.
+  async function askUnpaid(session, card) {
+    const payment = await findPayment(sessionTag(session), card);
+
+    return payment && {
+      message: `Quer tirar o pagamento de *${payment.desc}*, ${formatMoney(payment.valor)}? Responda *SIM* ou *NÃO*.`,
+      pending: { acao: 'comando', comando: `apagar pagamento da fatura ${invoiceOf(payment.desc) || ''}`.trim() },
+    };
+  }
+
+  async function forgetPayment(session, phone, bill) {
+    const tag = sessionTag(session);
+    const card = invoiceOf(bill, await listCards(tag));
+    const payment = card === null ? null : await findPayment(tag, card);
+
+    if (!payment) {
+      return null;
+    }
+
+    const { desc, id, valor } = payment;
+
+    await financeData.note(tag, { [`pagamentosFatura/${id}`]: null });
+
+    return { clear: true, message: [`🗑️ Tirei o pagamento de *${desc}*, ${formatMoney(valor)}.`, await balanceLine(session, phone), 'Se foi engano, envie *desfazer*.'].filter(Boolean).join('\n') };
   }
 
   async function hasCardPurchases(tag, date) {
@@ -164,7 +212,7 @@ function createExpenseGuard({
     }
 
     if (preference === false || await hasCardPurchases(tag, payment.data)) {
-      await financeData.commit(tag, paymentChanges(payment));
+      await financeData.note(tag, paymentChanges(payment));
 
       return { message: savedMessage(payment), paid: true };
     }
@@ -190,7 +238,9 @@ function createExpenseGuard({
     }
 
     if (sure || command === '1') {
-      await financeData.commit(tag, { ...paymentChanges(pending), [PREFERENCE]: false });
+      // Desfazer o pagamento não muda o que a pessoa respondeu sobre as compras.
+      await financeData.commit(tag, { [PREFERENCE]: false });
+      await financeData.note(tag, paymentChanges(pending));
 
       return { clear: true, message: savedMessage(pending), paid: true };
     }
@@ -217,7 +267,7 @@ function createExpenseGuard({
       return null;
     }
 
-    await financeData.commit(sessionTag(session), paymentChanges(payment));
+    await financeData.note(sessionTag(session), paymentChanges(payment));
 
     return { clear: true, message: savedMessage(payment), paid: true };
   }
@@ -282,18 +332,20 @@ function createExpenseGuard({
     return amount ? { expense: { ...known, desc, valor: amount } } : yes && 'Quanto foi? Responda só o valor, como *50*.';
   }
 
-  async function process(session, text) {
+  async function process(session, phone, text) {
     const command = parseBillPreference(text);
 
     if (!command) {
-      return null;
+      const unpaid = readUnpaidBill(text);
+
+      return unpaid && await forgetPayment(session, phone, unpaid);
     }
 
     const tag = sessionTag(session);
     const changes = { [PREFERENCE]: command.count };
 
     if (!command.count) {
-      await financeData.commit(tag, changes);
+      await financeData.note(tag, changes);
 
       return 'Certo. Pagamento de fatura não soma mais nos gastos: só as compras contam.';
     }
@@ -336,7 +388,7 @@ function createExpenseGuard({
     return `⚠️ ${rounding ? `Uma compra de ${formatMoney(other.value)}` : 'Esse valor'} já ${other.origem === 'banco' ? 'veio do banco' : 'veio da fatura'} em ${formatDateBr(other.date).slice(0, 5)} como *${other.desc}*. Se for a mesma compra, envie *revisar*.`;
   }
 
-  return { askMissing, beforeExpense, completeExpense, duplicateWarning, process, replyBill, replyRepeated, withCard };
+  return { askMissing, askUnpaid, beforeExpense, completeExpense, duplicateWarning, process, replyBill, replyRepeated, withCard };
 }
 
 module.exports = { createExpenseGuard };

@@ -11,11 +11,13 @@ const { createDebtsView } = require('./debts-view');
 const { createExpenseGuard } = require('./expense-guard');
 const { createFinanceData } = require('./finance-data');
 const { formatShort, normalizedCommand, plainValue, toCents } = require('./finance-utils');
-const { createFreeBalanceService } = require('./free-balance-service');
+const { createFreeBalanceService, moneyLine } = require('./free-balance-service');
 const { createGoalService } = require('./goal-service');
 const { parseAmountAnswer } = require('./goals');
 const { createInvestmentGuideService } = require('./investment-guide-service');
 const { createInvoiceImportService } = require('./invoice-import-service');
+const { asksUndo } = require('./last-record');
+const { createLastRecordService } = require('./last-record-service');
 const { createMerchantRulesService } = require('./merchant-rules-service');
 const { createMoneyFacts } = require('./money-facts');
 const { createMoneySituation } = require('./money-situation');
@@ -75,6 +77,7 @@ function createCopilotService({
   const review = createReviewService({ dateUtils, financeData, now, rules });
   const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, rules });
   const expenseGuard = createExpenseGuard({
+    balanceLine,
     dateUtils,
     financeData,
     findBillPayment: bankSync.findBillPayment,
@@ -129,7 +132,8 @@ function createCopilotService({
   const bills = createMonthlyBills({ dateUtils, financeData, now, register: runElsewhere });
   const suggestions = createSuggestions({ canSpend: balances.process, dateUtils, now });
   const upcoming = createUpcomingBills({
-    balances, canCharge: features.splits === true && features.friends === true, dateUtils, financeData, forgetInvoice: toldInvoices.forget,
+    balances, canCharge: features.splits === true && features.friends === true, dateUtils, financeData,
+    forgetInvoice: async (session, phone, card) => await toldInvoices.forget(session, phone, card) || await expenseGuard.askUnpaid(session, card),
     limitFor: bills.limitFor, now, register: runElsewhere, tellInvoice: toldInvoices.tellBill,
   });
   const panelAccess = createPanelAccess({ baseUrl: panelUrl, db, firebaseOps, getSession, now });
@@ -139,6 +143,13 @@ function createCopilotService({
   const loadFacts = createMoneyFacts({ annual, balances, dateUtils, financeData, goals, loadSituation, now, review, subscriptions });
   const inOrder = createSerialQueue();
   const openQuestion = questions || createOpenQuestion({ getSession, now, saveSession });
+  const lastRecord = createLastRecordService({ balanceLine, dateUtils, financeData, isLastQuestion: openQuestion.isLast, now, runCommand });
+
+  async function balanceLine(session, phone) {
+    const { balance } = await balances.calculate(session, phone);
+
+    return balance ? moneyLine(balance) : '';
+  }
 
   async function writePending(phone, session, pending) {
     // O telefone vem junto da sessão durante a mensagem, mas não é gravado nela.
@@ -150,6 +161,7 @@ function createCopilotService({
       ...(pending ? {
         pendingAction: {
           ...data,
+          ...(financeData.hasNoted() ? { anotou: true } : {}),
           expiresAt: new Date(now().getTime() + validadeMin * 60000).toISOString(),
           tipo: PENDING_TYPE,
         },
@@ -289,6 +301,7 @@ function createCopilotService({
   }
 
   const handlers = [
+    (session, phone, text) => lastRecord.process(session, phone, text),
     (session, phone, text) => {
       if (isUndoReviewCommand(text)) {
         return review.undo(session);
@@ -297,7 +310,7 @@ function createCopilotService({
       return isReviewCommand(text) ? review.start(session) : null;
     },
     (session, phone, text) => bankSync.process(session, phone, text),
-    (session, phone, text) => expenseGuard.process(session, text),
+    (session, phone, text) => expenseGuard.process(session, phone, text),
     (session, phone, text) => toldInvoices.process(session, phone, text),
     (session, phone, text) => closing.process(session, phone, text),
     (session, phone, text) => balances.process(session, phone, text),
@@ -342,7 +355,29 @@ function createCopilotService({
     const current = { ...session, phone };
 
     return await inOrder(sessionTag(session), async () =>
-      await handlePending(phone, current, text) || await runHandlers(phone, current, text));
+      (!asksUndo(text) && await handlePending(phone, current, text)) || await runHandlers(phone, current, text));
+  }
+
+  // Quem grava por conta própria avisa aqui o que vai mudar, para "desfazer" e "apagar último" valerem.
+  // Depois de criado, uma falha não pode parecer que nada foi gravado.
+  async function remember(session, paths, { isNew = false } = {}) {
+    try {
+      await financeData.remember(sessionTag(session), paths, { isNew });
+    } catch (error) {
+      if (!isNew) {
+        throw error;
+      }
+
+      logger.error?.('[registro] falha ao guardar o que foi criado.');
+    }
+  }
+
+  async function onExpenseSaved(session, path) {
+    try {
+      await financeData.noteExpense(sessionTag(session), path);
+    } catch {
+      logger.error?.('[registro] falha ao juntar o gasto aos outros da mensagem.');
+    }
   }
 
   // Mostra o que vai fazer e espera o SIM, ou pergunta o valor que falta no comando.
@@ -485,6 +520,7 @@ function createCopilotService({
     forgetCategory: categories.forgetCategory,
     freeBalance,
     learnedCategory: categories.learnedCategory,
+    onExpenseSaved,
     moneyFacts: async (session) => await inOrder(sessionTag(session), async () => await loadFacts(session)),
     // O painel entra na mesma fila da conversa: as duas telas nunca mudam a mesma coisa ao mesmo tempo.
     panel: {
@@ -495,6 +531,7 @@ function createCopilotService({
     },
     process,
     processInvoice,
+    remember,
     savingSpots,
     suggest,
     weeklyClosing,

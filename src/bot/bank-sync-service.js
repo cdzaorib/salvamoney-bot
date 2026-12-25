@@ -396,7 +396,7 @@ function createBankSyncService({
   }
 
   async function setAuto(session, enabled) {
-    await financeData.commit(sessionTag(session), { 'banco/estado/automatica': enabled });
+    await financeData.note(sessionTag(session), { 'banco/estado/automatica': enabled });
 
     return enabled
       ? [

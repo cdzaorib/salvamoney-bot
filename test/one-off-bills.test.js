@@ -230,8 +230,8 @@ test('tirar a conta não anota gasto nem apaga outra coisa', async () => {
   const chat = conversation({ fixos: { a: { cat: 'Moradia', desc: 'Luz', dia: 10, value: 150 } } });
 
   await chat.talk('conta a pagar boleto 300 dia 28', 'conta a pagar dentista 200 dia 27');
-  assert.match(await chat.say('não vou mais pagar o dentista'), /^🗑️ Tirei \*Dentista\*, R\$ 200, das contas a pagar\.\n💰 Você ainda tem \*R\$ 1\.700 livres\*[^]*\*conta a pagar dentista 200 dia 27\/12\*\.$/);
-  assert.match(await chat.say('conta a pagar dentista 200 dia 27/12'), /R\$ 1\.500 livres/, 'a frase do engano desfaz');
+  assert.match(await chat.say('não vou mais pagar o dentista'), /^🗑️ Tirei \*Dentista\*, R\$ 200, das contas a pagar\.\n💰 Você ainda tem \*R\$ 1\.700 livres\* até o dia 5\.\nSe foi engano, envie \*desfazer\*\.$/);
+  assert.match(await chat.say('desfazer'), /^↩️ Trouxe de volta a conta a pagar \*Dentista\*, R\$ 200\.\n💰 Você ainda tem \*R\$ 1\.500 livres\*/);
   assert.match(await chat.say('apagar conta'), /Qual conta você quer tirar\? Responda o número:\n\*1\* - Dentista, R\$ 200, 27\/12\n\*2\* - Boleto, R\$ 300, 28\/12/);
   assert.match(await chat.say('2'), /Tirei \*Boleto\*, R\$ 300/);
   assert.match(await chat.say('apagar conta a pagar carro'), /Não achei \*carro\* nas suas contas/);

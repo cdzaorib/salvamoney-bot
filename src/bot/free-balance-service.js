@@ -505,7 +505,7 @@ function createFreeBalanceService({
 
   async function inform(session, phone, { extraCents, savingCents, value }) {
     // Com o banco conectado o saldo vem de lá; o informado fica como reserva se ele falhar.
-    await financeData.commit(sessionTag(session), {
+    await financeData.note(sessionTag(session), {
       saldoInformado: { data: today(), em: now().toISOString(), valor: value },
     });
 

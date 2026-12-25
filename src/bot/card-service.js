@@ -117,9 +117,18 @@ function createCardService({
   idGenerator = () => `card_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
   now = () => new Date(),
   onCardClosed = async () => ({ closed: 0 }),
+  remember = async () => {},
   userData,
 }) {
   const { ref, update } = firebaseOps;
+
+  // `changes` usa caminhos dentro do usuário. O que havia antes fica guardado para "desfazer".
+  async function change(session, changes, { canUndo = true } = {}) {
+    const root = userPath(sessionTag(session));
+
+    await remember(session, canUndo ? Object.keys(changes) : []);
+    await update(ref(db), Object.fromEntries(Object.entries(changes).map(([path, value]) => [`${root}/${path}`, value])));
+  }
 
   async function listCards(tag) {
     const cards = (await userData.readChild(tag, 'cartoes')) || {};
@@ -132,10 +141,6 @@ function createCardService({
 
   async function findCard(tag, name) {
     return matchCard(await listCards(tag), name);
-  }
-
-  function cardPath(tag, id) {
-    return `${userPath(tag)}/cartoes/${id}`;
   }
 
   async function addCard(session, command) {
@@ -167,7 +172,7 @@ function createCardService({
     const isUnnamed = command.name === UNNAMED_CARD;
     const card = cardRecord({ ...command, isDefault }, now());
 
-    await update(ref(db), { [cardPath(tag, idGenerator())]: card });
+    await change(session, { [`cartoes/${idGenerator()}`]: card });
 
     return [
       `Cartão ${isUnnamed ? '' : `${command.name} `}cadastrado ✅${isDefault && !isUnnamed ? ' (padrão)' : ''}`,
@@ -186,13 +191,10 @@ function createCardService({
       return `Não encontrei o cartão "${name}". Veja seus cartões: meus cartões`;
     }
 
-    const multipath = {};
-
-    (await listCards(tag)).forEach((item) => {
-      multipath[`${cardPath(tag, item.id)}/padrao`] = item.id === card.id;
+    await change(session, {
+      ...Object.fromEntries((await listCards(tag)).map(({ id }) => [`cartoes/${id}/padrao`, id === card.id])),
+      [`cartoes/${card.id}/atualizadoEm`]: now().toISOString(),
     });
-    multipath[`${cardPath(tag, card.id)}/atualizadoEm`] = now().toISOString();
-    await update(ref(db), multipath);
 
     return `${card.apelido} agora é seu cartão padrão ✅`;
   }
@@ -206,13 +208,11 @@ function createCardService({
     }
 
     const remaining = (await listCards(tag)).filter((item) => item.id !== card.id);
-    const multipath = { [cardPath(tag, card.id)]: null, [`${userPath(tag)}/faturasInformadas/${card.id}`]: null };
-
-    if (card.padrao && remaining.length) {
-      multipath[`${cardPath(tag, remaining[0].id)}/padrao`] = true;
-    }
-
-    await update(ref(db), multipath);
+    await change(session, {
+      [`cartoes/${card.id}`]: null,
+      [`faturasInformadas/${card.id}`]: null,
+      ...(card.padrao && remaining.length ? { [`cartoes/${remaining[0].id}/padrao`]: true } : {}),
+    });
 
     return `Cartão ${card.apelido} removido. Divisões e cobranças já registradas continuam com as datas calculadas.`;
   }
@@ -221,9 +221,11 @@ function createCardService({
     const closingIso = date || dateUtils.todayIso(now());
     const day = Number(closingIso.slice(8, 10));
 
-    await updateCard(session, card, { diaFechamento: day });
-
     const result = await onCardClosed(session, { ...card, diaFechamento: day }, closingIso);
+
+    // As cobranças que ficaram disponíveis já foram avisadas aos amigos.
+    await updateCard(session, card, { diaFechamento: day }, { canUndo: !result?.closed });
+
     const dayBefore = new Date(`${closingIso}T12:00:00Z`);
 
     dayBefore.setUTCDate(dayBefore.getUTCDate() - 1);
@@ -240,11 +242,9 @@ function createCardService({
     ].filter(Boolean).join('\n');
   }
 
-  async function updateCard(session, card, fields) {
-    const path = cardPath(sessionTag(session), card.id);
-
-    await update(ref(db), Object.fromEntries(Object.entries({ ...fields, atualizadoEm: now().toISOString() })
-      .map(([field, value]) => [`${path}/${field}`, value])));
+  async function updateCard(session, card, fields, options) {
+    await change(session, Object.fromEntries(Object.entries({ ...fields, atualizadoEm: now().toISOString() })
+      .map(([field, value]) => [`cartoes/${card.id}/${field}`, value])), options);
   }
 
   async function updateDays(session, card, { closingDay, dueDay, rename }) {

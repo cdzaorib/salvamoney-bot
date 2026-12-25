@@ -53,6 +53,7 @@ function createConsentService({
   config,
   conversationContext,
   now = () => new Date(),
+  remember = async () => {},
   userData,
 }) {
   const version = config?.ai?.consentVersion || '2026-09-v1';
@@ -121,10 +122,12 @@ function createConsentService({
       fields.recusadoEm = timestamp;
     }
 
+    await remember({ tag }, []);
     await userData.updateChild(tag, 'privacidade/ia', fields);
   }
 
   async function setResearch(tag, ativo) {
+    await remember({ tag }, []);
     await userData.updateChild(tag, 'privacidade/pesquisaExterna', {
       ativo,
       atualizadoEm: now().toISOString(),

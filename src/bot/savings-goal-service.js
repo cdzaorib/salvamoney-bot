@@ -294,6 +294,7 @@ function createSavingsGoalService({
   firebaseOps,
   loadFreeBalance = async () => null,
   now = () => new Date().toISOString(),
+  remember = async () => {},
   transactionStore: providedTransactionStore,
 }) {
   const { get, ref, update } = firebaseOps;
@@ -309,10 +310,12 @@ function createSavingsGoalService({
     return Boolean(tag && session?.group === DEFAULT_GROUP && session?.user === tag);
   }
 
+  const goalNode = (date) => `metasEconomia/${dateUtils.monthKey(date)}`;
+
   function currentGoalPath(session, date) {
     const tag = normalizeAccessTag(session?.tag || session?.user);
 
-    return `grupos/${DEFAULT_GROUP}/usuarios/${tag}/metasEconomia/${dateUtils.monthKey(date)}`;
+    return `grupos/${DEFAULT_GROUP}/usuarios/${tag}/${goalNode(date)}`;
   }
 
   function userRef(session, child) {
@@ -349,6 +352,7 @@ function createSavingsGoalService({
       updatedAt: timestamp,
     };
 
+    await remember(session, [goalNode()]);
     await update(ref(db, currentGoalPath(session)), data);
 
     return goalCreatedMessage(data);
@@ -389,6 +393,7 @@ function createSavingsGoalService({
       return noActiveGoalMessage();
     }
 
+    await remember(session, [goalNode(), 'perfilFinanceiro/metaMensal']);
     await update(ref(db, currentGoalPath(session)), {
       ativo: false,
       updatedAt: now(),
@@ -418,6 +423,7 @@ function createSavingsGoalService({
 
     if (command.action === 'rates') {
       const tag = normalizeAccessTag(session.tag || session.user);
+      await remember(session, ['perfilFinanceiro/faixasEconomia']);
       await update(ref(db, `grupos/${DEFAULT_GROUP}/usuarios/${tag}/perfilFinanceiro`), { faixasEconomia: command.rates });
       const [good, better, best] = command.rates;
       return `Faixas salvas, em parte da sua renda: *bom* ${good}% · *muito bom* ${better}% · *excelente* ${best}%.\nPara ver em reais: *quanto devo guardar?*`;

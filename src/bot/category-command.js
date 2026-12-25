@@ -170,6 +170,19 @@ function parseCategoryCommand(value) {
   } : null;
 }
 
+// O valor, quando a mudança é de valor e não de categoria: "mudar uber para 30".
+function newValueOf({ name }) {
+  return /^(?:r\$ ?)?\d[\d.,]*(?: reais)?$/i.test(name) ? parsePositiveMoney(name.replace(/ reais$/i, '')) : null;
+}
+
+// "Errei, foi 45" e "muda o valor para 45": o valor certo do que acabou de ser anotado.
+function readLastFix(text, today) {
+  const command = parseCategoryCommand(text);
+  const target = command?.action === 'move' ? parseTarget(command.target, today) : null;
+
+  return target && !target.names.length && !target.numbers.length && !target.hasDay && !target.all ? newValueOf(command) : null;
+}
+
 function matchesTarget(description, { names, numbers }, valueMatches) {
   const text = normalizeText(description);
   const words = text.split(/[^a-z0-9]+/);
@@ -179,4 +192,4 @@ function matchesTarget(description, { names, numbers }, valueMatches) {
     (names.every(has) || sameMerchant(description, names.join(' ')));
 }
 
-module.exports = { canBeCategory, comparable, findCategory, matchesTarget, parseCategoryCommand, parseTarget };
+module.exports = { canBeCategory, comparable, findCategory, matchesTarget, newValueOf, parseCategoryCommand, parseTarget, readLastFix };
