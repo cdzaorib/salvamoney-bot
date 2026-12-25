@@ -1,34 +1,38 @@
 'use strict';
 
 const { isBankName, isIssuerName } = require('../bank/classify');
+const { parsearGasto } = require('../expense-parser');
 const { addDaysIso, parseIso, validDay } = require('./card-cycle');
 const { MONTH_NAMES, monthNumber } = require('./date-text');
 const { MONEY_TEXT, normalizedCommand, parseMoneyToken } = require('./finance-utils');
-const { takeDate } = require('./relative-date');
+const { takeDate, takeWhen } = require('./relative-date');
 const { normalizeText, titleCase } = require('./text-utils');
 
 const MAX_NAME_WORDS = 3;
 const MAX_INVOICE = 10000000;
 const CLOSES = 'fecha|fechar|fechamento|fechando|vira|virada';
 const DUE = 'vence|vencer|vencimento|vencendo';
-const PAID = /\b(?:paguei|pagamos|pago|paga|pagou|quitei|quitamos|quitad[oa]|parcelei|parcelar|gastei|comprei)\b/;
+// Já aconteceu, ou é uma conta fixa, que tem o próprio cadastro.
+const OTHER_TALK = /\b(?:paguei|pagamos|pago|paga|pagou|quitei|quitamos|quitad[oa]|parcelei|parcelar|gastei|comprei|acab(?:ei|o) de|fix[oa]s?)\b/;
 // O valor de uma fatura que ainda vai ser paga: "minha fatura veio 1200", "o cartão deu 1200".
 const TELLS = /\b(?:veio|vem|vir|deu|chegou|fechou|virou|bateu|ficou|esta|ta|estava|tava|e|vai|foi|tenho|temos|devo|preciso|vence|atual|zerada|zerou)\b/;
-// "Fatura 1200 para o dia 10" também fala da que vai ser paga.
-const FOR_DAY = /\b(?:para|pra|pro)(?: o)? dia \d/;
+// "Vou pagar a fatura 800" e "falta pagar 800 do cartão".
+const TO_PAY = new RegExp('^(?:(?:e|eu|a gente|nos|hoje|amanha|ainda|so|agora|tambem) )*' +
+  '(?:(?:tenho|temos|tem|vou|vamos|preciso|precisamos|devo|falta|quero|queria|pretendo|pretendemos)(?: (?:ter|que|de|para|pra))* )?(?:pagar|quitar)\\b');
 // Sem dizer "fatura": "o nubank veio 1200" fala dela, e "foi 50 no nubank" é uma compra.
 const BEFORE_NAME = /^(?:(?:e|o|a|meu|minha|ja|hoje|agora|esse|este|nesse|neste|mes) )+/;
 const NAME_TELLS = /^ (?:ja )?(?:veio|vem|deu|chegou|fechou|virou|bateu|ficou|foi|esta|ta|estava|tava|vai (?:dar|vir|ficar|ser))\b/;
 // "Tenho 500 no nubank" é saldo, e "tenho 500 no cartão" pode ser o limite.
 const HAS_THERE = /\b(?:tenho|temos)\b(?!.*\b(?:fatura|pagar)\b).*\bn[oa]\b/;
-const EMPTY = /\b(?:zerada|zerado|zerou)\b/g;
+const EMPTY = /\b(?:zerad[oa]|zerou|zer(?:ar?|e))\b/g;
 const NOT_THE_TOTAL = /\d(?: reais)? a (?:mais|menos)\b/;
 const PAST = /\b(?:passad[ao]|anterior|ultim[ao])\b/;
 const MONTHS = MONTH_NAMES.map(normalizeText);
 const ASKS = /^(?:em )?(?:que|qual|quais|quando)\b/;
 const DAY_WORDS = new RegExp(`\\b(?:${CLOSES}|${DUE}|fechou|virou)\\b`);
 const BEST_DAY = /\b(?:melhor dia|melhor data|que dia (?:e melhor|compensa))\b.{0,20}\bcompra/;
-const ABOUT_CARD = new RegExp(`\\b(?:cartao|fatura)\\b|${[TELLS, DAY_WORDS, BEST_DAY].map(({ source }) => source).join('|')}`);
+const HAS_CARD = /\b(?:cartao|fatura)\b/;
+const ABOUT_CARD = new RegExp(`${HAS_CARD.source}|${[TELLS, DAY_WORDS, BEST_DAY].map(({ source }) => source).join('|')}`);
 // O que sobra depois destas palavras é o nome do cartão.
 const LINKS = new Set([
   'a', 'o', 'as', 'os', 'um', 'uma', 'e', 'eu', 'ja', 'la', 'que', 'se', 'so', 'ate', 'meu', 'minha', 'meus', 'minhas', 'nosso', 'nossa',
@@ -38,7 +42,8 @@ const LINKS = new Set([
   'quase', 'cerca', 'mais', 'menos', 'ou', 'torno', 'volta', 'qual', 'quais', 'quando', 'ele', 'ela', 'costuma', 'normalmente', 'geralmente',
   'mudei', 'mudou', 'mudar', 'muda', 'mude', 'trocar', 'troquei', 'corrigir', 'corrija', 'alterar', 'altera', 'altere', 'definir', 'passou', 'passa',
   'veio', 'vem', 'vir', 'deu', 'dar', 'chegou', 'fechou', 'virou', 'bateu', 'ficou', 'ficar', 'fica', 'ta', 'estava', 'tava', 'vai', 'ser', 'foi',
-  'tenho', 'temos', 'devo', 'preciso', 'pagar', 'vou', 'vamos', 'quero', 'queria', 'pretendo', 'posso', 'consigo', 'falta', 'pague', 'anterior', 'ultimo', 'ultima', 'alto', 'alta', 'caro', 'cara', 'baixo', 'baixa', 'pesada', 'salgada',
+  'tenho', 'temos', 'tem', 'ter', 'devo', 'preciso', 'precisamos', 'pagar', 'quitar', 'vou', 'vamos', 'quero', 'queria', 'pretendo', 'pretendemos', 'posso', 'consigo',
+  'falta', 'pague', 'nos', 'ainda', 'tambem', 'gente', 'anterior', 'ultimo', 'ultima', 'alto', 'alta', 'caro', 'cara', 'baixo', 'baixa', 'pesada', 'salgada',
   ...MONTHS, ...`${CLOSES}|${DUE}`.split('|'),
 ]);
 const DAY = '(\\d{1,2})(?:/\\d{1,2})?(?![\\d.,/]| ?(?:reais|x|vezes|dias|mil|%))';
@@ -58,7 +63,23 @@ function takeDays(command) {
   }, { closingDay: null, dueDay: null, rest: changed });
 }
 
-// "Fatura 1200 para o dia 10": sem dizer "vence", o dia de uma fatura a pagar é o vencimento.
+// "Fatura 800 dia 28", dito antes do dia 28, e "vou pagar a fatura sexta": o dia em que o dinheiro sai, que
+// pode não ser o do vencimento. "Cartão nubank dia 28", sem o valor, conta o dia do cartão.
+function takePayDate(text, command, today) {
+  if (!HAS_CARD.test(command) || DAY_WORDS.test(command)) {
+    return null;
+  }
+
+  const { ahead, date, due, hasDay, isDue, rest } = takeWhen(text, today, { isBill: true });
+  const said = normalizedCommand(rest);
+  const isPlan = TO_PAY.test(said);
+  const day = ahead ? due : isPlan && date === today && date;
+
+  // No dia 2, "fatura 800 dia 30" é um pagamento de dias atrás.
+  return day && hasDay && (isPlan || (takeAmount(said).value !== null && (isDue || !parsearGasto(text, today)))) ? { date: day, rest: said } : null;
+}
+
+// "Cartão dia 10": sem dizer "vence", é o dia do vencimento.
 function takeLooseDay(rest) {
   const match = rest.match(new RegExp(`\\bdia ${DAY}`));
 
@@ -90,16 +111,18 @@ function isPastInvoice(command, today) {
 // Lê o que a pessoa conta ou pergunta sobre o cartão: dias, fechamento e o valor da fatura.
 // Volta null quando sobra algo que não parece o nome de um cartão.
 function readCardTalk(text, today) {
-  const command = normalizedCommand(text).replace(EMPTY, '0');
-  const [, soon] = command.match(/\bvence (hoje|amanha)\b/) || [];
+  const typed = normalizedCommand(text).replace(EMPTY, '0');
+  const [, soon] = typed.match(/\bvence (hoje|amanha)\b/) || [];
 
-  if (PAID.test(command) || NOT_THE_TOTAL.test(command) || !ABOUT_CARD.test(command)) {
+  if (OTHER_TALK.test(typed) || NOT_THE_TOTAL.test(typed) || !ABOUT_CARD.test(typed)) {
     return null;
   }
 
+  const toPay = takePayDate(text, typed, today);
+  const command = toPay ? toPay.rest : typed;
   const isQuestion = /\?\s*$/.test(text) || ASKS.test(command);
   const best = BEST_DAY.test(command);
-  const hasWord = /\b(?:cartao|fatura)\b/.test(command);
+  const hasWord = HAS_CARD.test(command);
   const days = takeDays(command.replace(/\be o\b/g, 'o').replace(best ? /\b(?:melhor|comprar?|compras|compensa)\b/g : /$^/, ' '));
   const closed = /\b(?:fechou|virou)\b/.test(command) && takeDate(days.rest, today);
   const loose = days.dueDay || closed || !hasWord ? { day: null, rest: closed ? normalizedCommand(closed.rest) : days.rest } : takeLooseDay(days.rest);
@@ -115,11 +138,15 @@ function readCardTalk(text, today) {
     return null;
   }
 
-  // Só conta como valor da fatura o que a frase diz que é: "fatura 1200" sozinho é o pagamento.
-  const tells = hasWord ? [TELLS, FOR_DAY, /^(?:a )?minha fatura\b/].some((pattern) => pattern.test(command)) : nameTells || Boolean(days.dueDay);
+  // Só conta como valor da fatura o que a frase diz que é: "fatura 1200" sozinho é o pagamento. Ninguém paga zero.
+  const tells = hasWord
+    ? Boolean(toPay) || value === 0 || [TELLS, TO_PAY, /^(?:a )?minha fatura\b/].some((pattern) => pattern.test(command))
+    : nameTells || Boolean(days.dueDay);
 
-  // "Vou pagar a fatura dia 28" conta quando ela será paga, e não o dia em que o cartão vence.
-  const willPay = value === null && loose.day !== null && /\bpagar\b/.test(command);
+  // "Fatura 800 dia 18", dito no dia 20, é um pagamento, e não o dia em que o cartão vence.
+  if (value !== null && !tells && !closed && !days.closingDay && !days.dueDay) {
+    return null;
+  }
 
   return {
     amount: value !== null && tells && !HAS_THERE.test(command) ? value : null,
@@ -128,7 +155,7 @@ function readCardTalk(text, today) {
     closingDay: days.closingDay,
     // "Veio 1200" é a conta pronta. "Está em 1200" ainda pode crescer.
     hasClosed: Boolean(closed) || /\b(?:veio|fechada)\b/.test(command),
-    dueDay: days.dueDay || (willPay ? null : loose.day),
+    dueDay: days.dueDay || loose.day,
     // "Vence amanhã" pode ser só o fim de semana empurrando a data: não muda o dia já cadastrado.
     dueSoon: soon ? Number(addDaysIso(today, Number(soon === 'amanha')).slice(8)) : null,
     isPast: isPastInvoice(command, today),
@@ -138,7 +165,7 @@ function readCardTalk(text, today) {
     name,
     // "O roxinho veio 300" só é uma fatura para quem deu esse nome a um cartão.
     needsCard: !hasWord && !isBankName(name),
-    payDay: willPay ? loose.day : null,
+    payDate: toPay?.date || null,
     saysCard,
     wantsBestDay: best,
   };

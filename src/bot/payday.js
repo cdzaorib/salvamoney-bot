@@ -1,5 +1,6 @@
 'use strict';
 
+const { readFixedInvoice } = require('./card-bill-name');
 const { isoFrom, monthsBetween, parseIso, validDay } = require('./card-cycle');
 const { toCents } = require('./finance-utils');
 
@@ -17,8 +18,9 @@ function previousPayday(payday, day) {
   return isoFrom(year, monthIndex - 1, day);
 }
 
-// Vencimentos dos gastos fixos no período, incluindo o primeiro dia e excluindo o último.
-function fixedOccurrences(fixed, from, to) {
+// Vencimentos dos gastos fixos no período, incluindo o primeiro dia e excluindo o último. `cards` são os
+// cartões cadastrados, para reconhecer o apelido na conta fixa que é a fatura de um deles.
+function fixedOccurrences(fixed, from, to, cards = []) {
   const { year, monthIndex } = parseIso(from);
   const months = Array.from({ length: Math.max(monthsBetween(from, to) + 1, 0) }, (_, offset) => offset);
 
@@ -32,7 +34,7 @@ function fixedOccurrences(fixed, from, to) {
 
     const date = isoFrom(year, monthIndex + offset, day);
 
-    return date >= from && date < to ? [{ cat: item.cat || 'Outros', cents, date, desc: item.desc, id }] : [];
+    return date >= from && date < to ? [{ cat: item.cat || 'Outros', cents, date, desc: item.desc, id, ...readFixedInvoice(item.desc, cards) }] : [];
   }));
 }
 

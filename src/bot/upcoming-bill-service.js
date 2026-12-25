@@ -5,12 +5,13 @@ const { parsearParcelamento } = require('../expense-parser');
 const { YEARLY, nameMatches } = require('./annual-expense');
 const { isBillName, isMonthlyName } = require('./bill-names');
 const { ANY_BILL } = require('./bill-payment');
+const { invoiceOf } = require('./card-bill-name');
 const { parseIso } = require('./card-cycle');
 const { HABITS, detectarCategoria } = require('./categories');
 const { fixedCommand } = require('./command-builder');
 const { MONTH_NAMES } = require('./date-text');
 const { formatDateBr, formatShort, normalizedCommand, plainValue, toCents } = require('./finance-utils');
-const { fitOf, moneyLine, paidCommand, untilText } = require('./free-balance-service');
+const { afterBill, fitOf, moneyLine, paidCommand, untilText } = require('./free-balance-service');
 const { parseAmountAnswer } = require('./goals');
 const { billLine, billQuestion } = require('./monthly-bills');
 const { NODE, firstDay, payOneOffs, readOneOffs } = require('./one-off-bill');
@@ -55,6 +56,8 @@ function withIntro(intro, result) {
   return typeof result === 'string' ? `${intro}\n\n${result}` : { ...result, message: `${intro}\n\n${result.message}` };
 }
 
+const answerOf = (result) => (typeof result === 'string' ? { message: result } : result);
+
 function lineOf({ due, nome, todoMes, valor }) {
   return `• *${nome}*: ${amountOf({ valor })}, ${todoMes ? `todo dia ${parseIso(due).day}` : `para ${dayMonth(due)}`}`;
 }
@@ -74,10 +77,6 @@ function questionFor(bills) {
     : `De quanto é *${nome}*${due ? `, para ${dayMonth(due)}` : ''}? Responda só o valor, como *300*. Com ele eu já separo esse dinheiro.`;
 }
 
-function laterText({ semDia }) {
-  return `Vence depois ${semDia ? 'deste mês' : 'do próximo salário'}, então não mexe no que está livre agora.`;
-}
-
 // O que a conta faz com o dinheiro até o salário. Sem renda nem saldo, não há o que dizer.
 function verdict(balance, { due, valor }) {
   if (!balance) {
@@ -85,7 +84,7 @@ function verdict(balance, { due, valor }) {
   }
 
   if (due >= balance.pagamento) {
-    return laterText(balance);
+    return afterBill(balance, due);
   }
 
   const { isTight, left, lines } = fitOf(balance, { value: valor, verb: 'pagar' });
@@ -101,8 +100,9 @@ function verdict(balance, { due, valor }) {
 
 // Contas que ainda vão vencer, contadas em uma conversa. As de todo mês viram gasto fixo; as que se
 // pagam uma vez só (boleto, dentista) ficam guardadas aqui, com o dinheiro separado até o pagamento.
-// `limitFor` sugere um limite para o gasto do dia a dia e `register` roda um comando do bot.
-function createUpcomingBills({ balances, canCharge = false, dateUtils, financeData, limitFor, now = () => new Date(), register }) {
+// `limitFor` sugere um limite para o gasto do dia a dia e `register` roda um comando do bot. A fatura do
+// cartão tem o próprio lugar: `tellInvoice` guarda e `forgetInvoice` tira.
+function createUpcomingBills({ balances, canCharge = false, dateUtils, financeData, forgetInvoice, limitFor, now = () => new Date(), register, tellInvoice }) {
   const today = () => dateUtils.todayIso(now());
   const dueText = (due) => (due === today() ? 'é para hoje' : `${due < today() ? 'venceu em' : 'é para'} ${dayMonth(due)}`);
   const calculate = async (session, phone) => (await balances.calculate(session, phone)).balance;
@@ -125,13 +125,50 @@ function createUpcomingBills({ balances, canCharge = false, dateUtils, financeDa
     return open.find(({ desc }) => isSameName(desc, nome)) || open.find(({ desc }) => nameMatches(nome, desc)) || null;
   }
 
+  // ─── A FATURA DO CARTÃO ─────────────────────────────────
+  // Em "luz 120 e nubank 800 dia 28", os R$ 800 são da fatura. `others` são as outras contas.
+  async function splitInvoices(session, bills) {
+    const cards = Object.values((await financeData.read(sessionTag(session), 'cartoes')) || {}).filter((card) => card?.apelido);
+    const read = bills.map((bill) => ({ bill, card: invoiceOf(bill.nome, cards) }));
+
+    return {
+      invoices: read.filter(({ card }) => card !== null).map(({ bill: { due, hasDay = true, valor }, card }) => ({ name: card, payDate: hasDay ? due : null, valor })),
+      others: read.filter(({ card }) => card === null).map(({ bill }) => bill),
+    };
+  }
+
+  // Junto com outras contas só cabe uma pergunta, então a fatura que falta completar fica para depois.
+  async function tellInvoices(session, phone, invoices, { isOnly }) {
+    const answers = [];
+
+    for (const invoice of invoices) {
+      const told = answerOf(await tellInvoice(session, phone, { ...invoice, isOnly }));
+
+      if (isOnly) {
+        return told;
+      }
+
+      answers.push(told.pending ? `💳 A fatura, conte separado, com o cartão, o valor e o dia: *fatura ${invoice.name || 'Nubank'} ${plainValue(invoice.valor || 800)} dia 28*.` : told.message);
+    }
+
+    return { message: answers.join('\n') };
+  }
+
   function newId(index) {
     return `c${now().getTime().toString(36)}${index}${Math.random().toString(36).slice(2, 6)}`;
   }
 
   // Grava as contas completas e conta como fica o dinheiro. `troca` é a que muda de valor ou de dia.
-  async function save(session, phone, bills, { troca = null } = {}) {
+  async function save(session, phone, all, { troca = null } = {}) {
     const tag = sessionTag(session);
+    const { invoices, others: bills } = await splitInvoices(session, all);
+
+    if (invoices.length) {
+      const told = await tellInvoices(session, phone, invoices, { isOnly: all.length === 1 });
+
+      return bills.length ? withIntro(told.message, await save(session, phone, bills, { troca })) : told;
+    }
+
     const fixed = bills.filter((bill) => bill.todoMes && fixedOf(bill));
     const once = bills.filter((bill) => !fixed.includes(bill));
     const { open } = await load(tag);
@@ -157,7 +194,8 @@ function createUpcomingBills({ balances, canCharge = false, dateUtils, financeDa
 
     const balance = await calculate(session, phone);
     const [first] = bills;
-    const isNow = Boolean(balance) && bills.some(({ due }) => due < balance.pagamento);
+    const [soonest] = bills.map(({ due }) => due).sort();
+    const isNow = Boolean(balance) && soonest < balance.pagamento;
     const until = first.due === today() ? 'para pagar hoje' : `até ${first.due < today() ? 'você pagar' : dayMonth(first.due)}`;
     const single = isNow
       ? `📌 Separei *${amountOf(first)}* para *${first.nome}*, ${until}.`
@@ -165,7 +203,7 @@ function createUpcomingBills({ balances, canCharge = false, dateUtils, financeDa
 
     return [
       ...(bills.length > 1 ? [`📌 *${bills.length} contas anotadas*`, ...bills.map((bill) => lineOf({ ...bill, todoMes: fixed.includes(bill) }))] : [single]),
-      balance ? (isNow ? moneyLine : laterText)(balance) : 'Quando você me contar seu saldo ou salário, eu já desconto esse valor.',
+      balance ? afterBill(balance, soonest) : 'Quando você me contar seu saldo ou salário, eu já desconto esse valor.',
       whenPaid(once[0] || first),
     ].filter(Boolean).join('\n');
   }
@@ -337,7 +375,15 @@ function createUpcomingBills({ balances, canCharge = false, dateUtils, financeDa
     };
   }
 
-  async function propose(session, phone, { bills, kind }, { isAsked = false, isOnce = false, notes = [], past = null } = {}) {
+  async function propose(session, phone, { bills: all, kind }, options = {}) {
+    const { invoices, others: bills } = await splitInvoices(session, all);
+    const told = invoices.length ? await tellInvoices(session, phone, invoices, { isOnly: all.length === 1 }) : null;
+    const answered = bills.length ? await proposeBills(session, phone, { bills, kind }, options) : null;
+
+    return told && answered ? withIntro(told.message, answered) : told || answered;
+  }
+
+  async function proposeBills(session, phone, { bills, kind }, { isAsked = false, isOnce = false, notes = [], past = null }) {
     if (bills.length > 1) {
       return await severalBills(session, phone, { bills, kind }, { isAsked, isOnce, past });
     }
@@ -435,6 +481,12 @@ function createUpcomingBills({ balances, canCharge = false, dateUtils, financeDa
   // "Separar 300 para o boleto" guarda para pagar. "Para a viagem" é economia, e "para o mercado", um limite.
   async function keepFor(session, phone, { bills, isDone, isSaving }) {
     const [{ due, nome, valor }] = bills;
+
+    // "Separar 800 para o cartão" fala da fatura. "Guardei 500 para a fatura" é dinheiro guardado.
+    if (!isSaving && (await splitInvoices(session, bills)).invoices.length) {
+      return await propose(session, phone, { bills, kind: 'deve' }, { isAsked: true });
+    }
+
     const [goals, annual] = await financeData.readAll(sessionTag(session), ['metas', 'despesasAnuais']);
     const isPlanned = Boolean(nome) && [goals, annual].flatMap((node) => Object.values(node || {})).some((plan) => plan?.nome && nameMatches(nome, plan.nome));
     const isDue = isSaving
@@ -478,11 +530,21 @@ function createUpcomingBills({ balances, canCharge = false, dateUtils, financeDa
       };
     }
 
-    if (found.length) {
+    const [invoice] = !found.length && nome ? (await splitInvoices(session, [{ nome }])).invoices : [];
+
+    if (found.length || invoice) {
       // "Apagar boleto" também pode ser o gasto que ela anotou com esse nome.
       const isExpense = !saidBill && (await financeData.listExpenses(tag, { from: `${today().slice(0, 7)}-01`, to: today() })).some(({ desc }) => isCalled(desc));
 
-      return isExpense ? null : await takeOut(session, phone, found[0]);
+      if (!invoice) {
+        return isExpense ? null : await takeOut(session, phone, found[0]);
+      }
+
+      const forgotten = isExpense ? null : await forgetInvoice(session, phone, invoice.name);
+
+      if (forgotten) {
+        return forgotten;
+      }
     }
 
     if (!isToPay || !nome) {
@@ -537,7 +599,7 @@ function createUpcomingBills({ balances, canCharge = false, dateUtils, financeDa
   // Se ainda falta algo, pergunta. Se não, guarda.
   async function complete(session, phone, bills, { troca = null } = {}) {
     return bills.every(isComplete)
-      ? { clear: true, message: await save(session, phone, bills, { troca }) }
+      ? { clear: true, ...answerOf(await save(session, phone, bills, { troca })) }
       : { message: questionFor(bills), pending: { acao: ACTION, contas: bills, espera: 'dado', ...(troca ? { troca } : {}) } };
   }
 

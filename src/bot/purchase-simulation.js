@@ -199,7 +199,7 @@ function createPurchaseSimulation({ annual, balances, dateUtils, financeData, no
     const invoice = command.nextMonth ? null : firstInvoice(cards.length ? cards : [settingsFromDue(validDay(profile.vencimentoCartao))], today);
     const startsNow = !command.nextMonth && !(invoice?.due >= balance.pagamento);
     const start = startsNow ? current : invoice ? `${invoice.due.slice(0, 7)}-01` : addMonthsIso(current, 1);
-    const habit = monthlyHabit({ expenses: expenses.filter(({ parcelaId }) => !parcelaId), fixed: fixed || {}, today });
+    const habit = monthlyHabit({ cards, expenses: expenses.filter(({ parcelaId }) => !parcelaId), fixed: fixed || {}, today });
     const fixedCents = sum(Object.values(fixed || {}).filter(Boolean));
     const usual = command.expenses ?? habit?.cents ?? null;
     const daily = usual === null ? 0 : Math.round(Math.max(usual - fixedCents, 0) / 30);

@@ -31,7 +31,7 @@ test('os dias do cartão são lidos em qualquer ordem', () => {
     ['mudei o vencimento do nubank do dia 10 para dia 20', { closingDay: null, dueDay: 20, label: 'Nubank' }],
     ['minha fatura vence dia 5', { closingDay: null, dueDay: 5, label: '' }],
     ['meu cartão c6 vence dia 17', { closingDay: null, dueDay: 17, label: 'C6' }],
-    ['fatura 1200 para o dia 10', { closingDay: null, dueDay: 10, label: '' }],
+    ['cartão nubank dia 28', { closingDay: null, dueDay: 28, label: 'Nubank' }],
   ], read('closingDay', 'dueDay', 'label'));
 
   assert.equal(readCardTalk('nubank vence dia 45', TODAY).isValid, false);
@@ -72,10 +72,24 @@ test('o valor da fatura que ainda vai ser paga é separado do pagamento e da com
 
 test('o dia em que a pessoa vai pagar não muda o vencimento do cartão', () => {
   each([
-    ['vou pagar a fatura dia 28', { amount: null, dueDay: null, name: '', payDay: 28 }],
-    ['vou pagar a fatura do nubank dia 28', { amount: null, dueDay: null, name: 'nubank', payDay: 28 }],
-    ['minha fatura vence dia 28', { amount: null, dueDay: 28, name: '', payDay: null }],
-  ], read('amount', 'dueDay', 'name', 'payDay'));
+    ['vou pagar a fatura dia 28', { amount: null, dueDay: null, name: '', payDate: '2026-09-28' }],
+    ['vou pagar a fatura do nubank dia 28', { amount: null, dueDay: null, name: 'nubank', payDate: '2026-09-28' }],
+    ['vou pagar a fatura amanhã', { amount: null, dueDay: null, name: '', payDate: '2026-09-26' }],
+    ['fatura 1200 para o dia 10', { amount: 1200, dueDay: null, name: '', payDate: '2026-10-10' }],
+    ['fatura do nubank 800 dia 28', { amount: 800, dueDay: null, name: 'nubank', payDate: '2026-09-28' }],
+    ['fatura 800 dia 18', null],
+    ['minha fatura vence dia 28', { amount: null, dueDay: 28, name: '', payDate: null }],
+  ], read('amount', 'dueDay', 'name', 'payDate'));
+});
+
+test('a fatura zerada é entendida de vários jeitos', () => {
+  each([
+    ['minha fatura está zerada', { amount: 0, name: '' }],
+    ['fatura zerada', { amount: 0, name: '' }],
+    ['fatura do nubank zerada', { amount: 0, name: 'nubank' }],
+    ['zerar a fatura do nubank', { amount: 0, name: 'nubank' }],
+    ['a fatura do nubank zerou', { amount: 0, name: 'nubank' }],
+  ], read('amount', 'name'));
 });
 
 test('sem dizer "fatura", só o nome de um banco dispensa ter o cartão cadastrado', () => {

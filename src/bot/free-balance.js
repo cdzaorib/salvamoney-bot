@@ -4,9 +4,10 @@ const { samePayee } = require('../bank/bill-kinds');
 const { daysBetween, isBillDescription } = require('../bank/classify');
 const { isCardPurchase, isPendingChargeCommitment } = require('../services/transaction-store');
 const { paysBill, unpaidBills } = require('./bill-payment');
-const { cardBills, unnotedBills, unseenPayments } = require('./card-bills');
+const { invoiceOf, isSameInvoice } = require('./card-bill-name');
+const { cardBills, invoicePayments, unnotedBills, unseenPayments } = require('./card-bills');
 const { addDaysIso, addMonthsIso } = require('./card-cycle');
-const { toCents } = require('./finance-utils');
+const { fromCents, toCents } = require('./finance-utils');
 const { savedTowardsGoal } = require('./month-goal');
 const { payOneOffs } = require('./one-off-bill');
 const { fixedOccurrences } = require('./payday');
@@ -172,22 +173,23 @@ function freeBalance({
   }
 
   const fromIncome = base.tipo === 'renda';
-  const inCycle = expenses.filter(({ date }) => date >= previousPayday);
   const hasBankCard = (bank?.accounts || []).some(({ kind }) => kind === 'CREDIT');
   // Sem saldo, a compra no cartão já foi descontada da renda no dia em que aconteceu.
   const hasBills = !fromIncome && (hasBankCard || cards.length > 0 || Boolean(dueDay));
   const since = unpaidSince(base, { previousPayday, today });
-  const occurrences = (from, to) => fixedOccurrences(fixed, from, to).map((bill) => ({ ...bill, recebedor: recebedores[bill.id] }));
+  const occurrences = (from, to) => fixedOccurrences(fixed, from, to, cards).map((bill) => ({ ...bill, recebedor: recebedores[bill.id] }));
   const paidOnce = payOneOffs(avulsas, expenses, { monthly: occurrences, today });
   const owed = avulsas.filter((bill) => !paidOnce.has(bill));
   const payers = new Set(avulsas.map((bill) => paidOnce.get(bill)));
   // O gasto que pagou o boleto não é também o pagamento de uma conta do mês com o mesmo valor.
   const others = expenses.filter((expense) => !payers.has(expense));
-  const due = unpaidBills(occurrences(since, payday), others);
+  // Pagar a fatura não é um gasto, mas paga a conta de quem cadastrou "fatura do Nubank 800 todo dia 10".
+  const paid = [...others, ...invoicePayments(bank, payments).map(({ cents, date, desc }) => ({ date, desc, pagaFatura: true, value: fromCents(cents) }))];
+  const due = unpaidBills(occurrences(since, payday), paid);
   const upcoming = extras.filter(({ date }) => date < payday);
   // A mensalidade no cartão sai junto com a fatura, não do saldo de agora.
   const onCard = hasBills ? [
-    ...due.filter((item) => !isBillDescription(item.desc) && lastOnCard(item, expenses, today)),
+    ...due.filter((item) => item.fatura === null && lastOnCard(item, expenses, today)),
     ...upcoming.filter(({ noCartao }) => noCartao),
   ] : [];
   const spent = billExpenses(expenses, { isSeen, today });
@@ -206,13 +208,10 @@ function freeBalance({
     ...told.filter((bill) => !bills.includes(bill)),
     ...(fromIncome && !notesCard && !told.length ? payments.filter(({ date }) => date >= previousPayday && date <= today) : []),
   ];
-  const pending = due.filter((item) => {
-    if (isBillDescription(item.desc)) {
-      return ![...bills, ...told].some(({ tipo }) => tipo === 'fatura') && (fromIncome ? !inCycle.some(isCardPurchase) : !hasBankCard);
-    }
-
-    return !onCard.includes(item);
-  });
+  // A fatura cadastrada como conta fixa é uma estimativa: vale só enquanto não se sabe o valor certo.
+  const isKnown = ({ fatura, isEstimate }) => fatura !== null && ((isEstimate && (fromIncome ? notesCard : hasBankCard)) ||
+    [...bills, ...told].some(({ desc, tipo }) => tipo === 'fatura' && (isEstimate || invoiceOf(desc)) && isSameInvoice(desc, fatura)));
+  const pending = due.filter((item) => !onCard.includes(item) && !isKnown(item));
   const scheduled = expenses.filter((expense) => expense.date > today && expense.date < payday &&
     !isPendingChargeCommitment(expense) && (fromIncome || !isCardPurchase(expense)));
   const charges = expenses.filter((expense) => isPendingChargeCommitment(expense) && expense.date < payday);
@@ -223,7 +222,7 @@ function freeBalance({
   const oneOffs = owed.map((bill) => ({ ...commitment('conta')(bill), avulsa: true, id: bill.id }));
   const contas = [
     ...bills,
-    ...(base.tipo === 'banco' ? overdueBills(occurrences(addDaysIso(today, -OVERDUE_DAYS), since), others, isSeen) : []).map(commitment('conta')),
+    ...(base.tipo === 'banco' ? overdueBills(occurrences(addDaysIso(today, -OVERDUE_DAYS), since), paid, isSeen) : []).map(commitment('conta')),
     ...pending.filter(({ date }) => !fromIncome || date >= today).map(commitment('conta')),
     ...oneOffs.filter(({ date }) => date < payday),
     ...scheduled.map((expense) => ({ ...expenseItem()(expense), anotada: true })),

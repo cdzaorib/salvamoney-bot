@@ -41,7 +41,7 @@ const LOOSE_END = /[\s,:]+(?:(?:que |e )?venc(?:e|em|er|endo)|para|pra|pro|em|at
 const OTHER_SUBJECT = new RegExp(`\\?\\s*$|\\b(?:${[
   'receb\\w*', 'ganh(?:o|a|ei|ar|amos)', 'guard(?:o|ar|ei|ado|ando)', 'junt(?:o|ar|ei|ando)', 'econom\\w*', 'poup\\w*', 'invest\\w*', 'aplic\\w*', 'salarios?', 'saldo',
   'sobr(?:a|ou|am|ar)', 'limites?', 'teto', 'metas?', 'emprest(?:ei|ar|ou)', '(?:para|pra) (?:gastar|investir)', 'quant[oa]s?', 'quando', 'qua(?:l|is)', 'simul\\w*',
-  'chega', 'entra', 'cabe', 'cartao', '\\d{1,2} ?x', 'vezes', 'paguei', 'pagamos', 'gastei', 'comprei', 'quitei',
+  'chega', 'entra', 'cabe', '\\d{1,2} ?x', 'vezes', 'paguei', 'pagamos', 'gastei', 'comprei', 'quitei',
   '(?:todo|cada|por|ao) (?:santo )?(?:dia|semana|mes|ano)', 'todos os (?:dias|meses)', 'mensa(?:l|is|lmente)',
 ].join('|')})\\b`);
 const A_BILL = /^(?:(?:um|uma|o|a|outro|outra|mais um|mais uma|minha|meu) )?(?:conta|d[ií]vida|presta[cç][aã]o|parcela)\b/i;
@@ -130,8 +130,9 @@ function readUpcoming(value, today) {
   }
 
   const bills = readParts(text, today, { isDuty, isPlan: isDuty || ['costuma', 'gasta'].includes(kind) });
-  // A fatura do cartão tem o próprio lugar, com o valor de cada cartão.
-  const isClear = bills?.every(({ due, nome, valor }) => !isBillDescription(nome) && (nome || isDuty) && (valor || (isBill && due)));
+  // "Vou pagar o dentista 200 no cartão" não tira dinheiro da conta nesse dia.
+  const isOnCard = /\bcartao\b/.test(normalizeText(text)) && (kind === 'gasta' || !bills?.some(({ nome }) => isBillDescription(nome)));
+  const isClear = !isOnCard && bills?.every(({ due, nome, valor }) => (nome || isDuty) && (valor || (isBill && due)));
 
   return isClear ? { bills: bills.map((bill) => ({ ...bill, nome: bill.nome || NO_NAME })), kind } : null;
 }
@@ -250,7 +251,7 @@ const ASIDE = /\s*\b(?:separad|reservad|guardad)[oa]s?\b/i;
 const ASIDE_START = new RegExp(`^(?:(?:${MONEY_TEXT})(?: reais)?(?! n[oa] )(?=\\s|$)|(?:(?:um |o )?dinheiro )?(?:para|pra|pro) )`, 'i');
 const REMOVE = /^(?:(?:pode|quero|vou) )?(?:apagar?|apague|remover?|remova|excluir?|exclua|deletar?|delete|tirar?|tire|cancelar?|cancele|desmarcar?|desmarque) (?:(?:as?|os?|ess[ae]|aquel[ae]|minhas?|meus?) )?(?:(contas?)( (?:a|para|pra) pagar| avulsas?)?(?: d[eoa])?(?= |$) ?)?(.*)$/;
 // "Apagar meta viagem" e "remover cartão Nubank" têm o próprio comando.
-const OTHER_THING = /^(?:(?:d[aeo]s?|[oa]s?|minhas?|meus?) )*(?:metas?|cart(?:ao|oes)|categorias?|regras?|amig\w+|alertas?|limites?|gastos?|compras?|fixos?|assinaturas?|cobrancas?|divis(?:ao|oes)|despesas?|parcelas?|faturas?|salarios?|renda|orcamentos?|ac(?:ao|oes)|dados|historico|ultim[oa]s?|tudo|tod[oa]s?)\b/;
+const OTHER_THING = /^(?:(?:d[aeo]s?|[oa]s?|minhas?|meus?) )*(?:metas?|cart(?:ao|oes)|categorias?|regras?|amig\w+|alertas?|limites?|gastos?|compras?|fixos?|assinaturas?|cobrancas?|divis(?:ao|oes)|despesas?|parcelas?|salarios?|renda|orcamentos?|ac(?:ao|oes)|dados|historico|ultim[oa]s?|tudo|tod[oa]s?)\b/;
 const GIVE_UP = /^(?:eu )?nao (?:vou|preciso|precisarei|quero|tenho)(?: mais)?(?: ter)?(?: que| de)?(?: mais)? pagar(?: mais)? (?:(?:as?|os?|ess[ae]|aquel[ae]|minhas?|meus?) )?(?:contas? d[eoa] )?(.+)$/;
 
 function setAside(text, today) {
@@ -289,9 +290,8 @@ function parseBillCommand(value, today) {
 
   if (added !== undefined) {
     const bills = added ? readParts(added, today, { isDuty: true, isPlan: true }) : [];
-    const isClear = bills?.every(({ nome }) => !isBillDescription(nome));
 
-    return isClear ? { action: 'add', bills: bills.map((item) => ({ ...item, nome: item.nome || NO_NAME })), isOnce: /\bavulsas?\b/i.test(text) } : null;
+    return bills && { action: 'add', bills: bills.map((item) => ({ ...item, nome: item.nome || NO_NAME })), isOnce: /\bavulsas?\b/i.test(text) };
   }
 
   if (dropped) {

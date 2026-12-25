@@ -85,7 +85,7 @@ const ANOTHER_AMOUNT = /(?:^|\s)(?:e|mais|\+)\s+(?:R\$\s*)?\d|,\s+(?:R\$\s*)?\d/
 // "mercado 50, uber 20 e feira" é uma lista, não o nome de um lugar.
 const LIST_LEFTOVER = /\D\d.*(?:,| e ).|(?:,| e ).*\d/i;
 // "No débito" e "no pix" dizem como foi pago, não onde. No cartão, o dinheiro só sai na fatura.
-const PAYMENT = /(?:^|\s)(?:(?:n[oa]|em|com o|pelo|via)\s+(?:(cart[aã]o\s+de\s+d[eé]bito|d[eé]bito|pix|dinheiro|esp[eé]cie)|(cart[aã]o(?:\s+de\s+cr[eé]dito)?|cr[eé]dito(?!\s+d[eoa]\b)))(?=\s|$)|(?<!\bd[eoa]\s)(?:(d[eé]bito|pix)|(cr[eé]dito))$|[aà]\s+vista(?=\s|$))/i;
+const PAYMENT = /(?:^|\s)(?:(?:n[oa]|em|com(?:\s+o)?|pelo|via)\s+(?:(cart[aã]o\s+de\s+d[eé]bito|d[eé]bito|pix|dinheiro|esp[eé]cie)|(cart[aã]o(?:\s+de\s+cr[eé]dito)?|cr[eé]dito(?!\s+d[eoa]\b)))(?=\s|$)|(?<!\bd[eoa]\s)(?:(d[eé]bito|pix)|(cr[eé]dito))$|[aà]\s+vista(?=\s|$))/i;
 
 function cleanText(text) {
   return text
@@ -146,9 +146,16 @@ function amountAndName(text, isExplicit) {
   return middle ? { desc: `${itemName(middle[1])} ${middle[3]}`, valor: parseMoney(middle[2]) } : null;
 }
 
+// "Passei o cartão no mercado 300" e "usei 300 do cartão" são compras no cartão. O de outra pessoa, não.
+const ITS_CARD = 'cart[aã]o\\b(?!\\s+d[aeo]s?\\s+(?!cr[eé]dito|d[eé]bito))';
+const USED_CARD = [
+  [new RegExp(`^(?:passei|usei)\\s+(?:n?o\\s+(?:meu\\s+)?|meu\\s+)(?=${ITS_CARD})`, 'i'), 'gastei no '],
+  [new RegExp(`^usei\\s+((?:uns\\s+)?(?:${MONEY})(?:\\s+reais)?)\\s+[nd]o\\s+(?:meu\\s+)?(?=${ITS_CARD})`, 'i'), 'gastei $1 no '],
+];
+
 // O verbo do começo da frase e o resto dela. "Anota aí 20 de uber, por favor" fica só com "20 de uber".
 function readVerb(text) {
-  const opened = String(text || '').trim().replace(OPENING, '');
+  const opened = USED_CARD.reduce((said, [pattern, meaning]) => said.replace(pattern, meaning), String(text || '').trim().replace(OPENING, ''));
   const [verb = ''] = opened.match(SPENT) || [];
   const said = opened.slice(verb.length);
 

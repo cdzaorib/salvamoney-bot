@@ -1,6 +1,6 @@
 'use strict';
 
-const { isPendingChargeCommitment } = require('../services/transaction-store');
+const { isCardPurchase, isPendingChargeCommitment } = require('../services/transaction-store');
 const { unpaidBills } = require('./bill-payment');
 const { addMonthsIso } = require('./card-cycle');
 const { toCents } = require('./finance-utils');
@@ -42,7 +42,7 @@ function sameStretch(previous, today) {
   return isComplete(previous) ? previous.filter(({ date }) => !date || String(date).slice(8, 10) <= today.slice(8, 10)) : [];
 }
 
-function monthSpending(expenses, fixed, month) {
+function monthSpending(expenses, { cards, fixed, month }) {
   const next = addMonthsIso(month, 1);
   const paid = expenses.filter((expense) => expense.date >= month && expense.date < next && !isPendingChargeCommitment(expense));
 
@@ -50,17 +50,19 @@ function monthSpending(expenses, fixed, month) {
     return null;
   }
 
-  // Conta fixa que ficou sem anotar também saiu do bolso.
+  const notesCard = paid.some(isCardPurchase);
+
+  // Conta fixa que ficou sem anotar também saiu do bolso. A da fatura, não: as compras do cartão já contam.
   return [
     ...paid.map(({ cat, value }) => ({ cat: cat || 'Outros', cents: toCents(value) })),
-    ...unpaidBills(fixedOccurrences(fixed, month, next), paid).map(({ cat, cents }) => ({ cat, cents })),
+    ...unpaidBills(fixedOccurrences(fixed, month, next, cards), paid).filter(({ isEstimate }) => !(isEstimate && notesCard)).map(({ cat, cents }) => ({ cat, cents })),
   ];
 }
 
 // Gasto médio por mês, pelos últimos meses fechados. Null quando ainda não dá para saber.
-function monthlyHabit({ expenses, fixed = {}, today }) {
+function monthlyHabit({ cards = [], expenses, fixed = {}, today }) {
   const current = `${today.slice(0, 7)}-01`;
-  const months = Array.from({ length: MONTHS }, (_, index) => monthSpending(expenses, fixed, addMonthsIso(current, -1 - index)))
+  const months = Array.from({ length: MONTHS }, (_, index) => monthSpending(expenses, { cards, fixed, month: addMonthsIso(current, -1 - index) }))
     .filter(Boolean);
 
   if (!months.length) {

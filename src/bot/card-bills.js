@@ -251,13 +251,16 @@ function cycleOf(reading, settings, payments) {
   return closed && closed.vencimento >= reading.date && !isPaid ? closed : computeCycle(settings, reading.date);
 }
 
-// A fatura de que a pessoa falou, se vence no período, e as compras que vieram depois dessa leitura.
+// A fatura de que a pessoa falou, se sai do bolso no período, e as compras que vieram depois dessa leitura.
+// `date` é o dia do vencimento ou aquele em que ela disse que vai pagar.
 function readInvoice({ nome, reading, rows, settings }, { from, names, payday, payments }) {
   const paid = payments.filter(({ desc }) => isAbout(desc, nome) || !(isFromOtherCard(desc, names) || names.some((name) => isAbout(desc, name))));
   const cycle = reading && settings && cycleOf(reading, settings, paid);
+  const date = cycle && (reading.pagarEm || cycle.vencimento);
 
-  return cycle && cycle.vencimento >= from && cycle.vencimento < payday ? {
+  return cycle && date >= from && date < payday ? {
     ...cycle,
+    date,
     later: rows.filter(({ anotada, date, em, parcela }) => anotada && !parcela && date < cycle.fechamento &&
       (date > reading.date || (date === reading.date && Date.parse(em) > Date.parse(reading.em)))),
   } : null;
@@ -265,12 +268,22 @@ function readInvoice({ nome, reading, rows, settings }, { from, names, payday, p
 
 // O que a pessoa leu no aplicativo do cartão vale mais do que a soma das compras anotadas, que pode ter
 // falhas. Depois dessa leitura, só entra o que aconteceu mais tarde.
-function withReading(bills, card, period) {
-  const { fechamento, later, vencimento } = readInvoice(card, period) || {};
+function withReading(bills, card, { payday, today, ...period }) {
+  const { date, fechamento, later, vencimento } = readInvoice(card, { ...period, payday }) || {};
 
-  return vencimento ? [...bills.filter(({ date }) => date !== vencimento), {
-    ...openBill(later, { date: vencimento, fechamento, paidCents: -card.reading.cents, today: period.today }), lida: card.reading,
-  }] : bills;
+  if (!vencimento) {
+    return bills;
+  }
+
+  const told = (rows, due, cents) => ({ ...openBill(rows, { date: due, fechamento, paidCents: -cents, today }), lida: card.reading });
+  // Quem vai pagar antes paga o que já contou. O que comprar depois fica para o vencimento.
+  const isEarly = date < vencimento;
+
+  return [
+    ...bills.filter((bill) => bill.date !== vencimento),
+    told(isEarly ? [] : later, date, card.reading.cents),
+    ...(isEarly && later.length && vencimento < payday ? [told(later, vencimento, 0)] : []),
+  ];
 }
 
 // Sem dizer o cartão, a pessoa fala do que ela sempre usa. O banco conectado já sabe o valor certo.
@@ -311,6 +324,11 @@ function unconfirmedPayments(bank) {
     .map(({ cents, date, description }) => ({ cents, date, desc: description }));
 }
 
+// Todo pagamento de fatura que se conhece fora do cartão conectado: o que a pessoa avisou e o que saiu da conta.
+function invoicePayments(bank, payments) {
+  return [...unseenPayments(payments, bank), ...unconfirmedPayments(bank)];
+}
+
 // Cada pagamento baixa uma fatura só: a do cartão citado ou, sem citar nenhum, a de mesmo valor e
 // depois a que vence primeiro. Valor maior que o da fatura já fechada é de outro cartão.
 function settle(bills, payments, names) {
@@ -348,11 +366,11 @@ function unnotedBills({ from, payday, payments = [], spent = [], ...data }) {
   const all = cardsWithRows(data);
   const names = all.map(({ nome }) => nome);
   const told = all.flatMap((card) => {
-    const { fechamento, later, vencimento } = readInvoice(card, { from, names, payday, payments: [...payments, ...spent] }) || {};
+    const { date, fechamento, later, vencimento } = readInvoice(card, { from, names, payday, payments: [...payments, ...spent] }) || {};
     const isNoted = (row) => !later.includes(row) && computeCycle(card.settings, row.date).vencimento === vencimento;
 
     return vencimento
-      ? [{ anotadoCents: signedTotal(card.rows.filter(isNoted)), cents: card.reading.cents, date: vencimento, fechamento, lida: card.reading, nome: card.nome }]
+      ? [{ anotadoCents: signedTotal(card.rows.filter(isNoted)), cents: card.reading.cents, date, fechamento, lida: card.reading, nome: card.nome }]
       : [];
   });
 
@@ -370,7 +388,7 @@ function unnotedBills({ from, payday, payments = [], spent = [], ...data }) {
 function cardBills({ bank = null, payday, payments = [], today, since = today, ...data }) {
   const all = cardsWithRows({ ...data, bank, today });
   const names = all.map(({ nome }) => nome);
-  const loose = [...unseenPayments(payments, bank), ...unconfirmedPayments(bank)];
+  const loose = invoicePayments(bank, payments);
   const period = { bankRows: bank?.rows || [], from: addDaysIso(today, -LATE_PAYMENT_DAYS), names, payday, payments: loose, since, today };
   const bills = all.flatMap((card) => billsOf(card, period).map((bill) => ({
     ...bill, atrasada: bill.atrasada || (bill.date < today && bill.date >= since), nome: card.nome,
@@ -390,4 +408,4 @@ function cardBills({ bank = null, payday, payments = [], today, since = today, .
   };
 }
 
-module.exports = { NO_CARD, cardBills, isAbout, isSameCard, settingsFromDue, unnotedBills, unseenPayments };
+module.exports = { NO_CARD, cardBills, invoicePayments, isAbout, isSameCard, settingsFromDue, unnotedBills, unseenPayments };

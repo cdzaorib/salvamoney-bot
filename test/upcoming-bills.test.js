@@ -71,7 +71,7 @@ test('um comando com o dia por vir continua sendo o mesmo comando', async () => 
 
   assert.match(reply, /Não guardo número do cartão/);
   assert.doesNotMatch(reply, /5502|7890/);
-  assert.match(await chat.say(ana, 'fatura 1200 para o dia 10'), /Fatura: \*R\$ 1\.200\*, vence em 10\/01/);
+  assert.match(await chat.say(ana, 'fatura 1200 para o dia 10'), /Fatura: \*R\$ 1\.200\*, para pagar em 10\/01/);
   assert.match(await chat.say(ana, '3000 todo dia 5'), /é o seu salário ou uma conta\?/);
   assert.equal(expenses(chat).length, 0);
 });

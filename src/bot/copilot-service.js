@@ -38,6 +38,7 @@ const { createWeeklyClosingService } = require('./weekly-closing-service');
 
 const PENDING_TYPE = 'copiloto';
 const PENDING_MINUTES = 30;
+const CANCEL_CSV = /^cancel(?:ar?|e) (?:a |essa )?fatura$/;
 const SAVED_ALONE = /^(?:guardei|economizei|poupei|juntei)(?: (?:um |uma )?(?:dinheir\w+|pouco|grana|valor|algo))?$/;
 // Nestas perguntas o "não" também grava: a fatura vira gasto, as compras ficam separadas, a pessoa não tem dívida.
 const NO_SAVES = new Set(['fatura_manual', 'investir', 'revisar']);
@@ -120,7 +121,7 @@ function createCopilotService({
     now,
   });
   const toldInvoices = createToldInvoiceService({
-    balances, canSaveCards: features.cards === true, dateUtils, financeData, now, registerExpense,
+    askAmount: expenseGuard.askMissing, balances, canSaveCards: features.cards === true, dateUtils, financeData, now, registerExpense,
   });
   const purchases = createPurchaseSimulation({ annual, balances, dateUtils, financeData, now });
   const spending = createSpendingView({ dateUtils, financeData, loadSituation, now });
@@ -128,7 +129,8 @@ function createCopilotService({
   const bills = createMonthlyBills({ dateUtils, financeData, now, register: runElsewhere });
   const suggestions = createSuggestions({ canSpend: balances.process, dateUtils, now });
   const upcoming = createUpcomingBills({
-    balances, canCharge: features.splits === true && features.friends === true, dateUtils, financeData, limitFor: bills.limitFor, now, register: runElsewhere,
+    balances, canCharge: features.splits === true && features.friends === true, dateUtils, financeData, forgetInvoice: toldInvoices.forget,
+    limitFor: bills.limitFor, now, register: runElsewhere, tellInvoice: toldInvoices.tellBill,
   });
   const panelAccess = createPanelAccess({ baseUrl: panelUrl, db, firebaseOps, getSession, now });
   const panel = createPanelService({
@@ -226,12 +228,13 @@ function createCopilotService({
 
       return yes ? { clear: true, ...await bankSync.confirm(session, phone, pending) } : null;
     },
-    async fatura_csv(phone, session, pending, { no, yes }) {
-      return yes || no
+    async fatura_csv(phone, session, pending, { no, text, yes }) {
+      return yes || no || CANCEL_CSV.test(normalizedCommand(text))
         ? await invoices.process(session, phone, `${yes ? 'confirmar' : 'cancelar'} fatura ${pending.codigo}`)
         : null;
     },
     fatura_manual: async (phone, session, pending, answer) => await expenseGuard.replyBill(session, pending, answer),
+    fatura_repetida: async (phone, session, pending, answer) => await expenseGuard.replyRepeated(session, pending, answer),
     async fechamento(phone, session, pending, { no, yes }) {
       if (no) {
         return { clear: true, message: 'Tudo bem. Quando quiser, envie *revisar*.' };

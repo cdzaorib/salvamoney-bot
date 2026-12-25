@@ -30,9 +30,10 @@ const PAYMENT = '(?:pagamento|pagto|pgto|pag|paga|debito|deb|quitacao)';
 const BILL_CARD = /\bcart(?:ao|oes)?(?: de)? cred(?:ito)?\b|\bfat(?:ura)?s? (?:do |de |da )?cart(?:ao)?\b|\bcredit card payment\b/;
 const BILL_ALONE = new RegExp(`^(?:${PAYMENT}\\s+)?(?:efetuado |automatico |antecipado |online )?(?:de |da )?fatura(?: (?:efetuado|automatico|paga))?$`);
 const BILL_PAYMENT = new RegExp(`\\b${PAYMENT}\\b.*\\bfat(?:ura)?\\b|\\bfatura paga\\b`);
-// "Parte da fatura de setembro" e "o mínimo do cartão" ainda são a fatura.
+// "Parte da fatura de setembro", "o mínimo do cartão" e "conta do cartão" ainda são a fatura.
 const BILL_WORDS = new RegExp(`\\b(?:${[
-  'faturas?', 'cart(?:ao|oes)', 'credito', 'boleto', 'd?[aeo]s?', 'n[ao]', 'meu', 'minha', 'valor', 'minimo', 'total', 'parcial', 'parte', 'resto', 'restante', 'metade', 'tod[ao]', 'inteir[ao]',
+  'faturas?', 'cart(?:ao|oes)', 'credito', 'boletos?', 'contas?', 'pagamentos?', 'pagto', 'pgto', 'pagando', 'quitacao', 'debito automatico',
+  'd?[aeo]s?', 'n[ao]', 'meu', 'minha', 'valor', 'minimo', 'total', 'parcial', 'parte', 'resto', 'restante', 'metade', 'tod[ao]', 'inteir[ao]',
   'mes', 'd?est[ea]', 'd?ess[ea]', 'atual', 'passad[ao]', 'anterior', 'atrasad[ao]', 'vencid[ao]', 'abert[ao]', 'fechad[ao]',
   'janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
 ].join('|')})\\b`, 'g');
@@ -91,6 +92,11 @@ function isBillDescription(value) {
 
   return isCardBillPayment(text) || (/\bfaturas?\b/.test(text) && (/\bcart(?:ao|oes)\b/.test(text) || ISSUERS.test(text))) ||
     (/\b(?:faturas?|cart(?:ao|oes))\b/.test(text) && !text.replace(ISSUER_WORDS, ' ').replace(BILL_WORDS, ' ').trim());
+}
+
+// Uma palavra que fala da fatura ou só liga a frase, e não o nome de um cartão.
+function isBillWord(word) {
+  return !clean(word).replace(BILL_WORDS, '').trim();
 }
 
 function isRefundDescription(value) {
@@ -272,6 +278,7 @@ module.exports = {
   isAccountName,
   isBankName,
   isBillDescription,
+  isBillWord,
   isIssuerName,
   isRefundDescription,
   isRoughlySame,

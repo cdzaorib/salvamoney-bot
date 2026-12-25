@@ -38,13 +38,18 @@ Quem não anota todas as compras do cartão pode contar o valor que aparece no a
 | --- | --- |
 | `minha fatura está em 800` ou `o nubank veio 1200` | Vira conta a pagar no vencimento, sem somar nos gastos. O bot compara com as compras anotadas e diz a diferença |
 | `fatura 1200 vence dia 10` | O mesmo, já com o vencimento |
+| `fatura do nubank 800 dia 28` ou `vou pagar o nubank 800 dia 28` | Separa o dinheiro até o dia em que a pessoa vai pagar. O vencimento do cartão não muda |
 | `vou pagar a fatura dia 28` | Pergunta só o valor e separa o dinheiro até esse dia |
 | `minha fatura` | Valor, vencimento e se a fatura ainda está aberta |
-| `paguei a fatura` | Sugere o valor que estava em aberto. Basta responder `sim` |
+| `paguei a fatura` ou `paguei o nubank` | Sugere o valor que estava em aberto. Basta responder `sim` |
+| `apagar fatura do nubank` ou `fatura zerada` | Esquece o valor contado. As compras anotadas nesse cartão continuam contando |
 | `não consigo pagar a fatura` ou `devo parcelar a fatura?` | Explica o que costuma sair mais barato |
 
 - Compras no cartão anotadas depois dessa mensagem somam na fatura aberta. Depois de paga, um valor novo é da próxima.
 - Se falta o vencimento ou há mais de um cartão, o bot pergunta só isso.
+- O apelido do cartão cadastrado vale como o nome do banco: `paguei o roxinho 800`.
+- `gastei 300 no cartão` e `nubank 300` não dizem se foi uma compra ou o pagamento da fatura, então o bot pergunta com o quê foi.
+- Quem cadastrou a fatura como conta de todo mês não a vê duas vezes: aquele valor só vale enquanto a pessoa não conta o certo nem anota as compras do cartão.
 - Com o cartão no banco conectado, vale o valor do banco.
 
 ### Contas de todo mês
@@ -106,7 +111,7 @@ O bot procura nos três últimos meses, com ou sem banco conectado:
 
 Nada é apagado sem resposta. Duas corridas iguais no mesmo dia são comuns e não viram pergunta. Quando a pessoa diz que são compras diferentes, o par não volta a aparecer.
 
-**A fatura não soma duas vezes.** Com `paguei a fatura 850`, o bot confere se as compras do cartão já foram anotadas. Se foram, o pagamento só baixa o saldo. Se não foram, ele pergunta se a pessoa anota as compras aqui e guarda a resposta. Quando o banco conectado já mostrou o mesmo pagamento, o bot avisa e não anota de novo. Quando ainda não mostrou, o aviso baixa a fatura na hora e não é descontado outra vez depois. Com mais de um cartão, diga o nome: `paguei a fatura do nubank 850`.
+**A fatura não soma duas vezes.** Com `paguei a fatura 850`, o bot confere se as compras do cartão já foram anotadas. Se foram, o pagamento só baixa o saldo. Se não foram, ele pergunta se a pessoa anota as compras aqui e guarda a resposta. Quando o banco conectado já mostrou o mesmo pagamento, o bot avisa e não anota de novo. Quando ainda não mostrou, o aviso baixa a fatura na hora e não é descontado outra vez depois. Com mais de um cartão, diga o nome: `paguei a fatura do nubank 850`. O mesmo pagamento contado de novo em poucos dias é confirmado antes.
 
 ## Quanto guardar e como investir
 

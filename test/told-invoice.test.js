@@ -11,6 +11,11 @@ const card = (apelido, diaFechamento, diaVencimento, padrao = false) => ({
 });
 const NUBANK = { c1: card('Nubank', 3, 10, true) };
 const BOTH = { ...NUBANK, c2: card('Inter', 20, 28) };
+// "Roxinho" não é o nome de nenhum banco: só o cadastro diz que é um cartão.
+const NICKNAMED = { c1: card('Nubank', 21, 28, true), c2: card('Roxinho', 3, 10) };
+const WITH_BALANCE = {
+  cartoes: NICKNAMED, perfilFinanceiro: { diaRecebimento: 5, rendaMensal: 4000 }, saldoInformado: { data: '2026-10-22', em: '2026-10-22T11:00:00.000Z', valor: 3000 },
+};
 
 function chatOn(date, user = {}, options = {}) {
   const seed = baseSeed();
@@ -33,6 +38,7 @@ function chatOn(date, user = {}, options = {}) {
     },
     read: (path) => chat.userValue(ana, path),
     say,
+    paid: () => Object.values(chat.userValue(ana, 'pagamentosFatura') || {}).filter(Boolean).map(({ desc, valor }) => [desc, valor]),
     spent: () => Object.values(chat.userValue(ana, 'gastos') || {}).flatMap((month) => Object.values(month || {})).filter(Boolean).map(({ value }) => value),
   };
 }
@@ -102,7 +108,7 @@ test('"vou pagar a fatura dia 28" pergunta o valor, e só o número completa', a
 
   assert.match(await chat.say('vou pagar a fatura do nubank dia 28'), /De quanto ela é\? Responda só o valor/);
   assert.ok(!chat.read('faturasInformadas'), 'sem o valor, nada é anotado');
-  assert.match(await chat.say('1200'), /Fatura do Nubank: \*R\$ 1\.200\*, vence em 28\/10/);
+  assert.match(await chat.say('1200'), /Fatura do Nubank: \*R\$ 1\.200\*, para pagar em 28\/10/);
   assert.deepEqual(Object.values(chat.read('cartoes')).filter(Boolean).map(({ apelido, diaVencimento }) => [apelido, diaVencimento]), [['Nubank', 28]]);
   await chat.say('vou pagar a fatura dia 28');
   assert.match(await chat.say('mercado 50'), /\*mercado\* registrado/, 'outro assunto não vira o valor da fatura');
@@ -158,8 +164,8 @@ test('pagar o cartão pelo nome do banco é pagar a fatura; "no" banco pode ser 
   const chat = chatOn('2026-10-04', { preferencias: { faturaComoGasto: false } });
 
   assert.match(await chat.say('paguei o nubank 1200'), /Anotei o pagamento de \*Fatura do Nubank\*: R\$ 1\.200,00/);
-  assert.match(await chat.say('ontem paguei 80 no nubank'), /foi o pagamento da fatura\? Responda \*SIM\*/);
-  assert.match(await chat.say('sim'), /Anotei o pagamento de \*Fatura do Nubank\*: R\$ 80,00/);
+  assert.match(await chat.say('ontem paguei 80 no nubank'), /no \*Nubank\*, com o quê\?[^]*Se foi o pagamento da fatura, responda \*fatura\*/);
+  assert.match(await chat.say('fatura'), /Anotei o pagamento de \*Fatura do Nubank\*: R\$ 80,00/);
   assert.deepEqual(chat.spent(), []);
 
   const paid = Object.values(chat.read('pagamentosFatura')).map(({ data, valor }) => [data, valor]).sort();
@@ -200,4 +206,90 @@ test('com o cartão no banco conectado, vale o valor do banco', async () => {
   assert.equal(await chat.free(), 'R$ 1.600');
   assert.match(await chat.say('minha fatura está em 900'), /No banco conectado, a sua fatura[^]*está em \*R\$ 400\*[^]*se atualiza sozinho/);
   assert.equal(await chat.free(), 'R$ 1.600', 'não separa a mesma fatura duas vezes');
+});
+
+test('a fatura contada de vários jeitos fica separada, e pagar não muda o que sobra', async () => {
+  const tells = ['fatura do nubank 800 dia 28', 'vou pagar o nubank 800 dia 28', 'nubank 800 para dia 28', 'conta a pagar: nubank 800 dia 28', 'separar 800 para a fatura do nubank'];
+  const pays = ['paguei a fatura do nubank 800', 'paguei o nubank 800', 'fatura 800', 'pagamento do cartão 800', 'paguei o boleto do nubank 800'];
+
+  for (const [index, tell] of tells.entries()) {
+    const chat = chatOn('2026-10-22', { ...WITH_BALANCE, preferencias: { faturaComoGasto: false } });
+
+    await chat.say(tell);
+    assert.equal(await chat.free(), 'R$ 2.200', tell);
+    chat.goTo('2026-10-28');
+    await chat.say(pays[index]);
+    assert.deepEqual(chat.spent(), [], pays[index]);
+    assert.equal(chat.paid().length, 1, pays[index]);
+    assert.equal(await chat.free(), 'R$ 2.200', `${tell} → ${pays[index]}`);
+  }
+});
+
+test('o apelido do cartão vale como o nome do banco', async () => {
+  const chat = chatOn('2026-10-22', { ...WITH_BALANCE, preferencias: { faturaComoGasto: false } });
+
+  assert.match(await chat.say('fatura do roxinho 300 dia 28'), /Fatura do Roxinho: \*R\$ 300\*, para pagar em 28\/10[^]*\*R\$ 2\.700 livres\*/);
+  assert.equal(chat.read('faturasInformadas/c2').pagarEm, '2026-10-28');
+  assert.equal(chat.read('cartoes/c2').diaVencimento, 10, 'o dia em que ela vai pagar não muda o vencimento');
+  chat.goTo('2026-10-28');
+  assert.match(await chat.say('paguei o roxinho'), /Quanto foi \*Fatura do cartão Roxinho\*\?[^]*R\$ 300,00, como estava em aberto, responda \*sim\*/);
+  await chat.say('sim');
+  assert.deepEqual([chat.paid(), chat.spent()], [[['Fatura do cartão Roxinho', 300]], []]);
+  assert.equal(await chat.free(), 'R$ 2.700');
+});
+
+test('a fatura dita junto com outras contas não vira uma conta comum', async () => {
+  const chat = chatOn('2026-10-22', WITH_BALANCE);
+
+  assert.match(await chat.say('dentista 200 e nubank 800 dia 28'), /Fatura do Nubank: \*R\$ 800\*, para pagar em 28\/10[^]*\*Dentista\*, R\$ 200/);
+  await chat.say('sim');
+  assert.equal(await chat.free(), 'R$ 2.000');
+  assert.deepEqual(Object.values(chat.read('contasAvulsas')).filter(Boolean).map(({ desc }) => desc), ['Dentista']);
+  assert.equal(chat.read('faturasInformadas/c1').valor, 800);
+});
+
+test('esquecer a fatura contada devolve o dinheiro, e as compras anotadas continuam separadas', async () => {
+  for (const text of ['apagar fatura do nubank', 'apagar conta nubank', 'não vou mais pagar o nubank', 'apagar fatura', 'zerar a fatura do nubank']) {
+    const chat = chatOn('2026-10-22', WITH_BALANCE);
+
+    await chat.say('fatura do nubank 800 dia 28');
+    assert.match(await chat.say(text), /Esqueci o valor da fatura do Nubank, R\$ 800|está zerada/, text);
+    assert.equal(await chat.free(), 'R$ 3.000', text);
+  }
+
+  const chat = chatOn('2026-10-22', WITH_BALANCE);
+
+  await chat.say('gastei 200 no mercado no cartão nubank');
+  await chat.say('fatura do nubank 800 dia 28');
+  await chat.say('fatura do roxinho 300 dia 28');
+  assert.match(await chat.say('apagar fatura'), /Qual fatura\?[^]*\*apagar fatura do Nubank\* ou \*apagar fatura do Roxinho\*/);
+  assert.match(await chat.say('apagar fatura do nubank'), /continuam contando: R\$ 200, para 28\/11[^]*\*R\$ 2\.700 livres\*/, 'a fatura de hoje já fechou');
+  assert.deepEqual(chat.spent(), [200]);
+});
+
+test('o mesmo pagamento contado de novo é confirmado antes', async () => {
+  const chat = chatOn('2026-10-22', { ...WITH_BALANCE, preferencias: { faturaComoGasto: false } });
+
+  await chat.say('paguei a fatura do nubank 800');
+  assert.match(await chat.say('paguei o nubank 800'), /Já anotei o pagamento de \*fatura do nubank\*, R\$ 800,00, em 22\/10\. Esse é outro\?/);
+  assert.match(await chat.say('não'), /não anotei de novo/);
+  assert.equal(chat.paid().length, 1);
+  assert.doesNotMatch(await chat.say('paguei a fatura do roxinho 800'), /Esse é outro/, 'é de outro cartão');
+  assert.match(await chat.say('fatura 800'), /Esse é outro/, 'sem dizer o cartão, pode ser qualquer um dos dois');
+  await chat.say('sim');
+  assert.equal(chat.paid().length, 3);
+  chat.goTo('2026-10-28');
+  assert.doesNotMatch(await chat.say('paguei a fatura do nubank 800'), /Esse é outro/, 'já passou uma semana');
+});
+
+test('a conta de todo mês da fatura não soma com o valor contado nem com o pagamento', async () => {
+  const fixos = { f: { cat: 'Outros', desc: 'Nubank', dia: 28, value: 900 } };
+  const chat = chatOn('2026-10-22', { ...WITH_BALANCE, fixos, preferencias: { faturaComoGasto: false } });
+
+  assert.equal(await chat.free(), 'R$ 2.100', 'sem o valor certo, vale o cadastrado');
+  await chat.say('minha fatura do nubank está em 700');
+  assert.equal(await chat.free(), 'R$ 2.300');
+  chat.goTo('2026-10-28');
+  await chat.say('paguei a fatura do nubank 700');
+  assert.equal(await chat.free(), 'R$ 2.300');
 });

@@ -5,6 +5,7 @@ const { findBrand } = require('../bank/brands');
 const { daysBetween } = require('../bank/classify');
 const { merchantKey, sameMerchant } = require('../bank/merchant');
 const { isImported, isPendingChargeCommitment } = require('../services/transaction-store');
+const { isSameInvoice } = require('./card-bill-name');
 const { addDaysIso } = require('./card-cycle');
 const { HABITS } = require('./categories');
 const { toCents } = require('./finance-utils');
@@ -65,13 +66,23 @@ function isSameByValue(expense, bill, cents) {
 }
 
 // Quanto o gasto parece ser o pagamento dessa conta: 0 é certeza e null, não é. A conta de luz muda
-// de valor todo mês, mas continua sendo a conta de luz. `recebedor` é quem costuma receber, e `avulsa`
-// marca a que se paga uma vez só.
+// de valor todo mês, mas continua sendo a conta de luz. `recebedor` é quem costuma receber, `avulsa`
+// marca a que se paga uma vez só, e `fatura` traz o cartão quando a conta fixa é a fatura dele. O
+// pagamento de uma fatura (`pagaFatura`) só pode pagar essa última.
 function paymentRank(expense, bill) {
   const cents = paidCents(expense, bill);
   const isSame = cents === bill.cents;
 
-  if (isPendingChargeCommitment(expense) || !isInTime(expense, bill) || !isWithin(cents, bill.cents, VARIES)) {
+  if (isPendingChargeCommitment(expense) || !isInTime(expense, bill)) {
+    return null;
+  }
+
+  // O valor da fatura muda muito de um mês para o outro.
+  if (typeof bill.fatura === 'string' && isSameInvoice(expense.desc, bill.fatura)) {
+    return isSame ? 0 : 2;
+  }
+
+  if (expense.pagaFatura || !isWithin(cents, bill.cents, VARIES)) {
     return null;
   }
 

@@ -137,6 +137,13 @@ function moneyLine(balance) {
   return `${balance.livreCents >= 0 ? '💰 ' : ''}${headline(balance)}`;
 }
 
+// O que uma conta que vence nesse dia faz com o dinheiro de agora.
+function afterBill(balance, due) {
+  return due < balance.pagamento
+    ? moneyLine(balance)
+    : `Vence depois ${balance.semDia ? 'deste mês' : 'do próximo salário'}, então não mexe no que está livre agora.`;
+}
+
 // Quanto falta para guardar a meta depois de pagar as contas.
 function goalGapCents({ livreCents, metaCents }) {
   return Math.min(Math.max(-livreCents, 0), metaCents);
@@ -393,7 +400,7 @@ function createFreeBalanceService({
         .map(([id, payment]) => ({ cents: toCents(payment.valor), date: payment.data, desc: payment.desc, em: payment.criadoEm, id })),
       previousPayday: since,
       readings: Object.fromEntries(Object.entries(readings || {}).filter(([, reading]) => withReadings && reading?.data)
-        .map(([id, { data, em, nome, valor }]) => [id, { cents: toCents(valor), date: data, em, nome }])),
+        .map(([id, { data, em, nome, pagarEm = null, valor }]) => [id, { cents: toCents(valor), date: data, em, nome, pagarEm }])),
       recebedores: extras.recebedores,
       recurring: extras.labels,
       savingCents,
@@ -595,6 +602,7 @@ function createFreeBalanceService({
 
 module.exports = {
   GROUPS,
+  afterBill,
   billLines,
   createFreeBalanceService,
   fitOf,

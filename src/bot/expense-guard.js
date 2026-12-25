@@ -4,6 +4,7 @@ const { daysBetween, isBillDescription, namesIssuer } = require('../bank/classif
 const { bestFirst } = require('../bank/match');
 const { isCardPurchase, isImported } = require('../services/transaction-store');
 const { nameMatches } = require('./annual-expense');
+const { billTitle, findNickname, invoiceOf, isSameInvoice, isStoreName, readCardBill } = require('./card-bill-name');
 const { isAbout } = require('./card-bills');
 const { addDaysIso } = require('./card-cycle');
 const { compareExpenses } = require('./duplicate-finder');
@@ -14,7 +15,12 @@ const { sessionTag } = require('./user-data');
 const BILL_DAYS = 20;
 const CARD_HISTORY_DAYS = 45;
 const TWIN_DAYS = 10;
+const SAME_PAYMENT_DAYS = 5;
 const REVERT_MS = 60 * 60 * 1000;
+const ANSWER_MINUTES = 10;
+const CARD = 'cartão';
+// "Gastei 300 no cartão" e "50 no crédito" não dizem com o quê.
+const JUST_CARD = /^(?:meu )?(?:cartao(?: de credito)?|credito)$/;
 const PREFERENCE = 'preferencias/faturaComoGasto';
 
 function parseBillPreference(text) {
@@ -29,13 +35,12 @@ function takeCard({ conta, desc }, cards) {
   const plain = words.map(normalizeText);
 
   for (const { apelido, id } of cards) {
-    const name = normalizeText(apelido).split(/\s+/);
-    const at = plain.findIndex((_, index) => name.every((part, offset) => plain[index + offset] === part));
+    const { at, size } = findNickname(words, apelido);
     const isLinked = /^(?:n[oa]|pel[oa]|com)$/.test(plain[at - 1]);
-    const isFirst = at === 0 && /^(?:n?[oa]s?|em|com|d[eoa]s?|uma?|uns|umas)$/.test(plain[name.length]);
+    const isFirst = at === 0 && /^(?:n?[oa]s?|em|com|d[eoa]s?|uma?|uns|umas)$/.test(plain[size]);
 
     if (at >= 0 && (isLinked || isFirst || (at > 0 && conta === 'cartao'))) {
-      const rest = [...words.slice(0, isLinked ? at - 1 : at), ...words.slice(at + name.length + Number(isFirst))].join(' ');
+      const rest = [...words.slice(0, isLinked ? at - 1 : at), ...words.slice(at + size + Number(isFirst))].join(' ');
 
       return rest ? { cartaoId: id, cartaoNome: apelido, conta: 'cartao', desc: rest } : null;
     }
@@ -75,6 +80,12 @@ function createExpenseGuard({
     ].join('\n');
   }
 
+  // "Paguei a fatura 800" e, no dia seguinte, "fatura do nubank 800" costumam ser o mesmo pagamento.
+  async function findSamePayment(tag, { data, desc, valor }) {
+    return Object.values((await financeData.read(tag, 'pagamentosFatura')) || {}).find((payment) => payment && toCents(payment.valor) === toCents(valor) &&
+      Math.abs(daysBetween(payment.data, data)) <= SAME_PAYMENT_DAYS && isSameInvoice(payment.desc, invoiceOf(desc)));
+  }
+
   async function hasCardPurchases(tag, date) {
     const expenses = await financeData.listExpenses(tag, { from: addDaysIso(date, -CARD_HISTORY_DAYS), to: date });
 
@@ -82,24 +93,45 @@ function createExpenseGuard({
       daysBetween(expense.date, date) <= CARD_HISTORY_DAYS);
   }
 
-  // Completa o gasto com o cartão que a pessoa citou, entre os que ela cadastrou.
-  async function withCard(session, expense) {
-    const desc = String(expense.desc || expense.descricao || '').trim();
-
-    if (!desc || isBillDescription(desc)) {
-      return expense;
-    }
-
-    const cards = Object.entries((await financeData.read(sessionTag(session), 'cartoes')) || {})
+  async function listCards(tag) {
+    return Object.entries((await financeData.read(tag, 'cartoes')) || {})
       .filter(([, card]) => card?.apelido).map(([id, { apelido }]) => ({ apelido, id }))
       .sort((a, b) => b.apelido.length - a.apelido.length);
+  }
 
-    return { ...expense, ...takeCard({ ...expense, desc }, cards) };
+  // Completa o gasto com o cartão que a pessoa citou, entre os que ela cadastrou. O pagamento da fatura fica
+  // com um nome só, e `soCartao` marca o gasto que não diz mais nada além do cartão: "nubank 300".
+  async function withCard(session, expense) {
+    const desc = String(expense.desc || expense.descricao || '').trim();
+    const tag = sessionTag(session);
+    const cards = desc && !isBillDescription(desc) ? await listCards(tag) : [];
+    const { isAlone, isBill, name, title } = readCardBill(desc, cards);
+    const isOnCard = expense.conta === 'cartao';
+    const soCartao = (isOnCard && JUST_CARD.test(normalizeText(desc)) && CARD) || (isAlone && (isOnCard || !isStoreName(name)) && name);
+
+    // Quem conta a fatura como gasto não anota as compras do cartão.
+    if (soCartao && await financeData.read(tag, PREFERENCE) !== true) {
+      return { ...expense, soCartao };
+    }
+
+    return isBill || soCartao ? { ...expense, desc: title } : { ...expense, ...takeCard({ ...expense, desc }, cards) };
+  }
+
+  // "Gastei 300 no cartão" e "nubank 300" não dizem se foi uma compra ou o pagamento da fatura.
+  function askWhat({ conta = null, data = null, onde = CARD, valor }) {
+    return {
+      message: `💳 ${formatMoney(valor)} no ${onde === CARD ? CARD : `*${onde}*`}, com o quê? Responda, por exemplo: *mercado*.\nSe foi o pagamento da fatura, responda *fatura*.`,
+      pending: { acao: 'gasto', ...(conta ? { conta } : {}), ...(data ? { data } : {}), onde, validadeMin: ANSWER_MINUTES, valor },
+    };
   }
 
   async function beforeExpense(session, expense) {
     const desc = String(expense.desc || expense.descricao || '').trim();
     const valor = Number(expense.valor || expense.value || 0);
+
+    if (valor > 0 && expense.soCartao) {
+      return askWhat({ conta: expense.conta, data: expense.data, onde: expense.soCartao, valor });
+    }
 
     if (!(valor > 0) || !isBillDescription(desc)) {
       return null;
@@ -120,6 +152,15 @@ function createExpenseGuard({
         `💳 O banco já mostrou esse pagamento em ${formatDateBr(seen.date).slice(0, 5)}: ${formatCents(seen.cents)}. Não precisa anotar.`,
         'Ele não soma nos gastos, porque as compras do cartão já contam quando são feitas.',
       ].join('\n');
+    }
+
+    const noted = await findSamePayment(tag, payment);
+
+    if (noted) {
+      return {
+        message: `💳 Já anotei o pagamento de *${noted.desc}*, ${formatMoney(valor)}, em ${formatDateBr(noted.data).slice(0, 5)}. Esse é outro? Responda *SIM* ou *NÃO*.`,
+        pending: { ...payment, acao: 'fatura_repetida' },
+      };
     }
 
     if (preference === false || await hasCardPurchases(tag, payment.data)) {
@@ -167,6 +208,20 @@ function createExpenseGuard({
     return /^\d+$/.test(command) ? 'Responda *1* ou *2*.' : null;
   }
 
+  async function replyRepeated(session, payment, { no, yes }) {
+    if (no) {
+      return { clear: true, message: 'Tudo bem, não anotei de novo.' };
+    }
+
+    if (!yes) {
+      return null;
+    }
+
+    await financeData.commit(sessionTag(session), paymentChanges(payment));
+
+    return { clear: true, message: savedMessage(payment), paid: true };
+  }
+
   // O valor que a pessoa provavelmente pagou: o da conta guardada, o da conta fixa ou o da fatura em aberto.
   async function expectedValue(session, desc) {
     if (isBillDescription(desc)) {
@@ -191,28 +246,34 @@ function createExpenseGuard({
 
   // "Gastei 50" e "paguei a luz": pergunta só o que falta. Conta fixa já tem o valor.
   async function askMissing(session, known) {
-    const pending = { ...known, acao: 'gasto', validadeMin: 10 };
+    const pending = { ...known, acao: 'gasto', validadeMin: ANSWER_MINUTES };
 
     if (known.valor) {
-      return { message: `${formatMoney(known.valor)} com o quê? 💸 Responda, por exemplo: *mercado*.`, pending };
+      return known.conta === 'cartao' ? askWhat(known) : { message: `${formatMoney(known.valor)} com o quê? 💸 Responda, por exemplo: *mercado*.`, pending };
     }
 
-    const expected = await expectedValue(session, known.desc);
+    const { isBill, title } = readCardBill(known.desc, await listCards(sessionTag(session)));
+    const desc = isBill ? title : known.desc;
+    const expected = await expectedValue(session, desc);
 
     return {
-      message: `Quanto foi *${known.desc}*? 💸${expected ? `\nSe foi ${formatMoney(expected.value)}, ${expected.where}, responda *sim*.` : ''}`,
-      pending: { ...pending, ...(expected ? { sugestao: expected.value } : {}) },
+      message: `Quanto foi *${desc}*? 💸${expected ? `\nSe foi ${formatMoney(expected.value)}, ${expected.where}, responda *sim*.` : ''}`,
+      pending: { ...pending, desc, ...(expected ? { sugestao: expected.value } : {}) },
     };
   }
 
   // Devolve o gasto completo, uma mensagem ou null, se a pessoa mudou de assunto.
-  function completeExpense({ conta, data, desc, sugestao, valor }, text, { yes }) {
+  function completeExpense({ conta, data, desc, onde, sugestao, valor }, text, { yes }) {
     const known = { ...(conta ? { conta } : {}), ...(data ? { data } : {}) };
+
+    if (valor && onde && (yes || isBillDescription(answeredName(text)))) {
+      return { expense: { ...(data ? { data } : {}), desc: billTitle(onde === CARD ? '' : onde), valor } };
+    }
 
     if (valor) {
       const name = answeredName(text);
 
-      return name ? { expense: { ...known, desc: name, valor } } : null;
+      return name ? { expense: { ...known, desc: onde && onde !== CARD ? `${name} no ${onde}` : name, valor } } : null;
     }
 
     const typed = normalizedCommand(text).match(AMOUNT_ANSWER);
@@ -275,7 +336,7 @@ function createExpenseGuard({
     return `⚠️ ${rounding ? `Uma compra de ${formatMoney(other.value)}` : 'Esse valor'} já ${other.origem === 'banco' ? 'veio do banco' : 'veio da fatura'} em ${formatDateBr(other.date).slice(0, 5)} como *${other.desc}*. Se for a mesma compra, envie *revisar*.`;
   }
 
-  return { askMissing, beforeExpense, completeExpense, duplicateWarning, process, replyBill, withCard };
+  return { askMissing, beforeExpense, completeExpense, duplicateWarning, process, replyBill, replyRepeated, withCard };
 }
 
 module.exports = { createExpenseGuard };

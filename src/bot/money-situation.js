@@ -11,12 +11,12 @@ function createMoneySituation({ dateUtils, financeData, now = () => new Date() }
   return async function loadSituation(tag) {
     const today = dateUtils.todayIso(now());
     const month = `${today.slice(0, 7)}-01`;
-    const [expenses, [savedProfile, fixed, goal, savings]] = await Promise.all([
+    const [expenses, [savedProfile, fixed, goal, savings, cards]] = await Promise.all([
       financeData.listExpenses(tag, { from: addMonthsIso(month, -3), to: addMonthsIso(month, -1) }),
-      financeData.readAll(tag, ['perfilFinanceiro', 'fixos', `metasEconomia/${financeData.monthKeyOf(today)}`, 'economias']),
+      financeData.readAll(tag, ['perfilFinanceiro', 'fixos', `metasEconomia/${financeData.monthKeyOf(today)}`, 'economias', 'cartoes']),
     ]);
     const profile = savedProfile || {};
-    const habit = monthlyHabit({ expenses, fixed: fixed || {}, today });
+    const habit = monthlyHabit({ cards: Object.values(cards || {}).filter(Boolean), expenses, fixed: fixed || {}, today });
     const incomeCents = toCents(incomeInfo(profile).conservadora);
 
     return {
