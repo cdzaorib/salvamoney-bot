@@ -1,5 +1,6 @@
 'use strict';
 
+const assert = require('node:assert/strict');
 const { createBotService } = require('../../src/bot-service');
 const { createFakeFirebase } = require('./fake-firebase');
 
@@ -11,7 +12,9 @@ const ALL_FEATURES = {
   investmentResearch: true,
   personalities: true,
   proactive: true,
+  sharedGoals: true,
   splits: true,
+  webPanel: true,
 };
 
 const USERS = {
@@ -64,7 +67,9 @@ function createHarness({
   braveClient = null,
   configOverrides = {},
   costTracker = null,
+  env = {},
   features = ALL_FEATURES,
+  fetchImpl = async () => assert.fail('chamada externa não esperada no teste'),
   firebaseOpsOverrides = {},
   groq = {},
   logger = { error() {}, info() {}, warn() {} },
@@ -89,6 +94,8 @@ function createHarness({
     },
     costTracker,
     db: {},
+    env,
+    fetchImpl,
     firebaseOps: { ...firebase.ops, ...firebaseOpsOverrides },
     groq,
     logger,
@@ -101,6 +108,8 @@ function createHarness({
     sessionStore: {
       getSession: async (phone) => sessions[phone] || null,
       saveSession: async (phone, data) => {
+        // Uma pergunta gravada sem telefone se perde, e a resposta da pessoa vira "não entendi".
+        assert.match(String(phone), /^\d+$/, 'sessão gravada sem telefone');
         sessions[phone] = data;
       },
     },

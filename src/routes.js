@@ -65,10 +65,11 @@ function registerRoutes({
       const texto = getTextFromWebhook(body);
       const messageId = getMessageId(body);
       const mediaInfo = getMediaInfo(body);
+      const safeText = logText(texto);
 
       console.log('🔎 Dados extraídos:', JSON.stringify({
         phone: maskPhone(phone),
-        texto: logText(texto),
+        texto: safeText,
         messageId,
         mediaType: mediaInfo?.type,
         hasBase64: Boolean(mediaInfo?.base64),
@@ -96,7 +97,7 @@ function registerRoutes({
         return;
       }
 
-      console.log(`📩 [${maskPhone(phone)}] ${texto ? logText(texto) : `[${mediaInfo.type}]`}`);
+      console.log(`📩 [${maskPhone(phone)}] ${texto ? safeText : `[${mediaInfo.type}]`}`);
 
       const resposta = await botService.processarMensagem(phone, texto, mediaInfo, { messageId });
 

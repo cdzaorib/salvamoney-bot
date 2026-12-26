@@ -38,6 +38,45 @@ const CATEGORIAS = {
     'hortifruti',
     'lanchonete',
     'rappi',
+    'acougue',
+    'agua de coco',
+    'agua mineral',
+    'bolo',
+    'cachorro quente',
+    'cerveja',
+    'chope',
+    'chopp',
+    'coxinha',
+    'esfiha',
+    'esfirra',
+    'frango',
+    'fruta',
+    'hot dog',
+    'janta',
+    'marmitex',
+    'mercearia',
+    'pao',
+    'pipoca',
+    'refrigerante',
+    'sacolao',
+    'salgadinho',
+    'suco',
+    'sushi',
+    'tapioca',
+    'verdura',
+    'vinho',
+    'vinhos',
+    'arroz',
+    'carne',
+    'carnes',
+    'conveniencia',
+    'leite',
+    'ovos',
+    'queijo',
+    'refeicao',
+    'refri',
+    'salada',
+    'sobremesa',
   ],
   Transporte: [
     'combustivel',
@@ -55,6 +94,32 @@ const CATEGORIAS = {
     'pedagio',
     'pedágio',
     'transporte',
+    'ipva',
+    'licenciamento',
+    'seguro do carro',
+    'bilhete unico',
+    'borracharia',
+    'borracheiro',
+    'cabify',
+    'cnh',
+    'conserto da moto',
+    'conserto do carro',
+    'detran',
+    'diesel',
+    'etanol',
+    'lava jato',
+    'lava rapido',
+    'lavagem da moto',
+    'lavagem do carro',
+    'mecanico',
+    'oficina',
+    'pneu',
+    'pneus',
+    'revisao do carro',
+    'seguro da moto',
+    'troca do oleo',
+    'troca de oleo',
+    'zona azul',
   ],
   Saude: [
     'farmacia',
@@ -70,6 +135,16 @@ const CATEGORIAS = {
     'plano',
     'unimed',
     'saude',
+    'drogaria',
+    'laboratorio',
+    'nutricionista',
+    'oculos',
+    'pediatra',
+    'psicologa',
+    'psicologo',
+    'psiquiatra',
+    'terapia',
+    'vacina',
   ],
   Lazer: [
     'cinema',
@@ -87,6 +162,21 @@ const CATEGORIAS = {
     'ingresso',
     'parque',
     'lazer',
+    'airbnb',
+    'aposta',
+    'globoplay',
+    'hbo',
+    'hotel',
+    'loteria',
+    'mega sena',
+    'museu',
+    'passeio',
+    'playstation',
+    'pousada',
+    'steam',
+    'viagem',
+    'viagens',
+    'xbox',
   ],
   Moradia: [
     'condominio',
@@ -103,6 +193,21 @@ const CATEGORIAS = {
     'wifi',
     'moradia',
     'casa',
+    'casas bahia',
+    'botijao',
+    'colchao',
+    'credito no celular',
+    'diarista',
+    'eletricista',
+    'encanador',
+    'faxina',
+    'fogao',
+    'geladeira',
+    'moveis',
+    'pedreiro',
+    'recarga',
+    'sofa',
+    'telefone',
   ],
   Educacao: [
     'faculdade',
@@ -112,8 +217,14 @@ const CATEGORIAS = {
     'escola',
     'udemy',
     'aula',
+    'aulas',
     'educacao',
     'educacao',
+    'colegio',
+    'creche',
+    'matricula',
+    'papelaria',
+    'universidade',
   ],
   Roupas: [
     'camisa',
@@ -128,6 +239,14 @@ const CATEGORIAS = {
     'loja',
     'short',
     'blusa',
+    'bermuda',
+    'casaco',
+    'chinelo',
+    'cueca',
+    'jaqueta',
+    'jeans',
+    'moletom',
+    'sandalia',
   ],
   Academia: [
     'musculacao',
@@ -138,8 +257,16 @@ const CATEGORIAS = {
     'gym',
     'creatina',
     'whey',
+    'smart fit',
+    'smartfit',
   ],
 };
+
+// Só valem como palavra inteira: "casamento" não é casa, "símbolo" não é bolo, "Paula" não é aula e "imposto" não é posto.
+const WHOLE_WORDS = new Set(['aula', 'aulas', 'bolo', 'carne', 'carnes', 'casa', 'ovos', 'pneu', 'pneus', 'posto', 'prime', 'vinho', 'vinhos']);
+// "Sexta-feira" não é feira, o Mercado Livre não é mercado, "plano do celular" não é o de saúde, e o carnê não é a carne.
+const LOOK_ALIKES = [/\b(?:segunda|terca|quarta|quinta|sexta)[- ]feira\b/g, /\bmercado ?(?:livre|pago)\b/g, /\bplanos? d[aeo] (?!saude|odonto|dent)/g];
+const CARNE_BOOK = /(?<!\p{L})carnês?(?!\p{L})/giu;
 
 const CATEGORIAS_VALIDAS = [
   'Alimentacao',
@@ -197,6 +324,13 @@ function normalizeCategoryName(value) {
     .slice(0, 40);
 }
 
+function customCategoryId(name) {
+  return normalizeText(name)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 50);
+}
+
 function normalizeCustomCategories(value) {
   const entries = Array.isArray(value)
     ? value
@@ -232,11 +366,16 @@ function validCategories(customCategories = []) {
   ];
 }
 
+// Comida e transporte também acontecem todo mês, mas não têm dia para vencer.
+const HABITS = new Set(['Alimentação', 'Lazer', 'Roupas', 'Transporte']);
+// Estes têm: o mecânico e o hotel são combinados para um dia.
+const SCHEDULED = /\b(?:cnh|conserto|hotel|mecanico|oficina|passeio|pneus?|pousada|revisao|viage(?:m|ns))\b/;
+
 function matchWords(normalizedText, words = []) {
   for (const word of words) {
     const normalizedWord = normalizeText(word);
 
-    if (normalizedWord.length <= 3) {
+    if (normalizedWord.length <= 3 || WHOLE_WORDS.has(normalizedWord)) {
       if (new RegExp(`(^|\\W)${escapeRE(normalizedWord)}(\\W|$)`, 'i').test(normalizedText)) {
         return true;
       }
@@ -249,7 +388,7 @@ function matchWords(normalizedText, words = []) {
 }
 
 function detectarCategoria(texto, customCategories = []) {
-  const normalizedText = normalizeText(texto);
+  const normalizedText = LOOK_ALIKES.reduce((text, pattern) => text.replace(pattern, ' '), normalizeText(String(texto || '').normalize('NFC').replace(CARNE_BOOK, ' ')));
 
   for (const category of normalizeCustomCategories(customCategories)) {
     if (matchWords(normalizedText, category.palavras)) {
@@ -264,6 +403,11 @@ function detectarCategoria(texto, customCategories = []) {
   }
 
   return 'Outros';
+}
+
+// "Mercado" e "uber" são gastos do dia a dia. "Mecânico 800 dia 28" é um compromisso.
+function isHabitName(name) {
+  return HABITS.has(detectarCategoria(name)) && !SCHEDULED.test(normalizeText(name));
 }
 
 function categoriaFinal(desc, categoriaSugerida, customCategories = []) {
@@ -288,8 +432,11 @@ function categoriaFinal(desc, categoriaSugerida, customCategories = []) {
 }
 
 module.exports = {
+  HABITS,
   categoriaFinal,
+  customCategoryId,
   detectarCategoria,
+  isHabitName,
   normalizeCategoryName,
   normalizeCustomCategories,
   validCategories,

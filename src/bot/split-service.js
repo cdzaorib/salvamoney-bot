@@ -5,10 +5,11 @@ const { detectarCategoria } = require('./categories');
 const { ESTADOS } = require('./charge-state');
 const { formatCents, formatDateBr, fromCents, normalizedCommand } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
-const { relativeDateIso } = require('./relative-date');
+const { takeWhen } = require('./relative-date');
 const { parseSplitMessage } = require('./split-parser');
 const { sessionTag, userPath } = require('./user-data');
 
+const ALREADY_SPLIT = /\b(?:dividi|dividimos|rachei|rachamos|cobrei|paguei|pagamos|gastei|gastamos|comprei|foi|deu)\b/i;
 const METHOD_LABELS = {
   cartao: 'Cartão',
   debito: 'Débito',
@@ -21,6 +22,11 @@ function splitAcrossInstallments(cents, count) {
   const remainder = cents - base * count;
 
   return Array.from({ length: count }, (_, index) => base + (index < remainder ? 1 : 0));
+}
+
+// O id da ação pendente também identifica a divisão gravada.
+function splitIdOf({ id }) {
+  return String(id || '').replace(/[.#$[\]/]/g, '_');
 }
 
 function paymentLabel(payment, cycle) {
@@ -41,6 +47,7 @@ function paymentLabel(payment, cycle) {
 
 function createSplitService({
   cardService,
+  categoryFor = async (session, description) => detectarCategoria(description),
   dateUtils,
   db,
   features = {},
@@ -65,10 +72,19 @@ function createSplitService({
     const tag = sessionTag(session);
     const friends = await friendService.activeFriends(tag);
     const cards = await cardsFor(tag);
-    const parsed = parseSplitMessage(text, { cards, friends });
+    // "Dia 10" diz quando foi: não é o nome da compra nem a parte do amigo.
+    const when = takeWhen(text, today());
+    const parsed = parseSplitMessage(when.rest, { cards, friends });
 
     if (!parsed) {
       return null;
+    }
+
+    // "Dividi dia 28", dito no dia 25, é do mês passado. "Dividir dia 28" ainda não tem data: fica hoje.
+    const date = when.date && (!when.ahead || ALREADY_SPLIT.test(text)) ? when.date : today();
+
+    if (parsed.template) {
+      return { message: parsed.error, template: `${parsed.template}${date === today() ? '' : ` dia ${formatDateBr(date).slice(0, 5)}`}` };
     }
 
     if (parsed.error || parsed.ambiguity) {
@@ -77,7 +93,7 @@ function createSplitService({
 
     const draft = {
       ...parsed.draft,
-      date: relativeDateIso(text, today()),
+      date,
       installmentMode: parsed.draft.installments ? null : 'unica',
     };
 
@@ -179,7 +195,7 @@ function createSplitService({
       const names = [draft.includePayer ? 'você' : null, ...draft.participants.map((person) => person.apelido)].filter(Boolean);
 
       lines.push(
-        `🧾 ${draft.description} — total ${formatCents(draft.totalCents)}`,
+        `🧾 ${draft.description} — total ${formatCents(draft.totalCents)}${draft.date === today() ? '' : ` em ${formatDateBr(draft.date)}`}`,
         `👥 Participantes: ${names.join(', ')}${draft.includePayer ? '' : ' (você só pagou)'}`,
         `• Você: ${formatCents(draft.payerCents)}${draft.includePayer ? ' (sua parte)' : draft.payerCents > 0 ? ' (arredondamento)' : ''}`,
         ...draft.participants.map((person) => `• ${person.apelido}: ${formatCents(person.cents)} a cobrar${person.mode === 'igual' ? '' : ` (${person.mode})`}`),
@@ -209,17 +225,17 @@ function createSplitService({
     return lines.join('\n');
   }
 
-  async function handleReply(session, pending, text) {
+  async function handleReply(session, pending, { no, text, yes }) {
     const command = normalizedCommand(text);
     const draft = { ...pending.draft, payment: { ...(pending.draft.payment || {}) } };
     const tag = sessionTag(session);
 
-    if (['cancelar', 'cancela', 'nao', 'não'].includes(command)) {
+    if (no) {
       return { clearPending: true, message: 'Divisão cancelada. Nada foi gravado.' };
     }
 
     // "sim" numa etapa de escolha: pede a opção em vez de seguir outro fluxo.
-    if (pending.step !== 'confirmar' && ['sim', 's', 'ok', 'confirmar', 'confirmo'].includes(command)) {
+    if (pending.step !== 'confirmar' && yes) {
       return {
         message: pending.step === 'parcelamento'
           ? 'Responda 1 (por parcela) ou 2 (pelo total), ou CANCELAR.'
@@ -288,11 +304,7 @@ function createSplitService({
     }
 
     if (pending.step === 'confirmar') {
-      if (!['sim', 's', 'confirmar', 'confirmo', 'ok', 'pode gravar', 'pode salvar'].includes(command)) {
-        return null;
-      }
-
-      return { execute: true };
+      return yes ? { execute: true } : null;
     }
 
     return null;
@@ -303,7 +315,7 @@ function createSplitService({
   async function execute(session, pending) {
     const tag = sessionTag(session);
     const { draft } = pending;
-    const splitId = String(pending.id || `div_${now().getTime().toString(36)}`).replace(/[.#$[\]/]/g, '_');
+    const splitId = splitIdOf(pending) || `div_${now().getTime().toString(36)}`;
     const friends = await friendService.activeFriends(tag);
     const inactive = draft.participants.filter((person) => !friends.some((friend) => friend.tag === person.tag));
 
@@ -321,6 +333,7 @@ function createSplitService({
     const phone = String(session.phone || creditor?.phone || '').replace(/\D/g, '');
 
     if (draft.kind === 'split' && draft.payerCents > 0) {
+      const category = await categoryFor(session, draft.description);
       const payerParts = splitAcrossInstallments(draft.payerCents, count);
       const grossParts = splitAcrossInstallments(draft.totalCents, count);
 
@@ -329,7 +342,7 @@ function createSplitService({
         const monthKey = dateUtils.monthKey(new Date(`${date}T12:00:00.000Z`));
         const expenseId = `${splitId}_p${index + 1}`;
         const expense = {
-          cat: detectarCategoria(draft.description) || 'Outros',
+          cat: category || 'Outros',
           compartilhado: true,
           createdAt: timestamp,
           date,
@@ -464,4 +477,5 @@ function createSplitService({
 module.exports = {
   createSplitService,
   splitAcrossInstallments,
+  splitIdOf,
 };

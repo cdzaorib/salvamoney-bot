@@ -2,80 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createAiGateway } = require('../src/ai/ai-gateway');
-const { createCircuitBreaker } = require('../src/ai/circuit-breaker');
-const { createCostTracker } = require('../src/ai/cost-tracker');
 const { FEATURE_FLAG_ENV, featureWarnings, resolveFeatureFlags } = require('../src/config');
-const { ALL_FEATURES, USERS, baseSeed, createHarness, friendsSeed } = require('./helpers/assistant-harness');
-
-const AI_FEATURES = { ...ALL_FEATURES, conversationalAi: true };
-const AI_CONFIG = {
-  ai: { consentVersion: 'v-test', maxRetries: 1, textDeadlineMs: 800 },
-  budget: { adminPhone: '5511900000000', alertPercent: 80, deepseekBrl: 35, monthlyBrl: 60, reserveBrl: 15, searchBrl: 10 },
-  deepseek: { timeoutMs: 300 },
-  groqApiKey: 'fake',
-  groqFallbackTimeoutMs: 300,
-  pricing: {
-    deepseekInputUsdPerMTok: 1,
-    deepseekOutputUsdPerMTok: 2,
-    groqFallbackInputUsdPerMTok: 0.1,
-    groqFallbackOutputUsdPerMTok: 0.5,
-    usdBrlRate: 5,
-  },
-};
-
-function consentedSeed() {
-  const seed = friendsSeed();
-
-  seed.grupos.SALVAMONEY.usuarios[111111].privacidade = { ia: { estado: 'aceito', versao: 'v-test' } };
-
-  return seed;
-}
-
-// Harness com gateway real (DeepSeek/GPT-OSS simulados) e controle de custos real.
-function createAiHarness({ deepseekChat, groqChat, seed = consentedSeed() } = {}) {
-  const prompts = [];
-  let harness;
-  const deepseekClient = {
-    chat: async (request) => {
-      prompts.push(request.messages);
-      return await deepseekChat(request);
-    },
-    isConfigured: () => true,
-  };
-  const groqClient = {
-    chatCompletion: async (request) => {
-      prompts.push(request.messages);
-      return await (groqChat ? groqChat(request) : Promise.reject(Object.assign(new Error('x'), { retryable: false })));
-    },
-  };
-  const lazyTracker = {
-    release: (reservation) => harness.costTracker.release(reservation),
-    reserve: (provider, usage) => harness.costTracker.reserve(provider, usage),
-    settle: (reservation, usage) => harness.costTracker.settle(reservation, usage),
-  };
-  const aiGateway = createAiGateway({
-    circuitBreaker: createCircuitBreaker(),
-    config: { ...AI_CONFIG, features: AI_FEATURES },
-    costTracker: lazyTracker,
-    deepseekClient,
-    groqClient,
-    logger: { info() {}, warn() {} },
-  });
-
-  harness = createHarness({ aiGateway, configOverrides: AI_CONFIG, costTracker: null, features: AI_FEATURES, seed });
-  harness.costTracker = createCostTracker({
-    config: { ...AI_CONFIG, timeZone: 'America/Sao_Paulo' },
-    db: {},
-    firebaseOps: harness.firebase.ops,
-    logger: { warn() {} },
-    notificationSender: async () => true,
-    now: () => harness.clock.now,
-  });
-  harness.prompts = prompts;
-
-  return harness;
-}
+const { consentedSeed, createAiHarness } = require('./helpers/ai-harness');
+const { USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
 
 test('integração: fluxo completo amigo → divisão no cartão → fechamento → pagamento → relatório', async () => {
   const harness = createHarness({ seed: baseSeed() });
@@ -103,6 +32,10 @@ test('integração: fluxo completo amigo → divisão no cartão → fechamento 
   const report = await harness.say(USERS.ana, 'balanço');
 
   assert.match(report, /Valores a receber: R\$ 0,00/);
+  // O gasto da Ana foi lançado em setembro, na compra. O fechamento em
+  // outubro não deve duplicar nem deslocar a despesa do mês original.
+  assert.match(await harness.say(USERS.ana, 'resumo'), /Nenhum gasto registrado em Outubro/);
+  harness.clock.now = new Date('2026-09-30T15:00:00.000Z');
   assert.match(await harness.say(USERS.ana, 'resumo'), /Gastos pagos: R\$ 100,00/);
 });
 
@@ -113,7 +46,7 @@ test('integração: IA conversacional com DeepSeek simulada registra gasto só a
       usage: { inputTokens: 400, outputTokens: 40 },
     }),
   });
-  const preview = await harness.say(USERS.ana, 'ontem torrei uns 55 conto no boliche com a galera');
+  const preview = await harness.say(USERS.ana, 'ontem lá se foram uns 55 conto no boliche com a galera');
 
   assert.match(preview, /Registrar este gasto\? boliche galera — R\$ 55,00 \(Lazer\) em 24\/09\/2026/);
   assert.equal(Object.keys(harness.userValue(USERS.ana, 'gastos') || {}).length, 0);
@@ -151,11 +84,11 @@ test('integração: timeout da IA cai no fallback e, se tudo falhar, a resposta 
     groqChat: async () => ({ text: JSON.stringify({ confidence: 0.9, intent: 'smalltalk', resposta: 'Oi! Tudo certo por aqui.' }), usage: {} }),
   });
 
-  assert.match(await harness.say(USERS.ana, 'e aí, beleza?'), /Tudo certo/);
+  assert.match(await harness.say(USERS.ana, 'faz aquela coisa lá'), /Tudo certo/);
 
   const failing = createAiHarness({ deepseekChat: () => new Promise(() => {}) });
 
-  assert.match(await failing.say(USERS.ana, 'e aí, beleza?'), /Não entendi/);
+  assert.match(await failing.say(USERS.ana, 'faz aquela coisa lá'), /Não entendi/);
   assert.match(await failing.say(USERS.ana, 'gastei 18 no pão de queijo'), /registrado/);
 });
 
@@ -199,7 +132,7 @@ test('integração: limite de custo atingido bloqueia a IA e preserva as funçõ
     seed,
   });
 
-  assert.match(await harness.say(USERS.ana, 'e aí, beleza?'), /Não entendi/);
+  assert.match(await harness.say(USERS.ana, 'faz aquela coisa lá'), /Não entendi/);
   assert.equal(calls, 0);
   assert.match(await harness.say(USERS.ana, 'gastei 10 no café'), /registrado/);
   assert.match(await harness.say(USERS.ana, 'dividir 40 no pix com Carlos'), /Responda SIM/);
@@ -230,12 +163,12 @@ test('feature flags: cada subsistema liga e desliga de forma independente', asyn
 test('config: em produção as flags exigem "true" explícito; em desenvolvimento ficam ligadas por padrão', () => {
   const allTrue = Object.fromEntries(Object.values(FEATURE_FLAG_ENV).map((name) => [name, 'true']));
 
-  assert.deepEqual(Object.values(resolveFeatureFlags({}, 'production')), Array(8).fill(false));
-  assert.deepEqual(Object.values(resolveFeatureFlags({ FEATURE_SPLITS: '1' }, 'production')), Array(8).fill(false));
-  assert.deepEqual(Object.values(resolveFeatureFlags(allTrue, 'production')), Array(8).fill(true));
+  assert.deepEqual(Object.values(resolveFeatureFlags({}, 'production')), Array(10).fill(false));
+  assert.deepEqual(Object.values(resolveFeatureFlags({ FEATURE_SPLITS: '1' }, 'production')), Array(10).fill(false));
+  assert.deepEqual(Object.values(resolveFeatureFlags(allTrue, 'production')), Array(10).fill(true));
   assert.equal(resolveFeatureFlags({}, 'development').splits, true);
   assert.equal(resolveFeatureFlags({ FEATURE_SPLITS: 'false' }, 'development').splits, false);
-  assert.equal(Object.keys(FEATURE_FLAG_ENV).length, 8);
+  assert.equal(Object.keys(FEATURE_FLAG_ENV).length, 10);
 });
 
 test('config: avisos de configuração não expõem segredos', () => {

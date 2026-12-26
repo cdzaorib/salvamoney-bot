@@ -1,0 +1,274 @@
+'use strict';
+
+const { normalizedCommand } = require('./finance-utils');
+
+// Cada assunto da ajuda: como a pessoa costuma chamar, o que ela pergunta e os comandos.
+// `[funcao, ...]` só aparece com a função ligada.
+const TOPICS = [
+  {
+    ask: '(?!.*categoria)(?:registr|anot|lanc|adicion|coloc|cadastr|marc|apag|exclu|remov|delet|corrig|corrij|mud|edit)\\w* (?:.{1,20} )?(?:gastos?|compras?|valor(?:es)?|lancamentos?)',
+    lines: [
+      'gastei 30 no mercado',
+      'mercado 50, uber 20 e farmácia 35',
+      'recebi 3000 e paguei 900 de aluguel',
+      'gastei 120 em 3x no cartão',
+      'comprei um tênis de 300 em 3x',
+      'minhas parcelas',
+      'hoje · lista · resumo do mês',
+      'quanto gastei com delivery esse mês?',
+      'maior gasto do mês · minha média de gastos',
+      'errei, foi 35 · mudar uber para 30',
+      'desfazer · apagar último · apagar mercado',
+      'não comprei o tênis · não paguei a luz',
+    ],
+    name: 'gastos',
+    names: 'gastos?|compras?|parcelas?|parcelamentos?|lancamentos?',
+    title: '📝 *Gastos*',
+  },
+  {
+    ask: '(?:registr|anot|lanc|adicion|coloc|cadastr|mud|defin|inform)\\w* (?:.{1,20} )?(?:salario|renda|orcamento|saldo)',
+    lines: [
+      'recebo 3000 todo dia 5',
+      'quanto posso gastar?',
+      'posso gastar 300?',
+      'meu saldo é 1000',
+      'onde posso economizar?',
+      'estou gastando muito com delivery?',
+      'montar orçamento · definir orçamento 2000',
+      'simular compra 1200 em 6x gastos 1800',
+      'salário líquido 2026 3000',
+    ],
+    name: 'salário',
+    names: 'salarios?|renda|orcamento|saldo|mes',
+    title: '💰 *Salário e quanto dá para gastar*',
+  },
+  {
+    ask: '(?:registr|anot|lanc|adicion|coloc|cadastr|cri|acompanh)\\w* (?:.{1,20} )?(?:contas? fixas?|(?:gastos? )?fixos?|despesas? (?:fixas?|anua(?:l|is))|assinaturas?|mensalidades?|boletos?|contas? de .{2,15})',
+    lines: [
+      'contas a pagar',
+      'boleto 300 dia 28 (separo o dinheiro até você pagar)',
+      'aluguel 1200 todo dia 10 · mudar aluguel para 1300',
+      'minhas contas: luz 150, internet 99 e academia 90',
+      'listar fixos · apagar fixo internet · apagar conta boleto',
+      'minhas assinaturas',
+      'despesa anual IPVA 1800 em janeiro',
+      'despesas anuais',
+      'quanto eu devo?',
+    ],
+    name: 'contas',
+    names: 'contas?(?: fixas?)?|fixos?|gastos fixos|boletos?|assinaturas?|mensalidades?|despesas anuais|dividas?',
+    title: '🧾 *Contas e assinaturas*',
+  },
+  {
+    ask: '(?:registr|adicion|coloc|cadastr|inform|cri|import|envi|mand|v)\\w* (?:.{1,20} )?(?:cart(?:ao|oes)|faturas?)',
+    lines: [
+      'meu cartão vence dia 12',
+      'gastei 50 no mercado no cartão',
+      'minha fatura · minha fatura está em 800',
+      'prévia fatura (e cole o arquivo CSV)',
+      ['cards', 'adicionar cartão Nubank fecha dia 3 vence dia 10'],
+      ['cards', 'meus cartões'],
+      ['cards', 'minha fatura Nubank fechou hoje'],
+    ],
+    name: 'cartão',
+    names: 'cart(?:ao|oes)|faturas?|credito',
+    title: '💳 *Cartão*',
+  },
+  {
+    ask: '(?:cri|faz|faco|defin|mud|adicion|cadastr|apag)\\w* (?:.{1,20} )?metas?(?: .*)?',
+    lines: [
+      'quanto devo guardar?',
+      'guardar 500 por mês · minha meta',
+      'guardei 300 · quanto já guardei?',
+      'minha reserva de emergência',
+      'criar meta viagem 5000 até dezembro',
+      'minhas metas',
+      ['sharedGoals', 'convidar 123456 para a meta viagem'],
+      'simular economia gastos 2000',
+      'definir faixas de economia 10 17 33',
+    ],
+    name: 'guardar',
+    names: 'guardar(?: dinheiro)?|economizar|economias?|poupar|metas?(?: de casal)?|reserva',
+    title: '🐷 *Guardar e metas*',
+  },
+  {
+    lines: [
+      'como investir',
+      'tenho 1000 para investir',
+      'simular investimento 500 por mês por 12 meses',
+      'o que é CDB? · taxa selic hoje',
+      'acompanhar PETR4 · minha lista de ações',
+      ['investmentResearch', 'pesquisar investimentos'],
+      ['investmentResearch', 'ativar pesquisa externa'],
+      ['advisor', 'orientação financeira'],
+      ['advisor', 'despesas essenciais 2200'],
+      ['advisor', 'dívida cartão 2000 juros 12% ao mês'],
+    ],
+    name: 'investir',
+    names: 'investir',
+    title: '📈 *Investir*',
+  },
+  {
+    ask: '(?:conect|lig|sincroniz|vincul|import|pux|concili|integr)\\w* (?:.{1,20} )?(?:bancos?|contas?(?: do banco)?|extratos?|open finance|pluggy|nubank|itau|bradesco|santander|inter|caixa)',
+    lines: [
+      'conciliar banco',
+      'gastos do banco',
+      'revisar duplicadas',
+      'desfazer conciliação · desfazer revisão',
+      'ativar conciliação (lança sozinho o que o banco mostrar)',
+    ],
+    name: 'banco',
+    names: 'bancos?|conciliacao|conciliar|pluggy|open finance|duplicadas?|duplicatas?',
+    title: '🏦 *Banco e compras repetidas*',
+  },
+  {
+    ask: '(?:mud|troc|corrig|corrij|alter|cri|organiz|adicion|apag)\\w* (?:.{1,20} )?categorias?(?: .*)?',
+    lines: [
+      'mover uber para Trabalho',
+      'organizar categorias',
+      'minhas regras · esquecer regra 1',
+      'adicionar categoria Pets com ração, veterinário, petshop',
+      'minhas categorias',
+    ],
+    name: 'categorias',
+    names: 'categorias?|regras?',
+    title: '🗂️ *Categorias*',
+  },
+  {
+    ask: '(?:(?:divid|rach|cobr)\\w* .*|(?:adicion|cham|convid)\\w* (?:.{1,10} )?(?:amig\\w*|alguem|pessoas?))',
+    lines: [
+      ['splits', 'dividir 150 com Carlos'],
+      ['splits', 'a conta deu 300 e Carlos deve metade'],
+      ['splits', 'cobranças · balanço'],
+      ['splits', 'paguei cobrança 1 · recebi cobrança 2'],
+      ['splits', 'cobrar novamente Carlos'],
+      'cobrar 80 da tag 123456 pelo almoço',
+      'cobranças recebidas',
+      'aceitar cobrança 1 · recebi cobrança 1',
+      ['friends', 'adicionar amigo 123456 · aceitar amigo 123456'],
+      ['friends', 'apelido Carlos · meus amigos'],
+    ],
+    name: 'amigos',
+    names: 'amig[oa]s?|dividir|divis(?:ao|oes)|cobrancas?|cobrar',
+    title: '🤝 *Dividir e cobrar*',
+  },
+  {
+    ask: '(?:cri|coloc|ativ|desativ|receb|par|configur)\\w* (?:.{1,20} )?(?:alertas?|avisos?|fechamentos?|relatorios?|lembretes?|mensage(?:m|ns))(?: .*)?',
+    lines: [
+      'fechamento semanal',
+      'ativar fechamento semanal · desativar fechamento semanal',
+      'configurar fechamento semanal sexta 19h',
+      'resumo da semana',
+      'me avise quando eu gastar mais de 300 com mercado',
+      'meus alertas',
+    ],
+    name: 'avisos',
+    names: 'avisos?|alertas?|limites?|fechamento(?: semanal)?|relatorios?|resumos?|lembretes?',
+    title: '🔔 *Avisos e fechamento da semana*',
+  },
+  {
+    ask: '(?:(?:cri|faz|faco|abr|entr|sai|troc|apag|exclu)\\w* (?:.{1,10} )?conta|(?:apag|exclu|export)\\w* (?:.{1,10} )?dados)',
+    lines: [
+      'criar conta Carlos',
+      'minha tag · entrar 123456 · sair da conta',
+      'meu perfil financeiro',
+      ['webPanel', 'painel (abre no navegador)'],
+      ['personalities', 'personalidades · mudar personalidade para professor'],
+      ['privacy', 'meus dados · exportar meus dados · apagar meus dados'],
+      ['conversationalAi', 'ativar IA · desativar IA'],
+    ],
+    name: 'conta',
+    names: 'perfil|cadastro|tag|ia|inteligencia artificial|privacidade|meus dados|personalidades?|painel|(?:minha )?conta do salvamoney|criar conta|entrar',
+    title: '👤 *Sua conta*',
+  },
+];
+
+const HELP = /^(?:ajuda|help|menu|comandos|start|\/start)$/;
+const HELLO = /^(?:oi|ola)$/;
+// "me ajude a economizar" é um pedido, não um assunto da ajuda.
+const TOPIC = /^(?:(?:me )?ajud[ae]|help) (?:(?:com|sobre|de|em|n[oa]) (?:[oa]s? |meus? |minhas? )?)?(.+)$/;
+const HOW = '^como (?:e que )?(?:(?:se )?(?:faco|fazer|faz) (?:para )?|posso |consigo |devo |da para )?(?:eu )?';
+const ABOUT_BOT = [
+  /^(?:o que|que|quais coisas) (?:e que )?(?:voce )?(?:faz|sabe(?: fazer)?|consegue(?: fazer)?|pode fazer)(?: por mim| para mim)?$/,
+  /^como (?:e que )?(?:voce )?(?:funciona|pode (?:me )?ajudar|(?:me )?ajuda|trabalha)$/,
+  /^como (?:isso |isto |o salvamoney |o bot )?(?:funciona|uso|usa|usar|se usa)(?: (?:isso|isto|voce|o salvamoney|o bot))?$/,
+  /^o que (?:posso|da para|consigo) (?:fazer|pedir|perguntar|falar|mandar)(?: aqui| com voce| para voce)?$/,
+  /^(?:quais (?:sao )?)?(?:os |seus |todos os )*comandos$|^(?:lista de|ver) comandos$/,
+  /^(?:me )?ajuda(?: ai| aqui)?$|^(?:preciso de|quero|pode me) ajudar?$|^socorro$/,
+  /^nao sei (?:usar|mexer|o que fazer|por onde comecar|como usar)(?: .{1,20})?$|^por onde (?:comeco|comecar)$/,
+  /^quem e voce$|^para que (?:voce |isso )?serve$|^o que e (?:isso|isto|o salvamoney)$/,
+];
+
+const topicNamed = (name) => TOPICS.find(({ names }) => new RegExp(`^(?:${names})$`).test(name));
+
+// "como faço para registrar um gasto" vira "ajuda gastos"; "o que você faz" vira "ajuda".
+function topicOf(question) {
+  if (ABOUT_BOT.some((pattern) => pattern.test(question))) {
+    return 'ajuda';
+  }
+
+  const topic = TOPICS.find(({ ask }) => ask && new RegExp(`${HOW}(?:${ask})$`).test(question));
+
+  return topic ? `ajuda ${topic.name}` : null;
+}
+
+const enabled = (line, active) => (Array.isArray(line) ? (active[line[0]] ? [line[1]] : []) : [line]);
+
+function topicText({ lines, title }, active) {
+  return [
+    title,
+    '',
+    ...lines.flatMap((line) => enabled(line, active)).map((line) => `• ${line}`),
+    '',
+    'Pode escrever do seu jeito. Outros assuntos: *ajuda*',
+  ].join('\n');
+}
+
+const EXAMPLES = [
+  'recebo 3000 todo dia 5', 'gastei 30 no mercado', 'quanto posso gastar?', 'quanto devo guardar?', 'como investir', 'fechamento semanal',
+];
+
+function mainText({ greeting, hasAccount, siteUrl }) {
+  return [
+    greeting && hasAccount ? 'Oi! 👋 O que você quer ver?' : 'Olá, eu sou o SalvaMoney 💰',
+    ...(greeting && hasAccount ? [] : ['Anoto seus gastos, mostro quanto ainda dá para gastar e ajudo você a guardar e investir.']),
+    '',
+    ...(hasAccount ? [] : [
+      'Para começar, crie sua conta: *criar conta Carlos*',
+      'Já tem uma? Entre com a sua tag: *entrar 123456*',
+      '',
+      'Depois é só escrever do seu jeito:',
+    ]),
+    ...(hasAccount ? ['Escreva do seu jeito. Exemplos:'] : []),
+    ...EXAMPLES.map((line) => `• ${line}`),
+    '',
+    `Para ver mais, envie *ajuda* e o assunto: ${TOPICS.map(({ name }) => name).join(', ')}.`,
+    'Exemplo: *ajuda gastos*',
+    '',
+    '🌐 Site:',
+    siteUrl,
+  ].join('\n');
+}
+
+// Ajuda curta, com um assunto por vez. `features` diz o que está ligado neste servidor.
+function createHelp({ features = {}, siteUrl }) {
+  const active = {
+    ...features,
+    privacy: Object.values(features).some(Boolean),
+  };
+
+  return function helpReply(text, { hasAccount = false } = {}) {
+    const command = normalizedCommand(text);
+    const greeting = HELLO.test(command);
+
+    if (greeting || HELP.test(command)) {
+      return mainText({ greeting, hasAccount, siteUrl });
+    }
+
+    const topic = topicNamed(command.match(TOPIC)?.[1]);
+
+    return topic ? topicText(topic, active) : null;
+  };
+}
+
+module.exports = { TOPICS, createHelp, topicOf };

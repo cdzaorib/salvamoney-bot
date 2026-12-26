@@ -2,6 +2,10 @@
 
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { fromCents } = require('./finance-utils');
+const { moneyLine } = require('./free-balance-service');
+const { rewriteWithAi } = require('./reply-check');
+const { sameStretch } = require('./spending-habit');
 const { normalizeText } = require('./text-utils');
 
 const FINANCIAL_ADVISOR_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -27,7 +31,7 @@ function roundMoney(value) {
   return Math.round(Number(value || 0) * 100) / 100;
 }
 
-function previousMonthDate(dateUtils, date = new Date()) {
+function previousMonthDate(dateUtils, date) {
   const parts = dateUtils.dateParts(date);
 
   return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 2, 15, 12));
@@ -136,6 +140,7 @@ function isFinancialAdvisorCommand(value) {
 
 function buildFinancialAdvisorData({
   activeAlerts,
+  balance = null,
   currentExpenses,
   fixedExpenses,
   previousExpenses,
@@ -165,6 +170,7 @@ function buildFinancialAdvisorData({
     maioresGastos,
     gastosFixosTotal: roundMoney(gastosFixosTotal),
     rendaMensal,
+    livreAteSalario: balance ? fromCents(balance.livreCents) : null,
     orcamentoMensal,
     percentualRendaUsado: rendaMensal
       ? Math.round((currentSummary.total / rendaMensal) * 100)
@@ -189,6 +195,8 @@ function buildAdvisorPrompt(advisorData) {
         'Você é uma camada segura de análise financeira do SalvaMoney.',
         'Responda em português brasileiro, de forma direta, prática e amigável.',
         'Use somente os números recebidos nos dados calculados.',
+        'totalMesAnterior é o que foi gasto no mês passado até este mesmo dia, não o mês inteiro.',
+        'livreAteSalario é o que sobra depois de separar as contas e a meta. Negativo quer dizer que falta.',
         'Não invente valores, categorias, percentuais ou datas.',
         'Se faltarem dados, diga que a análise é limitada.',
         'Dê no máximo 3 recomendações práticas.',
@@ -199,6 +207,7 @@ function buildAdvisorPrompt(advisorData) {
         'Não diga que acessa banco, JSON ou dados estruturados.',
         'Não execute nem prometa executar alterações.',
         'Não use tom alarmista.',
+        'Se houver "cortesPossiveis", use exatamente esses valores ao sugerir economia.',
       ].join('\n'),
     },
     {
@@ -228,25 +237,26 @@ function comparisonLine(data) {
   }
 
   if (data.variacaoPercentual === 0) {
-    return 'Seus gastos estão praticamente iguais aos do mês passado.';
+    return 'Seus gastos estão praticamente iguais aos do mesmo período do mês passado.';
   }
 
   return data.variacaoPercentual > 0
-    ? `Seus gastos estão ${Math.abs(data.variacaoPercentual)}% acima do mês passado.`
-    : `Seus gastos estão ${Math.abs(data.variacaoPercentual)}% abaixo do mês passado.`;
+    ? `Seus gastos estão ${Math.abs(data.variacaoPercentual)}% acima do mesmo período do mês passado.`
+    : `Seus gastos estão ${Math.abs(data.variacaoPercentual)}% abaixo do mesmo período do mês passado.`;
 }
 
-function buildDeterministicAdvice(data) {
+function buildDeterministicAdvice(data, balance = null) {
   if (!data.quantidadeRegistros) {
     return [
-      'Ainda não consegui gerar uma análise avançada agora, mas pelo seu resumo atual você ainda não tem gastos registrados neste mês.',
-      'Registre alguns gastos para eu te orientar melhor.',
+      'Você ainda não tem gastos anotados neste mês.',
+      'Anote alguns, como *gastei 30 no mercado*, e eu mostro onde dá para economizar.',
     ].join('\n');
   }
 
   const topCategory = data.categoriasMesAtual[0];
   const lines = [
-    'Ainda não consegui gerar uma análise avançada agora, mas pelo seu resumo atual:',
+    ...(balance ? [moneyLine(balance), ''] : []),
+    '📊 Pelo que você anotou neste mês:',
     `Total do mês: ${formatMoney(data.totalMesAtual)}`,
     `Registros: ${data.quantidadeRegistros}`,
   ];
@@ -276,14 +286,12 @@ function buildDeterministicAdvice(data) {
 }
 
 async function buildAiAdvice({ aiProviderRouter, deterministicMessage, advisorData }) {
-  if (!aiProviderRouter?.generateText) {
-    return deterministicMessage;
-  }
-
-  return await aiProviderRouter.generateText({
-    task: 'financial_advice',
-    messages: buildAdvisorPrompt(advisorData),
+  return await rewriteWithAi(aiProviderRouter, {
+    data: advisorData,
     fallback: deterministicMessage,
+    messages: buildAdvisorPrompt(advisorData),
+    said: advisorData.perguntaUsuario,
+    task: 'financial_advice',
   });
 }
 
@@ -292,6 +300,8 @@ function createFinancialAdvisorService({
   dateUtils,
   db,
   firebaseOps,
+  loadFreeBalance = async () => null,
+  savingSpots = async () => null,
   transactionStore: providedTransactionStore,
 }) {
   const { get, ref } = firebaseOps;
@@ -319,22 +329,28 @@ function createFinancialAdvisorService({
     }
 
     const previousDate = previousMonthDate(dateUtils);
-    const [currentExpenses, previousExpenses, fixedExpenses, profile, activeAlerts] = await Promise.all([
+    const [balance, currentExpenses, previousExpenses, fixedExpenses, profile, activeAlerts, spots] = await Promise.all([
+      loadFreeBalance(session),
       transactionStore.listMonthlyExpensesWithIds({ group: DEFAULT_GROUP, user: session.user }),
       transactionStore.listMonthlyExpensesWithIds({ date: previousDate, group: DEFAULT_GROUP, user: session.user }),
       transactionStore.listFixedExpensesWithIds({ group: DEFAULT_GROUP, user: session.user }),
       readUserChild(session, 'perfilFinanceiro'),
       readUserChild(session, 'alertas'),
+      savingSpots(session, text),
     ]);
-    const advisorData = buildFinancialAdvisorData({
-      activeAlerts,
-      currentExpenses,
-      fixedExpenses,
-      previousExpenses,
-      profile,
-      question: text,
-    });
-    const deterministicMessage = buildDeterministicAdvice(advisorData);
+    const advisorData = {
+      ...buildFinancialAdvisorData({
+        activeAlerts,
+        balance,
+        currentExpenses,
+        fixedExpenses,
+        previousExpenses: sameStretch(previousExpenses, dateUtils.todayIso()),
+        profile,
+        question: text,
+      }),
+      ...(spots?.cuts?.length ? { cortesPossiveis: spots.cuts } : {}),
+    };
+    const deterministicMessage = spots?.message || buildDeterministicAdvice(advisorData, balance);
 
     return await buildAiAdvice({
       aiProviderRouter,

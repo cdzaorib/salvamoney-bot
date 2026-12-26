@@ -70,3 +70,29 @@ test('cartões: fechamento sem dia é estimado e pode ser corrigido ("minha fatu
   assert.match(corrected, /corrigido para dia 25/);
   assert.equal(Object.values(harness.userValue(USERS.ana, 'cartoes'))[0].diaFechamento, 25);
 });
+
+test('cartões: os dias contados na conversa cadastram, corrigem e respondem', async () => {
+  const harness = createHarness({ now: new Date('2026-10-04T12:00:00.000Z'), seed: baseSeed() });
+  const say = (text) => harness.say(USERS.ana, text);
+  const cards = () => Object.values(harness.userValue(USERS.ana, 'cartoes') || {}).filter(Boolean)
+    .map(({ apelido, diaFechamento, diaVencimento }) => [apelido, diaFechamento, diaVencimento]);
+
+  assert.match(await say('nubank fecha dia 10'), /falta o vencimento[^]*Nubank fecha dia 10 e vence dia 17/);
+  assert.deepEqual(cards(), []);
+  assert.match(await say('meu cartão fecha dia 10 e vence dia 17'), /Cartão cadastrado ✅[^]*Para dar um nome a ele/);
+  assert.match(await say('nubank vence dia 17'), /Nubank/);
+  assert.deepEqual(cards(), [['Nubank', 10, 17]], 'o nome vai para o mesmo cartão');
+
+  assert.match(await say('quando fecha o nubank?'), /\*Nubank\* fecha perto do dia 10 e vence dia 17/);
+  assert.match(await say('qual o melhor dia para comprar no nubank?'), /compre a partir do dia 10/);
+  assert.match(await say('quando vence o itaú?'), /Ainda não sei os dias do \*Itaú\*/);
+  assert.match(await say('o vencimento do nubank mudou para dia 20'), /vencimento agora é dia 20/);
+  assert.match(await say('minha fatura fechou ontem'), /corrigido para dia 3/);
+  assert.match(await say('nubank fecha dia 40'), /entre 1 e 31/);
+  assert.deepEqual(cards(), [['Nubank', 3, 20]]);
+
+  await say('inter fecha dia 20 e vence dia 28');
+  assert.match(await say('minha fatura vence dia 5'), /De qual cartão\?/);
+  await say('a loja fecha dia 10');
+  assert.deepEqual(cards(), [['Nubank', 3, 20], ['Inter', 20, 28]]);
+});

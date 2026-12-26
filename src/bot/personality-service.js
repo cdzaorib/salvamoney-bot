@@ -205,7 +205,7 @@ function resolvePersonality(value) {
 function parsePersonalityCommand(text) {
   const command = normalizedCommand(text);
 
-  if (/^(personalidades|listar personalidades|quais (sao as )?personalidades|ver personalidades|modos)$/.test(command)) {
+  if (/^(?:(?:(?:quero )?(?:mudar|trocar|alterar|escolher|definir|ver|listar)(?: (?:de|a|minha))* |quais (?:sao )?(?:as )?)?personalidades?|modos)$/.test(command)) {
     return { action: 'list' };
   }
 
@@ -303,8 +303,8 @@ function economicoComment(id, impact = {}) {
     }
   }
 
-  if (hasGoal && Number.isFinite(Number(impact.economiaProjetada)) && Number(impact.economiaProjetada) < Number(impact.valorMeta)) {
-    return `Impacto na meta: a economia projetada está em ${formatMoney(impact.economiaProjetada)}, abaixo da meta de ${formatMoney(impact.valorMeta)}.`;
+  if (hasGoal && Number(impact.faltaParaMeta) > 0) {
+    return `Impacto na meta: faltam ${formatMoney(impact.faltaParaMeta)} para guardar os ${formatMoney(impact.valorMeta)} que você planejou.`;
   }
 
   if (hasPriority && !hasBudget && !hasGoal) {
@@ -322,6 +322,7 @@ function containsForbiddenWord(text) {
 
 function createPersonalityService({
   now = () => new Date(),
+  remember = async () => {},
   userData,
 }) {
   async function getPersonality(sessionOrTag) {
@@ -371,6 +372,7 @@ function createPersonalityService({
       ].join('\n');
     }
 
+    await remember({ tag }, ['preferencias/personalidade']);
     await userData.updateChild(tag, 'preferencias/personalidade', {
       id: command.personality,
       atualizadoEm: now().toISOString(),

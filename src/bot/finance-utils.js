@@ -5,6 +5,9 @@ const { normalizeText } = require('./text-utils');
 
 const MONEY_TEXT = '(?:R\\$\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:[,.]\\d{1,2})?)';
 
+// "Cadastrar", "mudar", "atualizar"… no começo de um pedido, já sem acentos.
+const TELL_VERB = '(?:(?:quero|queria|pode) )?(?:adicion|cadastr|atualiz|mud|troc|alter|corrig|corrij|inform|coloc|bot|anot|registr|defin|inclu|edit|ajust)\\w*';
+
 function normalizedCommand(value) {
   return normalizeText(value)
     .trim()
@@ -26,6 +29,13 @@ function roundMoney(value) {
   return fromCents(toCents(value));
 }
 
+// Do jeito que a pessoa digita: 99,90 e 1200.
+function plainValue(value) {
+  const amount = roundMoney(value);
+
+  return (Number.isInteger(amount) ? String(amount) : amount.toFixed(2)).replace('.', ',');
+}
+
 function formatMoney(value) {
   return `R$ ${Number(value || 0).toLocaleString('pt-BR', {
     minimumFractionDigits: 2,
@@ -35,6 +45,11 @@ function formatMoney(value) {
 
 function formatCents(cents) {
   return formatMoney(fromCents(cents));
+}
+
+// Valor redondo sem os centavos: "R$ 620" em vez de "R$ 620,00".
+function formatShort(cents) {
+  return formatCents(cents).replace(/,00$/, '');
 }
 
 function parseMoneyToken(raw) {
@@ -88,16 +103,19 @@ function limitLines(text, maxLines = 6, maxChars = 700) {
 
 module.exports = {
   MONEY_TEXT,
+  TELL_VERB,
   firstName,
   formatCents,
   formatDateBr,
   formatMoney,
   formatPercent,
+  formatShort,
   fromCents,
   limitLines,
   normalizedCommand,
   parseMoneyToken,
   parsePositiveMoney,
+  plainValue,
   roundMoney,
   toCents,
 };

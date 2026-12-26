@@ -3,6 +3,8 @@
 const { createTransactionStore, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { MESES } = require('./date-utils');
+const { rewriteWithAi } = require('./reply-check');
+const { sameStretch } = require('./spending-habit');
 const { normalizeText } = require('./text-utils');
 
 const MONTHLY_SUMMARY_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -76,13 +78,13 @@ function summarizeExpenses(expenses) {
   };
 }
 
-function monthName(dateUtils, date = new Date()) {
+function monthName(dateUtils, date) {
   const parts = dateUtils.dateParts(date);
 
   return MESES[Number(parts.month) - 1].toLowerCase();
 }
 
-function previousMonthDate(dateUtils, date = new Date()) {
+function previousMonthDate(dateUtils, date) {
   const parts = dateUtils.dateParts(date);
 
   return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 2, 15, 12));
@@ -97,12 +99,12 @@ function comparisonLine(currentTotal, previousTotal) {
   const percent = Math.round(Math.abs(diff / previousTotal) * 100);
 
   if (percent === 0) {
-    return 'Comparado ao mês passado, seus gastos ficaram praticamente iguais.';
+    return 'Comparado ao mesmo período do mês passado, seus gastos ficaram praticamente iguais.';
   }
 
   return diff > 0
-    ? `Comparado ao mês passado, seus gastos subiram ${percent}%.`
-    : `Comparado ao mês passado, seus gastos caíram ${percent}%.`;
+    ? `Comparado ao mesmo período do mês passado, seus gastos subiram ${percent}%.`
+    : `Comparado ao mesmo período do mês passado, seus gastos caíram ${percent}%.`;
 }
 
 function percentChange(currentTotal, previousTotal) {
@@ -279,6 +281,7 @@ function buildAiPrompt(summaryData) {
         'Use apenas os números recebidos nos dados estruturados.',
         'Não invente números, categorias, datas ou percentuais.',
         'Não faça os cálculos principais; eles já foram feitos.',
+        'totalAnterior é o que foi gasto no mês passado até este mesmo dia, não o mês inteiro.',
         'Diferencie gastos pagos, cobranças pendentes e total comprometido.',
         'Nunca trate uma cobrança pendente como gasto já pago.',
         'Não recomende investimentos específicos.',
@@ -297,14 +300,15 @@ function buildAiPrompt(summaryData) {
 }
 
 async function buildAiMonthlySummary({ aiProviderRouter, deterministicMessage, summaryData }) {
-  if (!aiProviderRouter?.generateText || summaryData.quantidadeRegistros <= 0) {
+  if (summaryData.quantidadeRegistros <= 0) {
     return deterministicMessage;
   }
 
-  return await aiProviderRouter.generateText({
-    task: 'monthly_summary',
-    messages: buildAiPrompt(summaryData),
+  return await rewriteWithAi(aiProviderRouter, {
+    data: summaryData,
     fallback: deterministicMessage,
+    messages: buildAiPrompt(summaryData),
+    task: 'monthly_summary',
   });
 }
 
@@ -451,7 +455,7 @@ function createMonthlySummaryService({
     const currentSummary = summarizeExpenses(currentStatus.paidExpenses);
     const pendingSummary = summarizeExpenses(currentStatus.pendingCommitments);
     const committedSummary = summarizeExpenses(currentExpenses);
-    const previousSummary = summarizeExpenses(previousStatus.paidExpenses);
+    const previousSummary = summarizeExpenses(sameStretch(previousStatus.paidExpenses, dateUtils.todayIso()));
     const fixedTotal = fixedExpenses.reduce((total, item) => total + Number(item.value || 0), 0);
 
     const messageInput = {

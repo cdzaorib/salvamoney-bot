@@ -1,21 +1,61 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
 const { parseMoney } = require('../expense-parser');
-const { createTransactionStore, splitExpensesByPaymentStatus } = require('../services/transaction-store');
+const { createTransactionStore, isImported, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const {
   categoriaFinal,
-  detectarCategoria,
+  customCategoryId,
   normalizeCategoryName,
   normalizeCustomCategories,
+  validCategories,
 } = require('./categories');
+const { isoFrom, parseIso } = require('./card-cycle');
 const { MESES } = require('./date-utils');
+const { MONEY_TEXT, formatDateBr } = require('./finance-utils');
+const { takeDate } = require('./relative-date');
 const { normalizeText } = require('./text-utils');
+
+const JUST_SAVED_MS = 3 * 24 * 60 * 60 * 1000;
+const MEANS_LATEST = /\b(?:ultim[oa]|desfaz(?:er)?|cancelar|errado|duplicado|repetido|duas vezes|ja tinha)\b/;
+// O que sobra sem as palavras do pedido é o nome do gasto.
+const REQUEST_WORDS = new RegExp(`\\b(?:${[
+  'apag(?:ar|a|ue)', 'delet(?:ar|a|e)', 'exclu(?:ir|i|a)', 'remov(?:er|e|a)', 'desfaz(?:er)?', 'cancelar', 'errado', 'duplicado', 'repetido',
+  'duas vezes', 'lancei', 'anotei', 'registrei', 'coloquei', 'marquei', 'ultim[oa]', 'valor(?:es)?', 'gastos?', 'lancamentos?', 'compras?', 'registros?',
+  'ja', 'tinha', 'pago', 'esta', 'foi', 'saiu', 'ficou', 'era', 'isso', 'isto', 'aquilo', 'ess[ea]', 'est[ea]', 'aquel[ea]', 'meus?', 'minhas?',
+  'que', 'dos', 'das', 'por favor', 'favor',
+].join('|')})\\b`, 'g');
+
+// O que o pedido diz sobre o gasto: a data, o valor e o nome. Sem nada disso, "apagar último" e "lancei
+// errado" falam do que acabou de ser anotado.
+function readDeletion(text, today) {
+  const { date, rest } = takeDate(text, today);
+  const message = normalizeText(rest);
+  const value = parseMoney((rest.match(new RegExp(MONEY_TEXT, 'i')) || [])[0]);
+  const words = message.replace(REQUEST_WORDS, ' ').replace(/[^a-z\s]+/g, ' ').split(/\s+/).filter((word) => word.length >= 3);
+
+  return { date, isLatest: MEANS_LATEST.test(message) && !date && !value && !words.length, value, words };
+}
+
+const meansLatest = (text, today) => readDeletion(text, today).isLatest;
 
 function formatMoney(value) {
   return `R$ ${Number(value || 0).toLocaleString('pt-BR', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+// O dia que a foto ou a IA leu pode não existir ou ainda não ter chegado. Sem um dia bom, vale hoje.
+function purchaseDay(value, today) {
+  const iso = String(value || '').replace(/^(\d{2})\/(\d{2})\/(\d{4})$/, '$3-$2-$1').slice(0, 10);
+  const { day, monthIndex, year } = parseIso(iso) || {};
+
+  return day && iso === isoFrom(year, monthIndex, day) && iso <= today ? iso : today;
+}
+
+function noonOf(iso) {
+  return new Date(`${iso}T15:00:00.000Z`);
 }
 
 function sumExpenses(expenses) {
@@ -36,7 +76,7 @@ function categoryLines(expenses, prefix = '') {
 }
 
 function candidateLine(expense, index) {
-  return `${index + 1}. ${expense.desc || 'Gasto'} — ${formatMoney(expense.value)} — ${expense.cat || 'Outros'} — ${expense.date || ''}`;
+  return `${index + 1}. ${expense.desc || 'Gasto'} — ${formatMoney(expense.value)} — ${expense.cat || 'Outros'} — ${expense.date ? formatDateBr(expense.date) : ''}`;
 }
 
 function selectionMessage(candidates) {
@@ -72,7 +112,8 @@ function deletedMessage(expense) {
   }
 
   return `🗑️ Apaguei:
-*${expense.desc || 'Gasto'}* — ${formatMoney(expense.value)} (${expense.cat || 'Outros'})`;
+*${expense.desc || 'Gasto'}* — ${formatMoney(expense.value)} (${expense.cat || 'Outros'})
+Se foi engano, envie *desfazer*.`;
 }
 
 function parseInstallmentDeleteCommand(text) {
@@ -150,6 +191,10 @@ function installmentSelectionLine(installment, index) {
   return `${index + 1}. ${installment.desc} — ${installment.parcelaTotal} parcelas — ${formatMoney(installment.total)} total`;
 }
 
+function installmentChoice({ cat, desc, parcelaId, parcelaTotal, parcelasEncontradas, total }) {
+  return { cat, desc, parcelaId, parcelaTotal, parcelasEncontradas, total: Math.round(total * 100) / 100 };
+}
+
 function installmentSelectionMessage(candidates) {
   const title = candidates.length === 1
     ? 'Encontrei este parcelamento:'
@@ -170,13 +215,6 @@ function installmentConfirmationMessage(installment) {
     'As parcelas com data anterior a hoje serão preservadas.',
     'Responda SIM para confirmar ou CANCELAR.',
   ].join('\n');
-}
-
-function customCategoryId(name) {
-  return normalizeText(name)
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 50);
 }
 
 function customCategoriesPath(group, user) {
@@ -232,14 +270,16 @@ function formatCategoryList(categories) {
 
   if (!custom.length) {
     return [
-      'Você ainda não tem categorias personalizadas.',
+      `📂 Categorias prontas: ${validCategories().join(', ')}.`,
       '',
-      'Exemplo:',
+      'Você ainda não tem categorias personalizadas. Exemplo:',
       'adicionar categoria Pets com ração, veterinário, petshop',
     ].join('\n');
   }
 
   return [
+    `📂 Categorias prontas: ${validCategories().join(', ')}.`,
+    '',
     'Suas categorias personalizadas:',
     '',
     ...custom.map((category, index) => {
@@ -273,10 +313,17 @@ function createExpenseService({
   dateUtils,
   db,
   firebaseOps,
+  learnedCategory = async () => null,
+  now = () => new Date(),
+  onCategoryRemoved = async () => {},
+  onSaved = async () => {},
+  remember = async () => {},
   siteUrl,
   transactionStore: providedTransactionStore,
 }) {
-  const { dateParts, monthKey, todayIso } = dateUtils;
+  const dateParts = (date = now()) => dateUtils.dateParts(date);
+  const monthKey = (date = now()) => dateUtils.monthKey(date);
+  const todayIso = (date = now()) => dateUtils.todayIso(date);
   const { get, ref, remove, set } = firebaseOps;
   const transactionStore = providedTransactionStore || createTransactionStore({
     db,
@@ -288,6 +335,12 @@ function createExpenseService({
     const snap = await get(ref(db, customCategoriesPath(session.group, session.user)));
 
     return normalizeCustomCategories(snap.val() || {});
+  }
+
+  // O que a pessoa ensinou vale mais do que as palavras conhecidas e do que a sugestão da IA.
+  async function categoryFor(session, description, suggested) {
+    return await learnedCategory(session, description) ||
+      categoriaFinal(description, suggested, await getCategoriasPersonalizadas(session));
   }
 
   async function processarCategoriaPersonalizada(session, text) {
@@ -311,8 +364,11 @@ function createExpenseService({
       return 'Informe um nome válido para a categoria.';
     }
 
+    await remember(session, [`categorias/${id}`]);
+
     if (command.action === 'remove') {
       await remove(ref(db, customCategoryPath(session.group, session.user, id)));
+      await onCategoryRemoved(session, command.name);
 
       return `Categoria ${command.name} removida.`;
     }
@@ -323,7 +379,7 @@ function createExpenseService({
         nome: command.name,
         palavras: command.words,
       }])[0]?.palavras || [normalizeText(command.name)],
-      createdAt: new Date().toISOString(),
+      createdAt: now().toISOString(),
     };
 
     await set(ref(db, customCategoryPath(session.group, session.user, id)), category);
@@ -470,23 +526,33 @@ ${siteUrl}`;
     ].join('\n');
   }
 
-  async function registrarParcelamento(session, { valor, desc, parcelas }) {
-    if (!valor || valor <= 0) {
+  async function registrarParcelamento(session, { cartaoId, cartaoNome, desc, parcelas, valor }, referenceDate = now()) {
+    const totalCents = Math.round(valor * 100);
+    if (!Number.isSafeInteger(totalCents) || totalCents <= 0) {
       return 'Qual foi o valor total? 💸';
     }
 
-    if (parcelas < 2 || parcelas > 60) {
+    if (!Number.isInteger(parcelas) || parcelas < 2 || parcelas > 60) {
       return 'Parcelas devem ser entre 2 e 60.';
     }
 
-    const customCategories = await getCategoriasPersonalizadas(session);
-    const category = detectarCategoria(desc, customCategories);
-    const installmentValue = Math.round((valor / parcelas) * 100) / 100;
-    const parcelaId = String(Date.now());
-    const today = new Date();
+    const category = await categoryFor(session, desc);
+    if (totalCents < parcelas) {
+      return 'Cada parcela precisa ter pelo menos R$ 0,01.';
+    }
+    const baseCents = Math.floor(totalCents / parcelas);
+    const extraCentCount = totalCents % parcelas;
+    const parcelaId = randomUUID();
+    const { year, month, day } = dateParts(referenceDate);
+    let lastDate = referenceDate;
 
     for (let index = 0; index < parcelas; index++) {
-      const date = new Date(today.getFullYear(), today.getMonth() + index, today.getDate());
+      const targetMonth = Number(month) - 1 + index;
+      const endOfMonth = new Date(Date.UTC(Number(year), targetMonth + 1, 0)).getUTCDate();
+      // Noon UTC retains the calendar day in the bot's Brazilian time zone.
+      const date = new Date(Date.UTC(Number(year), targetMonth, Math.min(Number(day), endOfMonth), 12));
+      const installmentCents = baseCents + (index < extraCentCount ? 1 : 0);
+      lastDate = date;
 
       await transactionStore.saveExpense({
         date,
@@ -495,7 +561,7 @@ ${siteUrl}`;
         user: session.user,
         expense: {
           desc: `${desc} (${index + 1}/${parcelas}x)`,
-          value: installmentValue,
+          value: installmentCents / 100,
           cat: category,
           date: todayIso(date),
           user: session.user,
@@ -504,17 +570,23 @@ ${siteUrl}`;
           parcelaNum: index + 1,
           parcelaTotal: parcelas,
           origem: 'bot',
-          createdAt: new Date().toISOString(),
+          createdAt: now().toISOString(),
+          ...(cartaoId ? { cartaoId } : {}),
         },
       });
     }
 
-    return `💳 *${desc}* parcelado!
-💸 Total: ${formatMoney(valor)}
-📅 ${parcelas}x de ${formatMoney(installmentValue)}
+    const last = dateParts(lastDate);
+    const chargeLine = extraCentCount
+      ? `${extraCentCount}x de ${formatMoney((baseCents + 1) / 100)} + ${parcelas - extraCentCount}x de ${formatMoney(baseCents / 100)}`
+      : `${parcelas}x de ${formatMoney(baseCents / 100)}`;
+
+    return `💳 *${desc}* parcelado${cartaoNome ? ` no cartão ${cartaoNome}` : ''}!
+💸 Total: ${formatMoney(totalCents / 100)}
+📅 ${chargeLine}
 📂 Categoria: ${category}
 
-As parcelas foram lançadas nos próximos ${parcelas} meses.
+A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCase()}/${last.year}.
 
 🌐 Ver no site:
 ${siteUrl}`;
@@ -528,10 +600,16 @@ ${siteUrl}`;
       return 'Qual foi o valor? 💸';
     }
 
-    const customCategories = await getCategoriasPersonalizadas(session);
-    const category = categoriaFinal(description, expense.cat, customCategories);
+    const category = await categoryFor(session, description, expense.cat);
 
-    await transactionStore.saveExpense({
+    const recordedAt = now();
+    const today = todayIso(recordedAt);
+    const day = purchaseDay(expense.data, today);
+    const isToday = day === today;
+    // A compra de ontem fica no mês de ontem.
+    const date = isToday ? recordedAt : noonOf(day);
+    const saved = await transactionStore.saveExpense({
+      date,
       group: session.group,
       phone: session.phone,
       user: session.user,
@@ -539,17 +617,23 @@ ${siteUrl}`;
         desc: description,
         value,
         cat: category,
-        date: expense.data || todayIso(),
+        date: day,
         user: session.user,
         viaBot: true,
         origem: source,
-        createdAt: new Date().toISOString(),
+        createdAt: recordedAt.toISOString(),
+        ...(expense.conta === 'cartao' ? { conta: 'cartao' } : {}),
+        ...(expense.cartaoId ? { cartaoId: expense.cartaoId } : {}),
       },
     });
 
+    if (saved?.key) {
+      await onSaved(session, `gastos/${monthKey(date)}/${saved.key}`);
+    }
+
     return `✅ *${description}* registrado!
-💸 Valor: ${formatMoney(value)}
-📂 Categoria: ${category}
+💸 Valor: ${formatMoney(value)}${isToday ? '' : `\n📅 Data: ${formatDateBr(day)}`}${expense.conta === 'cartao' ? `\n💳 No cartão${expense.cartaoNome ? ` ${expense.cartaoNome}` : ''}` : ''}
+📂 Categoria: ${category}${category === 'Outros' ? '\nPara mudar, responda assim: _isso é lazer_' : ''}
 
 🌐 Ver no site:
 ${siteUrl}
@@ -557,15 +641,56 @@ ${siteUrl}
 Se foi errado: _apagar último_`;
   }
 
-  async function apagarGastoPorId(session, id) {
+  // Guarda os gastos antes de apagar, para "desfazer" trazer de volta.
+  async function rememberExpenses(session, expenses) {
+    await remember(session, expenses.map(({ id, monthKey: month }) => `gastos/${month}/${id}`));
+  }
+
+  async function apagarGastoPorId(session, id, expenseMonthKey) {
     await transactionStore.removeExpenseById({
+      expenseMonthKey,
       group: session.group,
       id,
       user: session.user,
     });
   }
 
+  // Os gastos do mês e o que acabou de ser anotado em meses passados, como "paguei o IPVA em janeiro".
+  async function listDeletableExpenses(session) {
+    const thisMonth = monthKey(now());
+    const [current, all] = await Promise.all([
+      getGastosMesComIds(session.group, session.user, now()),
+      transactionStore.listAllExpensesWithIds({ group: session.group, user: session.user }),
+    ]);
+
+    return [
+      ...current.map((expense) => ({ ...expense, monthKey: thisMonth })),
+      ...all.filter((expense) => expense.monthKey !== thisMonth && expense.date < todayIso() && isJustSaved(expense)),
+    ];
+  }
+
+  function isJustSaved({ createdAt }) {
+    return String(createdAt || '') >= new Date(now().getTime() - JUST_SAVED_MS).toISOString();
+  }
+
+  // Apagar só a parcela deste mês deixaria as outras somando nos próximos.
+  async function confirmLatestInstallment(session, latest) {
+    const expenses = await transactionStore.listAllExpensesWithIds({ group: session.group, user: session.user });
+    const [found] = groupInstallmentsByParcelaId(expenses.filter(({ parcelaId }) => parcelaId === latest.parcelaId));
+    const installment = { ...installmentChoice(found), inteiro: isJustSaved(latest) };
+
+    return {
+      message: installment.inteiro ? [
+        `*${installment.desc}* foi parcelado em ${installment.parcelasEncontradas}x, ${formatMoney(installment.total)} no total.`,
+        'Apago todas as parcelas?',
+        'Responda SIM para confirmar ou CANCELAR.',
+      ].join('\n') : installmentConfirmationMessage(installment),
+      pendingDelete: { type: 'installment_confirmation', installment },
+    };
+  }
+
   async function apagarGastoSelecionado(session, expense) {
+    await rememberExpenses(session, [expense]);
     await transactionStore.removeExpenseById({
       group: session.group,
       user: session.user,
@@ -579,54 +704,56 @@ Se foi errado: _apagar último_`;
   }
 
   async function apagarGastoPorTexto(session, text, options = {}) {
-    const items = await getGastosMesComIds(session.group, session.user);
+    const items = await listDeletableExpenses(session);
 
     if (!items.length) {
       return '📭 Não encontrei nenhum gasto para apagar neste mês.';
     }
 
-    const message = normalizeText(text);
-    const informedValue = parseMoney((text.match(/(?:R\$\s*)?\d+(?:[,.]\d{1,2})?/) || [])[0]);
-    const isLatest = /ultimo|último|desfazer|cancelar|errado|duplicado|repetido|ja tinha|já tinha/.test(message);
+    const { date, isLatest, value: informedValue, words } = readDeletion(text, todayIso());
 
-    if (isLatest && !informedValue) {
-      const latest = items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+    // Só vale o último quando a pessoa não disse qual: "já tinha pago a luz" fala da luz.
+    if (isLatest) {
+      // O que veio do banco entrou de uma vez: entre essas compras, nenhuma é a última.
+      // Os gastos de uma lista entram no mesmo instante: o último é o que veio por último.
+      const latest = items.filter((item) => !isImported(item))
+        .reduce((last, item) => (last && String(last.createdAt || '') > String(item.createdAt || '') ? last : item), null);
 
-      await apagarGastoPorId(session, latest.id);
+      if (!latest) {
+        return 'As compras deste mês vieram do banco ou da fatura. Diga qual apagar, como *apagar mercado*.\nPara tirar tudo o que entrou da última vez: *desfazer conciliação* ou *desfazer importação*.';
+      }
+
+      if (latest.parcelaId && options.createPendingSelection) {
+        return await confirmLatestInstallment(session, latest);
+      }
+
+      await rememberExpenses(session, [latest]);
+      await apagarGastoPorId(session, latest.id, latest.monthKey);
 
       return deletedMessage(latest);
     }
 
-    let candidates = [...items];
+    const similar = items.filter((item) => {
+      const description = normalizeText(`${item.desc || ''} ${item.cat || ''}`);
 
-    if (informedValue) {
-      candidates = candidates.filter((item) => Math.abs(Number(item.value) - informedValue) < 0.01);
-    }
-
-    const words = message
-      .replace(/apagar|deletar|excluir|remover|desfazer|cancelar|errado|lancei|valor|ja|já|tinha|pago|duplicado|repetido|ultimo|último/g, '')
-      .replace(/\d+[,.]?\d*/g, '')
-      .split(/\s+/)
-      .map((word) => word.trim())
-      .filter((word) => word.length >= 3);
-
-    if (words.length) {
-      candidates = candidates.filter((item) => {
-        const description = normalizeText(`${item.desc || ''} ${item.cat || ''}`);
-
-        return words.some((word) => description.includes(word));
-      });
-    }
+      return (!informedValue || Math.abs(Number(item.value) - informedValue) < 0.01) &&
+        (!words.length || words.some((word) => description.includes(word)));
+    });
+    const sameDay = similar.filter((item) => item.date === date);
+    const candidates = date && (sameDay.length || !(informedValue || words.length)) ? sameDay : similar;
 
     if (!candidates.length) {
       return 'Não encontrei nenhum gasto parecido. Nenhum gasto foi apagado.';
     }
 
-    const currentMonthKey = monthKey();
+    if (candidates.length === 1 && candidates[0].parcelaId && isJustSaved(candidates[0]) && options.createPendingSelection) {
+      return await confirmLatestInstallment(session, candidates[0]);
+    }
+
     const selectedCandidates = candidates
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
       .slice(0, 5)
-      .map((expense) => pendingCandidate(expense, currentMonthKey));
+      .map((expense) => pendingCandidate(expense, expense.monthKey));
 
     if (!options.createPendingSelection) {
       return selectionMessage(selectedCandidates);
@@ -657,14 +784,7 @@ Se foi errado: _apagar último_`;
       .filter((installment) => installmentMatchesQuery(installment, command.query))
       .sort((a, b) => String(a.desc).localeCompare(String(b.desc)))
       .slice(0, 5)
-      .map((installment) => ({
-        parcelaId: installment.parcelaId,
-        desc: installment.desc,
-        cat: installment.cat,
-        parcelaTotal: installment.parcelaTotal,
-        parcelasEncontradas: installment.parcelasEncontradas,
-        total: Math.round(installment.total * 100) / 100,
-      }));
+      .map(installmentChoice);
 
     if (!installments.length) {
       return 'Não encontrei nenhum parcelamento parecido. Nenhum gasto foi apagado.';
@@ -684,13 +804,19 @@ Se foi errado: _apagar último_`;
   }
 
   async function apagarParcelamentoSelecionado(session, installment) {
+    const { parcelaId } = installment;
+    const shouldRemoveExpense = (expense) => installment.inteiro === true || compareExpenseDate(expense, todayIso(), monthKey()) >= 0;
+
+    await rememberExpenses(session, (await transactionStore.listExpensesByParcelaId({ group: session.group, parcelaId, user: session.user }))
+      .filter(shouldRemoveExpense));
+
     const removed = await transactionStore.removeExpensesByParcelaId({
       group: session.group,
       user: session.user,
       phone: session.phone,
-      parcelaId: installment.parcelaId,
+      parcelaId,
       removePhoneCopy: true,
-      shouldRemoveExpense: (expense) => compareExpenseDate(expense, todayIso(), monthKey()) >= 0,
+      shouldRemoveExpense,
     });
 
     if (!removed.length) {
@@ -698,6 +824,10 @@ Se foi errado: _apagar último_`;
         'Não encontrei parcelas restantes para apagar.',
         `As parcelas anteriores de *${installment.desc || 'Gasto parcelado'}* foram preservadas.`,
       ].join('\n');
+    }
+
+    if (installment.inteiro) {
+      return `🗑️ Apaguei as ${removed.length} parcelas de *${installment.desc}*.`;
     }
 
     return [
@@ -714,6 +844,7 @@ Se foi errado: _apagar último_`;
     apagarGastoPorTexto,
     apagarParcelamentoSelecionado,
     buscarParcelamentosParaApagar,
+    categoryFor,
     installmentConfirmationMessage,
     getGastosMesComIds,
     getCategoriasPersonalizadas,
@@ -728,5 +859,7 @@ Se foi errado: _apagar último_`;
 }
 
 module.exports = {
+  MEANS_LATEST,
   createExpenseService,
+  meansLatest,
 };

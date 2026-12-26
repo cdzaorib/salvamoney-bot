@@ -59,7 +59,7 @@ function formatMoney(value) {
   })}`;
 }
 
-function dateFromParts(dateUtils, date = new Date()) {
+function dateFromParts(dateUtils, date) {
   const parts = dateUtils.dateParts(date);
 
   return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), 12));

@@ -1,7 +1,12 @@
 'use strict';
 
-const { MONEY_TEXT, formatMoney, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
-const { buildPlan, incomeInfo, missingForPlan, planMessage, reserveMonths } = require('./financial-planner');
+const { isAccountName } = require('../bank/classify');
+const { parsearGasto, parsearVariosGastos } = require('../expense-parser');
+const { validDay } = require('./card-cycle');
+const { MONEY_TEXT, formatMoney, fromCents, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
+const { buildPlan, debtLabel, incomeInfo, missingForPlan, planMessage, reserveMonths } = require('./financial-planner');
+const { DETAIL_SLOT } = require('./missing-piece');
+const { isShortAnswer } = require('./open-question');
 const { frame } = require('./personality-service');
 const { sessionTag } = require('./user-data');
 
@@ -18,6 +23,9 @@ const DEBT_TYPES = [
   { pattern: /\b(emprestimo|consignado)\b/, tipo: 'emprestimo' },
   { pattern: /\b(financiamento|carro|imovel|casa)\b/, tipo: 'financiamento' },
 ];
+const DEBT = /^(?:(?:tenho (?:uma )?)?divida\b|tenho (?:um )?(?:emprestimo|financiamento|consignado)\b|(?:devo|(?:estou|to) devendo) .{0,20}\d.{0,12} (?:no|na|do|da|de|em|ao|para o|pro) (?:meu |um )?(?:cartao|cheque especial|banco|emprestimo|financiamento|consignado|rotativo)\b)/;
+// "Divida 150 com Carlos" pede para dividir a conta. Com acento, ou com o tipo da dívida, é dívida mesmo.
+const SPLIT_ORDER = /^divida\b(?!.*%).*\b(?:com|entre)\b/i;
 const GOAL_TYPES = ['viagem', 'carro', 'casa', 'imovel', 'estudos', 'faculdade', 'aposentadoria', 'casamento', 'reforma', 'emergencia', 'intercambio'];
 
 const QUESTIONS = {
@@ -142,7 +150,7 @@ function parseProfileUpdate(text) {
       : { message: 'A reserva pode ser ajustada entre 3 e 12 meses de despesas essenciais.' };
   }
 
-  if (/^(tenho|minha)\s+reserva\b|^reserva atual\b|^tenho\s+.*\bguardad[oa]s?\b/.test(command)) {
+  if (/^(tenho|minha)\s+reserva\b|^reserva atual\b|^tenho\s+.*\b(?:guardad[oa]s?|de reserva|na (?:poupanca|reserva|caixinha)|no (?:cofrinho|porquinho))\b/.test(command)) {
     const value = money(command);
 
     if (value !== null) {
@@ -164,7 +172,7 @@ function parseProfileUpdate(text) {
     return { fields: { dividasInformadas: true } };
   }
 
-  match = command.match(/^quitei\s+(?:a\s+)?divida\s+(?:do\s+|da\s+|de\s+)?(.+)$/);
+  match = command.match(/^quitei (?:a )?divida (?:d[eoa] )?(.+)$/) || command.match(/^quitei (?:o |a |meu |minha )?((?:cheque especial|emprestimo|consignado|financiamento)\b.*)$/);
 
   if (match) {
     const type = DEBT_TYPES.find(({ pattern }) => pattern.test(match[1]))?.tipo || match[1].trim();
@@ -172,14 +180,20 @@ function parseProfileUpdate(text) {
     return { payOffDebt: type };
   }
 
-  if (/^(tenho\s+(uma\s+)?)?divida\b/.test(command)) {
+  const isSplit = SPLIT_ORDER.test(String(text || '').trim()) && !DEBT_TYPES.some(({ pattern }) => pattern.test(command));
+
+  if (DEBT.test(command) && !isSplit) {
     const balance = money(command.replace(/\d{1,3}(?:[,.]\d{1,2})?\s*%/g, ' '));
     const rate = command.match(/(\d{1,3}(?:[,.]\d{1,2})?)\s*%\s*(ao ano|a\.?a\.?|anual)?/);
     const installment = command.match(new RegExp(`parcela\\s+(?:de\\s+)?(${MONEY_TEXT})`, 'i'));
     const tipo = DEBT_TYPES.find(({ pattern }) => pattern.test(command))?.tipo || 'outra';
 
-    if (!balance) {
-      return { message: 'Informe o saldo da dívida. Ex.: dívida cartão 2000 juros 12% ao mês' };
+    // "Tenho um financiamento de 800 por mês" fala da parcela, não do quanto falta.
+    if (!balance || (!rate && /\b(?:por mes|todo mes|mensa(?:l|is))\b/.test(command))) {
+      return {
+        message: `Quanto falta pagar ${{ cartao: 'no *cartão*', outra: 'no total' }[tipo] || `do *${debtLabel(tipo)}*`}? Se souber os juros, conte junto: *2000 juros 12% ao mês*.`,
+        template: `dívida ${tipo === 'outra' ? '' : `${debtLabel(tipo)} `}${DETAIL_SLOT}`,
+      };
     }
 
     let monthlyRate = rate ? Number(rate[1].replace(',', '.')) : null;
@@ -256,85 +270,141 @@ function parseProfileUpdate(text) {
   return null;
 }
 
-// Interpreta a resposta curta a uma pergunta do onboarding.
-function parseAnswer(field, text) {
-  const command = normalizedCommand(text);
+// ─── RESPOSTAS DA ENTREVISTA ──────────────────────────────
+// Só vale como resposta o que fala do que foi perguntado: "comprei tv 1200 em 6x", dito no meio da
+// conversa, é uma compra.
+const SPENDING = /^(?:(?:eu|ja|hoje|ontem|agora) )*(?:gastei|gastamos|paguei|pagamos|comprei|compramos|parcelei|parcelamos|quitei|torrei)\b|\b\d{1,2} ?x\b/;
+const FILLER = 'a|ai|acho|agora|aproximadamente|ao|cada|cerca|com|contos?|d[aeo]|da|deve|e|em|entao|eu|fica|gente|gira|hoje|ja|la|mais|media|menos|mes(?:es)?|mensa(?:l|is)|' +
+  'mesmo|momento|n[ao]|o|ou|pel[ao]|perto|por|quase|que|reais|sao|ser|sim|so|tem|todo|torno|total|tudo|umas?|uns|valor|volta';
+const ANSWER_WORDS = {
+  despesasEssenciais: 'basico|contas?|despesas?|essencia(?:l|is)|gast(?:os?|amos)|pag(?:o|amos)',
+  renda: 'bruto|entra|fix[ao]|ganh(?:o|amos)|liquid[ao]s?|meu|minha|receb(?:o|emos)|renda|salario|tiro',
+  reservaAtual: 'aplicad[ao]s?|banco|caixinha|cdb|cofrinho|conta|dinheiro|emergencia|guard(?:ad[ao]s?|ei)|investid[ao]s?|junt(?:ad[ao]s?|ei)|meu|minha|poupanca|reserva|selic|temos|tenho|tesouro',
+};
+const WITH_LABELS = new RegExp(`^(\\D{0,20}${MONEY_TEXT}(?: reais)?(?: (?:por|ao) mes)?) (?:com|somando|contando|incluindo|juntando|entre) \\D+$`, 'i');
+const WITH_PAYDAY = /^(.*\d.*?) (?:(?:e|cai|caindo|recebo|no|todo) )*dia (\d{1,2})$/;
+const NOTHING_SAVED = /^(?:(?:eu )?(?:ainda )?nao(?: tenho)?(?: (?:ainda|nada|nenhum[ao]?|reserva|dinheiro))*(?: guardad[ao])?|n|nada(?: ainda)?|zero|(?:r\$ ?)?0|nenhuma?(?: reserva)?|sem reserva)$/;
+const NO_DEBTS = /^(?:nao(?: tenho| devo)?(?: (?:nada|nenhuma|dividas?))*|n|nenhuma|zero|nada|sem dividas?)$/;
+const DEBT_ANSWER = new RegExp(`^(?:(?:sim|tenho|uma?|[ao]|eu|devo|(?:estou|to|tou) devendo|de|no|meu|minha)(?: |$))*(?:(?:divida|cartao|rotativo|fatura|cheque especial|emprestimo|consignado|financiamento)\\b.{0,60}|${MONEY_TEXT}(?: reais)?(?: (?:n[oa]|d[eoa]|em) .{1,40})?)?$`, 'i');
+// "Sou menor" e "tenho 17" começam como um sim, mas dizem o contrário.
+const ADULT = /^(?:eu )?(?:(?:sim|ss?|claro|ja|tenho|sou|com certeza)(?: |$))+(?:(?:de )?maior(?: de idade)?|mais de 18(?: anos)?)?$|^(?:(?:de )?maior(?: de idade)?|mais de 18(?: anos)?|nao sou (?:de )?menor(?: de idade)?)$/;
+const MINOR = /\bmenor\b|\bmenos de 18\b|\b(?:quase|fazer|faco|completo|nao tenho) 18\b|^(?:n|(?:ainda )?nao(?: (?:tenho|sou))?(?: ainda)?)$/;
+const AGE = /^(?:(?:sim|nao|so|eu|tenho|estou com|ja) )*(\d{1,3})(?: anos?)?$/;
+
+function amountOnly(command, field) {
+  const value = money(command);
+  const rest = command.replace(MONEY, ' ').replace(new RegExp(`\\b(?:${FILLER}|${ANSWER_WORDS[field]})\\b`, 'g'), ' ').replace(/[\s,.:;~$]+/g, '');
+
+  return rest ? null : value;
+}
+
+function ageFrom(command) {
+  const age = Number((command.match(AGE) || [])[1]);
+
+  if (ADULT.test(command)) {
+    return 'maior';
+  }
+
+  if (MINOR.test(command) || (age > 0 && age < 18)) {
+    return 'menor';
+  }
+
+  return age >= 18 && age <= 120 ? 'maior' : null;
+}
+
+// Uma conta sozinha não é o total do mês, e também pode ser um gasto de agora. A lista de contas é.
+function essentialsFrom(command, text, justAsked) {
+  const bills = justAsked && !SPENDING.test(command) ? parsearVariosGastos(text) || [parsearGasto(text)].filter(Boolean) : [];
+  const [first, second] = bills;
+  const value = second
+    ? fromCents(bills.reduce((total, { valor }) => total + toCents(valor), 0))
+    : amountOnly((command.match(WITH_LABELS) || [])[1] || command, 'despesasEssenciais');
+
+  if (value) {
+    return { despesasEssenciais: value };
+  }
+
+  return first ? {
+    message: [
+      'Aqui eu preciso do total do mês, somando moradia, contas, mercado, transporte e saúde. Por exemplo: *2200*.',
+      `Se *${first.desc}* foi um gasto de agora, envie *gastei ${plainValue(first.valor)} ${first.desc}*.`,
+    ].join('\n'),
+  } : null;
+}
+
+function debtFrom(command, text) {
+  const [, name] = command.match(/^(\D+?) (?:de )?(?:r\$ ?)?\d/) || [];
+  const isIssuer = Boolean(name) && isAccountName(name);
+
+  if (NO_DEBTS.test(command)) {
+    return { dividasInformadas: true };
+  }
+
+  if (!isIssuer && !DEBT_ANSWER.test(command)) {
+    return null;
+  }
+
+  const { divida } = parseProfileUpdate(/divida/.test(command) ? text : `dívida ${isIssuer ? 'cartão ' : ''}${text}`) || {};
+
+  return divida ? { divida } : { message: 'Quanto falta pagar no total? Por exemplo: *cartão 2000 juros 12% ao mês*.' };
+}
+
+// Interpreta a resposta curta a uma pergunta da entrevista. Devolve { message } quando ainda falta
+// uma parte e null quando a pessoa fala de outra coisa. `justAsked` diz que a pergunta acabou de ser feita.
+function parseAnswer(field, text, { justAsked = false } = {}) {
+  const command = normalizedCommand(String(text || '').replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f]/gu, ' ')).replace(/[,;](?=\s|$)/g, '');
+  const one = (key, value) => (value === null ? null : { [key]: value });
+
+  if (field === 'despesasEssenciais') {
+    return essentialsFrom(command, text, justAsked);
+  }
+
+  if (field === 'dividas') {
+    return debtFrom(command, text);
+  }
+
+  if (SPENDING.test(command)) {
+    return null;
+  }
 
   if (field === 'renda') {
-    const profile = parseProfileUpdate(text);
+    const profile = parseProfileUpdate(/^entre\b/.test(command) ? `ganho ${command}` : text);
+    const [, before, day] = command.match(WITH_PAYDAY) || [];
+    const value = amountOnly(before || command, field);
 
     if (profile?.fields?.tipoRenda) {
       return profile.fields;
     }
 
-    const value = money(command);
-
-    return value ? { rendaMensal: value, tipoRenda: 'fixa' } : null;
-  }
-
-  if (field === 'despesasEssenciais') {
-    const value = money(command);
-
-    return value ? { despesasEssenciais: value } : null;
+    return value ? { ...(validDay(day) ? { diaRecebimento: Number(day) } : {}), rendaMensal: value, tipoRenda: 'fixa' } : null;
   }
 
   if (field === 'reservaAtual') {
-    if (/\b(nao tenho|nada|zero|nenhuma?)\b/.test(command)) {
-      return { reservaAtual: 0 };
-    }
-
-    const value = money(command);
-
-    return value !== null ? { reservaAtual: value } : null;
-  }
-
-  if (field === 'dividas') {
-    if (/^(nao|nao tenho|nenhuma|nao tenho dividas?|zero)$/.test(command)) {
-      return { dividasInformadas: true };
-    }
-
-    const parsed = parseProfileUpdate(/divida/.test(command) ? text : `dívida ${text}`);
-
-    return parsed?.divida ? { divida: parsed.divida } : null;
+    return one('reservaAtual', NOTHING_SAVED.test(command) ? 0 : amountOnly(command, field));
   }
 
   if (field === 'idade') {
-    if (/^(sim|s|tenho|sou maior|maior)/.test(command) || /mais de 18/.test(command)) {
-      return { idadeConfirmada: 'maior' };
-    }
-
-    if (/^(nao|n|sou menor|menor)/.test(command) || /menos de 18/.test(command)) {
-      return { idadeConfirmada: 'menor' };
-    }
-
-    const age = command.match(/(\d{1,3})/);
-
-    return age ? { idadeConfirmada: Number(age[1]) >= 18 ? 'maior' : 'menor' } : null;
+    return one('idadeConfirmada', ageFrom(command));
   }
 
   if (field === 'perfilRisco') {
-    const match = command.match(/\b(conservador|moderado|arrojado|agressivo)\b/);
-
-    return match ? { perfilRisco: RISK_PROFILES[match[1]] } : null;
+    return one('perfilRisco', RISK_PROFILES[(command.match(/\b(conservador|moderado|arrojado|agressivo)\b/) || [])[1]] || null);
   }
 
   if (field === 'objetivo') {
     const tipo = goalTypeFrom(command);
+    const isGoal = tipo || (command.length >= 3 && !/[\d?]/.test(text) && !isShortAnswer(text));
 
-    return tipo || command.length >= 3 ? { objetivoInvestimento: tipo || 'outro' } : null;
+    return isGoal ? { objetivoInvestimento: tipo || 'outro' } : null;
   }
 
   if (field === 'prazo') {
-    const months = monthsFrom(command);
-
-    return months ? { prazoMeses: months } : null;
+    return one('prazoMeses', monthsFrom(command));
   }
 
   if (field === 'liquidez') {
-    const liquidity = liquidityFrom(command.startsWith('liquidez') ? command : `liquidez ${command}`) ||
-      (/^(sim|preciso)/.test(command) ? 'alta' : /^(nao|n)$/.test(command) ? 'baixa' : null);
-
-    return liquidity ? { liquidezNecessaria: liquidity } : null;
+    return one('liquidezNecessaria', liquidityFrom(command.startsWith('liquidez') ? command : `liquidez ${command}`) ||
+      (/^(?:sim|preciso)\b/.test(command) ? 'alta' : /^(?:nao|n)$/.test(command) ? 'baixa' : null));
   }
 
   return null;
@@ -352,25 +422,54 @@ function isReviewCommand(text) {
   return /^(revisar|atualizar)\s+(meu\s+)?perfil\s+de\s+investidor$/.test(normalizedCommand(text));
 }
 
+// Só o que a pessoa já contou. Uma lista cheia de traços não ajuda a completar o que falta.
 function profileView(profile) {
   const income = incomeInfo(profile);
   const debts = Object.values(profile?.dividas || {}).filter((debt) => debt && !debt.quitada);
+  const day = Number(profile?.diaRecebimento);
+  const payday = day ? `todo dia ${day}` : '';
+  const earned = income.variavel
+    ? `variável — média ${formatMoney(income.media || 0)}, base conservadora ${formatMoney(income.conservadora || 0)}`
+    : income.conservadora && `${formatMoney(income.conservadora)} por mês`;
+  const money = (value) => (Number(value) > 0 ? formatMoney(value) : '');
+  const lines = [
+    ['Renda', [earned, payday].filter(Boolean).join(', ')],
+    ['Orçamento do mês', money(profile?.orcamentoMensal)],
+    ['Meta de guardar por mês', money(profile?.metaMensal)],
+    ['Vencimento do cartão', profile?.vencimentoCartao ? `dia ${profile.vencimentoCartao}` : ''],
+    ['Despesas essenciais', money(profile?.despesasEssenciais)],
+    ['Reserva', profile?.reservaAtual === undefined ? '' : `${formatMoney(profile.reservaAtual)} (meta de ${reserveMonths(profile)} meses)`],
+    ['Dívidas', debts.length ? debts.map((debt) => `${debt.tipo} ${formatMoney(debt.saldo)}`).join(', ') : profile?.dividasInformadas ? 'nenhuma' : ''],
+    ['Dependentes', String(profile?.dependentes ?? '')],
+    ['Perfil de risco', profile?.perfilRisco],
+    ['Objetivo', profile?.objetivoInvestimento],
+    ['Prazo', profile?.prazoMeses ? `${profile.prazoMeses} meses` : ''],
+    ['Liquidez', profile?.liquidezNecessaria],
+    ['Prioridades', (profile?.prioridades || []).join(', ')],
+  ].filter(([, value]) => value);
+  const missing = [
+    !(earned && payday) && '*recebo 3000 todo dia 5*',
+    !profile?.despesasEssenciais && '*despesas essenciais 2200*',
+    profile?.reservaAtual === undefined && '*tenho reserva de 1000*',
+  ].filter(Boolean);
 
   return [
-    'Seu perfil financeiro:',
-    `Renda: ${income.variavel ? `variável — média ${formatMoney(income.media || 0)}, base conservadora ${formatMoney(income.conservadora || 0)}` : formatMoney(income.conservadora || 0)}`,
-    `Essenciais: ${profile?.despesasEssenciais ? formatMoney(profile.despesasEssenciais) : '-'} · Orçamento: ${profile?.orcamentoMensal ? formatMoney(profile.orcamentoMensal) : '-'}`,
-    `Reserva: ${profile?.reservaAtual !== undefined ? formatMoney(profile.reservaAtual) : '-'} (meta de ${reserveMonths(profile)} meses)`,
-    `Dívidas: ${debts.length ? debts.map((debt) => `${debt.tipo} ${formatMoney(debt.saldo)}`).join(', ') : profile?.dividasInformadas ? 'nenhuma' : '-'}`,
-    `Dependentes: ${profile?.dependentes ?? '-'} · Perfil de risco: ${profile?.perfilRisco || '-'}`,
-    `Objetivo: ${profile?.objetivoInvestimento || '-'} · Prazo: ${profile?.prazoMeses ? `${profile.prazoMeses} meses` : '-'} · Liquidez: ${profile?.liquidezNecessaria || '-'}`,
-    `Prioridades: ${(profile?.prioridades || []).join(', ') || '-'}`,
+    lines.length ? 'Seu perfil financeiro:' : 'Seu perfil financeiro ainda está vazio.',
+    ...lines.map(([label, value]) => `${label}: ${value}`),
+    ...(missing.length ? ['', `Para completar, me conte: ${missing.join(' · ')}`] : []),
   ].join('\n');
 }
 
+// Id determinístico: repetir a mesma mensagem não duplica a dívida.
+function debtPath({ saldo, tipo }) {
+  return `perfilFinanceiro/dividas/d_${String(tipo).replace(/\W+/g, '_')}_${Math.round(saldo * 100)}`;
+}
+
 function createAdvisorService({
+  afterIncome = async () => '',
   now = () => new Date(),
   personalityService,
+  remember = async () => {},
   userData,
 }) {
   async function getProfile(tag) {
@@ -381,8 +480,14 @@ function createAdvisorService({
     const clean = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null));
 
     if (Object.keys(clean).length) {
+      await remember({ tag }, Object.keys(clean).map((field) => `perfilFinanceiro/${field}`));
       await userData.updateChild(tag, 'perfilFinanceiro', { ...clean, updatedAt: now().toISOString() });
     }
+  }
+
+  async function saveRecord(tag, path, fields) {
+    await remember({ tag }, [path]);
+    await userData.updateChild(tag, path, fields);
   }
 
   async function applyUpdate(tag, update) {
@@ -400,15 +505,12 @@ function createAdvisorService({
     }
 
     if (update.divida) {
-      // Id determinístico: repetir a mesma mensagem não duplica a dívida.
-      const id = `d_${String(update.divida.tipo).replace(/\W+/g, '_')}_${Math.round(update.divida.saldo * 100)}`;
-
-      await userData.updateChild(tag, `perfilFinanceiro/dividas/${id}`, update.divida);
+      await saveRecord(tag, debtPath(update.divida), update.divida);
       fields.dividasInformadas = true;
     }
 
     if (update.objetivo) {
-      await userData.updateChild(
+      await saveRecord(
         tag,
         `perfilFinanceiro/objetivos/o_${String(update.objetivo.tipo).replace(/\W+/g, '_')}_${Math.round(update.objetivo.valor * 100)}_${update.objetivo.prazoMeses}`,
         update.objetivo
@@ -426,7 +528,7 @@ function createAdvisorService({
         return `Não encontrei dívida "${update.payOffDebt}" em aberto. Veja: meu perfil financeiro`;
       }
 
-      await userData.updateChild(tag, `perfilFinanceiro/dividas/${match[0]}`, { quitada: true, quitadaEm: now().toISOString() });
+      await saveRecord(tag, `perfilFinanceiro/dividas/${match[0]}`, { quitada: true, quitadaEm: now().toISOString() });
     }
 
     await saveFields(tag, fields);
@@ -436,7 +538,7 @@ function createAdvisorService({
 
   function confirmation(update) {
     if (update.divida) {
-      return `Dívida registrada ✅ ${update.divida.tipo} — ${formatMoney(update.divida.saldo)}${update.divida.jurosMensal !== null ? ` · ${String(update.divida.jurosMensal).replace('.', ',')}% ao mês` : ''}`;
+      return `Dívida registrada ✅ ${debtLabel(update.divida.tipo)} — ${formatMoney(update.divida.saldo)}${update.divida.jurosMensal !== null ? ` · ${String(update.divida.jurosMensal).replace('.', ',')}% ao mês` : ''}`;
     }
 
     if (update.payOffDebt) {
@@ -445,6 +547,10 @@ function createAdvisorService({
 
     if (update.prioridade) {
       return `Prioridade registrada ✅ ${update.prioridade}`;
+    }
+
+    if (update.fields?.reservaAtual !== undefined) {
+      return `Reserva anotada ✅ ${formatMoney(update.fields.reservaAtual)} guardados. Para ver o plano: *orientação financeira*`;
     }
 
     return 'Perfil atualizado ✅ Para ver o plano: orientação financeira';
@@ -468,17 +574,17 @@ function createAdvisorService({
     return frame(personality, 'advice', planMessage(buildPlan(profile, { now: now() })), { closing: true });
   }
 
-  async function answer(session, pending, text) {
+  async function answer(session, pending, text, { justAsked = false } = {}) {
     const tag = sessionTag(session);
 
     if (['cancelar', 'cancela', 'depois', 'agora nao'].includes(normalizedCommand(text))) {
       return { clearPending: true, message: 'Tudo bem, seguimos depois.' };
     }
 
-    const parsed = parseAnswer(pending.campo, text);
+    const parsed = parseAnswer(pending.campo, text, { justAsked });
 
-    if (!parsed) {
-      return null;
+    if (!parsed || parsed.message) {
+      return parsed;
     }
 
     const { divida, ...fields } = parsed;
@@ -515,12 +621,14 @@ function createAdvisorService({
     }
 
     if (update.message) {
-      return update.message;
+      return update.template ? update : update.message;
     }
 
     const error = await applyUpdate(tag, update);
+    const { rendaMedia, rendaMensal, rendaMinima } = update.fields || {};
 
-    return error || confirmation(update);
+    return error || [confirmation(update), rendaMedia || rendaMensal || rendaMinima ? await afterIncome(session) : '']
+      .filter(Boolean).join('\n\n');
   }
 
   return {
@@ -536,6 +644,7 @@ function createAdvisorService({
 module.exports = {
   QUESTIONS,
   createAdvisorService,
+  debtPath,
   isPlanCommand,
   parseAnswer,
   parseProfileUpdate,

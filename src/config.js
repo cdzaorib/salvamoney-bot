@@ -11,6 +11,8 @@ const FEATURE_FLAG_ENV = {
   advisor: 'FEATURE_FINANCIAL_ADVISOR',
   investmentResearch: 'FEATURE_INVESTMENT_RESEARCH',
   proactive: 'FEATURE_PROACTIVE_MESSAGES',
+  sharedGoals: 'FEATURE_SHARED_GOALS',
+  webPanel: 'FEATURE_WEB_PANEL',
 };
 
 // Em produção (e sempre que NODE_ENV não for "development") cada flag exige
@@ -50,21 +52,48 @@ function resolveFeatureFlags(env = process.env, currentNodeEnv = nodeEnv) {
   );
 }
 
+// Modelos que a Groq desligou (https://console.groq.com/docs/deprecations). Quem ainda tem o nome
+// antigo nas variáveis usa o substituto, com um aviso no log.
+const RETIRED_GROQ_MODELS = {
+  'llama-3.1-8b-instant': 'openai/gpt-oss-20b',
+  'meta-llama/llama-4-scout-17b-16e-instruct': 'qwen/qwen3.8-27b',
+};
+const GROQ_MODEL_ENV = ['GROQ_MODEL', 'GROQ_FALLBACK_MODEL', 'GROQ_VISION_MODEL'];
+
+function resolveGroqModel(name, fallback, env = process.env) {
+  const chosen = String(env[name] || '').trim() || fallback;
+
+  return RETIRED_GROQ_MODELS[chosen] || chosen;
+}
+
+function retiredModelWarnings(env = process.env) {
+  return GROQ_MODEL_ENV
+    .filter((name) => RETIRED_GROQ_MODELS[String(env[name] || '').trim()])
+    .map((name) => `⚠️ ${name} tem um modelo que a Groq desligou. Usando ${resolveGroqModel(name, '', env)}.`);
+}
+
+// O Railway informa sozinho o endereço público do serviço, sem o "https://".
+function resolvePanelUrl(env = process.env) {
+  const railway = String(env.RAILWAY_PUBLIC_DOMAIN || '').trim();
+
+  return (String(env.PANEL_URL || '').trim() || (railway && `https://${railway}`)).replace(/\/+$/, '');
+}
+
 const config = {
   nodeEnv,
   jsonLimit: process.env.JSON_LIMIT || '25mb',
   siteUrl: process.env.SITE_URL || 'https://cdzaorib.github.io/Salvamoney-site/',
   webhookToken: String(process.env.WEBHOOK_TOKEN || ''),
   dashboardToken: String(process.env.DASHBOARD_TOKEN || ''),
+  panelUrl: resolvePanelUrl(),
   logSensitiveData: process.env.LOG_SENSITIVE_DATA === 'true',
   groqApiKey: process.env.GROQ_API_KEY,
   groqChatUrl: 'https://api.groq.com/openai/v1/chat/completions',
   groqAudioUrl: 'https://api.groq.com/openai/v1/audio/transcriptions',
-  // llama-3.1-8b-instant foi desativado nos planos Free/Developer da Groq.
-  groqModel: process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
-  groqVisionModel: process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct',
+  groqModel: resolveGroqModel('GROQ_MODEL', 'openai/gpt-oss-20b'),
+  groqVisionModel: resolveGroqModel('GROQ_VISION_MODEL', 'qwen/qwen3.8-27b'),
   groqAudioModel: process.env.GROQ_AUDIO_MODEL || 'whisper-large-v3-turbo',
-  groqFallbackModel: process.env.GROQ_FALLBACK_MODEL || 'openai/gpt-oss-20b',
+  groqFallbackModel: resolveGroqModel('GROQ_FALLBACK_MODEL', 'openai/gpt-oss-20b'),
   groqFallbackTimeoutMs: envNumber('GROQ_FALLBACK_TIMEOUT_MS', 2500),
   groqMaxRetries: envNumber('GROQ_MAX_RETRIES', 1),
   // Download + transcrição/leitura cabem na meta de 20 segundos para áudio e imagem.
@@ -80,7 +109,15 @@ const config = {
   weeklyReportSchedulerEnabled: process.env.WEEKLY_REPORT_SCHEDULER_ENABLED !== 'false',
   requireRouteTokens: !['development', 'test'].includes(nodeEnv),
   port: process.env.PORT || 3000,
+  storageBackend: String(process.env.STORAGE_BACKEND || 'firebase').trim(),
+  databaseUrl: String(process.env.DATABASE_URL || '').trim(),
   features: resolveFeatureFlags(),
+  ollama: {
+    apiKey: String(process.env.OLLAMA_API_KEY || ''),
+    baseUrl: String(process.env.OLLAMA_BASE_URL || '').trim(),
+    model: String(process.env.OLLAMA_MODEL || 'qwen3.5:9b').trim(),
+    timeoutMs: envNumber('OLLAMA_TIMEOUT_MS', 10000),
+  },
   deepseek: {
     apiKey: String(process.env.DEEPSEEK_API_KEY || ''),
     baseUrl: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
@@ -104,7 +141,8 @@ const config = {
     circuitCooldownMs: envNumber('AI_CIRCUIT_COOLDOWN_MS', 60000),
     contextMaxMessages: envNumber('AI_CONTEXT_MAX_MESSAGES', 6),
     contextTtlMs: envNumber('AI_CONTEXT_TTL_MS', 24 * 60 * 60 * 1000),
-    consentVersion: process.env.AI_CONSENT_VERSION || '2026-09-v1',
+    consentVersion: process.env.AI_CONSENT_VERSION ||
+      (process.env.OLLAMA_BASE_URL?.trim() ? '2026-12-ollama-v1' : '2026-09-v1'),
   },
   budget: {
     monthlyBrl: envNumber('AI_MONTHLY_BUDGET_BRL', 60),
@@ -143,11 +181,15 @@ const config = {
 
 function validateEnv() {
   const requiredEnv = [
-    'FIREBASE_DB_URL',
     'EVOLUTION_API_URL',
     'EVOLUTION_API_KEY',
     'EVOLUTION_INSTANCE',
   ];
+  if (!['firebase', 'postgres'].includes(config.storageBackend)) {
+    console.error('❌ STORAGE_BACKEND deve ser firebase ou postgres.');
+    process.exit(1);
+  }
+  requiredEnv.push(config.storageBackend === 'postgres' ? 'DATABASE_URL' : 'FIREBASE_DB_URL');
 
   const missingEnv = requiredEnv.filter((key) => !process.env[key]);
 
@@ -162,7 +204,7 @@ function validateEnv() {
     Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS) ||
     Boolean(config.firebase.projectId && config.firebase.clientEmail && config.firebase.privateKey);
 
-  if (!hasServiceAccount) {
+  if (config.storageBackend === 'firebase' && !hasServiceAccount) {
     console.error(
       '❌ Configure credenciais do Firebase Admin: FIREBASE_SERVICE_ACCOUNT_BASE64, ' +
       'FIREBASE_SERVICE_ACCOUNT_JSON, GOOGLE_APPLICATION_CREDENTIALS ou ' +
@@ -172,7 +214,7 @@ function validateEnv() {
   }
 
   if (!config.groqApiKey) {
-    console.warn('⚠️ GROQ_API_KEY ausente. Sem IA, sem áudio e sem imagem.');
+    console.warn('⚠️ GROQ_API_KEY ausente. Áudio e imagem do WhatsApp ficam indisponíveis.');
   }
 
   if (!config.webhookToken) {
@@ -191,7 +233,7 @@ function validateEnv() {
     );
   }
 
-  for (const warning of featureWarnings(config)) {
+  for (const warning of [...retiredModelWarnings(), ...featureWarnings(config)]) {
     console.warn(warning);
   }
 }
@@ -199,13 +241,21 @@ function validateEnv() {
 // Avisos de configuração sem valores secretos: apenas nomes de variáveis.
 function featureWarnings(currentConfig = config) {
   const warnings = [];
-  const { features = {}, deepseek = {}, brave = {}, pricing = {} } = currentConfig;
+  const { features = {}, deepseek = {}, brave = {}, ollama = {}, pricing = {} } = currentConfig;
 
-  if (features.conversationalAi && !deepseek.apiKey) {
+  if (ollama.baseUrl && !features.conversationalAi) {
+    warnings.push('⚠️ Configure FEATURE_CONVERSATIONAL_AI=true para ativar o Ollama.');
+  }
+
+  if (features.webPanel && !currentConfig.panelUrl) {
+    warnings.push('⚠️ FEATURE_WEB_PANEL ativa sem PANEL_URL. O bot não consegue enviar o link do painel.');
+  }
+
+  if (features.conversationalAi && !ollama.baseUrl && !deepseek.apiKey) {
     warnings.push('⚠️ FEATURE_CONVERSATIONAL_AI ativa sem DEEPSEEK_API_KEY. A IA conversacional usará somente regras locais.');
   }
 
-  if (features.conversationalAi && (
+  if (features.conversationalAi && !ollama.baseUrl && (
     pricing.deepseekInputUsdPerMTok === null ||
     pricing.deepseekOutputUsdPerMTok === null ||
     pricing.usdBrlRate === null
@@ -247,5 +297,8 @@ module.exports = {
   envFlag,
   featureWarnings,
   resolveFeatureFlags,
+  resolveGroqModel,
+  resolvePanelUrl,
+  retiredModelWarnings,
   validateEnv,
 };

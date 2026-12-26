@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createProactiveScheduler } = require('../src/bot/proactive-scheduler');
 const { USERS, createHarness, friendsSeed } = require('./helpers/assistant-harness');
+const { connectedEnv, fakePluggy, installment, onCard } = require('./helpers/fake-pluggy');
 
 function sentCharges(harness, user = USERS.ana) {
   return Object.values(harness.userValue(user, 'cobrancasEnviadas') || {});
@@ -14,7 +15,7 @@ function receivedCharges(harness, user = USERS.carlos) {
 }
 
 function allExpenses(harness, user) {
-  return Object.values(harness.userValue(user, 'gastos') || {}).flatMap((month) => Object.values(month));
+  return Object.values(harness.userValue(user, 'gastos') || {}).flatMap((month) => Object.values(month)).filter(Boolean);
 }
 
 async function createPixSplit(harness, text = 'dividir 150 do almoço no pix com Carlos') {
@@ -63,6 +64,140 @@ test('divisão: confirmação grava tudo de forma atômica (gasto líquido, duas
   assert.equal(linked.value, 75);
   assert.equal(sent.phoneOrigem, undefined);
   assert.equal(sent.phoneDestino, undefined);
+});
+
+test('divisão: conta que já estava anotada pode virar só a parte da pessoa', async () => {
+  const harness = createHarness();
+
+  await harness.say(USERS.ana, 'pizza 120');
+  await harness.say(USERS.ana, 'dividir 120 da pizza no pix com Carlos');
+
+  const reply = await harness.say(USERS.ana, 'sim');
+
+  assert.match(reply, /Divisão registrada/);
+  assert.match(reply, /Esse gasto está duas vezes\?/);
+  assert.match(reply, /R\$ 60,00 \(sua parte de R\$ 120,00\)/);
+  assert.match(await harness.say(USERS.ana, 'sim'), /Deixei só a sua parte e tirei R\$ 120,00 repetidos/);
+  assert.deepEqual(allExpenses(harness, USERS.ana).map(({ value }) => value), [60]);
+  assert.equal(sentCharges(harness).length, 1);
+  assert.match(await harness.say(USERS.ana, 'desfazer revisão'), /Desfiz/);
+  assert.equal(allExpenses(harness, USERS.ana).length, 2);
+});
+
+test('divisão: conta que o banco já trouxe passa o vínculo para a parte da pessoa', async () => {
+  const imported = {
+    bancoId: 'x', cat: 'Alimentação', conta: 'cartao', contaId: 'card', createdAt: '2026-09-25T12:00:00.000Z', date: '2026-09-25',
+    desc: 'Pizzaria Napoli', origem: 'banco', value: 120,
+  };
+  const seed = friendsSeed();
+
+  seed.grupos.SALVAMONEY.usuarios[USERS.ana.tag].gastos = { '2026_8': { banco_x: imported, outra: { ...imported, bancoId: 'y', desc: 'Livraria' } } };
+
+  const harness = createHarness({ seed });
+
+  await harness.say(USERS.ana, 'dividir 120 da pizza no pix com Carlos');
+  assert.match(await harness.say(USERS.ana, 'sim'), /Pizzaria Napoli · R\$ 120,00 · veio do banco/);
+  await harness.say(USERS.ana, 'sim');
+
+  const share = allExpenses(harness, USERS.ana).find(({ origem }) => origem === 'divisao');
+
+  assert.deepEqual([share.value, share.valorBruto, share.bancoId, share.contaId], [60, 120, 'x', 'card']);
+  assert.deepEqual(allExpenses(harness, USERS.ana).map(({ desc }) => desc).sort(), ['Livraria', 'Pizza']);
+});
+
+test('divisão: parcelamento que o banco já trouxe vira só a parte da pessoa, inclusive nas próximas parcelas', async () => {
+  const world = { pages: [[onCard('c1', 'MAGAZINE LUIZA', 100, '2026-12-20', installment(1, 3, '2026-12-20'))]] };
+  const harness = createHarness({
+    env: connectedEnv(USERS.ana), fetchImpl: fakePluggy(world).fetchImpl, now: new Date('2026-12-21T20:00:00.000Z'),
+  });
+  const shares = () => allExpenses(harness, USERS.ana).sort((a, b) => a.date.localeCompare(b.date))
+    .map(({ bancoId, origem, value }) => [origem, value, Boolean(bancoId)]);
+
+  await harness.say(USERS.ana, 'conciliar banco');
+  await harness.say(USERS.ana, 'sim');
+  await harness.say(USERS.ana, 'dividir 300 da cadeira em 3x no nubank com Carlos');
+  await harness.say(USERS.ana, '1');
+  assert.match(await harness.say(USERS.ana, 'sim'), /Esse parcelamento está duas vezes\?.*3x de R\$ 50,00 \(sua parte de R\$ 100,00\)/s);
+  assert.match(await harness.say(USERS.ana, 'sim'), /Juntei os dois parcelamentos/);
+  assert.deepEqual(shares(), [['divisao', 50, true], ['divisao', 50, false], ['divisao', 50, false]]);
+
+  world.pages[0].push(onCard('c2', 'MAGAZINE LUIZA', 100, '2027-01-20', installment(2, 3, '2026-12-20')));
+  harness.clock.now = new Date('2027-01-22T15:00:00.000Z');
+  assert.match(await harness.say(USERS.ana, 'conciliar banco'), /nada novo para lançar/);
+  assert.deepEqual(shares(), [['divisao', 50, true], ['divisao', 50, true], ['divisao', 50, false]]);
+});
+
+test('divisão: compra dividida pelo valor cheio e cobrada em parcelas conta só a parte da pessoa', async () => {
+  const setup = () => {
+    const world = { pages: [[onCard('c1', 'MAGAZINE LUIZA', 120, '2026-12-20', installment(1, 10, '2026-12-20'))]] };
+    const harness = createHarness({
+      env: connectedEnv(USERS.ana), fetchImpl: fakePluggy(world).fetchImpl, now: new Date('2026-12-21T20:00:00.000Z'),
+    });
+
+    return { ...harness, talk: async (...texts) => (await texts.reduce(async (last, text) => [...await last, await harness.say(USERS.ana, text)], [])).at(-1), world };
+  };
+  const isShare = ({ divisaoId, value, valorBruto }) => Boolean(divisaoId) && value === 60 && valorBruto === 120;
+  const divide = ['dividir 1200 da tv no nubank com Carlos', 'sim'];
+
+  // Divide primeiro, e o banco mostra as parcelas depois.
+  const before = setup();
+
+  assert.match(await before.talk(...divide, 'conciliar banco'), /Essa compra foi parcelada\?/);
+  assert.match(await before.talk('sim'), /Troquei \*Tv\* de R\$ 600,00 por 10x de R\$ 60,00 \(sua parte de R\$ 120,00\)/);
+  assert.equal(allExpenses(before, USERS.ana).filter(isShare).length, 10);
+
+  // A parcela seguinte confirma a prevista e continua valendo só a parte da pessoa.
+  before.world.pages[0].push(onCard('c2', 'MAGAZINE LUIZA', 120, '2027-01-20', installment(2, 10, '2026-12-20')));
+  before.clock.now = new Date('2027-01-22T15:00:00.000Z');
+  assert.match(await before.talk('conciliar banco'), /nada novo para lançar/);
+  assert.equal(allExpenses(before, USERS.ana).filter(isShare).length, 10);
+  assert.equal(allExpenses(before, USERS.ana).filter(({ previsto }) => previsto).length, 8);
+
+  // O banco já tinha trazido as parcelas, e a pessoa divide depois.
+  const after = setup();
+
+  assert.match(await after.talk('conciliar banco', 'sim', ...divide), /A compra entrou inteira e também parcelada\?/);
+  assert.match(await after.talk('sim'), /deixei as parcelas, só com a sua parte/);
+  assert.equal(allExpenses(after, USERS.ana).length, 10);
+  assert.ok(allExpenses(after, USERS.ana).every(isShare));
+  await after.talk('desfazer revisão');
+  assert.equal(allExpenses(after, USERS.ana).length, 11);
+});
+
+test('divisão: responder que são gastos diferentes mantém os dois e não pergunta de novo', async () => {
+  const harness = createHarness();
+
+  await harness.say(USERS.ana, 'pizza 120');
+  await harness.say(USERS.ana, 'dividir 120 da pizza no pix com Carlos');
+  await harness.say(USERS.ana, 'sim');
+  assert.match(await harness.say(USERS.ana, 'não'), /mantive como está/);
+  assert.equal(allExpenses(harness, USERS.ana).length, 2);
+  assert.match(await harness.say(USERS.ana, 'revisar'), /Não encontrei compra repetida/);
+});
+
+test('divisão: sem conta parecida nos gastos não pergunta nada', async () => {
+  const harness = createHarness();
+
+  await harness.say(USERS.ana, 'mercado 80');
+  await harness.say(USERS.ana, 'dividir 120 da pizza no pix com Carlos');
+  assert.doesNotMatch(await harness.say(USERS.ana, 'sim'), /duas vezes/);
+});
+
+test('divisão: a data dita na frase vale para o gasto e não vira a parte do amigo', async () => {
+  const rows = [
+    ['dividi 90 da pizza com Carlos dia 28 no pix', '2026-08-28', '2026_7'],
+    ['dividi 90 da pizza com Carlos semana passada no pix', '2026-09-18', '2026_8'],
+    ['ontem dividi 90 da pizza com Carlos no pix', '2026-09-24', '2026_8'],
+    ['dividi 90 da pizza com Carlos no pix', '2026-09-25', '2026_8'],
+  ];
+
+  for (const [text, date, month] of rows) {
+    const chat = createHarness({ seed: friendsSeed() });
+
+    assert.match(await chat.say(USERS.ana, text), /Você: R\$ 45,00 \(sua parte\)[^]*Carlos: R\$ 45,00 a cobrar/, text);
+    await chat.say(USERS.ana, 'sim');
+    assert.deepEqual(Object.values(chat.userValue(USERS.ana, `gastos/${month}`) || {}).map((spent) => [spent.date, spent.value]), [[date, 45]], text);
+  }
 });
 
 test('divisão: sem meio informado pergunta Pix/débito/cartão e oferece o cartão padrão', async () => {

@@ -172,12 +172,11 @@ test('weekly planner calculates deterministic limits, profile, goal, categories 
   assert.equal(plannerData.orcamentoMensal, 2000);
   assert.equal(plannerData.vencimentoCartao, 12);
   assert.equal(plannerData.valorMeta, 500);
-  assert.equal(plannerData.economiaProjetada, 2150);
   assert.equal(plannerData.diasAteDomingo, 5);
   assert.equal(plannerData.diasRestantesMes, 12);
-  assert.equal(plannerData.limiteDiarioSemana, 230);
-  assert.equal(plannerData.limiteDiarioMes, 95.83);
-  assert.equal(plannerData.quantoFaltaMeta, 0);
+  assert.equal(plannerData.limiteDiarioSemana, 95.83, 'o dinheiro do mês não pode acabar no domingo');
+  assert.equal(plannerData.livreAteSalario, null);
+  assert.equal(plannerData.faltaParaMeta, null);
   assert.equal(plannerData.gastosFixosTotal, 99);
   assert.deepEqual(plannerData.alertasAtivos, [{
     categoria: 'Alimentação',
@@ -205,7 +204,7 @@ test('weekly planner uses deterministic fallback when AI fails', async () => {
   assert.match(response, /Plano da semana:/);
   assert.match(response, /Você gastou R\$ 850,00 este mês/);
   assert.match(response, /Sua maior categoria é Alimentação/);
-  assert.match(response, /Limite gastos variáveis a R\$ 230,00 por dia até domingo/);
+  assert.match(response, /Limite gastos variáveis a R\$ 95,83 por dia até domingo/);
   assert.match(response, /Revise compras no cartão antes do vencimento no dia 12/);
   assert.match(response, /Acompanhe sua meta enviando: minha meta/);
   assertNoFirebaseWrites(firebase);

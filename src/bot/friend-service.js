@@ -106,6 +106,7 @@ function createFriendService({
   firebaseOps,
   notify,
   now = () => new Date(),
+  remember = async () => {},
   userData,
 }) {
   const { ref, update } = firebaseOps;
@@ -290,6 +291,7 @@ function createFriendService({
       ...fieldsUpdate(tag, selected.tag, { atualizadoEm: timestamp, estado: 'removida' }),
       ...fieldsUpdate(selected.tag, tag, { atualizadoEm: timestamp, estado: 'removida' }),
     });
+    await remember(session, [], { isNew: true });
 
     return 'Convite cancelado.';
   }
@@ -345,6 +347,7 @@ function createFriendService({
       ].join('\n');
     }
 
+    await remember(session, [`amigos/${target.tag}/apelido`]);
     await update(ref(db), fieldsUpdate(tag, target.tag, {
       apelido: validation.nickname,
       atualizadoEm: now().toISOString(),

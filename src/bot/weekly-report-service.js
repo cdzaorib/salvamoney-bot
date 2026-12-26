@@ -2,6 +2,10 @@
 
 const { createTransactionStore, isCountableExpense } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { fromCents } = require('./finance-utils');
+const { goalGapCents } = require('./free-balance-service');
+const { monthGoal } = require('./month-goal');
+const { rewriteWithAi } = require('./reply-check');
 const { normalizeText } = require('./text-utils');
 
 const WEEKLY_REPORT_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -39,7 +43,7 @@ function validPositiveNumber(value) {
   return Number.isFinite(number) && number > 0 ? number : null;
 }
 
-function calendarDate(dateUtils, date = new Date()) {
+function calendarDate(dateUtils, date) {
   const parts = dateUtils.dateParts(date);
 
   return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), 12));
@@ -61,7 +65,7 @@ function formatCalendarIso(date) {
   ].join('-');
 }
 
-function weeklyPeriods(dateUtils, date = new Date()) {
+function weeklyPeriods(dateUtils, date) {
   const currentEnd = calendarDate(dateUtils, date);
 
   return {
@@ -186,7 +190,7 @@ function normalizeActiveAlerts(alerts) {
 
 function buildWeeklyReportData({
   alerts,
-  currentMonthExpenses,
+  balance = null,
   expenses,
   goal,
   periods,
@@ -197,11 +201,9 @@ function buildWeeklyReportData({
   const previousExpenses = expensesInPeriod(expenses, periods.previous);
   const totalSemanaAtual = roundMoney(currentExpenses.reduce((total, expense) => total + Number(expense.value || 0), 0));
   const totalSemanaAnterior = roundMoney(previousExpenses.reduce((total, expense) => total + Number(expense.value || 0), 0));
-  const totalMesAtual = roundMoney(currentMonthExpenses.reduce((total, expense) => total + Number(expense.value || 0), 0));
   const rendaMensal = validPositiveNumber(profile?.rendaMensal);
   const orcamentoMensal = validPositiveNumber(profile?.orcamentoMensal);
   const valorMeta = activeGoal(goal);
-  const economiaProjetada = rendaMensal ? roundMoney(rendaMensal - totalMesAtual) : null;
 
   return {
     totalSemanaAtual,
@@ -217,13 +219,8 @@ function buildWeeklyReportData({
     percentualRendaSemana: rendaMensal ? Math.round((totalSemanaAtual / rendaMensal) * 100) : null,
     percentualOrcamentoSemana: orcamentoMensal ? Math.round((totalSemanaAtual / orcamentoMensal) * 100) : null,
     valorMeta,
-    economiaProjetada,
-    statusMeta: valorMeta && economiaProjetada !== null
-      ? (economiaProjetada >= valorMeta ? 'acima_da_meta' : 'abaixo_da_meta')
-      : null,
-    quantoFaltaMeta: valorMeta && economiaProjetada !== null
-      ? roundMoney(Math.max(valorMeta - economiaProjetada, 0))
-      : null,
+    livreAteSalario: balance ? fromCents(balance.livreCents) : null,
+    faltaParaMeta: balance ? fromCents(goalGapCents(balance)) : null,
     alertasAtivos: normalizeActiveAlerts(alerts),
     periodoInicio: periods.current.start,
     periodoFim: periods.current.end,
@@ -241,6 +238,7 @@ function buildWeeklyReportPrompt(data) {
         'Use somente os números e categorias recebidos.',
         'Não invente números, categorias, datas ou percentuais.',
         'Os cálculos já foram feitos; não refaça os cálculos principais.',
+        'livreAteSalario é o que sobra depois de separar as contas e a meta. Negativo quer dizer que falta.',
         'Dê no máximo 4 observações práticas.',
         'Não recomende investimentos específicos.',
         'Não dê aconselhamento financeiro profissional.',
@@ -307,6 +305,7 @@ function createWeeklyReportService({
   dateUtils,
   db,
   firebaseOps,
+  loadFreeBalance = async () => null,
   now = () => new Date(),
   transactionStore: providedTransactionStore,
 }) {
@@ -343,7 +342,8 @@ function createWeeklyReportService({
       currentMonthKey,
       dateUtils.monthKey(previousPeriodDate),
     ])];
-    const [monthExpenses, profile, goal, alerts] = await Promise.all([
+    const [balance, monthExpenses, profile, goal, alerts] = await Promise.all([
+      loadFreeBalance(session),
       Promise.all(monthKeys.map(async (monthKey) => {
         const snap = await get(ref(db, `grupos/${DEFAULT_GROUP}/usuarios/${session.user}/gastos/${monthKey}`));
 
@@ -356,12 +356,11 @@ function createWeeklyReportService({
       readUserChild(session, 'alertas'),
     ]);
     const expenses = monthExpenses.flat();
-    const currentMonthExpenses = monthExpenses[monthKeys.indexOf(currentMonthKey)] || [];
     const reportData = buildWeeklyReportData({
       alerts,
-      currentMonthExpenses,
+      balance,
       expenses,
-      goal,
+      goal: monthGoal(profile, goal),
       periods,
       profile,
       question: text,
@@ -378,14 +377,16 @@ function createWeeklyReportService({
     const reportData = await carregarDadosRelatorioSemanal(session, text);
     const fallback = buildDeterministicWeeklyReport(reportData);
 
-    if (!reportData.quantidadeRegistros || !aiProviderRouter?.generateText) {
+    if (!reportData.quantidadeRegistros) {
       return fallback;
     }
 
-    return await aiProviderRouter.generateText({
-      task: 'weekly_financial_report',
-      messages: buildWeeklyReportPrompt(reportData),
+    return await rewriteWithAi(aiProviderRouter, {
+      data: reportData,
       fallback,
+      messages: buildWeeklyReportPrompt(reportData),
+      said: text,
+      task: 'weekly_financial_report',
     });
   }
 

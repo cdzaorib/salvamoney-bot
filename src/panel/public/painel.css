@@ -1,0 +1,660 @@
+/* Cada cor é um destino do dinheiro e vale na tela inteira. As cinco foram testadas para
+   continuar diferentes entre si para quem tem daltonismo, nos dois temas. */
+:root {
+  color-scheme: light;
+  --fundo: #eaf0f3;
+  --papel: #ffffff;
+  --tinta: #12233f;
+  --tinta-2: #51607a;
+  --linha: #d3dce4;
+  --alerta: #a92b1c;
+  --livre: #25a37e;
+  --livre-papel: #d3ede4;
+  --contas: #3778d7;
+  --contas-papel: #d9e6f8;
+  --cartao: #be5a0a;
+  --cartao-papel: #f4e0d1;
+  --anuais: #d1ad32;
+  --anuais-papel: #f7efd6;
+  --meta: #9a1366;
+  --meta-papel: #eed4e4;
+  --neutra: #64748f;
+  --neutra-papel: #e1e6ed;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --fundo: #0c1728;
+    --papel: #14233c;
+    --tinta: #edf2f8;
+    --tinta-2: #a6b4c9;
+    --linha: #2a3c59;
+    --alerta: #ff9a86;
+    --livre: #089772;
+    --livre-papel: #123f45;
+    --contas: #689eed;
+    --contas-papel: #223d64;
+    --cartao: #b74b21;
+    --cartao-papel: #3a2c36;
+    --anuais: #c89310;
+    --anuais-papel: #3d3a32;
+    --meta: #eb66ac;
+    --meta-papel: #453353;
+    --neutra: #8595af;
+    --neutra-papel: #293a56;
+  }
+}
+
+@font-face {
+  font-family: Gabarito;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('/painel/gabarito.woff2') format('woff2');
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* A folga no fim deixa o rodapé acima do aviso com "Desfazer". */
+body {
+  margin: 0 auto;
+  max-width: 68rem;
+  padding: 1rem 1.25rem 8rem;
+  background: var(--fundo);
+  color: var(--tinta);
+  font: 400 1rem/1.5 Gabarito, system-ui, sans-serif;
+}
+
+h1,
+h2,
+h3,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+h2 {
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+h2:focus {
+  outline: none;
+}
+
+h3 {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+:focus-visible {
+  outline: 3px solid var(--contas);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.menor {
+  color: var(--tinta-2);
+  font-size: 0.9375rem;
+}
+
+.valor {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.alerta {
+  color: var(--alerta);
+  font-weight: 600;
+}
+
+.exemplos {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+}
+
+.exemplos .menor {
+  display: block;
+}
+
+/* ─── Topo ─── */
+.topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 2.75rem;
+}
+
+.marca {
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.recado {
+  display: grid;
+  justify-items: start;
+  gap: 1rem;
+  max-width: 34rem;
+  padding: 3rem 0;
+  font-size: 1.125rem;
+}
+
+.recado h1 {
+  font-size: 2rem;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+/* ─── Botões e campos ─── */
+button,
+select,
+input {
+  min-height: 2.75rem;
+  border: 1px solid var(--linha);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.875rem;
+  background: var(--papel);
+  color: var(--tinta);
+  font: inherit;
+}
+
+button {
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--tinta-2);
+}
+
+button:disabled {
+  cursor: progress;
+  opacity: 0.55;
+}
+
+.principal {
+  border-color: var(--tinta);
+  background: var(--tinta);
+  color: var(--papel);
+}
+
+.discreto {
+  margin-right: -0.875rem;
+  border-color: transparent;
+  background: none;
+  color: var(--tinta-2);
+}
+
+/* ─── A cédula: o dinheiro de hoje até o salário, com os canhotos que já têm dono ─── */
+.sobra {
+  display: grid;
+  gap: 1.25rem;
+  padding: 1.25rem 0 2.75rem;
+}
+
+.sobra__frase {
+  max-width: 26rem;
+  font-size: 1.375rem;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.sobra__frase strong {
+  display: block;
+  margin: 0.125rem 0;
+  font-size: clamp(2.5rem, 12vw, 4.75rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.sobra--falta .sobra__frase strong {
+  color: var(--alerta);
+}
+
+.cedula {
+  display: flex;
+  height: 6.5rem;
+}
+
+.cedula__parte {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0.875rem;
+  border-bottom: 0.5rem solid var(--cor);
+  background: var(--cor-papel);
+  color: var(--cor);
+  transition: flex-grow 0.7s cubic-bezier(0.3, 0, 0.1, 1);
+}
+
+.cedula__parte:first-child {
+  border-top-left-radius: 0.375rem;
+  border-bottom-left-radius: 0.375rem;
+}
+
+.cedula__parte:last-child {
+  border-top-right-radius: 0.375rem;
+  border-bottom-right-radius: 0.375rem;
+}
+
+.cedula__parte + .cedula__parte {
+  margin-left: 0.1875rem;
+  animation: destacar 0.6s 0.35s cubic-bezier(0.3, 0, 0.1, 1) backwards;
+}
+
+/* O picote: uma fila de furos entre um pedaço e outro. */
+.cedula__parte + .cedula__parte::before {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: -0.5rem;
+  left: -0.4375rem;
+  width: 0.6875rem;
+  background: radial-gradient(circle, var(--fundo) 0.25rem, transparent 0.28rem) center top / 100% 0.6875rem repeat-y;
+  content: '';
+}
+
+.cedula__gravura {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.8;
+  opacity: 0.5;
+}
+
+@keyframes destacar {
+  from {
+    margin-left: 0;
+  }
+}
+
+.legenda {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.375rem 2rem;
+}
+
+.legenda li {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.legenda .valor {
+  margin-left: auto;
+  font-weight: 600;
+}
+
+/* A mesma marca do canhoto identifica o assunto no resto da página. */
+.marca-cor {
+  display: inline-block;
+  flex: none;
+  width: 0.75rem;
+  height: 1.125rem;
+  border-bottom: 0.3125rem solid var(--cor);
+  border-radius: 0.125rem;
+  background: var(--cor-papel);
+}
+
+[data-cor='livre'] { --cor: var(--livre); --cor-papel: var(--livre-papel); }
+[data-cor='contas'] { --cor: var(--contas); --cor-papel: var(--contas-papel); }
+[data-cor='cartao'] { --cor: var(--cartao); --cor-papel: var(--cartao-papel); }
+[data-cor='anuais'] { --cor: var(--anuais); --cor-papel: var(--anuais-papel); }
+[data-cor='meta'] { --cor: var(--meta); --cor-papel: var(--meta-papel); }
+[data-cor='neutra'] { --cor: var(--neutra); --cor-papel: var(--neutra-papel); }
+
+summary {
+  width: fit-content;
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ─── Seções ─── */
+.secoes {
+  display: grid;
+  gap: 3.25rem;
+}
+
+.coluna {
+  display: grid;
+  align-content: start;
+  gap: 3.25rem;
+  min-width: 0;
+}
+
+.secao {
+  display: grid;
+  gap: 1rem;
+}
+
+.secao__titulo {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.secao__titulo .valor {
+  margin-left: auto;
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+.linhas {
+  margin-top: 0.625rem;
+}
+
+.linhas li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  padding: 0.625rem 0;
+  border-top: 1px solid var(--linha);
+}
+
+.linhas li > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.linhas .menor {
+  display: block;
+}
+
+.linhas .valor {
+  font-weight: 600;
+}
+
+/* ─── Revisar ─── */
+.caso {
+  display: grid;
+  gap: 0.75rem;
+  border-radius: 0.75rem;
+  padding: 1.125rem;
+  background: var(--papel);
+}
+
+.caso + .caso {
+  margin-top: 0.75rem;
+}
+
+.caso ul {
+  display: grid;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.caso__acoes {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.lugar {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--linha);
+  padding-top: 0.875rem;
+}
+
+.lugar__nome {
+  display: flex;
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.lugar select,
+.lugar input {
+  width: 100%;
+  min-width: 0;
+}
+
+.lugar input {
+  grid-column: 1;
+}
+
+/* ─── Parcelas ─── */
+.meses {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  height: 11.5rem;
+}
+
+.mes {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 0.375rem;
+  border: 0;
+  border-radius: 0.375rem;
+  padding: 0;
+  background: none;
+  font-weight: 500;
+  text-align: center;
+}
+
+.mes__barra {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--tinta-2);
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.mes__barra i {
+  width: 1.5rem;
+  border-radius: 0.25rem 0.25rem 0 0;
+  background: var(--cor);
+  transition: height 0.4s ease-out;
+}
+
+.mes__nome {
+  justify-self: center;
+  border-radius: 1rem;
+  padding: 0.125rem 0.625rem;
+  color: var(--tinta-2);
+}
+
+.mes:hover .mes__nome {
+  background: var(--linha);
+}
+
+.mes[aria-pressed='true'] .mes__nome {
+  background: var(--tinta);
+  color: var(--papel);
+  font-weight: 600;
+}
+
+/* ─── Metas e gastos ─── */
+.item {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.item + .item {
+  margin-top: 1.5rem;
+}
+
+.item--junto + .item--junto {
+  margin-top: 0.75rem;
+}
+
+.item__topo {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.item__topo .valor {
+  margin-left: auto;
+  font-weight: 600;
+}
+
+.medidor {
+  display: flex;
+  gap: 2px;
+  height: 0.625rem;
+  overflow: hidden;
+  border-radius: 0.3125rem;
+  background: var(--cor-papel);
+}
+
+.medidor i {
+  background: var(--cor);
+  transition: width 0.7s cubic-bezier(0.3, 0, 0.1, 1);
+}
+
+.medidor i + i,
+.pessoa--outra {
+  opacity: 0.55;
+}
+
+.pessoas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 1.25rem;
+}
+
+.pessoas li {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+}
+
+.pessoas i {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 0.125rem;
+  background: var(--cor);
+}
+
+.medidor--fino {
+  height: 0.5rem;
+  background: none;
+}
+
+.medidor--fino i {
+  border-radius: 0 0.25rem 0.25rem 0;
+}
+
+/* ─── Rodapé e avisos ─── */
+.rodape {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  margin-top: 3.5rem;
+  border-top: 1px solid var(--linha);
+  padding-top: 0.75rem;
+}
+
+.toast {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  left: 1rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  max-width: 34rem;
+  margin: 0 auto;
+  border-radius: 0.75rem;
+  padding: 0.75rem 0.75rem 0.75rem 1.125rem;
+  background: var(--tinta);
+  color: var(--papel);
+}
+
+.toast button {
+  flex: none;
+  border-color: currentColor;
+  background: none;
+  color: inherit;
+}
+
+[aria-busy='true'] .cedula,
+[aria-busy='true'] .secoes {
+  opacity: 0.6;
+}
+
+@media (min-width: 56rem) {
+  body {
+    padding: 1.5rem 2.5rem 7rem;
+  }
+
+  .cedula {
+    height: 8.5rem;
+  }
+
+  .sobra {
+    padding: 1.5rem 0 3.5rem;
+  }
+
+  .sobra__frase {
+    max-width: 44rem;
+    font-size: 1.625rem;
+  }
+
+  .secoes {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: 4.5rem;
+  }
+
+  .caso__acoes {
+    grid-auto-flow: column;
+    justify-content: start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .cedula__parte,
+  .marca-cor,
+  .medidor,
+  .medidor i,
+  .mes__barra i,
+  .pessoas i {
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
+}

@@ -1,24 +1,47 @@
 # 💰 SalvaMoney Bot — WhatsApp
 
-Bot que registra gastos via WhatsApp e salva direto no Firebase..
+Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamentos manuais, mostra quanto ainda está livre até o próximo salário e ajuda a guardar e a investir.
+
+- O [guia do assistente financeiro](docs/assistente-financeiro.md) explica cada recurso, com os comandos e as regras de cálculo. Também traz a configuração do Qwen e a migração para PostgreSQL.
+- O [guia do banco](docs/pluggy-preview.md) explica a conciliação pelo Meu Pluggy.
+- O [guia para colocar no ar](docs/colocar-no-ar.md) leva do backup até o primeiro teste no WhatsApp.
 
 ## Recursos
 
-- Registro de gastos por texto, áudio e imagem
-- Parcelamento com lançamentos nos meses seguintes
-- Resumo mensal, resumo do dia e listagem dos últimos gastos
-- Dashboard simples para consultar e apagar gastos
-- Suporte à Evolution API
-- Assistente conversacional com IA (DeepSeek), com consentimento individual
-- Seis personalidades de conversa
+**No dia a dia**
+
+- Registro de gastos por texto, áudio e imagem, com parcelas lançadas nos meses seguintes
+- Conciliação com o banco: importa as compras, liga ao que já foi anotado e não conta o pagamento da fatura como gasto
+- Revisão de compras e parcelas que parecem repetidas, uma por vez
+- Fechamento semanal com o que está livre até o salário e o que precisa de atenção
+- Assinaturas, aviso de aumento e despesas anuais, como o IPVA, divididas pelos meses que faltam
+- Categorias que aprendem com as correções de cada pessoa
+- Resumo mensal, resumo do dia e consultas por categoria ou lugar
+
+**Guardar e investir**
+
+- Quanto é bom, muito bom e excelente guardar, conforme a renda e o que cabe nos gastos
+- Metas com nome, para uma pessoa ou para o casal
+- Conversa sobre investimentos, com simulação pela Selic do Banco Central
+- Plano financeiro e pesquisa de investimentos com fontes
+
+**Com outras pessoas**
+
 - Amigos por tag e apelido, divisões de contas e cobranças com confirmação
 - Vários cartões com ciclo estimado de fatura e parcelamentos
-- Consultoria financeira determinística e pesquisa de investimentos com fontes
-- Lembretes de fechamento e vencimento, relatório semanal com personalidade
+- Lembretes de fechamento e vencimento
 
-Cada recurso novo tem uma feature flag própria (veja [Feature flags e rollback](#feature-flags-e-rollback)).
+**Do jeito de cada um**
+
+- Frases livres, ajuda por assunto e explicação de termos, como CDB e reserva de emergência
+- Assistente com IA (DeepSeek), com consentimento individual, e seis personalidades de conversa
+- Painel no navegador, com link pessoal enviado pelo WhatsApp
+
+O que a pessoa pede sobre os próprios dados funciona sem ligar nada. IA, painel, amigos e avisos para outras pessoas têm uma feature flag própria (veja [Feature flags e rollback](#feature-flags-e-rollback)).
 
 ## 🚀 Deploy no Railway (grátis)
+
+Para atualizar um bot que já existe, siga o [passo a passo para colocar no ar](docs/colocar-no-ar.md): backup, variáveis, testes e como voltar atrás.
 
 ### 1. Crie conta no Railway
 Acesse: https://railway.app e entre com GitHub.
@@ -35,13 +58,15 @@ Use `.env.example` como base. Mantenha tokens reais fora do repositório.
 Variáveis novas para produção (detalhes no `.env.example`):
 
 - IA: `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `GROQ_FALLBACK_MODEL`, `AI_CONSENT_VERSION`
+- Banco: `PLUGGY_PERSONAL_CONNECTIONS` ([como preencher](docs/pluggy-preview.md))
+- Painel: `PANEL_URL`, só quando o bot não está no domínio público do Railway
 - Pesquisa: `BRAVE_API_KEY`
 - Custos: `AI_MONTHLY_BUDGET_BRL` e divisão por categoria, `ADMIN_PHONE`, `USD_BRL_RATE` e as tarifas `*_PRICE_*` (obrigatórias para qualquer chamada externa, inclusive áudio e imagem)
-- Modelo Groq: `GROQ_MODEL=openai/gpt-oss-20b` (o antigo `llama-3.1-8b-instant` foi desativado nos planos Free/Developer)
+- Modelos Groq: `GROQ_MODEL=openai/gpt-oss-20b` para texto e `GROQ_VISION_MODEL=qwen/qwen3.8-27b` para fotos. Os antigos `llama-3.1-8b-instant` e `llama-4-scout` [foram desligados](https://console.groq.com/docs/deprecations); quem ainda tem esses nomes nas variáveis usa os novos, com um aviso no log
 - Flags: `FEATURE_*` (cada uma com `true` explícito)
 - Timeouts/schedulers: `AI_*_MS`, `DEEPSEEK_TIMEOUT_MS`, `BRAVE_TIMEOUT_MS`, `PROACTIVE_*`
 
-O scheduler do relatório semanal automático fica ativo por padrão e envia somente para contas que fizeram opt-in pelo WhatsApp. Para desativar a rotina no processo, configure:
+O envio automático do fechamento semanal fica ativo por padrão, mas só alcança quem pediu pelo WhatsApp com `ativar fechamento semanal`. Para desativar a rotina no processo, configure:
 
 ```env
 WEEKLY_REPORT_SCHEDULER_ENABLED=false
@@ -54,7 +79,7 @@ O Railway vai gerar uma URL tipo:
 ### 5. Configure o Webhook na Evolution API
 No painel da Evolution API:
 - Vá em **Webhooks**
-- Cole a URL: `https://SUA-URL.railway.app/webhook`
+- Cole a URL: `https://SUA-URL.railway.app/webhook?webhook_token=SEU_WEBHOOK_TOKEN`
 - Ative o evento de mensagens: **messages.upsert**
 
 ---
@@ -63,18 +88,30 @@ No painel da Evolution API:
 
 | Mensagem | O que faz |
 |---|---|
-| `entrar João CASA2024` | Vincula o número ao usuário/grupo |
-| `trocar conta Ana CASA2024` | Troca o vínculo atual para outro usuário/grupo |
-| `gastei 50 almoço` | Registra R$50 em Alimentação |
-| `35 uber` | Registra R$35 em Transporte |
-| `mercado 120,50` | Registra R$120,50 em Alimentação |
-| `resumo` | Mostra total do mês por categoria |
-| `quanto gastei hoje?` | Mostra o total e os gastos recentes do dia |
-| `listar gastos` | Mostra até 10 gastos recentes do mês |
-| `configurar relatório semanal sábado 9h` | Muda dia e hora do relatório automático (padrão domingo 20h) |
-| `ajuda` | Mostra todos os comandos |
+| `criar conta João` · `entrar 123456` | Cria a conta ou vincula o número a uma tag |
+| `recebo 3000 todo dia 5` | Guarda a renda e diz quanto é bom, muito bom e excelente guardar |
+| `gastei 50 almoço` · `35 uber` · `mercado 120,50` | Registra o gasto na categoria certa |
+| `comprei um tênis de 300 em 3x` | Lança as três parcelas, uma em cada mês |
+| `quanto posso gastar?` · `posso gastar 300?` | Mostra o que está livre até o salário |
+| `fechamento semanal` | Junta tudo: livre, contas até o salário, gastos da semana e compras para revisar |
+| `conciliar banco` · `revisar duplicadas` | Lê o banco e pergunta sobre o que parece repetido |
+| `quanto devo guardar?` · `guardei 300` · `como investir` | Metas de economia e investimentos |
+| `mover uber para Trabalho` | Corrige a categoria e pergunta se vale para as próximas compras |
+| `aluguel 1200 todo dia 10` · `contas a pagar` | Contas de todo mês e o que falta pagar. Sem o dia ou o valor, o bot pergunta |
+| `boleto 300 dia 28` | Separa o dinheiro de uma conta que se paga uma vez só, até o pagamento |
+| `minhas assinaturas` · `despesa anual IPVA 1800 em janeiro` | Mensalidades, aumentos e contas do ano |
+| `criar meta viagem 5000 até dezembro` | Cria uma meta e diz quanto guardar por mês |
+| `resumo do mês` · `hoje` · `lista` | Mostra os gastos anotados |
+| `apagar último` · `apagar mercado` | Apaga o último na hora; pelo nome, mostra a lista e pergunta qual |
+| `mercado R$ 50` · `mercado 50 uber 20` · “recebi 3000 e paguei 900 de aluguel” | Anota um gasto, dois de uma vez ou atende pedidos diferentes na mesma mensagem |
+| `desfazer` · `errei, foi 700` | Volta atrás ou corrige o valor do que acabou de ser anotado: gasto, conta, fatura, dinheiro guardado, saldo ou salário |
+| `mudar aluguel para 950` · `não paguei a luz` | Muda o valor de uma conta ou tira um pagamento anotado, pelo nome |
+| `painel` | Envia o link do painel (com `FEATURE_WEB_PANEL=true`) |
+| `ajuda` · `ajuda guardar` | Mostra os assuntos ou os comandos de um deles |
 
-Os comandos dos recursos novos estão nas seções abaixo.
+Não é preciso decorar comandos. O bot também entende perguntas do dia a dia, como “tô gastando muito com delivery?”, “dá pra comprar um celular de 1500 em 10x?”, “vou fechar o mês no azul?” e “o que é CDB?”.
+
+A lista completa está no [guia](docs/assistente-financeiro.md) e nas seções abaixo.
 
 ---
 
@@ -92,15 +129,16 @@ Fluxo de toda mensagem:
 
 1. Regras e parsers determinísticos tentam primeiro (gastos, divisões, cobranças, cartões etc.).
 2. Se necessário, o contexto **sanitizado** vai para a IA.
-3. A IA devolve só intenção/ação estruturada em JSON.
-4. O backend valida esquema, usuário, permissões, valores e estado.
-5. Ações ambíguas ou sensíveis mostram uma **prévia** e pedem `sim`.
+3. A IA devolve só intenção/ação estruturada em JSON, escolhida de uma lista fixa de pedidos.
+4. O backend só aceita nome que a pessoa escreveu e valor quando a mensagem tem um, monta o comando e valida usuário, permissões e estado.
+5. Tudo o que grava mostra uma **prévia** e pede `sim`. Se falta o valor, o bot pergunta. Para apagar, a IA só abre a lista.
 6. Somente o backend grava no Firebase — o modelo nunca acessa o banco.
 
 Garantias:
 
 - **Idempotência:** cada mensagem do webhook usa o `messageId` como chave (gravada como hash). Retry, webhook repetido após reinício, `sim` duplicado ou resposta duplicada do modelo não duplicam gravações.
 - **Timeouts e fallback:** texto comum com teto de ~3 s, pesquisa ~12 s, áudio/imagem ~20 s. Uma única nova tentativa só em erro transitório (nunca em loop) e circuit breaker por provedor.
+- **Nenhum número inventado:** o texto escrito pela IA é conferido antes do envio. Se trouxer um valor, uma porcentagem ou uma taxa que não está nos dados nem na pergunta, vai no lugar o texto pronto do bot. Vale para a conversa e para os resumos, planos e relatórios.
 - **Falha de IA nunca bloqueia** registro, correção, consulta ou exclusão de gastos: essas rotas são determinísticas e rodam antes da IA.
 - **Logs técnicos** da IA contêm só tarefa, provedor, duração, status, tokens e custo estimado. Erros registram apenas status/código.
 
@@ -116,7 +154,7 @@ Garantias:
 
 Antes do primeiro recurso com DeepSeek, o bot mostra um aviso curto e pede `aceito`. Ficam guardados estado, versão (`AI_CONSENT_VERSION`) e data. Mudar a versão pede novo aceite.
 
-Enviado à IA: valores agregados, percentuais, categorias padrão, prazos e dados calculados. **Nunca** vão: nome, telefone, e-mail, tag, apelidos (viram `PESSOA_1`), identificadores do Firebase, descrições das transações nem histórico bruto. Há uma camada de redação no gateway como trava final.
+Enviado à IA: valores agregados em reais inteiros (livre até o salário, médias, faixas de economia, valor e prazo das metas, total de parcelas por mês), percentuais, categorias padrão, prazos e dados calculados. **Nunca** vão: nome, telefone, e-mail, tag, apelidos (viram `PESSOA_1`), nome das metas, identificadores do Firebase, descrições das transações, extrato do banco nem histórico bruto. Há uma camada de redação no gateway como trava final.
 
 O contexto da conversa fica **só em memória**: últimas 6 mensagens ou ~24 h. No Firebase ficam apenas dados financeiros informados, preferências e configurações.
 
@@ -171,7 +209,7 @@ Prioridade de interpretação: **1)** valor devido explícito, **2)** percentual
 | `dividir 150 no Nubank com Carlos` | Pula perguntas, mas mostra a prévia |
 | `cobrar 80 do Carlos pelo almoço` | Cobrança direta, sem gasto para quem cobra |
 
-Toda divisão mostra prévia com total, participantes, parte de cada um, valores a cobrar, meio de pagamento, cartão/ciclo e o lançamento líquido de quem pagou — e só grava após `sim`, numa única atualização multipath. Mensagens com tag (`cobrar 80 de 123456`) continuam no fluxo antigo.
+Toda divisão mostra prévia com total, participantes, parte de cada um, valores a cobrar, meio de pagamento, cartão/ciclo e o lançamento líquido de quem pagou — e só grava após `sim`, numa única atualização multipath. Se a conta já estava nos gastos, anotada antes ou trazida pelo banco, o bot pergunta na hora se é a mesma e deixa só a parte de quem pagou. Mensagens com tag (`cobrar 80 de 123456`) continuam no fluxo antigo.
 
 Parcelado no cartão (`dividir 1200 em 3x no Nubank com Carlos`): o bot pergunta se o acerto é **por parcela** (padrão, uma cobrança por fatura) ou **pelo total**.
 
@@ -184,9 +222,13 @@ Guardamos apenas apelido, dia estimado de fechamento, dia de vencimento e o indi
 | `adicionar cartão Nubank fecha dia 3 vence dia 10` | Cadastra (sem fechamento, estima 7 dias antes do vencimento) |
 | `meus cartões` · `cartão padrão Inter` · `remover cartão Inter` | Gerencia |
 | `minha fatura Nubank fechou hoje` | Corrige o ciclo e libera as cobranças da fatura |
-| `Nubank vence dia 15` | Ajusta o vencimento |
+| `Nubank fecha dia 8 e vence dia 15` | Cadastra o cartão ou corrige os dias dele |
+| `quando fecha o Nubank?` · `melhor dia para comprar no Nubank?` | Responde com os dias cadastrados |
+| `minha fatura está em 800` · `o Nubank veio 1200` | Separa o valor como conta a pagar, sem somar nos gastos, e compara com as compras anotadas |
+| `fatura do Nubank 800 dia 28` · `apagar fatura do Nubank` | Separa o dinheiro até o dia do pagamento · Esquece o valor contado |
+| `paguei a fatura do Nubank 800` · `paguei o Nubank` | Baixa a fatura sem somar de novo nos gastos, para quem já anota as compras do cartão |
 
-Compras no dia do fechamento ou depois entram na fatura seguinte. Sem integração bancária, o fechamento é sempre uma estimativa.
+Compras no dia do fechamento ou depois entram na fatura seguinte. O fechamento é sempre uma estimativa: a conciliação lê as compras do banco, não o ciclo do cartão.
 
 ## 🧾 Cobranças e pagamentos
 
@@ -240,14 +282,35 @@ Pesquisa: exige idade, perfil de risco, objetivo, prazo, liquidez, reserva e dí
 | `FEATURE_FINANCIAL_ADVISOR` | Consultoria financeira |
 | `FEATURE_INVESTMENT_RESEARCH` | Pesquisa de investimentos |
 | `FEATURE_PROACTIVE_MESSAGES` | Lembretes automáticos (requer divisões) |
+| `FEATURE_SHARED_GOALS` | Convites e avisos de metas em dupla |
+| `FEATURE_WEB_PANEL` | Painel no navegador, com link pessoal enviado pelo WhatsApp |
 
 Em produção cada flag só liga com o valor `true`. Em `NODE_ENV=development`, flags sem valor ficam ligadas.
 
-**Rollback:** defina a flag do subsistema com problema como `false` no Railway e reinicie o serviço. Os dados gravados continuam no Firebase (as mudanças são aditivas) e voltam a ser usados quando a flag for religada. Com todas as flags desligadas o bot se comporta como a versão anterior; cobranças criadas no fluxo novo continuam aparecendo e respondendo pelos comandos antigos (`cobranças recebidas`, `aceitar cobrança 1`). Para parar só o consumo de IA sem desligar recursos, reduza `AI_MONTHLY_BUDGET_BRL` ou remova `DEEPSEEK_API_KEY`/`BRAVE_API_KEY`.
+Gastos, conciliação, revisão, fechamento, economia, investimentos, assinaturas e metas individuais não têm flag: respondem só a quem pediu e só com os dados da própria pessoa. O que roda sozinho depende de um pedido no WhatsApp (`ativar fechamento semanal`, `ativar conciliação`).
+
+**Rollback:** defina a flag do subsistema com problema como `false` no Railway e reinicie o serviço. Os dados gravados continuam no Firebase (as mudanças são aditivas) e voltam a ser usados quando a flag for religada. Com todas as flags desligadas ficam só os comandos sobre os próprios dados; cobranças criadas no fluxo novo continuam aparecendo e respondendo pelos comandos antigos (`cobranças recebidas`, `aceitar cobrança 1`). Para parar só o consumo de IA sem desligar recursos, reduza `AI_MONTHLY_BUDGET_BRL` ou remova `DEEPSEEK_API_KEY`/`BRAVE_API_KEY`.
 
 ## 🗃️ Dados e migração
 
 Mudanças só aditivas, sob `grupos/SALVAMONEY/usuarios/{tag}`: `amigos`, `cartoes`, `divisoes`, `privacidade`, `preferencias/personalidade`, `preferencias/lembretes`, `pesquisas`, `idempotencia` (hashes) e `migracoes`. Cobranças novas usam os caminhos existentes (`cobrancasEnviadas`/`cobrancasRecebidas`) com campos extras (`estado`, `valorOriginal`, `valorPago`, `pagamentos`, `fechamentoPrevisto`, `vencimento`...). O perfil financeiro ganha campos opcionais. Controle de custos em `sistema/custosIA`.
+
+O assistente financeiro usa estes campos, também só aditivos:
+
+| Caminho dentro do usuário | O que guarda |
+|---|---|
+| `banco` | Data da última conciliação, movimentações já vistas (identificador embaralhado) e o último lote, para desfazer |
+| `revisao` | Casos à espera de resposta, os já resolvidos e a última resposta, para desfazer |
+| `regrasEstabelecimento` | Categoria aprendida para cada lugar |
+| `economias` · `metasEconomia` | Cada valor guardado e a meta do mês |
+| `metas` · `convitesMeta` | Metas de que a pessoa participa e convites recebidos |
+| `assinaturas` · `despesasAnuais` | Mensalidades ignoradas ou já avisadas e contas do ano |
+| `contasAvulsas` | Contas que se pagam uma vez só, com o valor e o vencimento |
+| `saldoInformado` · `faturasInformadas` · `pagamentosFatura` | Saldo digitado, valor da fatura contado pela pessoa (com o dia em que ela vai pagar) e faturas pagas, que não entram como gasto |
+| `painel` | Link ativo (só o resumo SHA-256) e a última ação, para desfazer |
+| `ultimoRegistro` | O que a última mensagem anotou e como estava antes, para `desfazer` |
+
+Fora do usuário ficam `metasCompartilhadas/{id}` (nome, valor, prazo e participantes) e `painelAcessos/{resumo}` (validade do link).
 
 Migrações idempotentes (rodam na primeira mensagem do usuário com `FEATURE_CARDS` ou `FEATURE_SPLITS`, marcadas em `migracoes/{id}`):
 
@@ -258,7 +321,10 @@ Nada é apagado ou renomeado; tags, sessões, usuários, gastos, cobranças, par
 
 ## ⚠️ Limitações
 
-- Sem integração bancária: fechamento de fatura é estimado e pagamentos dependem da confirmação de quem recebe.
+- O banco é lido pelo Meu Pluggy, e só para quem teve a própria conexão cadastrada no servidor. Valide primeiro com a conexão de Sandbox.
+- O fechamento da fatura é estimado, e o pagamento entre amigos depende da confirmação de quem recebe.
+- O valor livre é tão bom quanto os dados: sem banco conectado nem saldo informado, ele parte da renda menos os gastos anotados, e a mensagem avisa que é uma estimativa.
+- As mudanças de várias etapas usam uma fila em memória. Rode uma única instância do bot.
 - O custo de imagem é estimado por requisição; tokens das chamadas antigas ao Groq são estimados pelo tamanho do texto.
 - Com a IA conversacional ligada, as chamadas antigas ao Groq (resumo, dicas, classificador de categoria) também exigem o consentimento do usuário e recebem conteúdo sanitizado.
 - O contexto da IA fica em memória: reiniciar o processo limpa a conversa (dados financeiros não se perdem).
@@ -275,7 +341,7 @@ Configure `DASHBOARD_TOKEN` para proteger `/api/dashboard` e `/api/gasto/:id`. C
 
 Use `NODE_ENV=production` no Railway. Sem `NODE_ENV`, o backend também assume o modo seguro: webhook e API do dashboard recusam chamadas enquanto os tokens não estiverem configurados. Para desenvolvimento local sem tokens, declare explicitamente `NODE_ENV=development`.
 
-Por padrão, logs escondem telefone, mensagens e transcrições. Use `LOG_SENSITIVE_DATA=true` somente em diagnóstico controlado.
+Por padrão, logs escondem telefone, mensagens e transcrições. Use `LOG_SENSITIVE_DATA=true` somente em diagnóstico controlado: ele mostra telefone e texto, mas valores, tags e códigos continuam escondidos.
 
 ### Firebase Realtime Database
 
@@ -311,7 +377,7 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/config.js` | Variáveis de ambiente atuais, defaults e validação |
 | `src/firebase-db.js` | Inicialização do Firebase Realtime Database |
 | `src/routes.js` | Webhook, dashboard, home e health nas rotas existentes |
-| `src/bot-service.js` | Orquestra os comandos recebidos pelo bot |
+| `src/bot-service.js` | Recebe cada mensagem e decide a ordem dos comandos |
 | `src/bot/account-service.js` | Criação de código, entrada e troca de conta |
 | `src/bot/ai-media-service.js` | IA de texto, transcrição de áudio e leitura de imagem |
 | `src/bot/commands.js` | Detectores de comandos e extração do nome ao criar código |
@@ -325,7 +391,7 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/session-store.js` | Sessões do WhatsApp com cache e Firebase |
 | `src/message-dedupe.js` | Bloqueio em memória de mensagens repetidas |
 | `src/security.js` | Leitura e comparação de tokens de webhook/dashboard |
-| `src/safe-log.js` | Máscaras para logs de telefone, texto e mídia |
+| `src/safe-log.js` | Máscaras para logs de telefone, texto, valores e mídia |
 | `src/dashboard-page.js` | HTML atual do dashboard |
 | `src/expense-parser.js` | Parser de valor, gasto simples e parcelamento |
 | `src/ai/ai-gateway.js` | DeepSeek → GPT-OSS com timeout, retry único, circuit breaker, orçamento e consentimento |
@@ -341,6 +407,23 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/bot/advisor-service.js` · `financial-planner.js` | Perfil ampliado e plano determinístico |
 | `src/bot/investment-research-service.js` · `src/research/*` | Pesquisa com Brave, política de fontes e catálogo |
 | `src/bot/proactive-scheduler.js` | Lembretes de fechamento e vencimento |
+| `src/bot/copilot-service.js` | Conduz as conversas do assistente financeiro, uma mensagem por vez por pessoa |
+| `src/bank/*` | Cliente do Pluggy, classificação das movimentações, correspondência com o que já foi anotado e plano de gravação |
+| `src/bot/bank-sync-service.js` · `invoice-import-service.js` | Conciliação com o banco e importação da fatura em CSV |
+| `src/bot/duplicate-finder.js` · `review-service.js` | Procura compras contadas duas vezes e conduz a revisão |
+| `src/bot/free-balance.js` · `card-bills.js` · `free-balance-service.js` | Conta do que está livre até o salário e do que cada fatura vai cobrar |
+| `src/bot/card-talk.js` · `card-bill-name.js` · `told-invoice-service.js` | O que a pessoa conta sobre o cartão: dias, fechamento, valor da fatura e o nome que ela usa para falar dela |
+| `src/bot/weekly-closing-service.js` | Mensagem do fechamento semanal |
+| `src/bot/savings-ladder.js` · `savings-advice-service.js` | Faixas de economia e registro do que foi guardado |
+| `src/bot/investment-guide-service.js` · `investment-simulation.js` | Conversa sobre investimentos e simulação com imposto |
+| `src/bot/category-learning-service.js` · `merchant-rules-service.js` | Correções de categoria e regras por lugar |
+| `src/bot/recurring.js` · `subscription-service.js` · `annual-expense-service.js` | Assinaturas, aumentos e despesas anuais |
+| `src/bot/monthly-bills.js` · `fixed-expense-service.js` | Contas de todo mês, contadas do jeito da pessoa ou por comando |
+| `src/bot/upcoming-bill.js` · `upcoming-bill-service.js` · `one-off-bill.js` | Contas que ainda vão vencer: leitura da frase, dinheiro separado e pagamento |
+| `src/bot/goal-service.js` · `goals.js` | Metas com nome, convites e o que cada um mostra |
+| `src/bot/everyday-phrases.js` · `suggestions.js` · `help.js` · `money-glossary.js` | Frases do dia a dia, sugestões com SIM/NÃO, ajuda e explicação de termos |
+| `src/bot/ai-actions.js` · `money-facts.js` · `reply-check.js` | Pedidos que a IA pode escolher, números que ela recebe e conferência do que ela escreve |
+| `src/panel/*` · `src/bot/panel-service.js` | Página, link de acesso e dados do painel |
 
 ---
 

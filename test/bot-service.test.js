@@ -76,6 +76,12 @@ function todayIso() {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+function firstDayOfLastMonth() {
+  const parts = utcDateParts();
+
+  return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 2, 1)).toISOString().slice(0, 10);
+}
+
 function isoDayOffset(offset) {
   const parts = utcDateParts();
   const date = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + offset, 12));
@@ -468,6 +474,7 @@ function createService({
   firebaseOpsOverrides = {},
   groqOverrides = {},
   notificationSender,
+  now,
   randomInt,
   seed = {},
   session = null,
@@ -502,6 +509,7 @@ function createService({
     safeLog,
     sessionStore,
     userService: resolvedUserService,
+    now,
   });
 
   return {
@@ -634,10 +642,7 @@ test('oi returns help without external services', async () => {
   const resposta = await service.processarMensagem('5511999999999', 'oi');
 
   assert.match(resposta, /Olá, eu sou o SalvaMoney/);
-  assert.match(resposta, /- gastei 120 em 3x no cartão/);
-  assert.match(resposta, /- onde posso economizar\?/);
-  assert.match(resposta, /- recebi cobrança 1/);
-  assert.match(resposta, /https:\/\/cdzaorib\.github\.io\/Salvamoney-site\//);
+  assert.match(resposta, /\*criar conta Carlos\*/);
   assert.doesNotMatch(resposta, /Você ainda não vinculou uma conta/);
 });
 
@@ -867,6 +872,9 @@ test('signup flow creates the user after receiving the name', async () => {
     'Sua tag de acesso é: 482913',
     '',
     'Use essa tag para entrar no site e no WhatsApp.',
+    '',
+    'Para começar, me conte quanto você ganha: *recebo 3000 todo dia 5*.',
+    'Com isso eu digo quanto é bom guardar e quanto ainda dá para gastar.',
   ].join('\n'));
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
@@ -947,6 +955,9 @@ test('signup flow creates the user when confirmation is accepted', async () => {
     'Sua tag de acesso é: 482913',
     '',
     'Use essa tag para entrar no site e no WhatsApp.',
+    '',
+    'Para começar, me conte quanto você ganha: *recebo 3000 todo dia 5*.',
+    'Com isso eu digo quanto é bom guardar e quanto ainda dá para gastar.',
   ].join('\n'));
   assert.deepEqual(userService.calls, [{
     method: 'getOrCreateUserByPhone',
@@ -1546,6 +1557,11 @@ test('user can add a custom category and use it in future expenses', async () =>
   assert.equal(firebase.pushes[0].value.cat, 'Pets');
 });
 
+// O que havia antes de cada mudança fica guardado para "desfazer", sem mexer em dado nenhum.
+function changedPaths({ updates }) {
+  return updates.filter(({ value }) => !Object.keys(value).every((path) => path.endsWith('/ultimoRegistro'))).map(({ path }) => path);
+}
+
 test('recebo 3000 por mes saves monthly income in the financial profile', async () => {
   const { firebase, service } = createService({
     seed: expenseSeed(),
@@ -1553,13 +1569,15 @@ test('recebo 3000 por mes saves monthly income in the financial profile', async 
   });
   const resposta = await service.processarMensagem('5511999999999', 'recebo 3000 por mês');
 
-  assert.equal(resposta, [
+  assert.ok(resposta.startsWith([
     'Perfil atualizado ✅',
     'Renda mensal: R$ 3.000,00',
-  ].join('\n'));
+    '',
+    '💰 Com R$ 3.000 por mês:',
+  ].join('\n')));
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro/rendaMensal'), 3000);
   assert.equal(typeof firebase.getValue('grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro/updatedAt'), 'string');
-  assert.deepEqual(firebase.updates.map((write) => write.path), [
+  assert.deepEqual(changedPaths(firebase), [
     'grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro',
   ]);
   assert.equal(firebase.pushes.length, 0);
@@ -1649,14 +1667,14 @@ test('financial profile update does not overwrite existing financial children', 
   });
   const resposta = await service.processarMensagem('5511999999999', 'recebo 3000 todo dia 5');
 
-  assert.equal(resposta, [
+  assert.ok(resposta.startsWith([
     'Perfil atualizado ✅',
     'Renda mensal: R$ 3.000,00',
     'Dia de recebimento: 5',
-  ].join('\n'));
+  ].join('\n')));
   assertProtectedFinancialData(firebase);
   assert.equal(firebase.sets.some((write) => write.path === 'grupos/SALVAMONEY/usuarios/482913'), false);
-  assert.deepEqual(firebase.updates.map((write) => write.path), [
+  assert.deepEqual(changedPaths(firebase), [
     'grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro',
   ]);
 });
@@ -1754,7 +1772,17 @@ test('monthly summary reports totals, categories, profile usage, card and previo
                   onibus: {
                     cat: 'Transporte',
                     desc: 'Ônibus',
-                    value: 100,
+                    value: 40,
+                  },
+                  metro: {
+                    cat: 'Transporte',
+                    desc: 'Metrô',
+                    value: 30,
+                  },
+                  taxi: {
+                    cat: 'Transporte',
+                    desc: 'Táxi',
+                    value: 30,
                   },
                   jogo: {
                     cat: 'Lazer',
@@ -1783,7 +1811,7 @@ test('monthly summary reports totals, categories, profile usage, card and previo
   assert.match(resposta, /2\. Transporte - R\$ 50,00/);
   assert.match(resposta, /3\. Lazer - R\$ 25,00/);
   assert.match(resposta, /Você usou 18% da sua renda mensal e 60% do seu orçamento\./);
-  assert.match(resposta, /Comparado ao mês passado, seus gastos subiram 3%\./);
+  assert.match(resposta, /Comparado ao mesmo período do mês passado, seus gastos subiram 3%\./);
   assert.match(resposta, /Alimentação foi a categoria que mais cresceu: subiu 100%/);
   assert.match(resposta, /Seu cartão vence dia 12\./);
   assert.match(resposta, /Dica: acompanhe Alimentação/);
@@ -1936,7 +1964,15 @@ test('monthly summary sends structured calculated data to AI', async () => {
                   },
                   onibus: {
                     cat: 'Transporte',
-                    value: 100,
+                    value: 40,
+                  },
+                  metro: {
+                    cat: 'Transporte',
+                    value: 30,
+                  },
+                  taxi: {
+                    cat: 'Transporte',
+                    value: 30,
                   },
                   jogo: {
                     cat: 'Lazer',
@@ -2121,16 +2157,16 @@ test('financial advisor answers open questions with Groq and structured data', a
       [monthKeyOffset(-1)]: {
         delivery_antigo: {
           cat: 'Alimentação',
-          date: isoDayOffset(-30),
+          date: firstDayOfLastMonth(),
           desc: 'Delivery antigo',
           value: 100,
         },
-        uber_antigo: {
+        ...Object.fromEntries([1, 2, 3, 4].map((ride) => [`uber_antigo_${ride}`, {
           cat: 'Transporte',
-          date: isoDayOffset(-30),
+          date: firstDayOfLastMonth(),
           desc: 'Uber antigo',
-          value: 200,
-        },
+          value: 50,
+        }])),
       },
     }, {
       alertas: {
@@ -2240,7 +2276,7 @@ test('financial advisor falls back when Groq fails', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'como estou financeiramente?');
 
-  assert.match(resposta, /Ainda não consegui gerar uma análise avançada agora, mas pelo seu resumo atual:/);
+  assert.match(resposta, /Pelo que você anotou neste mês:/);
   assert.match(resposta, /Total do mês: R\$ 180,00/);
   assert.match(resposta, /Maior categoria: Alimentação/);
   assertNoFirebaseWrites(firebase);
@@ -2269,7 +2305,7 @@ test('financial advisor falls back without Groq configuration', async () => {
   const resposta = await service.processarMensagem('5511999999999', 'me ajude a economizar esse mês');
 
   assert.equal(called, false);
-  assert.match(resposta, /Ainda não consegui gerar uma análise avançada agora/);
+  assert.match(resposta, /Pelo que você anotou neste mês:/);
   assert.match(resposta, /Total do mês: R\$ 40,00/);
   assertNoFirebaseWrites(firebase);
 });
@@ -2378,7 +2414,7 @@ test('intent router routes broad financial advice questions to advisor', async (
     }),
     session: { group: 'SALVAMONEY', user: '482913', tag: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'me ajuda a organizar meu dinheiro');
+  const resposta = await service.processarMensagem('5511999999999', 'queria entender melhor minha vida financeira');
 
   assert.equal(resposta, 'Separe seus gastos por categoria e defina um limite simples para o restante do mês.');
   assert.equal(prompts.length, 2);
@@ -2400,7 +2436,7 @@ test('intent router without Groq configuration does not break the bot', async ()
     seed: expenseSeed(),
     session: { group: 'SALVAMONEY', user: '482913', tag: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'me ajuda a organizar meu dinheiro');
+  const resposta = await service.processarMensagem('5511999999999', 'queria entender melhor minha vida financeira');
 
   assert.equal(called, false);
   assert.match(resposta, /Não entendi/);
@@ -2423,7 +2459,7 @@ test('intent router invalid JSON falls back to the old flow without writes', asy
     seed: expenseSeed(),
     session: { group: 'SALVAMONEY', user: '482913', tag: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'me ajuda a organizar meu dinheiro');
+  const resposta = await service.processarMensagem('5511999999999', 'queria entender melhor minha vida financeira');
 
   assert.equal(calls, 2);
   assert.equal(resposta, 'resposta livre sem json');
@@ -2451,7 +2487,7 @@ test('intent router low confidence classification does not trigger advisor', asy
     seed: expenseSeed(),
     session: { group: 'SALVAMONEY', user: '482913', tag: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'me ajuda a organizar meu dinheiro');
+  const resposta = await service.processarMensagem('5511999999999', 'queria entender melhor minha vida financeira');
 
   assert.equal(calls, 2);
   assert.match(resposta, /"confidence":0\.6/);
@@ -2609,8 +2645,7 @@ test('creates a monthly savings goal without overwriting financial data', async 
   assert.equal(goal.ativo, true);
   assert.equal(typeof goal.createdAt, 'string');
   assert.equal(typeof goal.updatedAt, 'string');
-  assert.deepEqual(firebase.updates.map((write) => write.path), [goalPath]);
-  assert.equal(firebase.updates.every((write) => write.path.includes('/metasEconomia/')), true);
+  assert.deepEqual(changedPaths(firebase), [goalPath]);
   assert.deepEqual(firebase.pushes, []);
   assert.deepEqual(firebase.sets, []);
   assert.deepEqual(firebase.removals, []);
@@ -2679,8 +2714,7 @@ test('consults a monthly savings goal with income and current month expenses', a
   assert.match(resposta, /Sua meta de economia este mês é R\$ 500,00\./);
   assert.match(resposta, /Renda mensal: R\$ 3\.000,00/);
   assert.match(resposta, /Gasto até agora: R\$ 1\.500,00/);
-  assert.match(resposta, /Economia projetada: R\$ 1\.500,00/);
-  assert.match(resposta, /Você está acima da meta por enquanto ✅/);
+  assert.match(resposta, /Você ainda tem \*R\$ 1\.000 livres\* até o fim do mês/);
   assert.match(resposta, /Alimentação/);
   assertNoFirebaseWrites(firebase);
 });
@@ -2738,8 +2772,8 @@ test('cancels a savings goal by deactivating the month node', async () => {
   assert.equal(resposta, 'Meta cancelada: R$ 700,00 este mês.');
   assert.equal(firebase.getValue(`${goalPath}/ativo`), false);
   assert.equal(typeof firebase.getValue(`${goalPath}/updatedAt`), 'string');
-  assert.deepEqual(firebase.updates.map((write) => write.path), [goalPath]);
-  assert.deepEqual(Object.keys(firebase.updates[0].value).sort(), ['ativo', 'updatedAt']);
+  assert.deepEqual(changedPaths(firebase), [goalPath]);
+  assert.deepEqual(Object.keys(firebase.updates.at(-1).value).sort(), ['ativo', 'updatedAt']);
   assert.deepEqual(firebase.pushes, []);
   assert.deepEqual(firebase.sets, []);
   assert.deepEqual(firebase.removals, []);
@@ -2902,9 +2936,7 @@ test('weekly report automatic preference commands are integrated without touchin
     'Relatório semanal automático está desativado. Para ativar, envie: ativar relatório semanal'
   );
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/482913/gastos/${currentMonthKey()}/mercado/value`), 180);
-  assert.equal(firebase.updates.length, 2);
-  assert.equal(firebase.updates[0].path, 'grupos/SALVAMONEY/usuarios/482913/preferencias/relatorioSemanal');
-  assert.equal(firebase.updates[1].path, 'grupos/SALVAMONEY/usuarios/482913/preferencias/relatorioSemanal');
+  assert.deepEqual(changedPaths(firebase), Array(2).fill('grupos/SALVAMONEY/usuarios/482913/preferencias/relatorioSemanal'));
   assert.deepEqual(firebase.sets, []);
   assert.deepEqual(firebase.removals, []);
 });
@@ -3196,6 +3228,7 @@ test('creates a category alert without touching financial data', async () => {
   assert.equal(resposta, [
     'Alerta criado ✅',
     'Vou te avisar quando Alimentação passar de R$ 300,00 no mês.',
+    'Neste mês são R$ 120,00 até agora.',
   ].join('\n'));
   assert.deepEqual(firebase.pushes.map((write) => write.path), [
     'grupos/SALVAMONEY/usuarios/482913/alertas',
@@ -3207,7 +3240,7 @@ test('creates a category alert without touching financial data', async () => {
   assert.equal(typeof firebase.pushes[0].value.createdAt, 'string');
   assertProtectedFinancialData(firebase);
   assert.deepEqual(firebase.sets, []);
-  assert.deepEqual(firebase.updates, []);
+  assert.deepEqual(changedPaths(firebase), []);
   assert.deepEqual(firebase.removals, []);
 });
 
@@ -3227,7 +3260,7 @@ test('creates a monthly budget alert', async () => {
   assert.equal(firebase.pushes[0].value.limite, 2500);
   assert.equal(firebase.pushes[0].value.ativo, true);
   assert.deepEqual(firebase.sets, []);
-  assert.deepEqual(firebase.updates, []);
+  assert.deepEqual(changedPaths(firebase), []);
   assert.deepEqual(firebase.removals, []);
 });
 
@@ -3263,8 +3296,8 @@ test('lists only active alerts', async () => {
 
   assert.equal(resposta, [
     'Seus alertas ativos:',
-    '1. Alimentação acima de R$ 300,00',
-    '2. Orçamento mensal acima de R$ 2.000,00',
+    '1. Alimentação acima de R$ 300,00 · R$ 0,00 até agora',
+    '2. Orçamento mensal acima de R$ 2.000,00 · R$ 0,00 até agora',
   ].join('\n'));
   assertNoFirebaseWrites(firebase);
 });
@@ -3294,7 +3327,7 @@ test('removes an alert by number by deactivating it', async () => {
 
   assert.equal(resposta, 'Alerta de orçamento mensal removido.');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/alertas/mensal/ativo'), false);
-  assert.deepEqual(firebase.updates.map((write) => write.path), [
+  assert.deepEqual(changedPaths(firebase), [
     'grupos/SALVAMONEY/usuarios/482913/alertas/mensal',
   ]);
   assert.equal(firebase.pushes.length, 0);
@@ -3321,7 +3354,7 @@ test('removes an alert by category by deactivating the matching alert', async ()
 
   assert.equal(resposta, 'Alerta de Alimentação removido.');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/alertas/alimentacao/ativo'), false);
-  assert.deepEqual(firebase.updates.map((write) => write.path), [
+  assert.deepEqual(changedPaths(firebase), [
     'grupos/SALVAMONEY/usuarios/482913/alertas/alimentacao',
   ]);
   assert.equal(firebase.pushes.length, 0);
@@ -3561,7 +3594,7 @@ test('syncing legacy pending charges creates the destination commitment in the o
   });
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/pendenteGastoId'), 'cob_c1');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/cobrancasEnviadas/c1/pendenteGastoMes'), monthKeyOffset(-1));
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
 });
 
 test('syncing legacy accepted charges creates an accepted pending commitment', async () => {
@@ -3834,8 +3867,7 @@ test('creates a direct charge and notifies the destination phone', async () => {
   }]);
   assert.equal(firebase.sets.some((write) => write.path === 'grupos/SALVAMONEY/usuarios/482913'), false);
   assert.equal(firebase.sets.some((write) => write.path === 'grupos/SALVAMONEY/usuarios/123456'), false);
-  assert.equal(firebase.updates.length, 1);
-  assert.equal(firebase.updates[0].path, '');
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.deepEqual(Object.keys(firebase.updates[0].value).sort(), [
     `grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/${id}`,
     `grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_${id}`,
@@ -3902,9 +3934,7 @@ test('creates a percentage charge and registers the origin expense when the user
   assert.equal(expense.value.cobrancaId, id);
   assert.equal(notifications.length, 1);
   assert.deepEqual(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/${id}`), sent[id]);
-  assert.equal(firebase.updates.length, 2);
-  assert.equal(firebase.updates[0].path, '');
-  assert.equal(firebase.updates[1].path, '');
+  assert.deepEqual(changedPaths(firebase), ['', '']);
 });
 
 test('charge creation failure does not leave one copy or an orphan origin expense', async () => {
@@ -4120,7 +4150,7 @@ test('accepting a charge updates both copies and notifies the origin', async () 
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/status'), 'aceita');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/cobrancasEnviadas/c1/status'), 'aceita');
   assert.equal(typeof firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/respondedAt'), 'string');
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/gastos/' + currentMonthKey() + '/cob_c1/cobrancaStatus'), 'aceita');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/gastos/' + currentMonthKey() + '/cob_c1/pendente'), true);
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/pendenteGastoId'), 'cob_c1');
@@ -4174,7 +4204,7 @@ test('declining a charge updates both copies and notifies the origin', async () 
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/pendente`), false);
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/cancelado`), true);
   assert.deepEqual(Object.keys(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}`)), ['cob_c1']);
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.deepEqual(notifications, [{
     phone: '5511999999999',
     message: 'Anna recusou sua cobrança de R$ 80,00 referente a Almoço.',
@@ -4221,7 +4251,7 @@ test('canceling a sent charge updates both copies and notifies the destination',
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/pendente`), false);
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/cancelado`), true);
   assert.deepEqual(Object.keys(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}`)), ['cob_c1']);
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.deepEqual(notifications, [{
     phone: '5511888888888',
     message: 'Carlos cancelou a cobrança de R$ 80,00 referente a Almoço.',
@@ -4282,7 +4312,7 @@ test('marking an accepted sent charge as paid updates both copies and notifies t
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/status'), 'paga');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/cobrancasEnviadas/c1/status'), 'paga');
   assert.equal(typeof firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/paidAt'), 'string');
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/pagamentoGastoId'), 'cob_c1');
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/cobrancaStatus`), 'paga');
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1/pendente`), false);
@@ -4379,7 +4409,7 @@ test('marking an accepted received charge as paid updates both copies and notifi
       ),
     }
   );
-  assert.deepEqual(firebase.updates.map((write) => write.path), ['']);
+  assert.deepEqual(changedPaths(firebase), ['']);
   assert.deepEqual(Object.keys(firebase.updates[0].value).sort(), [
     `grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/pagamentoGastoId`,
     `grupos/SALVAMONEY/usuarios/123456/cobrancasRecebidas/c1/pagamentoGastoMes`,
@@ -4872,14 +4902,8 @@ test('cadastrar fixo without day asks for the day and does not save', async () =
     seed: expenseSeed(),
     session: { group: 'SALVAMONEY', user: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'cadastrar fixo internet 99,90');
 
-  assert.equal(resposta, [
-    'Informe o dia do mês para esse gasto fixo.',
-    '',
-    'Exemplo:',
-    'fixo internet 99,90 dia 10',
-  ].join('\n'));
+  assert.match(await service.processarMensagem('5511999999999', 'cadastrar fixo internet 99,90'), /Que dia vence \*Internet\*, R\$ 99,90\?/);
   assert.deepEqual(firebase.pushes, []);
 });
 
@@ -5551,9 +5575,21 @@ test('AI delete action does not remove expenses directly', async () => {
     seed: deleteSelectionSeed(),
     session: { group: 'SALVAMONEY', user: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'desfaz aquele gasto do mercado');
+  const resposta = await service.processarMensagem('5511999999999', 'aquele gasto do mercado não existiu, some com ele');
 
   assert.match(resposta, /Para apagar com segurança/);
+  assert.deepEqual(firebase.removals, []);
+});
+
+test('"desfaz aquele gasto do mercado" mostra os gastos parecidos e não apaga nada sem confirmação', async () => {
+  const { firebase, service } = createStatefulService({
+    initialSession: { group: 'SALVAMONEY', user: '482913' },
+    seed: deleteSelectionSeed(),
+  });
+  const resposta = await service.processarMensagem('5511999999999', 'desfaz aquele gasto do mercado');
+
+  assert.match(resposta, /Encontrei estes gastos parecidos/);
+  assert.match(resposta, /1\. .*mercado/i);
   assert.deepEqual(firebase.removals, []);
 });
 
@@ -5599,7 +5635,7 @@ test('parcelamento rounds installment values for 100 in 3x using the site-compat
   });
   const resposta = await service.processarMensagem('5511999999999', 'parcelei 100 compra em 3x');
 
-  assert.match(resposta, /3x de R\$ 33,33/);
+  assert.match(resposta, /1x de R\$ 33,34 \+ 2x de R\$ 33,33/);
   assert.equal(firebase.pushes.length, 3);
 
   const parcelaId = firebase.pushes[0].value.parcelaId;
@@ -5609,7 +5645,7 @@ test('parcelamento rounds installment values for 100 in 3x using the site-compat
   firebase.pushes.forEach((push, index) => {
     assert.match(push.path, /grupos\/SALVAMONEY\/usuarios\/482913\/gastos\//);
     assert.equal(push.value.desc, `compra (${index + 1}/3x)`);
-    assert.equal(push.value.value, 33.33);
+    assert.equal(push.value.value, index === 0 ? 33.34 : 33.33);
     assert.equal(push.value.user, '482913');
     assert.equal(push.value.viaBot, true);
     assert.equal(push.value.parcelaId, parcelaId);
@@ -5618,6 +5654,31 @@ test('parcelamento rounds installment values for 100 in 3x using the site-compat
     assert.equal(push.value.origem, 'bot');
     assert.equal(push.value.parcela, undefined);
   });
+});
+
+test('parcelamento informa o fim, preserva o mês e explica o impacto na meta', async () => {
+  const userPath = 'grupos/SALVAMONEY/usuarios/482913';
+  const seed = expenseSeed();
+  const user = seed.grupos.SALVAMONEY.usuarios['482913'];
+  user.perfilFinanceiro = { rendaMensal: 100 };
+  user.metasEconomia = { '2026_11': { ativo: true, valorMeta: 80 } };
+  user.gastos = {};
+  const { firebase, service } = createService({
+    configOverrides: { monthIndexMode: 'zero', timeZone: 'America/Sao_Paulo' },
+    now: () => new Date('2027-01-01T02:00:00.000Z'),
+    seed,
+    session: { group: 'SALVAMONEY', user: '482913' },
+  });
+
+  const resposta = await service.processarMensagem('5511999999999', 'parcelei 100 compra em 3x');
+  assert.match(resposta, /última parcela está prevista para fevereiro\/2027/);
+  assert.match(resposta, /faltam \*R\$ 13,34\* para guardar o que você planejou/);
+  assert.deepEqual(firebase.pushes.map((push) => push.value.date), [
+    '2026-12-31', '2027-01-31', '2027-02-28',
+  ]);
+  assert.deepEqual(firebase.pushes.map((push) => push.path), [
+    userPath + '/gastos/2026_11', userPath + '/gastos/2027_0', userPath + '/gastos/2027_1',
+  ]);
 });
 
 test('parcelamento accepts the help menu example with amount before installments', async () => {
@@ -5721,10 +5782,63 @@ test('AI action can register an expense when the simple parser has no expense', 
     seed: expenseSeed(),
     session: { group: 'SALVAMONEY', user: '482913' },
   });
-  const resposta = await service.processarMensagem('5511999999999', 'gasto do curso');
+  const resposta = await service.processarMensagem('5511999999999', 'lá se foram 80 do curso');
 
   assert.match(resposta, /curso/);
   assert.match(resposta, /registrado/);
   assert.equal(firebase.pushes.length, 1);
   assert.equal(firebase.pushes[0].value.origem, 'ia');
+});
+
+test('agenda de parcelas soma centavos por mês e só os registros do titular', async () => {
+  const seed = expenseMonthsSeed({
+    '2026_11': {
+      primeiro: { parcelaId: 'tv', value: 33.34 },
+      outro: { parcelaId: 'roupa', value: 14.11 },
+      mercado: { value: 20 },
+    },
+    '2027_0': { segundo: { parcelaId: 'tv', value: 33.33 } },
+    '2027_1': { terceiro: { parcelaId: 'tv', value: 33.33 } },
+    '2027_5': { foraDaJanela: { parcelaId: 'livro', value: 600 } },
+  });
+  seed.grupos.SALVAMONEY.usuarios['123456'] = {
+    gastos: { '2026_11': { outroTitular: { parcelaId: 'privado', value: 999.99 } } },
+  };
+  seed.transactionsByUser = {
+    '5511999999999': { '2026_11': { espelho: { parcelaId: 'tv', value: 33.34 } } },
+  };
+  const { firebase, service } = createService({
+    configOverrides: { timeZone: 'America/Sao_Paulo' },
+    now: () => new Date('2027-01-01T02:00:00Z'),
+    session: { group: 'SALVAMONEY', user: '482913' },
+    seed,
+  });
+
+  const reply = await service.processarMensagem('5511999999999', 'Minhas parcelas?');
+  assert.match(reply, /Dezembro\/2026: R\$ 47,45 \(2 parcelas\)/);
+  assert.match(reply, /Janeiro\/2027: R\$ 33,33 \(1 parcela\)/);
+  assert.match(reply, /Fevereiro\/2027: R\$ 33,33 \(1 parcela\)/);
+  assert.match(reply, /Maio\/2027: R\$ 0,00/);
+  assert.doesNotMatch(reply, /Junho|999,99/);
+  assert.match(reply, /Não é saldo em aberto/);
+  assert.equal(firebase.pushes.length, 0);
+  assert.equal(firebase.updates.length, 0);
+  assert.equal(firebase.sets.length, 0);
+});
+
+test('agenda de parcelas exige sessão e avisa sobre falha sem inventar saldo', async () => {
+  const noSession = createService();
+  assert.match(await noSession.service.processarMensagem('5511999999999', 'parcelas futuras'), /Entre com sua tag/);
+
+  const failure = createService({
+    session: { group: 'SALVAMONEY', user: '482913' },
+    firebaseOpsOverrides: {
+      get: async (path) => {
+        if (String(path).includes('/gastos/')) throw new Error('offline');
+        return { exists: () => false, val: () => null };
+      },
+    },
+  });
+  const reply = await failure.service.processarMensagem('5511999999999', 'agenda de parcelas');
+  assert.match(reply, /Não consegui carregar suas parcelas/);
 });

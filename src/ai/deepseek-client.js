@@ -60,6 +60,8 @@ function createDeepseekClient({ config, httpClient }) {
           max_tokens: maxTokens,
           temperature,
           stream: false,
+          // Sem isto o modelo "pensa" antes de responder, e a resposta passa do tempo máximo.
+          thinking: { type: 'disabled' },
           ...(json ? { response_format: { type: 'json_object' } } : {}),
         },
         {

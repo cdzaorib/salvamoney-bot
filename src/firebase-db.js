@@ -1,7 +1,5 @@
 'use strict';
 
-const admin = require('firebase-admin');
-
 function parseServiceAccount(value) {
   if (!value) {
     return null;
@@ -56,7 +54,7 @@ function getServiceAccount(firebaseConfig) {
   return null;
 }
 
-function getCredential(firebaseConfig) {
+function getCredential(firebaseConfig, admin) {
   const serviceAccount = getServiceAccount(firebaseConfig);
 
   if (serviceAccount) {
@@ -67,10 +65,11 @@ function getCredential(firebaseConfig) {
 }
 
 function createFirebaseDb(firebaseConfig) {
+  const admin = require('firebase-admin');
   const app = admin.apps.length
     ? admin.app()
     : admin.initializeApp({
-      credential: getCredential(firebaseConfig),
+      credential: getCredential(firebaseConfig, admin),
       databaseURL: firebaseConfig.databaseURL,
     });
 

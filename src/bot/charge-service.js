@@ -360,12 +360,15 @@ function parseChargePaidCommand(command) {
   }
 
   match = command.match(/^recebi(?:\s+o\s+pagamento\s+da)?\s+cobranca\s+(\d+)$/) ||
-    command.match(/^recebi\s+(\d+)$/);
+    // "recebi 2" é a cobrança da lista; "recebi 3000" é dinheiro que entrou.
+    command.match(/^recebi\s+(\d{1,2})$/);
 
   if (match) {
     return {
       action: 'mark_paid',
       index: Number(match[1]),
+      // "recebi 50", sem uma cobrança com esse número, também é dinheiro que entrou.
+      maybeMoney: /^recebi\s+\d{2}$/.test(command),
       scope: 'sent',
     };
   }
@@ -1058,7 +1061,7 @@ function createChargeService({
     }
 
     if (!selected.charge) {
-      return 'Não encontrei essa cobrança. Liste primeiro com: cobranças recebidas ou cobranças enviadas.';
+      return command.maybeMoney ? null : 'Não encontrei essa cobrança. Liste primeiro com: cobranças recebidas ou cobranças enviadas.';
     }
 
     if (selected.charge.status !== 'aceita') {

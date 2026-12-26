@@ -8,25 +8,30 @@ const { createBalanceReportService } = require('./balance-report-service');
 const { createCardService } = require('./card-service');
 const { createConsentService } = require('./consent-service');
 const { createConversationService } = require('./conversation-service');
-const { normalizedCommand } = require('./finance-utils');
+const { fromCents, normalizedCommand } = require('./finance-utils');
+const { goalGapCents } = require('./free-balance-service');
 const { createFriendService } = require('./friend-service');
 const { createInvestmentResearchService } = require('./investment-research-service');
+const { monthGoal } = require('./month-goal');
+const { createNotifier } = require('./notifier');
 const { createObligationService } = require('./obligation-service');
+const { questionOf } = require('./open-question');
 const { createPersonalityService, economicoComment, frame } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
-const { createSplitService } = require('./split-service');
+const { createSplitService, splitIdOf } = require('./split-service');
 const { createUserDataStore, hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyReportComposer } = require('./weekly-report-composer');
 
 const PENDING_TTL_MS = 15 * 60 * 1000;
-const YES = /^(sim|s|confirmar|confirmo|ok|pode|pode sim|isso|certo|claro|yes|pode gravar|pode salvar)$/;
-const NO = /^(nao|n|cancelar|cancela|desistir|deixa|deixa pra la)$/;
 const DUPLICATE_MESSAGE = 'Essa ação já foi registrada ✅ Nada foi duplicado.';
 
 // Orquestra os recursos novos. Cada subsistema respeita a própria feature flag
 // e devolve null quando a mensagem não é dele, preservando o fluxo existente.
 function createAssistantService({
+  afterIncome,
+  afterSplit = async () => null,
   aiGateway,
+  askExpense,
   braveClient,
   config,
   conversationContext,
@@ -36,11 +41,17 @@ function createAssistantService({
   expenseService,
   firebaseOps,
   idempotencyStore,
+  loadFacts,
+  loadFreeBalance = async () => null,
   logger = console,
   notificationSender,
   now = () => new Date(),
+  questions,
   registrarGasto,
+  remember = async () => {},
+  runCommand,
   saveSession,
+  suggestCommand,
   summaryHandler,
   transactionStore,
   weeklyReportService,
@@ -49,23 +60,11 @@ function createAssistantService({
   const anyEnabled = Object.values(features).some(Boolean);
   const userData = createUserDataStore({ db, firebaseOps });
 
-  async function notify(phone, message) {
-    if (!phone || !message || typeof notificationSender !== 'function') {
-      return false;
-    }
-
-    try {
-      return (await notificationSender(phone, message)) !== false;
-    } catch (_) {
-      logger.warn?.('[notificacao] falha ao enviar notificação.');
-      return false;
-    }
-  }
-
-  const consentService = createConsentService({ config, conversationContext, now, userData });
-  const personalityService = createPersonalityService({ now, userData });
+  const notify = createNotifier({ logger, notificationSender });
+  const consentService = createConsentService({ config, conversationContext, now, remember, userData });
+  const personalityService = createPersonalityService({ now, remember, userData });
   const privacyDataService = createPrivacyDataService({ conversationContext, db, firebaseOps, now, saveSession, userData });
-  const friendService = createFriendService({ db, firebaseOps, notify, now, userData });
+  const friendService = createFriendService({ db, firebaseOps, notify, now, remember, userData });
   const obligationService = createObligationService({ dateUtils, db, firebaseOps, friendService, notify, now, userData });
   const cardService = createCardService({
     dateUtils,
@@ -75,10 +74,12 @@ function createAssistantService({
     onCardClosed: async (session, card, closingIso) => (features.splits
       ? await obligationService.closeCardCycle(session, card, closingIso)
       : { closed: 0 }),
+    remember,
     userData,
   });
   const splitService = createSplitService({
     cardService,
+    categoryFor: expenseService?.categoryFor,
     dateUtils,
     db,
     features,
@@ -90,7 +91,13 @@ function createAssistantService({
     userData,
   });
   const balanceService = createBalanceReportService({ dateUtils, db, firebaseOps, now, obligationService, transactionStore });
-  const advisorService = createAdvisorService({ now, personalityService: features.personalities ? personalityService : null, userData });
+  const advisorService = createAdvisorService({
+    afterIncome,
+    now,
+    personalityService: features.personalities ? personalityService : null,
+    remember,
+    userData,
+  });
   const researchService = createInvestmentResearchService({
     advisorService,
     braveClient,
@@ -105,15 +112,21 @@ function createAssistantService({
   });
   const conversationService = createConversationService({
     aiGateway,
+    askExpense,
     balanceService,
     config,
     consentService,
     conversationContext,
+    dateUtils,
     expenseService,
     friendService,
+    loadFacts,
     logger,
+    now,
     personalityService: features.personalities ? personalityService : null,
+    runCommand,
     splitService,
+    suggestCommand,
     summaryHandler,
     todayIso: () => dateUtils.todayIso(now()),
     transactionStore,
@@ -157,8 +170,13 @@ function createAssistantService({
       return result;
     }
 
+    // Falta só um pedaço do pedido: a resposta seguinte completa o comando.
+    if (result.template) {
+      return await suggestCommand({ ...session, phone }, { message: result.message, template: result.template });
+    }
+
     if (result.pendingAction) {
-      await savePending(phone, session, result.pendingAction);
+      await savePending(phone, session, { ...result.pendingAction, pergunta: questionOf(result.message) });
     } else if (result.clearPending) {
       await clearPending(phone, session);
     }
@@ -181,18 +199,22 @@ function createAssistantService({
     return duplicate ? DUPLICATE_MESSAGE : result;
   }
 
+  // O que envolve outra pessoa já foi avisado a ela. "Desfazer" logo depois não pode mexer em outra coisa.
+  const markFinal = async (session) => await remember(session, [], { isNew: true });
+
   async function handlePending(phone, session, text) {
     const pending = session?.pendingAction;
 
-    if (!pending?.tipo) {
+    // As perguntas do copiloto são dele, mesmo quando a resposta não serve para nenhuma.
+    if (!pending?.tipo || pending.tipo === 'copiloto') {
       return null;
     }
 
-    const command = normalizedCommand(text);
     const expired = !pending.expiresAt || new Date(pending.expiresAt).getTime() < now().getTime();
+    const answer = questions.read(phone, pending, text, { noSaves: pending.tipo === 'advisor_question' });
 
     if (pending.tipo === 'data_deletion') {
-      if (/^apagar meus dados\s+\d{6}$/.test(command) || NO.test(command)) {
+      if (/^apagar meus dados\s+\d{6}$/.test(normalizedCommand(text)) || answer.no) {
         return await privacyDataService.confirmDeletion(phone, session, text);
       }
 
@@ -205,8 +227,22 @@ function createAssistantService({
       return null;
     }
 
+    if (answer.unclear) {
+      return await questions.repeat(phone);
+    }
+
+    const reply = await answerPending(phone, session, pending, answer);
+
+    if (reply) {
+      questions.keep(phone, pending);
+    }
+
+    return reply;
+  }
+
+  async function answerPending(phone, session, pending, { justAsked, no, text, yes }) {
     if (pending.tipo === 'split') {
-      const reply = await splitService.handleReply(session, pending, text);
+      const reply = await splitService.handleReply(session, pending, { no, text, yes });
 
       if (!reply) {
         return null;
@@ -215,9 +251,10 @@ function createAssistantService({
       if (reply.execute) {
         const message = await once(session, `pending:${pending.id}`, 'divisao', () => splitService.execute(session, pending));
 
+        await markFinal(session);
         await clearPending(phone, session);
 
-        return message;
+        return [message, await afterSplit({ ...session, phone }, splitIdOf(pending))].filter(Boolean).join('\n\n');
       }
 
       if (reply.pendingAction) {
@@ -228,7 +265,7 @@ function createAssistantService({
     }
 
     if (pending.tipo === 'advisor_question') {
-      const answer = await advisorService.answer(session, pending, text);
+      const answer = await advisorService.answer(session, pending, text, { justAsked });
 
       if (!answer) {
         return null;
@@ -253,14 +290,21 @@ function createAssistantService({
       return await respond(phone, cleanSession, await advisorService.planOrAsk(cleanSession));
     }
 
-    if (!YES.test(command) && !NO.test(command)) {
+    if (!yes && !no) {
       return null;
     }
 
-    if (NO.test(command)) {
+    if (no) {
       await clearPending(phone, session);
 
       return 'Tudo bem, cancelado. Nada foi alterado.';
+    }
+
+    if (pending.tipo === 'ai_expense') {
+      // A pergunta respondida fecha antes: anotar o gasto pode abrir outra.
+      await clearPending(phone, session);
+
+      return await once(session, `pending:${pending.id}`, 'gasto_ia', () => registrarGasto(session, pending.expense, 'ia'));
     }
 
     let message = null;
@@ -269,10 +313,9 @@ function createAssistantService({
       message = await once(session, `pending:${pending.id}`, 'amizade', () => friendService.confirmRemoval(session, pending.friendTag));
     } else if (['inform_payment', 'confirm_receipt', 'approve_suggestion', 'cancel_charge'].includes(pending.tipo)) {
       message = await once(session, `pending:${pending.id}`, pending.tipo, () => obligationService.executePending(session, pending));
-    } else if (pending.tipo === 'ai_expense') {
-      message = await once(session, `pending:${pending.id}`, 'gasto_ia', () => registrarGasto(session, pending.expense, 'ia'));
     }
 
+    await markFinal(session);
     await clearPending(phone, session);
 
     return message;
@@ -305,7 +348,8 @@ function createAssistantService({
 
       const resumed = await respond(phone, session, await conversationService.process(session, result.resumeText));
 
-      return resumed ? `${result.message}\n\n${resumed}` : result.message;
+      // Sem resposta agora, a pessoa precisa saber que a pergunta não foi adiante.
+      return `${result.message}\n\n${resumed || 'Não consegui responder à sua mensagem agora. Pode mandar de novo?'}`;
     }
 
     return result.message;
@@ -357,12 +401,12 @@ function createAssistantService({
     return null;
   }
 
-  async function processFallback(phone, session, text) {
+  async function processFallback(phone, session, text, options) {
     if (!features.conversationalAi || !hasValidAccessSession(session)) {
       return null;
     }
 
-    return await respond(phone, session, await conversationService.process(session, text));
+    return await respond(phone, session, await conversationService.process(session, text, options));
   }
 
   // Contexto usado pelos provedores de IA durante a mensagem.
@@ -409,69 +453,33 @@ function createAssistantService({
     }
 
     const tag = sessionTag(session);
-    const [profile, expenses, goal] = await Promise.all([
+    const [profile, expenses, savedGoal] = await Promise.all([
       userData.readChild(tag, 'perfilFinanceiro'),
       transactionStore.listMonthlyExpensesWithIds({ date: now(), group: 'SALVAMONEY', user: tag }),
       userData.readChild(tag, `metasEconomia/${dateUtils.monthKey(now())}`),
     ]);
     const { paidExpenses } = splitExpensesByPaymentStatus(expenses);
     const total = paidExpenses.reduce((sum, expense) => sum + Number(expense.value || 0), 0);
-    const renda = Number(profile?.rendaMensal) || null;
+    const goal = monthGoal(profile, savedGoal);
+    const hasGoal = goal && goal.ativo !== false;
+    const balance = hasGoal ? await loadFreeBalance(session) : null;
 
     return economicoComment(personality, {
-      economiaProjetada: renda ? renda - total : null,
+      faltaParaMeta: balance ? fromCents(goalGapCents(balance)) : null,
       orcamentoMensal: profile?.orcamentoMensal,
       prioridades: profile?.prioridades,
       totalMes: total,
-      valorMeta: goal && goal.ativo !== false ? goal.valorMeta : null,
+      valorMeta: hasGoal ? goal.valorMeta : null,
     });
   }
 
-  function helpLines() {
-    const lines = [];
-
-    if (features.friends) {
-      lines.push('Amigos:', '- adicionar amigo 123456', '- aceitar amigo 123456', '- apelido Carlos', '- meus amigos', '');
-    }
-
-    if (features.splits) {
-      lines.push('Divisões e cobranças:', '- dividir 150 com Carlos', '- a conta deu 300 e Carlos deve metade', '- cobranças · balanço', '- paguei cobrança 1 · recebi cobrança 2', '- cobrar novamente Carlos', '');
-    }
-
-    if (features.cards) {
-      lines.push('Cartões:', '- adicionar cartão Nubank fecha dia 3 vence dia 10', '- meus cartões', '- minha fatura Nubank fechou hoje', '');
-    }
-
-    if (features.personalities) {
-      lines.push('Personalidade:', '- personalidades', '- mudar personalidade para professor', '');
-    }
-
-    if (features.advisor) {
-      lines.push('Consultoria:', '- orientação financeira', '- despesas essenciais 2200', '- dívida cartão 2000 juros 12% ao mês', '');
-    }
-
-    if (features.investmentResearch) {
-      lines.push('Investimentos:', '- pesquisar investimentos', '- ativar pesquisa externa', '');
-    }
-
-    if (anyEnabled) {
-      lines.push('Privacidade:', '- meus dados · exportar meus dados · apagar meus dados');
-
-      if (features.conversationalAi) {
-        lines.push('- ativar IA · desativar IA');
-      }
-    }
-
-    return lines;
-  }
-
   return {
+    activeFriends: async (session) => (features.friends ? await friendService.activeFriends(sessionTag(session)) : []),
     anyEnabled,
     composeWeeklyReport: (session, text) => weeklyComposer.compose(session, text),
     consentService,
     expenseComment,
     frameAlert,
-    helpLines,
     obligationService,
     personalityService,
     process,

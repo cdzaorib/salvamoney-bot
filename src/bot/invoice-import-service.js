@@ -1,0 +1,229 @@
+'use strict';
+
+const { createHash, randomBytes } = require('node:crypto');
+const { createCategorizer } = require('../bank/category-map');
+const { TIPOS } = require('../bank/classify');
+const { createImporter, movementItem } = require('../bank/importer');
+const { reconcile } = require('../bank/match');
+const { parseInstallment } = require('../bank/merchant');
+const { exactValues } = require('./bank-sync-service');
+const { addMonthsIso } = require('./card-cycle');
+const { formatCents, formatDateBr, normalizedCommand, toCents } = require('./finance-utils');
+const { decodeAttachment, parseInvoiceCsv } = require('./invoice-csv');
+const { hasValidAccessSession, sessionTag } = require('./user-data');
+
+const DRAFT_TTL = 15 * 60 * 1000;
+const MAX_DRAFTS = 50;
+const UNDO_PATH = 'revisao/ultimaFatura';
+const NOTHING_NEW = { adjusted: [], already: 0, doubts: [], items: [], returned: [] };
+const EXAMPLE = 'Envie um CSV UTF-8 com a legenda “prévia fatura” ou cole “prévia fatura” numa linha, seguida do CSV. Colunas: data;descricao;valor. Valores positivos são compras.';
+
+function fingerprint(row, ...extra) {
+  const label = normalizedCommand(row.description).replace(/[^a-z0-9]+/g, ' ').trim();
+  const hash = createHash('sha256').update(JSON.stringify([row.date, row.cents, label, ...extra]));
+
+  return `fatura_${hash.digest('hex').slice(0, 32)}`;
+}
+
+// A linha do CSV passa pelo mesmo motor da conciliação bancária.
+function toMovement(row) {
+  const parcela = parseInstallment(row.description, { allowBare: true });
+
+  return {
+    ...row, category: '', flow: 'saida', key: fingerprint(row), kind: 'CREDIT', parcela: parcela && { ...parcela, compra: null },
+    tipo: TIPOS.GASTO,
+  };
+}
+
+function toRefund(row) {
+  return { ...toMovement(row), flow: 'entrada', key: fingerprint(row, 'estorno'), parcela: null, tipo: TIPOS.ESTORNO };
+}
+
+function createInvoiceImportService({ dateUtils, financeData, logger, now, rules }) {
+  const drafts = new Map();
+
+  async function analyze(tag, movements) {
+    const dates = movements.map(({ date }) => date).sort();
+    const [expenses, [customCategories, fromBank], userRules] = await Promise.all([
+      financeData.listExpenses(tag, { from: addMonthsIso(dates[0], -2), to: addMonthsIso(dates[dates.length - 1], 2) }),
+      financeData.readAll(tag, ['categorias', 'banco/movimentos']),
+      rules.load(tag),
+    ]);
+    const categoryOf = createCategorizer({ customCategories: customCategories || {}, ruleFor: userRules.categoryFor });
+    const known = new Set(expenses.flatMap(({ faturaId, id }) => [faturaId, id]).filter(Boolean));
+    // Quem também conecta o banco já decidiu sobre a mesma linha por lá.
+    const decided = new Set(Object.values(fromBank || {}).map((saved) => saved?.f).filter(Boolean));
+    const fresh = movements.filter((row) => !known.has(row.key) && !decided.has(movementItem(row, categoryOf).marca) && known.add(row.key));
+    const result = reconcile({
+      categoryOf,
+      expenses,
+      // Um lançamento já confirmado por uma linha de fatura não pode responder por outra.
+      linkState: ({ faturaId, origem, previsto }) => (!previsto && (faturaId || origem === 'fatura_csv') ? 'ocupado' : 'livre'),
+      rows: fresh,
+    });
+    const itemOf = (row) => ({
+      ...movementItem(row, categoryOf), ...(row.parcela ? {} : { desc: row.description }), origem: 'fatura_csv',
+    });
+
+    const importer = createImporter({ expenses, monthKeyOf: financeData.monthKeyOf, now: now(), source: 'fatura_csv', tag });
+    const items = result.novas.map(itemOf);
+    const added = items.map((item) => importer.add(item).id);
+
+    result.ligacoes.forEach(({ expense, row }) => importer[expense.previsto ? 'confirm' : 'connect'](expense, itemOf(row)));
+
+    const { adjusted, changes } = importer.finish();
+
+    const purchases = movements.filter(({ tipo }) => tipo === TIPOS.GASTO).length;
+    const questions = result.duvidas.filter(({ tipo }) => tipo !== 'estorno').length;
+
+    return {
+      added,
+      adjusted,
+      already: purchases - items.length - questions - result.anuladas.length,
+      changes,
+      doubts: result.duvidas.map(({ candidatos, row, tipo }) => ({
+        ...itemOf(row), candidatos: candidatos.map(({ path }) => path), tipo,
+      })),
+      items,
+      returned: result.anuladas,
+    };
+  }
+
+  async function preview(key, tag, source) {
+    const parsed = parseInvoiceCsv(source);
+
+    if (!parsed) {
+      return `CSV inválido ou indisponível. Limite de 64 KB e 150 compras. ${EXAMPLE}`;
+    }
+
+    const movements = [...parsed.rows.map(toMovement), ...parsed.refunds.map(toRefund)];
+    const { adjusted, already, doubts, items, returned } = movements.length ? await analyze(tag, movements) : NOTHING_NEW;
+    const total = items.reduce((sum, item) => sum + toCents(item.valor), 0);
+    const code = randomBytes(3).toString('hex');
+
+    drafts.delete(key);
+
+    const message = [
+      `Prévia da fatura · ${items.length} compra(s) nova(s) · ${formatCents(total)}`,
+      `Já registradas ou repetidas no CSV: ${already}. Para você confirmar: ${doubts.length}. Créditos/pagamentos: ${parsed.excluded}. Linhas inválidas: ${parsed.invalid}.`,
+      ...items.slice(0, 6).map((item) => `${formatDateBr(item.data)} · ${item.desc} · ${formatCents(toCents(item.valor))}`),
+      items.length > 6 ? `Outras ${items.length - 6} compras incluídas no total.` : '',
+      returned.length ? `↩️ Não entram, porque a loja devolveu: ${returned.map((row) => `${row.description} ${formatCents(row.cents)}`).join(', ')}.` : '',
+      ...exactValues(adjusted, 'pela fatura'),
+    ].filter(Boolean);
+
+    if (!items.length && !doubts.length && !adjusted.length) {
+      return message.join('\n');
+    }
+
+    if (drafts.size >= MAX_DRAFTS) {
+      drafts.delete(drafts.keys().next().value);
+    }
+
+    drafts.set(key, { code, expiresAt: now().getTime() + DRAFT_TTL, movements });
+
+    return {
+      message: [
+        ...message,
+        `Responda *SIM* ou envie “confirmar fatura ${code}” para importar. Para desistir: “cancelar fatura ${code}”. A prévia vale 15 minutos.`,
+      ].join('\n'),
+      pending: { acao: 'fatura_csv', codigo: code },
+    };
+  }
+
+  async function confirm(key, tag, code) {
+    const draft = drafts.get(key);
+
+    if (!draft || draft.code !== code) {
+      return 'Prévia indisponível ou expirada. Envie o CSV novamente.';
+    }
+
+    // Refaz a conta com o que está gravado agora: algo pode ter mudado desde a prévia.
+    const { added, adjusted, changes, doubts, items } = await analyze(tag, draft.movements);
+    const changed = items.length > 0 || adjusted.length > 0;
+    const done = items.length ? `Importei ${items.length} compra(s) da fatura` : 'Acertei os valores pela fatura';
+
+    doubts.forEach(({ key: id, ...doubt }) => {
+      changes[`revisao/pendentes/${id}`] = { ...doubt, criadoEm: now().toISOString() };
+    });
+    await financeData.commit(tag, changes, changed ? { undoInfo: { importadas: added }, undoPath: UNDO_PATH } : {});
+    drafts.delete(key);
+
+    return {
+      clear: true,
+      message: changed
+        ? [`✅ ${done}. Para voltar atrás: *desfazer importação*.`, ...exactValues(adjusted, 'pela fatura')].join('\n')
+        : 'As compras da prévia já constam no SalvaMoney ou precisam de revisão.',
+      review: doubts.length > 0,
+    };
+  }
+
+  async function undo(tag) {
+    const record = await financeData.undo(tag, UNDO_PATH);
+
+    if (!record) {
+      return 'Não há importação de fatura recente para desfazer.';
+    }
+
+    const removed = Object.values(record.importadas || {}).filter((id) => record.apagados.includes(id)).length;
+
+    return removed
+      ? `↩️ Desfiz a última importação de fatura: ${removed} compra(s) saíram dos gastos.`
+      : '↩️ Desfiz a última importação de fatura. O que você anotou voltou a ficar como antes.';
+  }
+
+  async function process(session, phone, text, media) {
+    const [first, ...lines] = String(text).split(/\r?\n/);
+    const command = normalizedCommand(first);
+    const isPreview = /^(previa|revisar) fatura$/.test(command);
+    const isUndo = /^desfazer (?:a )?(?:ultima )?importacao(?: (?:da |de )?fatura)?$/.test(command);
+    const confirmation = /^(confirmar|cancelar) fatura ([a-f0-9]{6})$/.exec(command);
+
+    if (!isPreview && !isUndo && !confirmation && media?.type !== 'invoice-csv') {
+      return null;
+    }
+
+    if (!hasValidAccessSession(session)) {
+      return 'Entre na sua conta para revisar a fatura.';
+    }
+
+    const tag = sessionTag(session);
+    const key = `${phone}:${tag}`;
+
+    for (const [owner, draft] of drafts) {
+      if (draft.expiresAt <= now().getTime()) {
+        drafts.delete(owner);
+      }
+    }
+
+    try {
+      if (isUndo) {
+        return await undo(tag);
+      }
+
+      if (confirmation?.[1] === 'cancelar') {
+        const known = drafts.get(key)?.code === confirmation[2];
+
+        return known && drafts.delete(key)
+          ? { clear: true, message: 'Prévia cancelada.' }
+          : 'Prévia indisponível ou expirada. Envie o CSV novamente.';
+      }
+
+      if (confirmation) {
+        return await confirm(key, tag, confirmation[2]);
+      }
+
+      return isPreview
+        ? await preview(key, tag, media?.type === 'invoice-csv' ? decodeAttachment(media.base64) : lines.join('\n'))
+        : EXAMPLE;
+    } catch {
+      logger?.error?.('Falha ao processar prévia da fatura.');
+
+      return 'Ocorreu uma falha ao processar a fatura. Tente novamente.';
+    }
+  }
+
+  return { process };
+}
+
+module.exports = { createInvoiceImportService };

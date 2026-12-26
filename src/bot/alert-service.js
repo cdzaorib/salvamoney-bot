@@ -3,8 +3,10 @@
 const { parseMoney } = require('../expense-parser');
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { detectarCategoria, validCategories } = require('./categories');
 const { normalizeText } = require('./text-utils');
 
+const MONTH_WORDS = /^(?:mes|meses|total|tudo|geral|(?:os |todos os )?(?:meus )?gastos?|orcamento|mensal)\b/;
 const ALERT_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
 const MONEY_PATTERN = /(?:R\$\s*)?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:[,.]\d{1,2})?/i;
 
@@ -68,15 +70,16 @@ function extractLimit(text) {
 }
 
 function removeLimitText(command) {
-  return command.replace(MONEY_PATTERN, ' ').replace(/\s+/g, ' ').trim();
+  return command.replace(new RegExp(`(?:\\b(?:mais |acima |passar )?(?:d[eo]s?|que|do que) )?${MONEY_PATTERN.source}`, 'i'), ' ').replace(/\s+/g, ' ').trim();
 }
 
-function resolveCategory(value) {
-  const normalized = normalizeText(value);
+// O nome exato de uma categoria, pronta ou criada pela pessoa, vale antes dos apelidos.
+function resolveCategory(value, customCategories = {}) {
+  const spaced = (text) => ` ${normalizeText(text).replace(/[^a-z0-9]+/g, ' ').trim()} `;
+  const isNamed = (name) => spaced(value).includes(spaced(name));
+  const named = validCategories(customCategories).filter(isNamed).sort((a, b) => b.length - a.length)[0];
 
-  return CATEGORY_ALIASES.find(({ terms }) =>
-    terms.some((term) => new RegExp(`(^|\\W)${term}(\\W|$)`).test(normalized))
-  )?.category || null;
+  return named || CATEGORY_ALIASES.find(({ terms }) => terms.some(isNamed))?.category || null;
 }
 
 function isAlertListCommand(command) {
@@ -105,16 +108,14 @@ function looksLikeAlertCreateCommand(command) {
     /^limite\b/.test(command);
 }
 
-function isMonthlyAlertCommand(commandWithoutLimit, category) {
-  if (category) {
-    return false;
-  }
+// "Mais de 200 com games": sem saber o que é "games", o aviso não pode virar um limite do mês todo.
+function limitTarget(commandWithoutLimit) {
+  const [, target] = commandWithoutLimit.match(/\b(?:com|em|para|pra|no|na|de) (?:o |a )?([a-z0-9][a-z0-9 ]{1,29})$/) || [];
 
-  return !category ||
-    /\b(orcamento|mensal|mes|gastos passarem|meus gastos|gastos do mes)\b/.test(commandWithoutLimit);
+  return target && !MONTH_WORDS.test(target) ? target : null;
 }
 
-function parseAlertCreateCommand(command) {
+function parseAlertCreateCommand(command, customCategories) {
   if (!looksLikeAlertCreateCommand(command)) {
     return null;
   }
@@ -129,25 +130,33 @@ function parseAlertCreateCommand(command) {
   }
 
   const commandWithoutLimit = removeLimitText(command);
-  const category = resolveCategory(commandWithoutLimit);
-  const monthly = isMonthlyAlertCommand(commandWithoutLimit, category);
+  const target = limitTarget(commandWithoutLimit);
+  const detected = target ? detectarCategoria(target, customCategories) : 'Outros';
+  const category = resolveCategory(commandWithoutLimit, customCategories) || (detected === 'Outros' ? null : detected);
+
+  if (target && !category) {
+    return {
+      action: 'create',
+      error: `Não conheço a categoria *${target}*. Veja as que existem: *minhas categorias*. Para criar a sua: *criar categoria ${target}*.`,
+    };
+  }
 
   return {
     action: 'create',
-    alerta: monthly
+    alerta: category
       ? {
-          tipo: 'orcamento_mensal',
+          tipo: 'categoria',
+          categoria: category,
           limite: limit,
         }
       : {
-          tipo: 'categoria',
-          categoria: category,
+          tipo: 'orcamento_mensal',
           limite: limit,
         },
   };
 }
 
-function parseAlertCommand(text) {
+function parseAlertCommand(text, customCategories = {}) {
   const command = normalizedCommand(text);
 
   if (isAlertListCommand(command)) {
@@ -156,7 +165,7 @@ function parseAlertCommand(text) {
     };
   }
 
-  return parseAlertRemoveCommand(command) || parseAlertCreateCommand(command);
+  return parseAlertRemoveCommand(command) || parseAlertCreateCommand(command, customCategories);
 }
 
 function alertasPath(session) {
@@ -174,24 +183,19 @@ function isActiveAlert(alerta) {
 }
 
 function alertLine(alerta, index) {
-  if (alerta.tipo === 'categoria') {
-    return `${index + 1}. ${alerta.categoria || 'Categoria'} acima de ${formatMoney(alerta.limite)}`;
-  }
+  const name = alerta.tipo === 'categoria' ? alerta.categoria || 'Categoria' : 'Orçamento mensal';
+  const spent = Number.isFinite(alerta.total) ? ` · ${formatMoney(alerta.total)} até agora` : '';
 
-  return `${index + 1}. Orçamento mensal acima de ${formatMoney(alerta.limite)}`;
+  return `${index + 1}. ${name} acima de ${formatMoney(alerta.limite)}${spent}`;
 }
 
-function createdAlertMessage(alerta) {
-  if (alerta.tipo === 'categoria') {
-    return [
-      'Alerta criado ✅',
-      `Vou te avisar quando ${alerta.categoria} passar de ${formatMoney(alerta.limite)} no mês.`,
-    ].join('\n');
-  }
-
+function createdAlertMessage(alerta, { changed, total }) {
   return [
-    'Alerta criado ✅',
-    `Vou te avisar quando seus gastos do mês passarem de ${formatMoney(alerta.limite)}.`,
+    `Alerta ${changed ? 'atualizado' : 'criado'} ✅`,
+    alerta.tipo === 'categoria'
+      ? `Vou te avisar quando ${alerta.categoria} passar de ${formatMoney(alerta.limite)} no mês.`
+      : `Vou te avisar quando seus gastos do mês passarem de ${formatMoney(alerta.limite)}.`,
+    ...(total > 0 ? [`Neste mês ${total > alerta.limite ? 'já passou: são' : 'são'} ${formatMoney(total)} até agora.`] : []),
   ].join('\n');
 }
 
@@ -251,6 +255,10 @@ function triggerMessage(alerta, total) {
   ].join('\n');
 }
 
+function totalFor({ categoria, tipo }, expenses) {
+  return tipo === 'categoria' ? categoryTotal(expenses, categoria) : monthlyTotal(expenses);
+}
+
 function sortAlerts(alertas) {
   return [...alertas].sort((a, b) =>
     String(a.createdAt || '').localeCompare(String(b.createdAt || '')) ||
@@ -263,6 +271,7 @@ function createAlertService({
   db,
   firebaseOps,
   now = () => new Date().toISOString(),
+  remember = async () => {},
   transactionStore: providedTransactionStore,
 }) {
   const { get, push, ref, update } = firebaseOps;
@@ -288,30 +297,55 @@ function createAlertService({
     );
   }
 
+  async function readCategories(session) {
+    const tag = normalizeAccessTag(session?.tag || session?.user);
+
+    return (await get(ref(db, `grupos/${DEFAULT_GROUP}/usuarios/${tag}/categorias`))).val() || {};
+  }
+
+  async function withTotals(session, alertas) {
+    const expenses = alertas.length ? await monthExpenses(session) : [];
+
+    return alertas.map((alerta) => ({ ...alerta, total: totalFor(alerta, expenses) }));
+  }
+
+  async function monthExpenses(session) {
+    return await transactionStore.listMonthlyExpensesWithIds({
+      date: new Date(now()),
+      group: DEFAULT_GROUP,
+      user: normalizeAccessTag(session.tag || session.user),
+    });
+  }
+
   async function createAlert(session, alerta) {
-    const timestamp = now();
-    const data = {
-      ...alerta,
-      ativo: true,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    };
+    const timestamp = new Date(now()).toISOString();
+    const sameTarget = ({ categoria = '', tipo }) => tipo === alerta.tipo && normalizeText(categoria) === normalizeText(alerta.categoria || '');
+    const current = (await listAlerts(session)).find(sameTarget);
 
-    await push(ref(db, alertasPath(session)), data);
+    // Dois avisos para a mesma categoria mandariam a mesma mensagem duas vezes.
+    if (current) {
+      await remember(session, [`alertas/${current.id}`]);
+      await update(ref(db, alertaPath(session, current.id)), { limite: alerta.limite, ultimoDisparoMes: null, updatedAt: timestamp });
+    } else {
+      const { key } = (await push(ref(db, alertasPath(session)), { ...alerta, ativo: true, createdAt: timestamp, updatedAt: timestamp })) || {};
 
-    return createdAlertMessage(data);
+      await remember(session, key ? [`alertas/${key}`] : [], { isNew: true });
+    }
+
+    return createdAlertMessage(alerta, { changed: Boolean(current), total: totalFor(alerta, await monthExpenses(session)) });
   }
 
   async function deactivateAlert(session, alerta) {
+    await remember(session, [`alertas/${alerta.id}`]);
     await update(ref(db, alertaPath(session, alerta.id)), {
       ativo: false,
-      updatedAt: now(),
+      updatedAt: new Date(now()).toISOString(),
     });
 
     return removedAlertMessage(alerta);
   }
 
-  async function removeAlert(session, command) {
+  async function removeAlert(session, command, customCategories) {
     const alertas = await listAlerts(session);
 
     if (!alertas.length) {
@@ -326,7 +360,7 @@ function createAlertService({
         : 'Não encontrei esse alerta ativo.';
     }
 
-    const category = resolveCategory(command.query);
+    const category = resolveCategory(command.query, customCategories);
     const monthly = /\b(orcamento|mensal|mes)\b/.test(normalizeText(command.query));
     const candidates = alertas.filter((alerta) => {
       if (category) {
@@ -348,9 +382,9 @@ function createAlertService({
   }
 
   async function processarComandoAlerta(session, text) {
-    const command = parseAlertCommand(text);
+    const isAlert = parseAlertCommand(text);
 
-    if (!command) {
+    if (!isAlert) {
       return null;
     }
 
@@ -358,16 +392,19 @@ function createAlertService({
       return ALERT_REQUIRED_MESSAGE;
     }
 
+    const customCategories = isAlert.action === 'list' ? {} : await readCategories(session);
+    const command = parseAlertCommand(text, customCategories);
+
     if (command.error) {
       return command.error;
     }
 
     if (command.action === 'list') {
-      return listAlertsMessage(await listAlerts(session));
+      return listAlertsMessage(await withTotals(session, await listAlerts(session)));
     }
 
     if (command.action === 'remove') {
-      return await removeAlert(session, command);
+      return await removeAlert(session, command, customCategories);
     }
 
     if (command.action === 'create') {
@@ -383,24 +420,19 @@ function createAlertService({
     }
 
     const alertas = await listAlerts(session);
-    const currentMonthKey = dateUtils.monthKey();
+    const referenceDate = new Date(now());
+    const currentMonthKey = dateUtils.monthKey(referenceDate);
     const pendingAlerts = alertas.filter((alerta) => alerta.ultimoDisparoMes !== currentMonthKey);
 
     if (!pendingAlerts.length) {
       return [];
     }
 
-    const expenses = await transactionStore.listMonthlyExpensesWithIds({
-      date: new Date(),
-      group: DEFAULT_GROUP,
-      user: normalizeAccessTag(session.tag || session.user),
-    });
+    const expenses = await monthExpenses(session);
     const messages = [];
 
     for (const alerta of pendingAlerts) {
-      const total = alerta.tipo === 'categoria'
-        ? categoryTotal(expenses, alerta.categoria)
-        : monthlyTotal(expenses);
+      const total = totalFor(alerta, expenses);
 
       if (total <= Number(alerta.limite || 0)) {
         continue;
@@ -408,7 +440,7 @@ function createAlertService({
 
       await update(ref(db, alertaPath(session, alerta.id)), {
         ultimoDisparoMes: currentMonthKey,
-        updatedAt: now(),
+        updatedAt: new Date(now()).toISOString(),
       });
       messages.push(triggerMessage(alerta, Math.round(total * 100) / 100));
     }

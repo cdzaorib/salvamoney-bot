@@ -9,33 +9,49 @@ const { createCostTracker } = require('./ai/cost-tracker');
 const { createDeepseekClient } = require('./ai/deepseek-client');
 const { getContext, runWithContext } = require('./ai/request-context');
 const {
+  isCancelCommand,
   isDeleteCommand,
-  isHelpCommand,
+  isInstallmentAttempt,
   isListCommand,
   isParcelamento,
   isSummaryCommand,
   isTodayCommand,
 } = require('./bot/commands');
 const { createAccountService } = require('./bot/account-service');
+const { isPlanCommand } = require('./bot/advisor-service');
 const { createAlertService } = require('./bot/alert-service');
 const { createAiMediaService } = require('./bot/ai-media-service');
+const { saidAmounts } = require('./bot/amount-text');
 const { createAssistantService } = require('./bot/assistant-service');
-const { detectarCategoria } = require('./bot/categories');
+const { readCardTalk } = require('./bot/card-talk');
 const { createChargeService } = require('./bot/charge-service');
+const { createCopilotService } = require('./bot/copilot-service');
 const { MESES, createDateUtils } = require('./bot/date-utils');
+const { parseDeleteAnswer } = require('./bot/delete-answer');
+const { everydayCommand, plainWords, smallTalkReply, thanksReply, withoutCourtesy } = require('./bot/everyday-phrases');
 const { createExpenseService } = require('./bot/expense-service');
 const { createExpenseQueryService } = require('./bot/expense-query-service');
+const { formatDateBr, formatMoney } = require('./bot/finance-utils');
 const { createFinancialAdvisorService } = require('./bot/financial-advisor-service');
 const { createFinancialProfileService } = require('./bot/financial-profile-service');
 const { createFixedExpenseService } = require('./bot/fixed-expense-service');
+const { moneyLine } = require('./bot/free-balance-service');
+const { createHelp } = require('./bot/help');
 const { createIntentRouterService } = require('./bot/intent-router-service');
+const { glossaryReply } = require('./bot/money-glossary');
 const { createMonthlySummaryService, isMonthlySummaryCommand } = require('./bot/monthly-summary-service');
+const { createLastMessage } = require('./bot/last-message');
+const { createOpenQuestion, isShortAnswer } = require('./bot/open-question');
+const { payrollReply } = require('./bot/payroll-service');
+const { createInstallmentProjection, isInstallmentProjectionCommand } = require('./bot/installment-projection');
 const { createSavingsGoalService } = require('./bot/savings-goal-service');
 const { normalizeText } = require('./bot/text-utils');
 const { createWeeklyPlannerService } = require('./bot/weekly-planner-service');
+const { hasOpenQuestion } = require('./bot/user-data');
+const { createWatchlistService } = require('./bot/watchlist-service');
 const { createWeeklyReportPreferencesService } = require('./bot/weekly-report-preferences-service');
 const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/weekly-report-service');
-const { parsearGasto, parsearParcelamento } = require('./expense-parser');
+const { isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, pedidosJuntos, soundsLikeTalk } = require('./expense-parser');
 const { createIdempotencyStore } = require('./services/idempotency-store');
 const { createTransactionStore } = require('./services/transaction-store');
 const {
@@ -77,9 +93,15 @@ const MY_TAG_COMMANDS = new Set([
 const MY_PROFILE_COMMANDS = new Set([
   'meu perfil',
 ]);
+const SITE_COMMAND = /^(?:(?:abrir |ver )?(?:o )?site|link do site)$/;
 const FIND_TAG_COMMAND_PATTERN = /^(buscar|procurar|encontrar) tag(?: (.+))?$/;
 const TAG_ACCOUNT_REQUIRED_MESSAGE = 'Para usar o SalvaMoney, crie sua conta pelo WhatsApp usando: criar conta SeuNome ou entre com sua tag: entrar 123456.';
+const INSTALLMENT_HELP = 'Para anotar um parcelamento, me diga o valor total e em quantas vezes. Exemplo: *comprei TV 1200 em 12x*.';
+const MAX_EXPENSES_PER_MESSAGE = 15;
+const MAX_ROUNDS = 2;
+const MAX_REQUESTS_PER_MESSAGE = 5;
 const DUPLICATE_MESSAGE_REPLY = '✅ Essa mensagem já foi registrada antes. Nada foi duplicado.';
+const NOTHING_TO_CANCEL = 'Não há nenhuma pergunta em aberto para cancelar.\nPara voltar atrás no que você acabou de anotar, envie *desfazer*.';
 const AI_DISABLED_MEDIA_MESSAGE = 'Você desativou a IA, e áudio/imagem precisam dela. Envie em texto (ex.: mercado 45,90) ou reative com: ativar IA';
 
 function defaultFirebaseOps() {
@@ -158,10 +180,6 @@ function hasPendingDelete(sessao) {
   return Boolean(sessao?.pendingDelete?.type);
 }
 
-function isDeleteStartCommand(value) {
-  return /^(apagar|excluir|remover)\b/.test(normalizedCommand(value));
-}
-
 function sessionWithPhone(sessao, phone) {
   return {
     ...sessao,
@@ -228,6 +246,9 @@ function welcomeSignupMessage(user, fallbackName) {
     `Sua tag de acesso é: ${user.tag || user.shareTag}`,
     '',
     'Use essa tag para entrar no site e no WhatsApp.',
+    '',
+    'Para começar, me conte quanto você ganha: *recebo 3000 todo dia 5*.',
+    'Com isso eu digo quanto é bom guardar e quanto ainda dá para gastar.',
   ].join('\n');
 }
 
@@ -290,6 +311,8 @@ function createBotService({
   conversationContext: providedConversationContext,
   costTracker: providedCostTracker,
   db,
+  env = process.env,
+  fetchImpl = fetch,
   firebaseOps,
   groq,
   idempotencyStore: providedIdempotencyStore,
@@ -303,6 +326,7 @@ function createBotService({
   const SITE_URL = config.siteUrl;
   const TIME_ZONE = config.timeZone;
   const features = config.features || {};
+  const helpReply = createHelp({ features, siteUrl: SITE_URL });
   const { getSession, saveSession } = sessionStore;
   const { ref, get, push, set, update, remove, transaction } = firebaseOps || defaultFirebaseOps();
   const circuitBreaker = providedCircuitBreaker || createCircuitBreaker({
@@ -338,13 +362,22 @@ function createBotService({
       : null);
   const dateUtils = createDateUtils({
     monthIndexMode: config.monthIndexMode,
+    now,
     timeZone: TIME_ZONE,
   });
-  const { dateParts, todayIso } = dateUtils;
+  const { dateParts } = dateUtils;
+  const todayIso = (date = now()) => dateUtils.todayIso(date);
+  const remember = async (session, paths, options) => await copilot.remember(session, paths, options);
+  const watchlistService = createWatchlistService({ db, firebaseOps: { get, ref, remove, set }, now, remember });
   const expenseService = createExpenseService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, remove, set },
+    learnedCategory: async (session, description) => await copilot.learnedCategory(session, description),
+    now,
+    onCategoryRemoved: async (session, name) => await copilot.forgetCategory(session, name),
+    onSaved: async (session, path) => await copilot.onExpenseSaved(session, path),
+    remember,
     siteUrl: SITE_URL,
   });
   const {
@@ -363,10 +396,13 @@ function createBotService({
     registrarGasto,
     registrarParcelamento,
   } = expenseService;
+  const listExpenses = ({ group, user, date }) => getGastosMesComIds(group, user, date);
+  const projectInstallments = createInstallmentProjection({ dateUtils, listExpenses, now });
   const fixedExpenseService = createFixedExpenseService({
     dateUtils,
     db,
-    firebaseOps: { get, push, ref, remove, set },
+    firebaseOps: { get, push, ref, remove, set, update },
+    remember,
   });
   const expenseQueryService = createExpenseQueryService({
     dateUtils,
@@ -374,8 +410,13 @@ function createBotService({
     firebaseOps: { get, ref },
   });
   const financialProfileService = createFinancialProfileService({
+    afterIncome: async (session, options) => await copilot.afterIncome(session, options),
+    askIncome: async (session, question) => await copilot.askIncome(session, question),
     db,
     firebaseOps: { get, ref, update },
+    now: () => now().toISOString(),
+    remember,
+    today: todayIso,
   });
   const aiProviderRouter = createAiProviderRouter({
     aiGateway,
@@ -390,11 +431,15 @@ function createBotService({
     db,
     firebaseOps: { get, ref },
   });
+  // Toda resposta que fala do que sobra usa o mesmo saldo livre.
+  const loadFreeBalance = async (session) => await copilot.freeBalance(session);
   const financialAdvisorService = createFinancialAdvisorService({
     aiProviderRouter,
     dateUtils,
     db,
     firebaseOps: { get, ref },
+    loadFreeBalance,
+    savingSpots: (session, text) => copilot.savingSpots(session, text),
   });
   const intentRouterService = createIntentRouterService({
     aiProviderRouter,
@@ -405,33 +450,53 @@ function createBotService({
     dateUtils,
     db,
     firebaseOps: { get, ref, update },
+    loadFreeBalance,
+    now: () => now().toISOString(),
+    remember,
   });
   const weeklyPlannerService = createWeeklyPlannerService({
     aiProviderRouter,
     dateUtils,
     db,
     firebaseOps: { get, ref },
+    loadFreeBalance,
+    now,
   });
   const weeklyReportService = createWeeklyReportService({
     aiProviderRouter,
     dateUtils,
     db,
     firebaseOps: { get, ref },
+    loadFreeBalance,
+    now,
   });
   const weeklyReportPreferencesService = createWeeklyReportPreferencesService({
     db,
     firebaseOps: { get, ref, update },
+    remember,
   });
   const alertService = createAlertService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, update },
+    now,
+    remember,
   });
+  // O que outra pessoa já recebeu não volta atrás. O aviso fica marcado para "desfazer" não mexer em outro gasto.
+  const notifyPerson = typeof notificationSender === 'function' ? async (...args) => {
+    const context = getContext();
+
+    if (context) {
+      context.avisou = true;
+    }
+
+    return await notificationSender(...args);
+  } : notificationSender;
   const chargeService = createChargeService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, set, update },
-    notificationSender,
+    notificationSender: notifyPerson,
   });
   const userService = providedUserService || createUserService({
     db,
@@ -444,6 +509,27 @@ function createBotService({
     siteUrl: SITE_URL,
     todayIso,
     userService,
+  });
+  const questions = createOpenQuestion({ getSession, now, saveSession });
+  const lastMessage = createLastMessage({ isLastQuestion: questions.isLast, now });
+  const copilot = createCopilotService({
+    dateUtils,
+    db,
+    env,
+    features,
+    fetchImpl,
+    firebaseOps: { get, ref, update },
+    getSession,
+    loadFriends: async (session) => await assistantService.activeFriends(session),
+    logger,
+    notificationSender: notifyPerson,
+    now,
+    panelUrl: config.panelUrl,
+    questions,
+    registerExpense: registrarGastoComAlertas,
+    runElsewhere: async (session, command) => await financialProfileService.processarPerfilFinanceiro(session, command) ||
+      await fixedExpenseService.processarComandoFixo(session, command) || await alertService.processarComandoAlerta(session, command),
+    saveSession,
   });
   const expenseServiceWithAlerts = {
     ...expenseService,
@@ -458,7 +544,10 @@ function createBotService({
     todayIso,
   });
   const assistantService = createAssistantService({
+    afterIncome: copilot.afterIncome,
+    afterSplit: copilot.afterSplit,
     aiGateway,
+    askExpense: copilot.askExpense,
     braveClient,
     config,
     conversationContext,
@@ -468,11 +557,18 @@ function createBotService({
     expenseService,
     firebaseOps: { get, push, ref, remove, set, transaction, update },
     idempotencyStore,
+    loadFacts: copilot.moneyFacts,
+    loadFreeBalance,
     logger,
-    notificationSender,
+    notificationSender: notifyPerson,
     now,
+    questions,
     registrarGasto: registrarGastoComAlertas,
+    remember,
+    // Comando montado pelo bot a partir do que a IA entendeu. Ele não volta para a IA.
+    runCommand: async (session, command) => await processarMensagemInterna(session.phone, command, null, { understood: true }),
     saveSession,
+    suggestCommand: copilot.suggest,
     summaryHandler: (session) => monthlySummaryService.processarResumoMensal(session, 'resumo do mês'),
     transactionStore: createTransactionStore({
       db,
@@ -483,15 +579,14 @@ function createBotService({
   });
 
   async function classificarCategoriaDoGastoParseado(session, msg, desc) {
-    const customCategories = await getCategoriasPersonalizadas(session);
-    const localCategory = detectarCategoria(desc, customCategories);
+    const localCategory = await expenseService.categoryFor(session, desc);
 
     if (localCategory !== 'Outros') {
       return localCategory;
     }
 
     return await aiMediaService.classificarCategoriaComIA({
-      customCategories,
+      customCategories: await getCategoriasPersonalizadas(session),
       desc,
       texto: msg,
     }) || 'Outros';
@@ -541,7 +636,7 @@ function createBotService({
   // Chave idempotente por mensagem do WhatsApp: um retry do webhook (mesmo após
   // reinício do processo) não duplica o gasto.
   async function withMessageIdempotency(session, tipo, execute) {
-    const messageId = getContext()?.messageId;
+    const { messageId, parte = '' } = getContext() || {};
     const tag = normalizeAccessTag(session?.tag || session?.user);
 
     if (!idempotencyStore || !messageId || !tag) {
@@ -550,31 +645,102 @@ function createBotService({
 
     const { duplicate, result } = await idempotencyStore.run({
       execute,
-      key: `msg:${messageId}:${tipo}`,
+      key: `msg:${messageId}:${tipo}${parte && `:${parte}`}`,
       scope: tag,
       tipo,
     });
 
+    if (duplicate) {
+      copilot.markSaved();
+    }
+
     return duplicate ? DUPLICATE_MESSAGE_REPLY : result;
   }
 
-  async function registrarGastoComAlertas(session, expense, source = 'texto') {
+  async function registrarGastoComAlertas(session, typed, source = 'texto') {
     return await withMessageIdempotency(session, 'gasto', async () => {
+      const expense = await copilot.withCard(session, typed);
+      const respostaFatura = await copilot.beforeExpense(session, expense);
+
+      if (respostaFatura) {
+        return respostaFatura;
+      }
+
       const response = await registrarGasto(session, expense, source);
 
-      return shouldCheckAlerts(response)
-        ? await appendPersonalityComment(await appendAlertMessages(response, session), session)
-        : response;
+      if (!shouldCheckAlerts(response)) {
+        return response;
+      }
+
+      const repeated = await copilot.afterExpense(session, expense);
+      const saved = await appendPersonalityComment(
+        await appendAlertMessages([response, repeated].filter(Boolean).join('\n\n'), session), session);
+
+      return [saved, await copilot.askAfterPaying(session)].filter(Boolean).join('\n\n');
     });
   }
 
-  async function registrarParcelamentoComAlertas(session, installment) {
-    return await withMessageIdempotency(session, 'parcelamento', async () => {
-      const response = await registrarParcelamento(session, installment);
+  // Uma lista na mesma mensagem: um registro para cada gasto e uma resposta só.
+  async function registrarVariosGastos(session, typed) {
+    if (typed.length > MAX_EXPENSES_PER_MESSAGE) {
+      return `Mande até ${MAX_EXPENSES_PER_MESSAGE} gastos por mensagem, para eu não me confundir.`;
+    }
 
-      return shouldCheckAlerts(response)
-        ? await appendAlertMessages(response, session)
-        : response;
+    return await withMessageIdempotency(session, 'gastos', async () => {
+      const lines = [];
+      const notes = [];
+      let total = 0;
+
+      for (const item of typed) {
+        const expense = await copilot.withCard(session, item);
+        const bill = await copilot.beforeExpense(session, expense);
+
+        if (bill) {
+          notes.push(bill);
+          continue;
+        }
+
+        const cat = await expenseService.categoryFor(session, expense.desc);
+
+        await registrarGasto(session, { ...expense, cat }, 'texto');
+        lines.push(['•', expense.desc, '·', formatMoney(expense.valor), '·', cat,
+          ...(expense.data ? ['·', formatDateBr(expense.data).slice(0, 5)] : []),
+          ...(expense.conta ? ['·', `💳 ${expense.cartaoNome || 'cartão'}`] : [])].join(' '));
+        total += expense.valor;
+        notes.push(await copilot.afterExpense(session, expense));
+      }
+
+      const summary = lines.length ? [
+        `✅ Anotei ${lines.length === 1 ? 'este gasto' : `${lines.length} gastos`}:`,
+        ...lines,
+        ...(lines.length > 1 ? [`Total: ${formatMoney(total)}`] : []),
+        '',
+        `Se algum estiver errado: *apagar ${typed[0].desc}*${lines.length > 1 ? '. Para tirar todos: *desfazer*' : ''}`,
+      ].join('\n') : '';
+
+      return [
+        await appendAlertMessages([summary, ...notes].filter(Boolean).join('\n\n'), session), await copilot.askAfterPaying(session),
+      ].filter(Boolean).join('\n\n');
+    });
+  }
+
+  async function registrarParcelamentoComAlertas(session, typed) {
+    return await withMessageIdempotency(session, 'parcelamento', async () => {
+      const installment = await copilot.withCard(session, typed);
+      const date = installment.data ? new Date(`${installment.data}T15:00:00.000Z`) : now();
+      const response = await registrarParcelamento(session, installment, date);
+      if (!shouldCheckAlerts(response)) {
+        return response;
+      }
+
+      copilot.markSaved();
+
+      const balance = await loadFreeBalance(session).catch((err) => {
+        console.error('Erro ao calcular o saldo livre depois do parcelamento:', errorSummary(err));
+        return null;
+      });
+
+      return await appendAlertMessages([response, balance && moneyLine(balance)].filter(Boolean).join('\n\n'), session);
     });
   }
 
@@ -635,84 +801,54 @@ function createBotService({
       : 'Responda com o número do gasto que deseja apagar ou "cancelar".';
   }
 
-  function isPendingDeleteCancelCommand(value) {
-    return ['cancela', 'cancelar'].includes(normalizedCommand(value));
-  }
-
   async function processarPendingDelete(phone, msg, sessao) {
-    if (!hasPendingDelete(sessao)) {
+    // Áudio e foto chegam sem texto: o que eles dizem é tratado depois da leitura.
+    if (!hasPendingDelete(sessao) || !msg) {
       return null;
     }
 
-    if (isPendingDeleteCancelCommand(msg)) {
+    const { pendingDelete } = sessao;
+    const { candidates = [], installment, type } = pendingDelete;
+    const { cancel, option, yes } = parseDeleteAnswer(msg, candidates) || {};
+    const current = sessionWithPhone(sessao, phone);
+
+    if (cancel) {
       await clearPendingDeleteSession(phone, sessao);
 
       return 'Exclusão cancelada. Nenhum gasto foi apagado.';
     }
 
-    const command = normalizedCommand(msg);
-    const option = /^\d+$/.test(command) ? Number(command) : NaN;
-    const { pendingDelete } = sessao;
-    const candidates = pendingDelete.candidates || [];
-
-    if (pendingDelete.type === 'expense_selection') {
-      if (!Number.isInteger(option) || option < 1 || option > candidates.length) {
-        return pendingDeleteInvalidChoiceMessage(pendingDelete);
-      }
-
-      const resposta = await apagarGastoSelecionado(sessionWithPhone(sessao, phone), candidates[option - 1]);
-
-      await clearPendingDeleteSession(phone, sessao);
-
-      return resposta;
-    }
-
-    if (pendingDelete.type === 'fixed_expense_selection') {
-      if (!Number.isInteger(option) || option < 1 || option > candidates.length) {
-        return pendingDeleteInvalidChoiceMessage(pendingDelete);
-      }
-
-      const resposta = await fixedExpenseService.removerFixoSelecionado(
-        sessionWithPhone(sessao, phone),
-        candidates[option - 1]
-      );
-
-      await clearPendingDeleteSession(phone, sessao);
-
-      return resposta;
-    }
-
-    if (pendingDelete.type === 'installment_selection') {
-      if (!Number.isInteger(option) || option < 1 || option > candidates.length) {
-        return pendingDeleteInvalidChoiceMessage(pendingDelete);
-      }
-
-      const installment = candidates[option - 1];
-
-      await savePendingDeleteSession(phone, sessao, {
-        type: 'installment_confirmation',
-        installment,
-      });
-
-      return installmentConfirmationMessage(installment);
-    }
-
-    if (pendingDelete.type === 'installment_confirmation') {
-      if (command !== 'sim') {
+    if (type === 'installment_confirmation') {
+      if (!yes) {
         return 'Responda SIM para confirmar ou CANCELAR.';
       }
 
-      const resposta = await apagarParcelamentoSelecionado(
-        sessionWithPhone(sessao, phone),
-        pendingDelete.installment
-      );
+      const resposta = await apagarParcelamentoSelecionado(current, installment);
 
       await clearPendingDeleteSession(phone, sessao);
 
       return resposta;
     }
 
-    return null;
+    const chosen = candidates[option - 1];
+
+    if (!chosen) {
+      return pendingDeleteInvalidChoiceMessage(pendingDelete);
+    }
+
+    if (type === 'installment_selection') {
+      await savePendingDeleteSession(phone, sessao, { type: 'installment_confirmation', installment: chosen });
+
+      return installmentConfirmationMessage(chosen);
+    }
+
+    const resposta = type === 'fixed_expense_selection'
+      ? await fixedExpenseService.removerFixoSelecionado(current, chosen)
+      : await apagarGastoSelecionado(current, chosen);
+
+    await clearPendingDeleteSession(phone, sessao);
+
+    return resposta;
   }
 
   async function processarConsultaUsuario(phone, msg) {
@@ -878,11 +1014,38 @@ function createBotService({
     return null;
   }
 
+  // Uma falha aqui não pode custar a resposta que a pessoa já tem.
+  async function acompanharPergunta(phone, pergunta) {
+    try {
+      await questions.afterMessage(phone, pergunta);
+    } catch {
+      logger.error?.('[conversa] falha ao atualizar a pergunta em aberto.');
+    }
+  }
+
   // ─── MENSAGEM PRINCIPAL ───────────────────────────────────
   async function processarMensagem(phone, texto, mediaInfo = null, options = {}) {
     const sessaoAtual = await getSession(phone);
     const context = await assistantService.requestContext(sessaoAtual, options);
-    const run = () => runWithContext(context, () => processarMensagemInterna(phone, texto, mediaInfo, options));
+    const run = () => runWithContext(context, async () => {
+      const resposta = await processarMensagemInterna(phone, texto, mediaInfo, options);
+      const { anotados, avisou, relido } = getContext();
+
+      if (avisou && !anotados) {
+        await remember(sessaoAtual, [], { isNew: true });
+      }
+
+      if (texto) {
+        lastMessage.keep(phone, { isSaved: Boolean(anotados || avisou), text: relido || texto });
+      }
+
+      // O áudio já chega aqui transcrito por dentro de outra mensagem: conta uma vez só.
+      if (!options.nested) {
+        await acompanharPergunta(phone, sessaoAtual?.pendingAction);
+      }
+
+      return resposta;
+    });
 
     // Webhook repetido (mesmo após reinício) não reprocessa a mensagem.
     if (!options.messageId || options.nested || !idempotencyStore) {
@@ -900,68 +1063,81 @@ function createBotService({
     return duplicate ? DUPLICATE_MESSAGE_REPLY : result;
   }
 
-  async function processarMensagemInterna(phone, texto, mediaInfo = null, options = {}) {
-    const msg = String(texto || '').trim();
-    const msgMin = msg.toLowerCase();
-    let sessao = await getSession(phone);
-
-    // ── AJUDA ──
-    if (isHelpCommand(msgMin)) {
-      return [
-        'Olá, eu sou o SalvaMoney 💰',
-        '',
-        'Comandos principais:',
-        '',
-        'Conta:',
-        '- criar conta Carlos',
-        '- minha tag',
-        '- entrar 123456',
-        '',
-        'Gastos:',
-        '- gastei 30 no mercado',
-        '- gastei 120 em 3x no cartão',
-        '- apagar mercado',
-        '- quanto gastei com delivery esse mês?',
-        '- adicionar categoria Pets com ração, veterinário, petshop',
-        '',
-        'Fixos:',
-        '- gasto fixo internet 99 dia 10',
-        '- listar fixos',
-        '',
-        'Perfil:',
-        '- recebo 3000 todo dia 5',
-        '- meu cartão vence dia 12',
-        '- definir orçamento 2000',
-        '',
-        'Inteligência:',
-        '- resumo do mês',
-        '- onde posso economizar?',
-        '- estou gastando muito com delivery?',
-        '',
-        'Alertas:',
-        '- me avise quando eu gastar mais de 300 com mercado',
-        '- meus alertas',
-        '',
-        'Cobranças:',
-        '- cobrar 80 da tag 123456 pelo almoço',
-        '- cobranças recebidas',
-        '- aceitar cobrança 1',
-        '- recebi cobrança 1',
-        '',
-        ...assistantService.helpLines(),
-        'Site:',
-        SITE_URL,
-      ].join('\n');
+  // "Recebi 3000 e paguei 900 de aluguel": atende um pedido de cada vez, como se fossem duas mensagens.
+  // Se um deles abrir uma pergunta, os outros esperam, para a resposta não ir para a pergunta errada.
+  async function processarPedidos(phone, pedidos, options) {
+    if (pedidos.length > MAX_REQUESTS_PER_MESSAGE) {
+      return `Mande até ${MAX_REQUESTS_PER_MESSAGE} pedidos por mensagem, para eu não me confundir.`;
     }
+
+    const perguntaAtual = async () => (await getSession(phone))?.pendingAction?.expiresAt;
+    const antes = await perguntaAtual();
+    const respostas = [];
+
+    for (const [index, pedido] of pedidos.entries()) {
+      Object.assign(getContext() || {}, { parte: index + 1 });
+
+      try {
+        respostas.push(`➡️ *${pedido}*\n${await processarMensagemInterna(phone, pedido, null, { ...options, isPart: true })}`);
+      } catch (err) {
+        console.error('Erro ao atender um dos pedidos da mensagem:', errorSummary(err));
+        respostas.push(`➡️ *${pedido}*\nNão consegui agora. Tente mandar só esse de novo.`);
+      }
+
+      const faltam = pedidos.slice(index + 1);
+      const pergunta = faltam.length ? await perguntaAtual() : null;
+
+      if (pergunta && pergunta !== antes) {
+        respostas.push(`Depois de responder, mande também:\n${faltam.map((falta) => `*${falta}*`).join('\n')}`);
+        break;
+      }
+    }
+
+    return respostas.join('\n\n');
+  }
+
+  async function processarMensagemInterna(phone, texto, mediaInfo = null, options = {}) {
+    let sessao = await getSession(phone);
+    const typed = withoutCourtesy(saidAmounts(String(texto || '').trim()));
+    // "Me ajuda a organizar meu dinheiro" já é um comando quando o plano financeiro está ligado.
+    // E "quando fecha o nubank?" é respondida pelo cartão cadastrado.
+    const about = features.cards ? readCardTalk(typed, todayIso()) : null;
+    const everyday = options.understood || (features.advisor && isPlanCommand(typed)) || (about?.asksDays && about.saysCard && about.name)
+      ? null : everydayCommand(typed);
+
+    if (hasPendingDelete(sessao) && typed && !parseDeleteAnswer(typed, sessao.pendingDelete.candidates)) {
+      await clearPendingDeleteSession(phone, sessao);
+      sessao = clearPendingDeleteFields(sessao);
+    }
+
+    // Com uma pergunta em aberto, a resposta vale do jeito que foi escrita.
+    const openQuestion = hasOpenQuestion(sessao, now());
+    let msg = everyday && !openQuestion ? everyday : typed;
+
+    // ── AJUDA E DÚVIDAS (não dependem de conta) ──
+    const respostaAjuda = glossaryReply(plainWords(typed), { alone: !openQuestion }) ||
+      helpReply(msg, { hasAccount: hasValidAccessSession(sessao) });
+
+    if (respostaAjuda) {
+      return respostaAjuda;
+    }
+
+    if (SITE_COMMAND.test(normalizedQuestionCommand(msg))) {
+      if (!features.webPanel || !config.panelUrl || !hasValidAccessSession(sessao)) {
+        return `🌐 Site:\n${SITE_URL}`;
+      }
+
+      msg = 'painel';
+    }
+
+    const msgMin = msg.toLowerCase();
 
     if (isAccountLogoutCommand(msg)) {
       return await logoutAccountSession(phone, sessao);
     }
 
-    if (hasPendingDelete(sessao) && isDeleteStartCommand(msg)) {
-      await clearPendingDeleteSession(phone, sessao);
-      sessao = clearPendingDeleteFields(sessao);
-    }
+    const invoice = await copilot.processInvoice(phone, sessao, msg, mediaInfo);
+    if (invoice) return invoice;
 
     const respostaPendingDelete = await processarPendingDelete(phone, msg, sessao);
 
@@ -989,6 +1165,53 @@ function createBotService({
 
     if (respostaConta) {
       return respostaConta;
+    }
+
+    // "Na verdade é 350" muda a última frase, quando ela ainda não foi anotada.
+    const reread = options.isReread || options.understood || !hasValidAccessSession(sessao) ? null : lastMessage.reread(phone, typed, sessao.pendingAction);
+
+    if (reread?.text) {
+      Object.assign(getContext() || {}, { relido: reread.text });
+
+      return await processarMensagemInterna(phone, reread.text, null, { ...options, isReread: true });
+    }
+
+    if (reread) return reread.message;
+
+    const pedidos = options.understood || options.isPart || !hasValidAccessSession(sessao) ? null : pedidosJuntos(msg);
+
+    if (pedidos) {
+      return await processarPedidos(phone, pedidos, options);
+    }
+
+    const respostaCopiloto = await copilot.process(phone, sessao, msg);
+
+    // "Na verdade não comprei o tênis" vira "não comprei o tênis", que vira "apagar tênis". Tem limite,
+    // porque um pedido que levasse a ele mesmo nunca terminaria.
+    const rounds = options.rounds || 0;
+
+    if (respostaCopiloto?.again && rounds < MAX_ROUNDS) {
+      const { again, isTyped } = respostaCopiloto;
+
+      return await processarMensagemInterna(phone, again, null, { ...options, rounds: rounds + 1, understood: !isTyped, ...(isTyped ? { fix: typed } : {}) });
+    }
+
+    if (typeof respostaCopiloto === 'string') return respostaCopiloto;
+
+    const payroll = payrollReply(msg, dateParts(now()).year);
+    if (payroll) return payroll;
+    const watchlist = await watchlistService.process(sessao, msg);
+    if (watchlist) return watchlist;
+    if (isInstallmentProjectionCommand(msg)) {
+      if (!hasValidAccessSession(sessao)) {
+        return 'Entre com sua tag de 6 dígitos usando: entrar 123456';
+      }
+      try {
+        return await projectInstallments(sessao);
+      } catch (err) {
+        console.error('Erro ao consultar agenda de parcelas:', errorSummary(err));
+        return 'Não consegui carregar suas parcelas agora. Tente novamente em instantes.';
+      }
     }
 
     // ── SEM SESSÃO VÁLIDA ──
@@ -1060,7 +1283,7 @@ function createBotService({
         return respostaIntencaoRoteada;
       }
 
-      return `${TAG_ACCOUNT_REQUIRED_MESSAGE}
+      return thanksReply(typed) || `${TAG_ACCOUNT_REQUIRED_MESSAGE}
 
 🌐 Site:
 ${SITE_URL}`;
@@ -1072,6 +1295,11 @@ ${SITE_URL}`;
 
     if (respostaAssistente) {
       return respostaAssistente;
+    }
+
+    // Não respondia a pergunta em aberto: era um pedido novo, dito do jeito da pessoa.
+    if (everyday && openQuestion) {
+      return await processarMensagemInterna(phone, everyday, mediaInfo, { ...options, understood: true });
     }
 
     const respostaPreferenciaRelatorioSemanal =
@@ -1205,6 +1433,10 @@ ${SITE_URL}`;
       return await montarListaGastos(sessaoComPhone);
     }
 
+    if (isCancelCommand(msg)) {
+      return NOTHING_TO_CANCEL;
+    }
+
     // ── APAGAR ──
     if (isDeleteCommand(msgMin)) {
       const respostaParcelamento = await buscarParcelamentosParaApagar(sessaoComPhone, msg, {
@@ -1235,37 +1467,85 @@ ${SITE_URL}`;
     }
 
     // ── PARCELAMENTO ──
+    const duvida = options.understood ? null : await copilot.askUnclear(sessaoComPhone, msg);
+
+    if (duvida) {
+      return duvida;
+    }
+
     if (isParcelamento(msg)) {
-      const parcela = parsearParcelamento(msg);
+      const parcela = parsearParcelamento(msg, todayIso());
 
       if (parcela) {
         return await registrarParcelamentoComAlertas(sessaoComPhone, parcela);
       }
+
+      if (isInstallmentAttempt(msg)) {
+        return await copilot.askInstallments(sessaoComPhone, msg) || INSTALLMENT_HELP;
+      }
     }
 
     // ── PARSER SIMPLES ──
-    const gasto = parsearGasto(msg);
+    const varios = isParcelamento(msg) ? null : parsearVariosGastos(msg, todayIso());
+
+    if (varios) {
+      return await registrarVariosGastos(sessaoComPhone, varios);
+    }
+
+    const gasto = isParcelamento(msg) ? null : parsearGasto(msg, todayIso());
 
     if (gasto) {
+      // Com a IA ligada, ela desempata a frase que só parece um gasto. Se nem assim ficar claro, o bot pergunta.
+      const outroPedido = options.understood || isClearExpense(msg, todayIso())
+        ? null
+        : await assistantService.processFallback(phone, sessaoComPhone, msg, { unlessExpense: true });
+
+      if (outroPedido) {
+        return outroPedido;
+      }
+
+      if (!options.understood && soundsLikeTalk(msg, todayIso())) {
+        return await copilot.confirmExpense(sessaoComPhone, gasto);
+      }
+
       const category = await classificarCategoriaDoGastoParseado(sessaoComPhone, msg, gasto.desc);
 
       return await registrarGastoComAlertas(sessaoComPhone, {
-        desc: gasto.desc,
-        valor: gasto.valor,
         cat: category,
         data: todayIso(),
+        ...gasto,
       }, 'texto');
     }
 
+    const faltaAlgo = isParcelamento(msg) ? await copilot.askUpcoming(sessaoComPhone, msg) : await copilot.askMissing(sessaoComPhone, msg);
+
+    if (faltaAlgo) {
+      return faltaAlgo;
+    }
+
+    // "Cartão" ou "meu banco", sem dizer o que quer: mostra o que dá para pedir sobre o assunto.
+    const conversa = thanksReply(typed) || helpReply(`ajuda com ${typed}`);
+
+    if (conversa) {
+      return conversa;
+    }
+
+    // "Talvez" logo depois de uma pergunta é resposta para ela, não assunto novo para a IA.
+    const perguntaDeNovo = isShortAnswer(typed) ? await questions.repeat(phone, { onlyIfLast: true }) : null;
+
+    if (perguntaDeNovo) {
+      return perguntaDeNovo;
+    }
+
     // ── IA CONVERSACIONAL (DeepSeek com consentimento) ──
-    const respostaConversa = await assistantService.processFallback(phone, sessaoComPhone, msg);
+    const respostaConversa = options.understood ? null : await assistantService.processFallback(phone, sessaoComPhone, msg);
 
     if (respostaConversa) {
       return respostaConversa;
     }
 
     // ── IA ──
-    const respostaIA = features.conversationalAi
+    const respostaIA = features.conversationalAi || options.understood
       ? undefined
       : await aiMediaService.processarTextoComIA(msg, sessaoComPhone);
 
@@ -1273,7 +1553,7 @@ ${SITE_URL}`;
       return respostaIA;
     }
 
-    return `🤔 Não entendi. Tente:
+    return await questions.repeat(phone, { onlyIfLast: true }) || await copilot.explainFix(sessaoComPhone, options.fix || typed) || smallTalkReply(typed) || `🤔 Não entendi. Tente:
 _gastei 50 almoço_
 _35 uber_
 _apagar último_
@@ -1288,13 +1568,28 @@ Ou *ajuda* para ver os comandos.`;
     return await runWithContext(context, () => assistantService.composeWeeklyReport(session, text));
   }
 
+  // Envio automático da semana. Sem dados para o fechamento, segue o relatório de sempre.
+  async function gerarFechamentoSemanal(session, text, { phone } = {}) {
+    let closing = null;
+
+    try {
+      closing = await copilot.weeklyClosing(session, phone);
+    } catch (err) {
+      console.error('Erro ao montar o fechamento semanal:', errorSummary(err));
+    }
+
+    return closing || await gerarRelatorioSemanal(session, text);
+  }
+
   return {
     MESES,
     apagarGastoPorId,
     dateParts,
+    gerarFechamentoSemanal,
     gerarRelatorioSemanal,
     getGastosMesComIds,
     obligationService: assistantService.obligationService,
+    panel: copilot.panel,
     processarMensagem,
   };
 }
