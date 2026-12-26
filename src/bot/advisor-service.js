@@ -5,6 +5,7 @@ const { parsearGasto, parsearVariosGastos } = require('../expense-parser');
 const { validDay } = require('./card-cycle');
 const { MONEY_TEXT, formatMoney, fromCents, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
 const { buildPlan, debtLabel, incomeInfo, missingForPlan, planMessage, reserveMonths } = require('./financial-planner');
+const { DETAIL_SLOT } = require('./missing-piece');
 const { isShortAnswer } = require('./open-question');
 const { frame } = require('./personality-service');
 const { sessionTag } = require('./user-data');
@@ -189,7 +190,10 @@ function parseProfileUpdate(text) {
 
     // "Tenho um financiamento de 800 por mês" fala da parcela, não do quanto falta.
     if (!balance || (!rate && /\b(?:por mes|todo mes|mensa(?:l|is))\b/.test(command))) {
-      return { message: 'Quanto falta pagar no total? Ex.: dívida cartão 2000 juros 12% ao mês' };
+      return {
+        message: `Quanto falta pagar ${{ cartao: 'no *cartão*', outra: 'no total' }[tipo] || `do *${debtLabel(tipo)}*`}? Se souber os juros, conte junto: *2000 juros 12% ao mês*.`,
+        template: `dívida ${tipo === 'outra' ? '' : `${debtLabel(tipo)} `}${DETAIL_SLOT}`,
+      };
     }
 
     let monthlyRate = rate ? Number(rate[1].replace(',', '.')) : null;
@@ -617,7 +621,7 @@ function createAdvisorService({
     }
 
     if (update.message) {
-      return update.message;
+      return update.template ? update : update.message;
     }
 
     const error = await applyUpdate(tag, update);

@@ -5,6 +5,7 @@ const { nameMatches } = require('./annual-expense');
 const { isBillName, isMonthlyName } = require('./bill-names');
 const { invoiceOf } = require('./card-bill-name');
 const { saysNoName } = require('./category-command');
+const { VALUE_SLOT } = require('./command-builder');
 const { formatDateBr, formatShort, fromCents, plainValue, toCents } = require('./finance-utils');
 const { debtLabel } = require('./financial-planner');
 const { paidCommand } = require('./free-balance-service');
@@ -43,6 +44,9 @@ const OWN_COMMANDS = [
   [/^fatura d[aeo] (?:cartao (?:d[aeo] )?)?(.+)$/, 'minha fatura do $1 está em $v'],
 ];
 
+// "Mudar aluguel" e "corrigir o valor da luz": só falta o valor novo.
+const NO_VALUE = /^(?:(?:quero|queria|preciso|vou|como) )?(?:mud|alter|corrig|corrij|atualiz|ajust|edit)\w+ (?:[oa] )?(?:(?:valor|preco) )?(?:d[aeo] )?(?:(?:[oa]|meu|minha) )?(\D{2,40})$/;
+
 // "Meu aluguel é 950" já é um jeito de cadastrar a conta.
 const MINE = /^\s*(?:meu|minha)\s/i;
 
@@ -64,7 +68,7 @@ function readTarget(name) {
 function ownCommand({ name, value }) {
   const [pattern, command] = OWN_COMMANDS.find(([item]) => item.test(name)) || [];
 
-  return pattern ? command.replace('$v', plainValue(value)).replace('$1', name.match(pattern)[1] || '') : '';
+  return pattern ? command.replace('$v', value ? plainValue(value) : VALUE_SLOT).replace('$1', name.match(pattern)[1] || '') : '';
 }
 
 // Muda pelo nome o que o bot já conhece: "alterar o aluguel para 950", "a netflix subiu para 55" e "o boleto
@@ -221,6 +225,31 @@ function createCorrectionService({
     return found.length > 1 ? which(found, change) : await apply(session, phone, found[0], change, { isToPay: found[0].node === ONE_OFFS });
   }
 
+  async function askNewValue(session, text) {
+    const [, said] = normalizeText(text).trim().replace(/[?!.]+$/, '').match(NO_VALUE) || [];
+    const own = said && ownCommand({ name: said });
+
+    if (!said || own) {
+      return own ? { message: 'Qual é o novo valor? Responda só o número.', pending: { acao: 'valor', comando: own } } : null;
+    }
+
+    const { list, name } = readTarget(said);
+    const bills = (await findBills(session, name)).filter(({ node }) => !list || node === list.node);
+    const noted = bills.length || (list && list.node !== EXPENSES) ? null : await findExpense(session, { name });
+    const [found, another] = noted ? [noted] : bills;
+
+    if (!found && isMonthlyName(name)) {
+      const typed = asTyped(text, name);
+
+      return `Não achei *${typed}* nas suas contas. Para cadastrar, envie com o valor e o dia: *${typed} 900 todo dia 10*.`;
+    }
+
+    return found && !another ? {
+      message: `${capitalized(found.title)}: hoje em *${money(found.value)}*. Qual é o novo valor?`,
+      pending: { acao: 'valor', comando: `mudar ${LISTS.find(({ node }) => node === found.node).as} ${found.called.toLowerCase()} para ${VALUE_SLOT}` },
+    } : null;
+  }
+
   // ─── O QUE NÃO ACONTECEU ────────────────────────────────
   // "Não paguei a luz" tira o pagamento anotado neste mês, ou confirma que a conta continua para pagar.
   async function notSpent(session, phone, text) {
@@ -278,7 +307,7 @@ function createCorrectionService({
     return `Certo. Não tenho nenhum ${isBill ? 'pagamento' : 'gasto'} de *${typed}* anotado${isBill ? ' neste mês' : ''}.`;
   }
 
-  return { notSpent, process };
+  return { askNewValue, notSpent, process };
 }
 
 module.exports = { createCorrectionService };

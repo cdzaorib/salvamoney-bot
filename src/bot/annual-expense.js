@@ -64,6 +64,10 @@ function parseAnnualExpense(value) {
     return date ? { dia: date.day, exato: date.exact, mes: date.month, nome, valor: amount } : { falta: 'mes', nome, valor: amount };
   }
 
+  if (isExplicit && !amount && /\p{L}{2}/u.test(nome)) {
+    return { falta: 'valor', nome, ...(date ? { dia: date.day, exato: date.exact, mes: date.month } : {}) };
+  }
+
   return isExplicit ? { falta: 'tudo' } : null;
 }
 

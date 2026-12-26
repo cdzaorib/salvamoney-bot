@@ -640,19 +640,31 @@ function createObligationService({
     };
   }
 
+  // "Paguei 50 pro Carlos" e "recebi 600" dizem um valor. Sem cobrança aberta, é um gasto ou dinheiro que entrou, e
+  // outro serviço responde. "Recebi 1" é o número da lista.
+  function saysValue(command, { ambiguousNumber }) {
+    return Boolean(command.amount) && !command.index && !(ambiguousNumber && command.amount < 10);
+  }
+
+  // Sem dizer de quem, só conta a cobrança em que esse valor caiba.
+  function mayBeAbout(command, charge, hasValue) {
+    return !hasValue || Boolean(command.name) || toCents(command.amount) <= saldoCents(charge);
+  }
+
   // ─── AÇÕES DO DEVEDOR ──────────────────────────────────
   async function informPayment(session, rawCommand) {
     const tag = sessionTag(session);
     const command = await resolveAmbiguousNumber(tag, rawCommand);
-    const selection = await selectEntry(tag, command, 'devedor',
-      ({ charge, estado }) => isPayable(charge, today()) || estado === ESTADOS.INFORMADO);
+    const hasValue = saysValue(command, rawCommand);
+    const selection = await selectEntry(tag, command, 'devedor', ({ charge, estado }) => (isPayable(charge, today()) || estado === ESTADOS.INFORMADO) &&
+      mayBeAbout(command, charge, hasValue));
 
     if (selection.unknownName) {
       return null;
     }
 
     if (selection.none) {
-      return command.index || command.amount || command.name
+      return !hasValue && (command.index || command.amount || command.name)
         ? 'Não encontrei cobrança em aberto para informar pagamento. Veja: cobranças'
         : null;
     }
@@ -853,18 +865,16 @@ function createObligationService({
   async function confirmReceipt(session, rawCommand) {
     const tag = sessionTag(session);
     const command = await resolveAmbiguousNumber(tag, rawCommand);
-    // "Recebi 600" só confirma uma cobrança em que esse valor caiba. Sem ela, é dinheiro que entrou, e outro
-    // serviço responde. "Recebi 1" é o número da lista.
-    const isJustMoney = Boolean(command.amount) && !command.index && !command.name && !(rawCommand.ambiguousNumber && command.amount < 10);
+    const hasValue = saysValue(command, rawCommand);
     const selection = await selectEntry(tag, command, 'credor', ({ charge, estado }) => (estado === ESTADOS.INFORMADO || isPayable(charge, today())) &&
-      (!isJustMoney || toCents(command.amount) <= saldoCents(charge)));
+      mayBeAbout(command, charge, hasValue));
 
     if (selection.unknownName) {
       return null;
     }
 
     if (selection.none) {
-      return !isJustMoney && (command.index || command.amount || command.name)
+      return !hasValue && (command.index || command.amount || command.name)
         ? 'Não encontrei cobrança em aberto para confirmar recebimento. Veja: cobranças'
         : null;
     }

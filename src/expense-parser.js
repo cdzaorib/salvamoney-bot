@@ -6,6 +6,7 @@ const { detectarCategoria } = require('./bot/categories');
 const { RIDE_99, readPairs } = require('./bot/expense-pairs');
 const { readForeign } = require('./bot/foreign-amount');
 const { takeWhen } = require('./bot/relative-date');
+const { readDeed } = require('./bot/spoken-deed');
 const { normalizeText } = require('./bot/text-utils');
 
 const RECENT_DAYS = 7;
@@ -75,7 +76,7 @@ const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:
   'lembr(?:a|ar|e|ete)', 'avis(?:a|ar|e)', 'guard(?:ei|ar|ando)', 'junt(?:ei|ar|ando)', 'economiz(?:ei|ar|ando)', 'poup(?:ei|ar)',
   'invest(?:i|ir|indo)', '(?:mov|pag|pass|tir|bot|coloc|cobr|compr|envi|mand|mud|troc|transfer)[aei]r', 'divid\\w+', 'rach\\w+',
   'separ(?:ar?|e|ei|ando)', 'reserv(?:ar|e|ei|ando)', 'agend(?:ar|e|ei|ando)', '(?:agenda|marquei) (?:[oa] |uma? )?(?:dentista|consulta|medic[oa]|exames?|pagamento|boleto|conta)',
-  'emprestei', 'joguei', 'botei', 'coloquei', 'pus', 'vendi', 'perdi', 'achei', 'cobrei', 'devolv\\w+', 'falt(?:a|ou)',
+  'emprestei', 'pedi (?:dinheiro|emprestad[oa]|(?:r\\$ ?)?\\d[\\d.,]*(?: reais)? (?:para|pr[ao]|ao?))', 'joguei', 'botei', 'coloquei', 'depositei', 'pus', 'transferi', 'vendi', 'perdi', 'achei', 'cobrei', 'devolv\\w+', 'falt(?:a|ou)',
   'sera', 'quanto', 'quando', 'quais', 'qual', 'onde', 'como', 'por ?que', 'saldo', 'limite', 'no maximo', 'me segur\\w+', 'custam?',
   '(?:me|nos) (?:deu|deram|pag\\w+|mand\\w+|dev\\w+|emprest\\w+)', 'minhas? faturas?', '(?:faturas?|cartao)\\b.*\\b(?:veio|vem|esta|ta|fechou|fecha|vence)', 'chegou', 'chegaram',
   'e (?:de )?(?:r\\$ ?)?\\d[\\d.,]*',
@@ -98,6 +99,7 @@ const LIST_LEFTOVER = /^e\s|\D\d.*(?:,| e ).|(?:,| e ).*\d/i;
 // "No débito" e "no pix" dizem como foi pago, não onde. No cartão, o dinheiro só sai na fatura.
 const PAYMENT = /(?:^|\s)(?:(?:n[oa]|em|com(?:\s+o)?|pelo|via)\s+(?:(cart[aã]o\s+de\s+d[eé]bito|d[eé]bito|pix|dinheiro|esp[eé]cie)|(cart[aã]o(?:\s+de\s+cr[eé]dito)?|cr[eé]dito(?!\s+d[eoa]\b)))(?=\s|$)|(?<!\bd[eoa]\s)(?:(d[eé]bito|pix)|(cr[eé]dito))$|[aà]\s+vista(?=\s|$))/i;
 
+const JUST_MONEY = new RegExp(`^(?:${MONEY})$`, 'i');
 const COIN = /(\d)\s*(?:reais|real|contos?|pilas?|mangos?)\b/gi;
 
 function cleanText(text) {
@@ -217,6 +219,7 @@ const ITS_CARD = 'cart[aã]o\\b(?!\\s+d[aeo]s?\\s+(?!cr[eé]dito|d[eé]bito))';
 const USED_CARD = [
   [new RegExp(`^(?:passei|usei)\\s+(?:n?o\\s+(?:meu\\s+)?|meu\\s+)(?=${ITS_CARD})`, 'i'), 'gastei no '],
   [new RegExp(`^usei\\s+((?:uns\\s+)?(?:${MONEY})(?:\\s+reais)?)\\s+[nd]o\\s+(?:meu\\s+)?(?=${ITS_CARD})`, 'i'), 'gastei $1 no '],
+  [/^passei\s+(?=n?o\s+(?:d[eé]bito|cr[eé]dito|pix)\s)/i, 'gastei '],
 ];
 
 // O verbo do começo da frase e o resto dela. "Anota aí 20 de uber, por favor" fica só com "20 de uber".
@@ -225,7 +228,7 @@ function readVerb(text) {
   const [verb = ''] = opened.match(SPENT) || [];
   const said = opened.slice(verb.length);
 
-  return { opened, said: isNote(verb) ? said.replace(POLITE, '') : said, verb };
+  return { opened, said: isNote(verb) ? said.replace(POLITE, '') : said, verb, ...(verb ? null : readDeed(opened)) };
 }
 
 // "Anota uber 20" não diz que o dinheiro já saiu. "Anota que gastei 20" diz.
@@ -274,6 +277,12 @@ function parsearGasto(texto, hoje = '') {
   const said = spoken.said.slice(justSpent.length).trim().replace(ABOUT, '').replace(ALREADY_PAID, '');
   const text = verb && isBillName(said) ? said.replace(PAID_LATE, '') : said;
   const paid = takePayment(text);
+
+  // "Gastei 50 no débito" não diz com o quê.
+  if (verb && paid.rest !== text && !paid.conta && JUST_MONEY.test(cleanText(paid.rest))) {
+    return null;
+  }
+
   // "gastei 120 no cartão": sem o lugar, o jeito de pagar é tudo o que a pessoa contou.
   const found = [paid.rest, text].map((option) => amountAndName(option, Boolean(verb))).find((option) => option?.desc && option.valor > 0);
 
@@ -312,7 +321,7 @@ const LONE_VALUE = /^(?:(?:R\$\s*)?\d[\d.,]* ?reais|R\$\s*\d[\d.,]*|\d{2,5}(?:[.
 // "Gastei 50" e "paguei a luz": devolve o que já se sabe, para perguntar só o que falta.
 function parsearGastoIncompleto(texto, hoje = '') {
   const { date, rest } = readDate(texto, hoje);
-  const { opened, said, verb } = readVerb(rest.replace(/[.!]+$/, ''));
+  const { isLoose, opened, said, verb } = readVerb(rest.replace(/[.!]+$/, ''));
   const isLone = !verb && LONE_VALUE.test(opened.trim());
 
   if (!(verb || isLone) || /\?\s*$/.test(texto) || isNotExpense(texto)) {
@@ -322,7 +331,7 @@ function parsearGastoIncompleto(texto, hoje = '') {
   const paid = takePayment(cleanText(said).replace(ABOUT, ''));
   const known = { ...(date && date !== hoje ? { data: date } : {}), ...(paid.conta ? { conta: paid.conta } : {}) };
 
-  if (new RegExp(`^(?:${MONEY})$`, 'i').test(paid.rest)) {
+  if (JUST_MONEY.test(paid.rest)) {
     const valor = parseMoney(paid.rest);
 
     return valor > 0 ? { ...known, valor, ...(isLone ? { solto: true } : {}) } : null;
@@ -330,8 +339,8 @@ function parsearGastoIncompleto(texto, hoje = '') {
 
   const desc = placeName(itemName(paid.rest));
 
-  // "Adicionar foto" e "marcar reunião" não são gastos pela metade.
-  if (isNote(verb) && !HALF_NOTE.test(verb)) {
+  // "Adicionar foto", "marcar reunião" e "fui na escola" não são gastos pela metade.
+  if (isLoose || (isNote(verb) && !HALF_NOTE.test(verb))) {
     return null;
   }
 
@@ -374,11 +383,11 @@ function parsearVariosGastos(texto, hoje = '') {
   }
 
   const expenses = parts.map((part) => {
-    const said = part.replace(SPENT, '');
+    const { said, verb: own } = readVerb(part);
     const text = readDate(said, hoje).rest;
     const isClear = CLEAR_AMOUNT.test(text) || APP_99.test(text) || saidInReais(text);
 
-    return isClear ? parsearGasto(verb || part !== said ? `gastei ${said}` : said, hoje) : null;
+    return isClear ? parsearGasto(verb || own ? `gastei ${said}` : said, hoje) : null;
   });
 
   return expenses.length > 1 && expenses.every(Boolean)
@@ -386,7 +395,7 @@ function parsearVariosGastos(texto, hoje = '') {
     : null;
 }
 
-// "Almoço 35 sobremesa 12" pode ser uma lista ou o nome de um gasto só. Devolve as duas leituras.
+// "Almoço 35 presente 12" pode ser uma lista ou o nome de um gasto só. Devolve as duas leituras.
 function parsearListaIncerta(texto, hoje = '') {
   const { many = [], isSure } = readPairs(readVerb(readDate(texto, hoje).rest).said) || {};
   const gasto = many.length && !isSure ? parsearGasto(texto, hoje) : null;

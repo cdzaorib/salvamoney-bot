@@ -2,6 +2,7 @@
 
 const { monthsBetween } = require('./card-cycle');
 const { MONTH, parseDeadline, parseWishDeadline } = require('./date-text');
+const { isNotPrice } = require('./expense-pairs');
 const { MONEY_TEXT, normalizedCommand, parsePositiveMoney } = require('./finance-utils');
 const { cleanLabel, normalizeText } = require('./text-utils');
 
@@ -68,6 +69,12 @@ function takePerson(text) {
   return named ? { person: named[2].trim(), rest: named[1] } : { person: '', rest: text };
 }
 
+// Em "juntar 5000 para um iPhone 15", o 15 é do modelo.
+function amountIn(text) {
+  return [...text.matchAll(new RegExp(MONEY_TEXT, 'gi'))]
+    .find(({ 0: amount, index }) => !isNotPrice(amount, text.slice(0, index), text.slice(index + amount.length)))?.[0];
+}
+
 // "criar meta viagem 5000 até dezembro com Bia", "quero juntar 5000 para a viagem",
 // "mudar meta viagem para 6000". Devolve null quando a frase é sobre outra coisa.
 function parseGoalText(value, today) {
@@ -84,7 +91,7 @@ function parseGoalText(value, today) {
   const withoutDate = deadline ? body.replace(deadline.text, ' ') : body;
   const { person, rest } = takePerson(withoutDate);
   // "viagem com Bia 5000": o valor pode ter ficado junto do nome.
-  const money = `${rest} ${/^\d{6}$/.test(person) ? '' : person}`.match(new RegExp(MONEY_TEXT, 'i'))?.[0];
+  const money = amountIn(`${rest} ${/^\d{6}$/.test(person) ? '' : person}`);
   const amount = money ? parsePositiveMoney(money) : null;
   const cut = (part) => (money ? part.replace(money, ' ') : part).replace(/\b(?:no valor|reais)\b/gi, ' ');
   const nome = goalName(cleanLabel(cut(rest)));

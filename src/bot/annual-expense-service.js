@@ -4,7 +4,10 @@ const {
   annualPlan, hasGuessedPlan, installmentsDue, isPaymentOf, nameMatches, parseAnnualExpense, parseDueAnswer, settleAnnual,
 } = require('./annual-expense');
 const { addDaysIso, addMonthsIso, isoFrom, parseIso, validDay } = require('./card-cycle');
+const { VALUE_SLOT } = require('./command-builder');
+const { MONTH_NAMES } = require('./date-text');
 const { formatDateBr, formatShort, fromCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
+const { DETAIL_SLOT } = require('./missing-piece');
 const { listSavings, newSaving } = require('./month-goal');
 const { nextPayday, previousPayday } = require('./payday');
 const { sessionTag } = require('./user-data');
@@ -304,6 +307,15 @@ function createAnnualExpenseService({ dateUtils, financeData, now = () => new Da
       return {
         message: `Em que mês vence *${parsed.nome}*? Responda só o mês, como *janeiro*, ou a data, como *10/01*.`,
         pending: { acao: 'anual', falta: 'mes', nome: parsed.nome, valor: parsed.valor },
+      };
+    }
+
+    if (parsed.falta === 'valor') {
+      const { dia, exato, mes, nome } = parsed;
+
+      return {
+        message: `📅 *${nome}* pesa menos quando você separa um pouco por mês. Quanto é por ano? Responda só o valor.`,
+        pending: { acao: 'valor', comando: `despesa anual ${nome} ${mes ? `${VALUE_SLOT} ${exato ? `dia ${dia}/${mes}` : `em ${MONTH_NAMES[mes - 1]}`}` : DETAIL_SLOT}` },
       };
     }
 

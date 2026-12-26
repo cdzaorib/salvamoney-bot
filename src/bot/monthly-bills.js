@@ -2,7 +2,7 @@
 
 const { isUtility } = require('../bank/classify');
 const { isMonthlyName } = require('./bill-names');
-const { HABITS, detectarCategoria } = require('./categories');
+const { isHabitName } = require('./categories');
 const { fixedCommand, limitCommand } = require('./command-builder');
 const { MONTH_NAMES } = require('./date-text');
 const { MONEY_TEXT, formatShort, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
@@ -141,7 +141,7 @@ function parseMonthlyBills(value) {
   }
 
   const [first] = bills;
-  const isHabit = !isExplicit && bills.length === 1 && first.valor && !first.dia && !isMonthlyName(text) && (SPENDS.test(plain) || HABITS.has(detectarCategoria(first.nome)));
+  const isHabit = !isExplicit && bills.length === 1 && first.valor && !first.dia && !isMonthlyName(text) && (SPENDS.test(plain) || isHabitName(first.nome));
 
   return { bills, isExplicit, kind: rhythm ? 'ritmo' : isHabit ? 'habito' : 'conta', rhythm };
 }

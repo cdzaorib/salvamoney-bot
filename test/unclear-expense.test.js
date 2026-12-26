@@ -15,18 +15,18 @@ test('dois gastos sem vírgula: o bot anota os claros e pergunta quando pode ser
   assert.match(await clear.say('mercado 50 uber 20'), /Anotei 2 gastos[^]*Total: R\$ 70,00/);
   assert.deepEqual(clear.spent(), ['mercado 50 Alimentação', 'uber 20 Transporte']);
 
-  const question = /São 2 gastos ou um só\?[^]*\*1\* - \*almoço\* R\$ 35,00 e \*sobremesa\* R\$ 12,00[^]*\*2\* - Um só: \*almoço 35 sobremesa\*, R\$ 12,00/;
+  const question = /São 2 gastos ou um só\?[^]*\*1\* - \*almoço\* R\$ 35,00 e \*presente\* R\$ 12,00[^]*\*2\* - Um só: \*almoço 35 presente\*, R\$ 12,00/;
 
   for (const [answer, expected] of [
-    ['1', ['almoço 35', 'sobremesa 12']],
-    ['são dois', ['almoço 35', 'sobremesa 12']],
-    ['2', ['almoço 35 sobremesa 12']],
-    ['é um só', ['almoço 35 sobremesa 12']],
+    ['1', ['almoço 35', 'presente 12']],
+    ['são dois', ['almoço 35', 'presente 12']],
+    ['2', ['almoço 35 presente 12']],
+    ['é um só', ['almoço 35 presente 12']],
     ['não', []],
   ]) {
     const chat = chatWith();
 
-    assert.match(await chat.say('almoço 35 sobremesa 12'), question);
+    assert.match(await chat.say('almoço 35 presente 12'), question);
     assert.deepEqual(chat.spent(), [], 'nada é anotado antes da resposta');
     await chat.say(answer);
     assert.deepEqual(parcels(chat), expected, answer);
@@ -36,7 +36,7 @@ test('dois gastos sem vírgula: o bot anota os claros e pergunta quando pode ser
 test('a data vale para os dois gastos escolhidos na pergunta', async () => {
   const chat = chatWith();
 
-  assert.match(await chat.talk('ontem almoço 35 sobremesa 12', '1'), /almoço · R\$ 35,00 · Alimentação · 19\/10[^]*sobremesa · R\$ 12,00 · Outros · 19\/10/);
+  assert.match(await chat.talk('ontem almoço 35 presente 12', '1'), /almoço · R\$ 35,00 · Alimentação · 19\/10[^]*presente · R\$ 12,00 · Outros · 19\/10/);
 });
 
 test('"seguro 12x 150" pergunta se é a parcela ou o total; com "de", não precisa', async () => {
@@ -75,7 +75,7 @@ test('valor em outra moeda nunca é anotado como se fosse real', async () => {
 
   assert.deepEqual(chat.spent(), []);
   assert.match(await chat.talk('ontem steam 20 dólares', 'deu 110 reais'), /\*steam\* registrado![^]*R\$ 110,00[^]*19\/10\/2026/);
-  assert.deepEqual(chat.spent(), ['steam 110 Outros']);
+  assert.deepEqual(chat.spent(), ['steam 110 Lazer']);
 
   for (const text of ['recebi 500 dólares', 'guardei 100 dólares', 'meu salário é 3000 dólares', 'limite mercado 100 euros', 'gastei 50 dólares']) {
     assert.match(await chat.say(text), /^Só faço contas em reais/, text);
@@ -83,7 +83,7 @@ test('valor em outra moeda nunca é anotado como se fosse real', async () => {
 
   assert.match(await chat.say('quanto é 100 dólares?'), /não acompanho a cotação/);
   assert.equal(chat.userValue(ana, 'perfilFinanceiro/rendaMensal'), 4000);
-  assert.deepEqual([chat.list('economias'), chat.list('alertas'), chat.spent()], [[], [], ['steam 110 Outros']]);
+  assert.deepEqual([chat.list('economias'), chat.list('alertas'), chat.spent()], [[], [], ['steam 110 Lazer']]);
 });
 
 test('com o valor em reais na frase, a outra moeda é só o nome', async () => {

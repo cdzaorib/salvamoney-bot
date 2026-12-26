@@ -62,7 +62,7 @@ const RECEIVED = [
 const GAVE_ME = '(?:[a-z]+ ){0,4}me (?:deu|deram|pagou|pagaram|mandou|mandaram|enviou|enviaram|transferiu|transferiram|devolveu|devolveram|depositou|depositaram)';
 const BEFORE = `(?:${WHEN}|anteontem|(?:n?a )?semana passada|(?:n?o )?mes passado|(?:n?o )?dia \\d{1,2}(?:/\\d{1,2})?)`;
 const EXTRA = [
-  `^${OPENING}(?:recebi|ganhei|entrou|entraram|caiu|pingou|${GAVE_ME}|vendi .{1,40} (?:por|de))(?: ${WHEN})? (?:(?:um|uma) (?:pix|transferencia|deposito|bonus|extra|comissao) de )?${ABOUT}(${VALUE}|${MONEY_TEXT}(?= dia \\d))(?: (?:reais|contos?))?(?: ${BEFORE})?(?: (?!de desconto)(?:d[aeo]s?|com|n[oa]) .{1,40})?$`,
+  `^${OPENING}(?:recebi|ganhei|entrou|entraram|caiu|pingou|fui pag[oa](?: em)?|${GAVE_ME}|vendi .{1,40} (?:por|de))(?: ${WHEN})? (?:(?:um|uma) (?:pix|transferencia|deposito|bonus|extra|comissao) de )?${ABOUT}(${VALUE}|${MONEY_TEXT}(?= dia \\d))(?: (?:reais|contos?))?(?: ${BEFORE})?(?: (?!de desconto)(?:d[aeo]s?|com|n[oa]) .{1,40})?$`,
   `^${OPENING}(?:n?a semana passada|n?o mes passado|(?:semana|mes) passad[oa]|anteontem|ontem),? (?:eu )?(?:recebi|ganhei|entrou|caiu) ${ABOUT}(${VALUE})(?: (?:reais|contos?))?(?: (?!de desconto)(?:d[aeo]s?|com|n[oa]) .{1,40})?$`,
 ].map((pattern) => new RegExp(pattern));
 // Dinheiro que vem de vez em quando e tem nome: "13º 3000", "minha comissão foi 500" e "800 de freela".

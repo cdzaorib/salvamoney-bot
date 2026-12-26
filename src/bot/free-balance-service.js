@@ -27,6 +27,8 @@ const ALL_BILLS_SHOWN = 20;
 const BILLS_DAYS = 30;
 const INVOICE_DAYS = 45;
 const MAX_BALANCE = 10000000;
+// Sem saber quanto a pessoa costuma gastar, aperta quando sobra menos que isto do que ela tinha.
+const LITTLE_LEFT = 0.1;
 // Respostas para "esse pagamento já tinha saído?".
 const ALREADY = /^(?:(?:sim|ja|tinham?|saido|saiu|sairam|estavam?|tava|antes)(?:[\s,]+|$))+$/;
 const CHOOSING = /^(?:so|somente|apenas|foi|foram|[oa]s?|d[oa]s?|e|ja|tinham?|saiu|sairam|saido|sim|conta|boleto|pagamento)$/;
@@ -44,7 +46,7 @@ const OWN_PLACE = /^(?:conta(?: corrente| bancaria)?|banco|carteira|dinheiro(?: 
 const CHECK = [
   new RegExp(`^(?:(?:hoje|amanha|agora) )?(?:vou|vamos|quero|queria|preciso|pretendo|tenho que) (gastar) (?:mais |uns )?(${MONEY_TEXT})(?: reais)?(?: (?:hoje|amanha|agora))?$`, 'i'),
   new RegExp(`^(?:posso|(?:da|daria) (?:pra|para)|consigo|devo|cabe) (?:eu )?(gastar|guardar|investir|separar) (?:mais )?(${MONEY_TEXT})(?: reais)?(?: (?:com|em|no|na|num|numa|nesse|nessa|hoje|agora)\\b.{0,60})?$`, 'i'),
-  new RegExp(`^(?:posso|(?:da|daria) (?:pra|para)|consigo|devo) comprar()(?: .{1,50})? (?:de |por )(${MONEY_TEXT})(?: reais)?$`, 'i'),
+  new RegExp(`^(?:posso|(?:da|daria) (?:pra|para)|consigo|devo) comprar()(?: .{1,50})? (?:de |por )(${MONEY_TEXT})(?: reais)?(?: (?:a vista|n[oa] (?:pix|debito|dinheiro)))?$`, 'i'),
 ];
 
 const WHEN_DUE = '(?: (?:(?:n?ess|n?est|dess|dest)[ea] (?:mes|semana)|d[ao] (?:mes|semana)|hoje|amanha|agora|(?:(?:para|n?o|ate) )*dia \\d{1,2}|ate .{3,25}|(?:(?:n|d|para )?[ao] )?(?:(?:mes|semana) que vem|proxim[ao] (?:mes|semana))))?';
@@ -174,7 +176,7 @@ function fitOf(balance, { value, verb }) {
   const cents = toCents(value);
   const left = balance.livreCents - cents;
   const perDay = Math.floor(left / balance.dias);
-  const isTight = Boolean(balance.ritmoCents) && perDay < balance.ritmoCents;
+  const isTight = balance.ritmoCents ? perDay < balance.ritmoCents : left < balance.livreCents * LITTLE_LEFT;
 
   return {
     isTight,
@@ -184,9 +186,9 @@ function fitOf(balance, { value, verb }) {
       `Se ${verb} ${formatShort(cents)}, vão faltar ${formatShort(-left)}.`,
     ] : [
       `${isTight ? '⚠️ *Cabe, mas aperta.*' : '✅ *Cabe.*'} Depois de ${verb} ${formatShort(cents)}, sobram ${wholeReais(left)} ${untilText(balance)}.`,
-      isTight
+      isTight && balance.ritmoCents
         ? `São ${wholeReais(perDay)} por dia, e você costuma gastar ${wholeReais(balance.ritmoCents)}.`
-        : `São ${wholeReais(perDay)} por dia, com as contas já separadas.`,
+        : `São ${wholeReais(perDay)} por dia${isTight ? ' para todo o resto' : ', com as contas já separadas'}.`,
     ],
   };
 }

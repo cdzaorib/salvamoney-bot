@@ -520,6 +520,7 @@ function createBotService({
     fetchImpl,
     firebaseOps: { get, ref, update },
     getSession,
+    loadFriends: async (session) => await assistantService.activeFriends(session),
     logger,
     notificationSender: notifyPerson,
     now,
@@ -1480,7 +1481,7 @@ ${SITE_URL}`;
       }
 
       if (isInstallmentAttempt(msg)) {
-        return INSTALLMENT_HELP;
+        return await copilot.askInstallments(sessaoComPhone, msg) || INSTALLMENT_HELP;
       }
     }
 

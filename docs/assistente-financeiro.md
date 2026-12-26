@@ -216,6 +216,10 @@ Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domíni
 | `ajuda` · `ajuda guardar` | Mostra os assuntos ou os comandos de um deles |
 | `mercado R$ 50` · `aluguel 1.200` · `50 reais no uber` | Anota o gasto. O valor pode vir com “R$”, com “reais” ou só o número |
 | `mercado 50 uber 20` | Anota os dois gastos, mesmo sem vírgula |
+| `almocei 35` · `coloquei 50 de gasolina` · `peguei um uber 20` | Anota “almoço”, “gasolina” e “uber” |
+| `limite mercado` · `cobrar o Carlos` · `comprei um celular em 10x` | Pergunta só o que falta, e a resposta completa o pedido |
+| `transferi 500 para minha conta` · `depositei 300` | Não anota: o dinheiro continua sendo da pessoa |
+| `emprestei 50 pro João` · `peguei 50 emprestado` | Pergunta antes de anotar o que saiu. O que entrou não conta como renda, porque vai ser devolvido |
 | “recebi 3000 e paguei 900 de aluguel” | Atende os dois pedidos, um de cada vez |
 | `R$ 800` | Pergunta de que é o valor, porque pode ser gasto, dinheiro que entrou ou que foi guardado |
 | `seguro 12x 150` | Pergunta se R$ 150 é cada parcela ou o total. Com “12x de 150” ou “150 em 12x”, anota direto |
@@ -240,7 +244,8 @@ Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domíni
 - “O mercado foi 60” logo depois de `mercado 50` pode ser o valor certo ou outra compra: o bot pergunta. Se duas contas têm o mesmo nome, ele também pergunta qual mudou.
 - O dia, o cartão e o nome de um gasto ainda não mudam pela conversa. O bot avisa e pede para desfazer e contar de novo.
 - O que foi avisado a outra pessoa, como uma divisão ou uma cobrança, não volta com `desfazer`: use `cancelar cobrança 1`.
-- Quando falta o valor, o bot pergunta e a resposta completa o pedido.
+- Quando falta o valor, o dia, a pessoa ou o número de parcelas, o bot pergunta e a resposta completa o pedido.
+- `saquei 100` conta como gasto, do mesmo jeito que o saque aparece no extrato. Quem anota cada compra paga em dinheiro pode tirar o saque com `apagar saque`, para não contar duas vezes.
 - “Isso mesmo”, “pode lançar” e 👍 valem como sim. Se a resposta não der para entender, o bot repete a pergunta, e `cancelar` encerra.
 - Um “sim” enviado depois de outro assunto não executa nada: o bot mostra a pergunta antes. Depois de três mensagens sobre outra coisa, ela deixa de valer.
 - Dinheiro que entra não vira gasto: “caiu o 13º, 3000” recebe uma orientação do que fazer com ele.

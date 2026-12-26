@@ -170,6 +170,11 @@ function createAssistantService({
       return result;
     }
 
+    // Falta só um pedaço do pedido: a resposta seguinte completa o comando.
+    if (result.template) {
+      return await suggestCommand({ ...session, phone }, { message: result.message, template: result.template });
+    }
+
     if (result.pendingAction) {
       await savePending(phone, session, { ...result.pendingAction, pergunta: questionOf(result.message) });
     } else if (result.clearPending) {
@@ -468,6 +473,7 @@ function createAssistantService({
   }
 
   return {
+    activeFriends: async (session) => (features.friends ? await friendService.activeFriends(sessionTag(session)) : []),
     anyEnabled,
     composeWeeklyReport: (session, text) => weeklyComposer.compose(session, text),
     consentService,

@@ -13,7 +13,7 @@ const LINK = '(?:(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[ao]|para)\\s+)?';
 const NAME_FIRST = new RegExp(`(${NAME})\\s+(${AMOUNT})(\\s*reais)?(?=\\s+\\p{L}|$)`, 'giu');
 const VALUE_FIRST = new RegExp(`(${AMOUNT})(\\s*reais)?\\s+(${LINK}${NAME})(?=\\s+\\d|$)`, 'giu');
 // O número destes nomes é o modelo ou o endereço: "iPhone 15" e "apto 32".
-const NUMBERED = /(?:^|\s)(?:iphone|galaxy|redmi|moto g|ps|playstation|xbox|windows|office|formula|numero|tamanho|tam|ap|apto|apartamento|km|linha|canal|turma|volume)$/;
+const NUMBERED = /(?:^|\s)(?:aro|iphone|galaxy|redmi|moto g|ps|playstation|xbox|windows|office|formula|numero|tamanho|tam|ap|apto|apartamento|km|linha|canal|turma|volume)$/;
 // "Tênis 42" pode ser o tamanho ou o preço.
 const SIZED = /(?:^|\s)(?:tenis|sapat\w+|chinelos?|sandalias?|botas?|calcas?|bermudas?|shorts?|camis\w+|blusas?|vestidos?|saias?|jaquetas?|casacos?|ternos?|roupas?|jeans)$/;
 const SIZE = /^(?:3[3-9]|4\d|5[0-8])$/;
@@ -24,19 +24,24 @@ const LINKS = '(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[ao]|para|por|e|ou|as?|os?|uma
 const NOT_A_NAME = new RegExp(`^(?:${LINKS} )*(?:(?:dias?|mes|meses|anos?|horas?|vezes|parcelas?|x|mais|menos|ate|total|cada(?: uma?)?|${LINKS})$|(?:desconto|troco|cashback|juros)\\b)`);
 
 // "Carne 2 kg 80", "tv 50 polegadas 2500" e "cinema 2 ingressos 60": o primeiro número é a quantidade.
-const UNIT = /^(?:kgs?|kilos?|quilos?|g|gramas?|l|litros?|ml|un|unidades?|pol|polegadas?|metros?|m2?|cm|gb|tb|watts?|w|pares?|duzias?|pessoas?)(?: |$)/;
+const UNIT = /^(?:kgs?|kilos?|quilos?|g|gramas?|l|litros?|ml|un|unidades?|pol|polegadas?|metros?|m2?|cm|gb|tb|watts?|w|pares?|duzias?|pessoas?|dias|noites|semanas|meses|anos)(?: |$)/;
 
+const YEAR = /^20[2-4]\d$/;
+const IN_YEAR = /(?:^|\s)(?:em|ate|ano(?: de)?)$/;
 const isDigit = ({ amount }) => /^\d$/.test(amount);
 const isName = ({ name }) => name.split(/\s+/).length <= MAX_NAME_WORDS && !NOT_A_NAME.test(normalizeText(name).trim());
 
-function isNumbered(pair, index, pairs) {
-  const name = normalizeText(pair.name).trim();
-  const next = normalizeText(pairs[index + 1]?.name || '').trim();
+// O número do modelo, do endereço, da quantidade ou do ano não é preço.
+function isNotPrice(amount, before, after) {
+  const name = normalizeText(before).trim();
+  const next = normalizeText(after).trim();
 
-  return NUMBERED.test(name) || UNIT.test(next) || (isDigit(pair) && (PLACE.test(name) || /^[a-z]{3,}s(?: |$)/.test(next)));
+  return NUMBERED.test(name) || UNIT.test(next) || (YEAR.test(amount) && IN_YEAR.test(name)) || (/^\d$/.test(amount) && (PLACE.test(name) || /^[a-z]{3,}s(?: |$)/.test(next)));
 }
 
-// "Mercado 50 uber 20" são dois gastos. "Almoço 35 sobremesa 12" e "tênis 42 nike 300", talvez.
+const isNumbered = ({ amount, name }, index, pairs) => isNotPrice(amount, name, pairs[index + 1]?.name || '');
+
+// "Mercado 50 uber 20" são dois gastos. "Almoço 35 presente 12" e "tênis 42 nike 300", talvez.
 function isExpense(pair) {
   return !isDigit(pair) && detectarCategoria(pair.name) !== 'Outros' && !(SIZE.test(pair.amount) && SIZED.test(normalizeText(pair.name).trim()));
 }
@@ -78,4 +83,4 @@ function readPairs(value) {
   } : null;
 }
 
-module.exports = { RIDE_99, readPairs };
+module.exports = { RIDE_99, isNotPrice, readPairs };

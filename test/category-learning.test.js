@@ -251,5 +251,22 @@ test('palavras de comida do dia a dia têm categoria, sem confundir quem só se 
   assert.deepEqual(food.filter((desc) => detectarCategoria(desc) !== 'Alimentação'), []);
   assert.equal(detectarCategoria('conta de água'), 'Moradia');
   assert.equal(detectarCategoria('coisas de casa'), 'Moradia');
-  assert.deepEqual(['casaco', 'presente de casamento', 'presente do Flavinho', 'símbolo'].map(detectarCategoria), ['Outros', 'Outros', 'Outros', 'Outros']);
+  assert.deepEqual(['presente de casamento', 'presente do Flavinho', 'símbolo'].map(detectarCategoria), ['Outros', 'Outros', 'Outros']);
+});
+
+test('outras palavras comuns têm categoria, e um pedaço de palavra não vale', () => {
+  const words = {
+    Alimentação: ['leite', 'sobremesa', 'carne', 'refeição fora', 'feira'],
+    Educação: ['creche', 'aula de inglês', 'papelaria'],
+    Lazer: ['hotel', 'mega sena', 'viagem'],
+    Moradia: ['sofá', 'faxina', 'botijão', 'recarga do celular'],
+    Outros: ['imposto', 'Paula', 'primeira parcela', 'mercado livre', 'Mercado Pago', 'carnê', 'plano do celular', 'saque', 'conferência'],
+    Roupas: ['casaco', 'jaqueta', 'chinelo'],
+    Saúde: ['psicóloga', 'vacina', 'óculos', 'plano de saúde', 'plano odontológico'],
+    Transporte: ['pneu', 'mecânico', 'lava jato', 'bilhete único', 'troca do óleo', 'posto shell'],
+  };
+
+  Object.entries(words).forEach(([category, names]) => {
+    assert.deepEqual(names.filter((name) => detectarCategoria(name) !== category), [], category);
+  });
 });

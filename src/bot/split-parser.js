@@ -1,8 +1,10 @@
 'use strict';
 
 const { foldText } = require('../ai/privacy');
+const { VALUE_SLOT } = require('./command-builder');
 const { fromCents, parseMoneyToken, toCents } = require('./finance-utils');
 const { findFriendMentions, normalizeNickname } = require('./friend-matcher');
+const { FRIEND_SLOT, askFriend } = require('./missing-piece');
 
 const SPLIT_VERB = /^(dividir|divide|dividi|divida|divido|dividimos|divdir|dvidir|divir|dividr|rachar|racha|rachei|rachamos|rachando)$/;
 const CHARGE_VERB = /^(cobrar|cobra|cobre|cobrei)$/;
@@ -32,6 +34,8 @@ const STOP_WORDS = new Set([
   'paguei', 'custou', 'saiu', 'por', 'cento', 'ao', 'todo', 'valor', 'mais', 'nao', 'participei', 'participo', 'entro', ':',
   ',', ';', 'cobrar', 'cobra', 'cobre', 'ele', 'ela', 'dele', 'dela', 'hoje', 'ontem', 'comigo',
 ]);
+
+const TOTAL_QUESTION = 'Qual foi o valor total? Responda só o número, como *150*.';
 
 function tokenizeWithOriginal(text) {
   const prepared = String(text || '')
@@ -279,6 +283,37 @@ function hasSplitIntent(tokens) {
   return tokens.some(isSplitVerb);
 }
 
+// A mesma frase com um lugar para o que falta: a resposta da pessoa completa o pedido.
+function withSlots(tokens, { needsFriend = false, valueAt = null }) {
+  const words = tokens.map(({ original }) => original);
+
+  return [
+    ...(valueAt === null ? words : [...words.slice(0, valueAt), VALUE_SLOT, ...words.slice(valueAt)]),
+    ...(needsFriend ? ['com', FRIEND_SLOT] : []),
+  ].join(' ');
+}
+
+const hasMoney = (tokens) => tokens.some(({ norm }) => moneyValue(norm) !== null);
+
+// "Cobrar 50" e "cobrar 50 do João": falta a pessoa, ou ela ainda não está nos amigos.
+function chargeWithoutFriend(tokens, friends) {
+  const [verb, ...rest] = tokens;
+
+  if (!friends.length || !CHARGE_VERB.test(verb.norm)) {
+    return null;
+  }
+
+  const value = rest.find(({ norm }) => moneyValue(norm) !== null);
+  const isOther = rest.some(({ norm }) => !STOP_WORDS.has(norm) && moneyValue(norm) === null);
+
+  return {
+    error: value
+      ? `${isOther ? 'Não achei essa pessoa entre seus amigos. ' : ''}${askFriend('cobrar', friends)}`
+      : 'Quanto você quer cobrar? Responda só o valor, como *50*.',
+    template: `cobrar ${value ? value.norm.replace('r$', '') : VALUE_SLOT} de ${FRIEND_SLOT}`,
+  };
+}
+
 function parseSplitMessage(text, { cards = [], friends = [] } = {}) {
   const folded = foldText(text).replace(/\s+/g, ' ').trim();
 
@@ -300,7 +335,7 @@ function parseSplitMessage(text, { cards = [], friends = [] } = {}) {
 
   if (!matches.length && !ambiguous.length) {
     if (!splitIntent) {
-      return null;
+      return chargeIntent ? chargeWithoutFriend(tokens, friends) : null;
     }
 
     const unknown = unknownNames(tokens, new Set());
@@ -311,8 +346,11 @@ function parseSplitMessage(text, { cards = [], friends = [] } = {}) {
       };
     }
 
+    const needsTotal = !hasMoney(tokens);
+
     return {
-      error: 'Com quem você quer dividir? Exemplo: dividir 150 com Carlos',
+      error: friends.length && needsTotal ? TOTAL_QUESTION : askFriend('dividir', friends),
+      ...(friends.length ? { template: withSlots(tokens, { needsFriend: true, valueAt: needsTotal ? tokens.findIndex(isSplitVerb) + 1 : null }) } : {}),
     };
   }
 
@@ -482,15 +520,18 @@ function parseSplitMessage(text, { cards = [], friends = [] } = {}) {
   const kind = totalCents === null && (chargeIntent || oweIntent) ? 'charge' : 'split';
 
   if (kind === 'split' && totalCents === null) {
-    return {
-      error: 'Qual foi o valor total? Exemplo: dividir 150 com Carlos',
-    };
+    return { error: TOTAL_QUESTION, template: withSlots(tokens, { valueAt: tokens.findIndex(isSplitVerb) + 1 }) };
   }
 
   const shares = computeShares({ includePayer, people, totalCents });
 
   if (shares.error === 'missing_total') {
-    return { error: 'Informe o valor. Exemplo: cobrar 80 do Carlos' };
+    const [{ apelido, tag }] = people;
+    const [mention] = occurrences.get(tag);
+
+    return people.length > 1
+      ? { error: `Quanto é de cada pessoa? Exemplo: *cobrar ${people.map((person) => `${person.apelido} 40`).join(' e ')}*.` }
+      : { error: `Quanto ${chargeIntent ? 'você quer cobrar de' : 'é a parte de'} *${apelido}*? Responda só o valor, como *50*.`, template: withSlots(tokens, { valueAt: mention.end + 1 }) };
   }
 
   if (shares.error === 'over_total') {

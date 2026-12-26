@@ -5,12 +5,15 @@ const { YEARLY, dateIn } = require('./annual-expense');
 const { monthsBetween, parseIso } = require('./card-cycle');
 const { annualCommand, fixedCommand, goalCommand, savedCommand } = require('./command-builder');
 const { MONTH_NAMES, parseWishDeadline } = require('./date-text');
+const { isNotPrice } = require('./expense-pairs');
 const { MONEY_TEXT, formatDateBr, formatShort, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
+const { PRICE_SLOT } = require('./missing-piece');
 const { takeDate, takeWhen } = require('./relative-date');
 const { cleanLabel, normalizeText } = require('./text-utils');
 
 const MAX_LENGTH = 140;
 const MAX_VALUE = 100000000;
+const SAMPLE_PRICE = 1500;
 // "Seguro do carro 2400 em março", dito em setembro, fala do próximo. Dito em abril, do que já foi pago.
 const NEXT_ROUND_DAYS = 45;
 const SIM = 'Responda *SIM* ou *NÃO*.';
@@ -39,11 +42,23 @@ function exampleMonth(today, months = 6) {
   return MONTH_NAMES[(parseIso(today).monthIndex + months) % 12];
 }
 
-// O preço vem depois de "de", "por" ou "custa". Assim o 15 de "iPhone 15 de 5000" não vira valor.
+// O preço vem depois de "de", "por" ou "custa", ou solto na frase.
+const PRICES = [
+  new RegExp(`(?:\\b(?:de|por|custa|custando|que custa|uns|umas|cerca de|com|valor de)|R\\$)\\s*(${MONEY_TEXT})(?: reais)?(?=$|[\\s,.])`, 'gi'),
+  new RegExp(`(?<![\\p{L}\\d.,/])(${MONEY_TEXT})(?: reais)?(?=$|\\s|,)`, 'giu'),
+];
+
+// O 15 de "iPhone 15 de 5000", o 50 de "tv de 50 polegadas" e o 1 de "1 notebook" não são o preço.
+function isPriceAt(text, match) {
+  const [whole, amount] = match;
+  const start = match.index + whole.indexOf(amount);
+  const after = text.slice(start + amount.length);
+
+  return !isNotPrice(amount, text.slice(0, start), after) && !(/^\d$/.test(amount) && /^\s\p{L}/u.test(after) && !/^\s*reais/i.test(after));
+}
+
 function priceIn(text) {
-  const priced = text.match(new RegExp(`(?:\\b(?:de|por|custa|custando|que custa|uns|umas|cerca de|com|valor de)|R\\$)\\s*(${MONEY_TEXT})(?: reais)?(?=$|[\\s,.])`, 'i'));
-  const loose = priced ? null : text.match(new RegExp(`(?<![\\d.,/])(${MONEY_TEXT})(?: reais)?(?=$|\\s|,)`, 'i'));
-  const match = priced || loose;
+  const match = PRICES.flatMap((pattern) => [...text.matchAll(pattern)]).find((found) => isPriceAt(text, found));
   const value = match && parsePositiveMoney(match[1]);
 
   return value && value <= MAX_VALUE ? { text: match[0], value } : null;
@@ -69,9 +84,15 @@ function readWish(text, today) {
   };
 }
 
+// Número no nome confunde o valor: "iPhone 15" vira "iPhone", e "TV de 50 polegadas", "TV".
+function goalName({ nome, prazo = null, valor }, today) {
+  const [before, after = ''] = nome.split(/\s*\S*\d\S*\s*/);
+
+  return [nome, cleanLabel((before || after).replace(/\s+(?:com|d[aeo]|para)$/i, ''))].find((option) => option && goalCommand({ nome: option, prazo, valor }, today));
+}
+
 function goalSuggestion({ nome, prazo, valor }, today, intro = '🎯 Que tal juntar para isso?') {
-  // Número no nome confunde o valor: "iPhone 15" vira "iPhone".
-  const name = [nome, cleanLabel(nome.replace(/\d+/g, ' '))].find((option) => option && goalCommand({ nome: option, prazo, valor }, today));
+  const name = goalName({ nome, prazo, valor }, today);
 
   if (!name) {
     return null;
@@ -141,10 +162,12 @@ function yearlyBill(text, today) {
   const nome = cleanLabel(found);
   const date = dateIn(text) || (ahead && { exact: takeDate(text, today).ahead, day: Number(due.slice(8)), month: parseIso(due).monthIndex + 1, text: '' });
   const price = priceIn(ahead ? rest : text.replace(date?.text || '', ' '));
-  const month = MONTH_NAMES[(date?.month || (parseIso(today).monthIndex + 1) % 12 + 1) - 1];
 
+  // Quem pergunta o que falta é a própria despesa anual.
   if (!date || !price) {
-    return `*${nome}* pesa menos quando você separa um pouco por mês. Me conte o valor e o mês: *despesa anual ${nome} ${price ? plainValue(price.value) : 900} em ${month}*.`;
+    const when = date?.exact ? `dia ${date.day}/${date.month}` : date && `em ${MONTH_NAMES[date.month - 1]}`;
+
+    return { again: ['despesa anual', nome, price && plainValue(price.value), when].filter(Boolean).join(' ') };
   }
 
   return annualSuggestion({ dia: date.exact ? date.day : null, mes: date.month, nome, valor: price.value });
@@ -154,8 +177,17 @@ function yearlyBill(text, today) {
 // pronto, e só faz depois do SIM.
 function createSuggestions({ canSpend, dateUtils, now = () => new Date() }) {
   async function purchase(session, phone, { nome, prazo, valor }, today) {
+    const goal = nome && goalName({ nome, valor: valor || SAMPLE_PRICE }, today);
+    const toSave = goal && `*criar meta ${goal} ${plainValue(valor || SAMPLE_PRICE)} até ${exampleMonth(today)}*.`;
+
     if (!valor) {
-      return nome ? `Quanto custa? Com o preço eu digo se cabe agora: *posso comprar ${nome.toLowerCase()} de 300?*\nPara juntar aos poucos: *criar meta ${nome} 300 até ${exampleMonth(today)}*.` : null;
+      return nome ? {
+        message: [
+          `Quanto custa? Responda só o preço, como *${SAMPLE_PRICE}* ou *10x de 150*, e eu digo se cabe agora.`,
+          ...(toSave ? [`Para juntar aos poucos: ${toSave}`] : []),
+        ].join('\n'),
+        pending: { acao: 'valor', comando: `posso comprar ${nome.toLowerCase()} de ${PRICE_SLOT}?` },
+      } : null;
     }
 
     if (prazo) {
@@ -164,9 +196,7 @@ function createSuggestions({ canSpend, dateUtils, now = () => new Date() }) {
 
     const answer = await canSpend(session, phone, `posso gastar ${plainValue(valor)}?`);
 
-    return [
-      answer, ...(nome && goalCommand({ nome, valor }, today) ? [`Se preferir juntar antes: *criar meta ${nome} ${plainValue(valor)} até ${exampleMonth(today)}*.`] : []),
-    ].join('\n\n');
+    return [answer, ...(toSave ? [`Se preferir juntar antes: ${toSave}`] : [])].join('\n\n');
   }
 
   async function process(session, phone, value) {
@@ -204,9 +234,8 @@ function createSuggestions({ canSpend, dateUtils, now = () => new Date() }) {
       return null;
     }
 
-    return wish.valor
-      ? goalSuggestion(wish, today)
-      : `Quanto você quer juntar, e até quando? Exemplo: *criar meta ${wish.nome} 5000 até ${exampleMonth(today)}*.`;
+    // Sem o valor, é a própria meta que pergunta quanto e até quando.
+    return wish.valor ? goalSuggestion(wish, today) : { again: `criar meta ${wish.nome}${wish.prazo ? ` até ${formatDateBr(wish.prazo)}` : ''}` };
   }
 
   return { process };

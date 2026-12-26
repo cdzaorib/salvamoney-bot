@@ -193,6 +193,7 @@ const PHRASES = [
     `(?:vai|esta) sobra(?:r|ndo)(?: (?:quanto|dinheiro|algum dinheiro|alguma coisa|algo|grana))?${TAIL}`,
     `quanto(?: dinheiro)? (?:vai |deve )?(?:me )?(?:sobra|sobrar|sobrando|resta|tenho(?: sobrando| disponivel| livre| para gastar| de sobra)?)${MONTH}`,
     `posso gastar (?:quanto|mais|hoje)${MONTH}`,
+    `(?:eu )?(?:posso|da para|daria para|consigo) gastar(?: (?:dinheiro|alguma coisa|um pouco|mais um pouco))?${MONTH}`,
     `(?:quanto|o que) (?:posso|da para|consigo) gastar(?: com .{1,30}?)?(?:${MONTH}|${WHEN})`,
     `(?:posso|da para|consigo) (?:sair|viajar|comer fora|jantar fora|almocar fora|beber|curtir|ir (?:a|ao|no|na|para) .{2,20}?|pedir (?:um |uma )?(?:ifood|pizza|lanche|delivery|comida|hamburguer|acai))${WHEN}`,
   ]],
@@ -232,6 +233,7 @@ const PHRASES = [
 ].map(([command, patterns]) => [command, patterns.map((pattern) => new RegExp(`^(?:${pattern})$`))]);
 
 const LUMP = new RegExp(`^(?:tenho|sobrou|sobraram|recebi|ganhei|estou com|juntei|guardei)? ?(?:o que (?:faco|fazer) com )?(?:uns )?(${MONEY_TEXT})(?: reais)?(?: guardad[oa]s?| parad[oa]s?| aqui| sobrando)?(?: (?:e )?(?:onde|o que|como)(?: e que)?(?: (?:e melhor|devo|posso))? (?:coloc\\w+|invest\\w+|invisto|aplic\\w+|deix\\w+|guard\\w+|faco|fazer|faz)(?: com (?:isso|ele|esse dinheiro))?)?$`, 'i');
+const LEFT_OVER = new RegExp(`^(?:me )?sobr(?:ou|aram)(?: para mim)? (?:uns )?(${MONEY_TEXT})(?: reais)?(?: (?:esse|este|nesse|neste|desse|do|da|no|na) .{1,20})?$`, 'i');
 const ASKS_WHERE = /\b(?:onde|o que (?:faco|fazer)|como (?:invisto|aplico|investir))\b/;
 const SPENT_ON = new RegExp(`^quanto (?:gasto|estou gastando|ando gastando|costumo gastar) (?:com|em|de|no|na) (.{2,30}?)${MONTH}$`);
 const TOO_MUCH_ON = /^(?:estou |ando )?(?:gastando|gasto|gastei) (?:muito|demais|bastante) (?:com|em|no|na|de) (\D{2,30})$/;
@@ -243,7 +245,8 @@ const PAID_FOR = /^quanto (?:pago|custa|e|esta|gasto|vem)(?: d?[ea]| no| na| o| 
 const PRICE_UP = /^(?:minha |meu |o |a )?(.{2,25}?) (?:aumentou|subiu|ficou mais car[ao])(?: de preco)?$/;
 const WANTS = '(?:posso|consigo|devo|vou|vamos|da para|daria para|vale(?: mais)? a pena|compensa|(?:e )?melhor|cabe|quero|queria|gostaria de|pretendo|penso em|pensando em|estou pensando em|estou querendo|se)';
 const INSTALLMENTS = new RegExp(`^(?:e )?(?:${WANTS}\\b.*\\b(?:comprar|parcelar|pagar|financiar|pegar|fazer)\\b|cabe\\b)`);
-const TOTAL_FIRST = new RegExp(`(?<![\\d.,])(${MONEY_TEXT})(?: reais)?\\b.*?\\b(?:em|de|por) (\\d{1,2}) ?(?:x|vezes|parcelas)\\b`, 'i');
+// Em "iphone 15 de 5000 em 10x", o preço é o número que vem logo antes das vezes.
+const TOTALS_FIRST = ['', '\\b.*?'].map((between) => new RegExp(`(?<![\\d.,])(${MONEY_TEXT})(?: reais)?${between} (?:em|de|por) (\\d{1,2}) ?(?:x|vezes|parcelas)\\b`, 'i'));
 const EACH_FIRST = new RegExp(`(?<![\\d.,])(\\d{1,2}) ?(?:x|vezes|parcelas) de (${MONEY_TEXT})`, 'i');
 // "Simular 1200 em 6x" e "simular tv de 1200 em 6x".
 const SIMULATES = /^(?:simul(?:ar?|e)|faz(?:er)? (?:um|uma) simulacao de) (?!compra (?:r\$ ?)?\d)/;
@@ -286,7 +289,7 @@ function installmentQuestion(plain) {
   const cash = atOnce && parsePositiveMoney(atOnce[1] || atOnce[2]);
   const text = atOnce ? plain.replace(atOnce[0], ' ') : plain;
   const each = text.match(EACH_FIRST);
-  const total = !each && text.match(TOTAL_FIRST);
+  const total = !each && TOTALS_FIRST.map((pattern) => text.match(pattern)).find(Boolean);
   const count = Number(each ? each[1] : total?.[2]);
   const value = each ? parsePositiveMoney(each[2]) * count : total && parsePositiveMoney(total[1]);
   const later = /\b(?:mes que vem|proximo mes)\b/.test(text) ? ' mês que vem' : '';
@@ -308,8 +311,10 @@ function limitIn(plain) {
 function questionWithData(plain) {
   const lump = ASKS_WHERE.test(plain) && plain.match(LUMP);
 
-  if (lump) {
-    return `tenho ${lump[1]} para investir`;
+  const [, amount] = lump || plain.match(LEFT_OVER) || [];
+
+  if (amount) {
+    return `tenho ${amount} para investir`;
   }
 
   const limit = limitIn(plain);
@@ -341,6 +346,10 @@ function questionWithData(plain) {
   return spentOn ? `quanto gastei com ${spentOn} esse mês?` : installmentQuestion(plain);
 }
 
+// "Fiz um pix de 50 pro João" conta o mesmo que "transferi 50 pro João", que os outros serviços entendem.
+const BY_TRANSFER = new RegExp(`^((?:(?:eu|hoje|ontem|j[aá]) )*)(?:fiz|mandei|enviei) (?:uma? )?(?:pix|ted|doc|transfer[eê]ncia|dep[oó]sito) (?:de |no valor de )?(${MONEY_TEXT})(?: reais)? (?=(?:para|pr[ao]|n[oa]) )`, 'iu');
+const SET_ASIDE = new RegExp(`^(?:coloquei|botei|deixei) (?:uns )?(${MONEY_TEXT})(?: reais)? de lado$`, 'i');
+
 // O comando que responde uma pergunta feita do jeito que a pessoa fala, ou null.
 function everydayCommand(text) {
   const typed = String(text || '').trim();
@@ -353,11 +362,21 @@ function everydayCommand(text) {
     return 'oi';
   }
 
+  if (BY_TRANSFER.test(typed)) {
+    return typed.replace(BY_TRANSFER, '$1transferi $2 ');
+  }
+
   const plain = plainWords(typed);
   const topic = topicOf(plain);
 
   if (topic) {
     return topic;
+  }
+
+  const [, aside] = plain.match(SET_ASIDE) || [];
+
+  if (aside) {
+    return `guardei ${aside}`;
   }
 
   const earning = SAVE_EARNING.map((pattern) => plain.match(pattern)).find(Boolean);

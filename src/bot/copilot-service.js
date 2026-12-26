@@ -7,25 +7,27 @@ const { createSelicClient } = require('../research/selic-client');
 const { createAnnualExpenseService } = require('./annual-expense-service');
 const { createBankSyncService } = require('./bank-sync-service');
 const { createCategoryLearningService } = require('./category-learning-service');
-const { VALUE_SLOT } = require('./command-builder');
 const { createCorrectionService } = require('./correction-service');
 const { createDebtsView } = require('./debts-view');
+const { everydayCommand } = require('./everyday-phrases');
 const { createExpenseGuard } = require('./expense-guard');
 const { createFinanceData } = require('./finance-data');
-const { formatShort, normalizedCommand, plainValue, toCents } = require('./finance-utils');
+const { formatShort, normalizedCommand, toCents } = require('./finance-utils');
 const { createFreeBalanceService, moneyLine } = require('./free-balance-service');
 const { createGoalService } = require('./goal-service');
-const { parseAmountAnswer } = require('./goals');
+const { createIncompleteRequests, readInstallments } = require('./incomplete-request');
 const { createInvestmentGuideService } = require('./investment-guide-service');
 const { createInvoiceImportService } = require('./invoice-import-service');
 const { asksUndo } = require('./last-record');
 const { createLastRecordService } = require('./last-record-service');
 const { createMerchantRulesService } = require('./merchant-rules-service');
+const { FRIEND_SLOT, fillCommand } = require('./missing-piece');
 const { createMoneyFacts } = require('./money-facts');
 const { createMoneySituation } = require('./money-situation');
 const { createMonthlyBills } = require('./monthly-bills');
 const { createNotifier } = require('./notifier');
 const { createOpenQuestion, questionOf } = require('./open-question');
+const { ownTransferReply } = require('./own-transfer');
 const { createPanelService } = require('./panel-service');
 const { createPurchaseSimulation } = require('./purchase-simulation');
 const { createReviewService, isReviewCommand, isUndoReviewCommand } = require('./review-service');
@@ -46,16 +48,8 @@ const PENDING_TYPE = 'copiloto';
 const PENDING_MINUTES = 30;
 const OPTION = /^(?:(?:e |a |o )?(?:opcao |numero )?([1-9])|(?:a |o )?(primeir[oa]|segund[oa]|terceir[oa]))$/;
 const CANCEL_CSV = /^cancel(?:ar?|e) (?:a |essa )?fatura$/;
-const SAVED_ALONE = /^(?:guardei|economizei|poupei|juntei)(?: (?:um |uma )?(?:dinheir\w+|pouco|grana|valor|algo))?$/;
 // Nestas perguntas o "não" também grava: a fatura vira gasto, as compras ficam separadas, a pessoa não tem dívida.
 const NO_SAVES = new Set(['fatura_manual', 'investir', 'revisar']);
-// Uma palavra só: falta o valor e o resto.
-const ALONE = [
-  [/^(?:gastei|comprei|paguei|gasto|nov[oa] (?:gasto|compra|despesa)|(?:anot|registr|lanc)(?:ar|a|e)(?: (?:um |uma )?(?:gasto|compra|despesa|conta|coisa))?|(?:adicion|cadastr)(?:ar|a|e) (?:um |uma )?(?:gasto|compra|despesa)|inclu(?:ir|i|a) (?:um |uma )?(?:gasto|compra|despesa)|(?:gastei|comprei|paguei) (?:um |uma )?(?:gasto|compra|conta|coisa))$/, 'Quanto foi, e com o quê? Exemplo: *50 no mercado*.'],
-  [/^(?:recebi|ganhei|entrou|caiu)(?: (?:um )?(?:dinheiro|pix|deposito))?$/, 'Quanto entrou? Exemplo: *recebi 500 de freela*.\nSe foi o salário, conte assim: *recebo 3000 todo dia 5*.'],
-  [/^(?:r\$ ?)?\d[\d.,]*(?: mil)?(?: reais)? (?:todo (?:santo )?dia \d{1,2}|(?:todo|por|ao|cada) mes|mensa(?:l|is))$/,
-    'Esse valor é o seu salário ou uma conta?\n• Salário: *recebo 3000 todo dia 5*\n• Conta: *aluguel 900 todo dia 10*'],
-];
 
 // Conduz as conversas de várias etapas do assistente financeiro: conciliação,
 // revisão, fechamento e o que ele aprende. Sessão guarda só a pergunta em aberto.
@@ -67,6 +61,7 @@ function createCopilotService({
   fetchImpl,
   firebaseOps,
   getSession,
+  loadFriends = async () => [],
   logger = console,
   notificationSender,
   now = () => new Date(),
@@ -136,8 +131,10 @@ function createCopilotService({
   const debts = createDebtsView({ canRegister: features.advisor === true, dateUtils, financeData, now });
   const bills = createMonthlyBills({ dateUtils, financeData, now, register: runElsewhere });
   const suggestions = createSuggestions({ canSpend: balances.process, dateUtils, now });
+  const canCharge = features.splits === true && features.friends === true;
+  const incomplete = createIncompleteRequests({ canCharge, financeData, loadFriends });
   const upcoming = createUpcomingBills({
-    balances, canCharge: features.splits === true && features.friends === true, dateUtils, financeData,
+    balances, canCharge, dateUtils, financeData,
     forgetInvoice: async (session, phone, card) => await toldInvoices.forget(session, phone, card) || await expenseGuard.askUnpaid(session, card),
     limitFor: bills.limitFor, now, register: runElsewhere, tellInvoice: toldInvoices.tellBill,
   });
@@ -231,26 +228,28 @@ function createCopilotService({
 
       return await runCommand(phone, session, comando);
     },
-    // Falta só o valor: a resposta completa o comando que o bot já montou.
-    async valor(phone, session, { comando }, { no, text }) {
+    // Falta um pedaço, como o valor ou a pessoa: a resposta completa o comando que o bot já montou.
+    async valor(phone, session, { comando, validadeMin }, { no, text }) {
       if (no) {
         return { clear: true, message: 'Tudo bem, não mudei nada.' };
       }
 
-      const answer = parseAmountAnswer(text, dateUtils.todayIso(now()));
+      const friends = comando.includes(FRIEND_SLOT) ? await loadFriends(session) : [];
+      const { command, message, question } = fillCommand(comando, text, { friends, today: dateUtils.todayIso(now()) }) || {};
 
-      if (!answer) {
-        return null;
+      if (!command) {
+        return message || null;
       }
 
-      await writePending(phone, session, null);
-
-      const command = comando.replace(VALUE_SLOT, plainValue(answer.valor));
+      if (question) {
+        return { message: question, pending: { acao: 'valor', comando: command, ...(validadeMin ? { validadeMin } : {}) } };
+      }
 
       // Se depois vier "na verdade é 350", o que muda é o comando, não o número solto.
       Object.assign(getContext() || {}, { relido: command });
 
-      return await runCommand(phone, session, command);
+      // "Posso comprar celular de 1500 em 10x?" ainda precisa virar uma simulação.
+      return { again: everydayCommand(command) || command, clear: true };
     },
     // Saídas numeradas: cada uma roda um comando ou anota um gasto. Com uma só, basta o SIM.
     async opcao(phone, session, { opcoes }, { no, text, yes }) {
@@ -370,6 +369,8 @@ function createCopilotService({
     (session, phone, text) => (features.webPanel === true ? panelAccess.process(session, phone, text) : null),
     (session, phone, text) => categories.process(session, text),
     (session, phone, text) => bills.process(session, text),
+    (session, phone, text) => ownTransferReply(text),
+    (session, phone, text) => incomplete.process(session, text),
     (session, phone, text) => suggestions.process(session, phone, text),
     (session, phone, text) => upcoming.talk(session, phone, text),
   ];
@@ -455,19 +456,25 @@ function createCopilotService({
       : null;
   }
 
+  // Ninguém entendeu a frase: pode ser um pedido pela metade.
   async function askMissing(session, text) {
-    const command = normalizedCommand(text);
-    const [, reply] = ALONE.find(([pattern]) => pattern.test(command)) || [];
-
-    if (SAVED_ALONE.test(command) && hasValidAccessSession(session)) {
-      return await suggest(session, { message: 'Boa! 👏 Quanto você guardou?', template: `guardei ${VALUE_SLOT}` });
-    }
-
     const known = parsearGastoIncompleto(text, dateUtils.todayIso(now()));
     // Um número sem mais nada pode ser a resposta da pergunta que ainda está aberta.
     const isAnswer = known?.solto && hasOpenQuestion(session, now());
 
-    return reply || await askUpcoming(session, text) || await askExpense(session, isAnswer ? null : known);
+    return await askToFinish(session, async () => await incomplete.finish(session, text) || await corrections.askNewValue(session, text)) ||
+      await askUpcoming(session, text) || await askExpense(session, isAnswer ? null : known);
+  }
+
+  async function askToFinish(session, read) {
+    return hasValidAccessSession(session)
+      ? await inOrder(sessionTag(session), async () => await respond(session.phone, session, await read()))
+      : null;
+  }
+
+  // "Comprei um celular em 10x", sem o total.
+  async function askInstallments(session, text) {
+    return await askToFinish(session, () => readInstallments(text));
   }
 
   // "Aluguel 900 dia 28", dito antes do dia 28: ainda não é gasto, mas o dinheiro já pode ficar separado.
@@ -569,6 +576,7 @@ function createCopilotService({
     askAfterPaying,
     askExpense,
     askIncome,
+    askInstallments,
     askMissing,
     askUnclear,
     askUpcoming,

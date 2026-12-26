@@ -4,6 +4,7 @@ const { addMonthsIso, computeCycle, validDay } = require('./card-cycle');
 const { readCardTalk } = require('./card-talk');
 const { formatDateBr, normalizedCommand } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
+const { DAY_SLOT } = require('./missing-piece');
 const { titleCase } = require('./text-utils');
 const { sessionTag, userPath } = require('./user-data');
 
@@ -39,14 +40,16 @@ function cleanCardName(raw) {
 function parseCardCommand(text) {
   const original = String(text || '').trim();
   const command = normalizedCommand(original);
-  let match = command.match(/^(?:adicionar|cadastrar|novo|nova|criar|registrar)\s+cartao(?:\s+de\s+credito)?\s+(.+)$/);
+  let match = command.match(/^(?:adicionar|cadastrar|novo|nova|criar|registrar)\s+(?:(?:um|o|meu)\s+)?cartao(?:\s+de\s+credito)?(?:\s+(.+))?$/);
 
   if (match) {
+    const [, details = ''] = match;
+
     return {
       action: 'add',
-      closingDay: extractDay(match[1], 'fecha|fechamento|fecha a fatura'),
-      dueDay: extractDay(match[1], 'vence|vencimento'),
-      name: titleCase(cleanCardName(match[1])),
+      closingDay: extractDay(details, 'fecha|fechamento|fecha a fatura'),
+      dueDay: extractDay(details, 'vence|vencimento'),
+      name: titleCase(cleanCardName(details)),
       sensitive: hasSensitiveCardData(original),
     };
   }
@@ -151,11 +154,14 @@ function createCardService({
     }
 
     if (!command.name || command.name.length < 2) {
-      return 'Informe um apelido para o cartão. Exemplo: adicionar cartão Nubank fecha dia 3 vence dia 10';
+      return 'Qual é o nome do cartão, e que dia ele vence? Responda assim: *Nubank vence dia 10*.';
     }
 
     if (!command.dueDay) {
-      return `Qual o dia de vencimento do ${command.name}? Exemplo: adicionar cartão ${command.name} fecha dia 3 vence dia 10`;
+      return {
+        message: `Que dia vence a fatura do *${command.name}*? Responda só o dia, como *10*.`,
+        template: `adicionar cartão ${command.name}${command.closingDay ? ` fecha dia ${command.closingDay}` : ''} vence dia ${DAY_SLOT}`,
+      };
     }
 
     const cards = await listCards(tag);

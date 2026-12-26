@@ -80,14 +80,20 @@ function createSplitService({
       return null;
     }
 
+    // "Dividi dia 28", dito no dia 25, é do mês passado. "Dividir dia 28" ainda não tem data: fica hoje.
+    const date = when.date && (!when.ahead || ALREADY_SPLIT.test(text)) ? when.date : today();
+
+    if (parsed.template) {
+      return { message: parsed.error, template: `${parsed.template}${date === today() ? '' : ` dia ${formatDateBr(date).slice(0, 5)}`}` };
+    }
+
     if (parsed.error || parsed.ambiguity) {
       return parsed.error || parsed.ambiguity;
     }
 
     const draft = {
       ...parsed.draft,
-      // "Dividi dia 28", dito no dia 25, é do mês passado. "Dividir dia 28" ainda não tem data: fica hoje.
-      date: when.date && (!when.ahead || ALREADY_SPLIT.test(text)) ? when.date : today(),
+      date,
       installmentMode: parsed.draft.installments ? null : 'unica',
     };
 
