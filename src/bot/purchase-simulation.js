@@ -36,7 +36,7 @@ const sumCents = (items) => items.reduce((total, { cents }) => total + cents, 0)
 const lowest = (rows, valueOf) => rows.reduce((found, row) => (found && valueOf(found) <= valueOf(row) ? found : row), null);
 
 function parsePurchaseSimulation(text) {
-  const command = normalizedCommand(text);
+  const command = normalizedCommand(text).replace(/(\d) reais\b/g, '$1');
   if (!PREFIX.test(command)) return null;
   const match = command.match(PATTERN);
   // Com o nome do produto, a frase ainda vai ser traduzida para este comando.

@@ -79,7 +79,7 @@ function nameOf(value) {
 
 // O nome e o valor, com vazio e null no que faltar. `isPlan` diz que a frase já falou em pagar ou gastar.
 function nameAndValue(body, isPlan) {
-  const said = body.replace(/(\d) (?:ao|[aà]|aos|[aà]s) (?=\p{L})/iu, '$1 para ');
+  const said = body.replace(/(\d(?: reais)?) (?:ao|[aà]|aos|[aà]s) (?=\p{L})/iu, '$1 para ');
   const [, alone] = said.match(ONLY_VALUE) || [];
 
   if (COUNT.test(said) || HOUR.test(said)) {
@@ -253,7 +253,7 @@ const ADD = /^(?:(?:nov[ao]s?|(?:anot|adicion|cadastr|registr|cri|coloc|inclu|ma
 const SET_ASIDE = /^(?:(?:eu )?(?:quero|queria|vou|preciso|pode|j[aá]) )?(separ(?:ar|a|e|ei|ando)|reserv(?:ar|a|e|ei|ando)|guard(?:ar|a|e|ei|ando)|deix(?:ar|a|e|ei)) (.+)$/i;
 const ASIDE = /\s*\b(?:separad|reservad|guardad)[oa]s?\b/i;
 // "Reserva hotel 300" e "reservei 300 no hotel" são a compra de uma hospedagem.
-const ASIDE_START = new RegExp(`^(?:(?:${MONEY_TEXT})(?: reais)?(?! n[oa] )(?=\\s|$)|(?:(?:um |o )?dinheiro )?(?:para|pra|pro) )`, 'i');
+const ASIDE_START = new RegExp(`^(?:(?:${MONEY_TEXT})(?!(?: reais)? n[oa] )(?=\\s|$)|(?:(?:um |o )?dinheiro )?(?:para|pra|pro) )`, 'i');
 const REMOVE = /^(?:(?:pode|quero|vou) )?(?:apagar?|apague|remover?|remova|excluir?|exclua|deletar?|delete|tirar?|tire|cancelar?|cancele|desmarcar?|desmarque) (?:(?:as?|os?|ess[ae]|aquel[ae]|minhas?|meus?) )?(?:(contas?)( (?:a|para|pra) pagar| avulsas?)?(?: d[eoa])?(?= |$) ?)?(.*)$/;
 // "Apagar meta viagem" e "remover cartão Nubank" têm o próprio comando.
 const OTHER_THING = /^(?:(?:d[aeo]s?|[oa]s?|minhas?|meus?) )*(?:metas?|cart(?:ao|oes)|categorias?|regras?|amig\w+|alertas?|limites?|gastos?|compras?|fixos?|assinaturas?|cobrancas?|divis(?:ao|oes)|despesas?|parcelas?|salarios?|renda|orcamentos?|ac(?:ao|oes)|dados|historico|ultim[oa]s?|tudo|tod[oa]s?)\b/;

@@ -21,7 +21,7 @@ const { createAccountService } = require('./bot/account-service');
 const { isPlanCommand } = require('./bot/advisor-service');
 const { createAlertService } = require('./bot/alert-service');
 const { createAiMediaService } = require('./bot/ai-media-service');
-const { plainAmounts } = require('./bot/amount-text');
+const { saidAmounts } = require('./bot/amount-text');
 const { createAssistantService } = require('./bot/assistant-service');
 const { readCardTalk } = require('./bot/card-talk');
 const { createChargeService } = require('./bot/charge-service');
@@ -51,7 +51,7 @@ const { hasOpenQuestion } = require('./bot/user-data');
 const { createWatchlistService } = require('./bot/watchlist-service');
 const { createWeeklyReportPreferencesService } = require('./bot/weekly-report-preferences-service');
 const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/weekly-report-service');
-const { isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, soundsLikeTalk } = require('./expense-parser');
+const { isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, pedidosJuntos, soundsLikeTalk } = require('./expense-parser');
 const { createIdempotencyStore } = require('./services/idempotency-store');
 const { createTransactionStore } = require('./services/transaction-store');
 const {
@@ -99,6 +99,7 @@ const TAG_ACCOUNT_REQUIRED_MESSAGE = 'Para usar o SalvaMoney, crie sua conta pel
 const INSTALLMENT_HELP = 'Para anotar um parcelamento, me diga o valor total e em quantas vezes. Exemplo: *comprei TV 1200 em 12x*.';
 const MAX_EXPENSES_PER_MESSAGE = 15;
 const MAX_ROUNDS = 2;
+const MAX_REQUESTS_PER_MESSAGE = 5;
 const DUPLICATE_MESSAGE_REPLY = '✅ Essa mensagem já foi registrada antes. Nada foi duplicado.';
 const NOTHING_TO_CANCEL = 'Não há nenhuma pergunta em aberto para cancelar.\nPara voltar atrás no que você acabou de anotar, envie *desfazer*.';
 const AI_DISABLED_MEDIA_MESSAGE = 'Você desativou a IA, e áudio/imagem precisam dela. Envie em texto (ex.: mercado 45,90) ou reative com: ativar IA';
@@ -634,7 +635,7 @@ function createBotService({
   // Chave idempotente por mensagem do WhatsApp: um retry do webhook (mesmo após
   // reinício do processo) não duplica o gasto.
   async function withMessageIdempotency(session, tipo, execute) {
-    const messageId = getContext()?.messageId;
+    const { messageId, parte = '' } = getContext() || {};
     const tag = normalizeAccessTag(session?.tag || session?.user);
 
     if (!idempotencyStore || !messageId || !tag) {
@@ -643,7 +644,7 @@ function createBotService({
 
     const { duplicate, result } = await idempotencyStore.run({
       execute,
-      key: `msg:${messageId}:${tipo}`,
+      key: `msg:${messageId}:${tipo}${parte && `:${parte}`}`,
       scope: tag,
       tipo,
     });
@@ -1061,9 +1062,42 @@ function createBotService({
     return duplicate ? DUPLICATE_MESSAGE_REPLY : result;
   }
 
+  // "Recebi 3000 e paguei 900 de aluguel": atende um pedido de cada vez, como se fossem duas mensagens.
+  // Se um deles abrir uma pergunta, os outros esperam, para a resposta não ir para a pergunta errada.
+  async function processarPedidos(phone, pedidos, options) {
+    if (pedidos.length > MAX_REQUESTS_PER_MESSAGE) {
+      return `Mande até ${MAX_REQUESTS_PER_MESSAGE} pedidos por mensagem, para eu não me confundir.`;
+    }
+
+    const perguntaAtual = async () => (await getSession(phone))?.pendingAction?.expiresAt;
+    const antes = await perguntaAtual();
+    const respostas = [];
+
+    for (const [index, pedido] of pedidos.entries()) {
+      Object.assign(getContext() || {}, { parte: index + 1 });
+
+      try {
+        respostas.push(`➡️ *${pedido}*\n${await processarMensagemInterna(phone, pedido, null, { ...options, isPart: true })}`);
+      } catch (err) {
+        console.error('Erro ao atender um dos pedidos da mensagem:', errorSummary(err));
+        respostas.push(`➡️ *${pedido}*\nNão consegui agora. Tente mandar só esse de novo.`);
+      }
+
+      const faltam = pedidos.slice(index + 1);
+      const pergunta = faltam.length ? await perguntaAtual() : null;
+
+      if (pergunta && pergunta !== antes) {
+        respostas.push(`Depois de responder, mande também:\n${faltam.map((falta) => `*${falta}*`).join('\n')}`);
+        break;
+      }
+    }
+
+    return respostas.join('\n\n');
+  }
+
   async function processarMensagemInterna(phone, texto, mediaInfo = null, options = {}) {
     let sessao = await getSession(phone);
-    const typed = withoutCourtesy(plainAmounts(String(texto || '').trim()));
+    const typed = withoutCourtesy(saidAmounts(String(texto || '').trim()));
     // "Me ajuda a organizar meu dinheiro" já é um comando quando o plano financeiro está ligado.
     // E "quando fecha o nubank?" é respondida pelo cartão cadastrado.
     const about = features.cards ? readCardTalk(typed, todayIso()) : null;
@@ -1142,6 +1176,12 @@ function createBotService({
     }
 
     if (reread) return reread.message;
+
+    const pedidos = options.understood || options.isPart || !hasValidAccessSession(sessao) ? null : pedidosJuntos(msg);
+
+    if (pedidos) {
+      return await processarPedidos(phone, pedidos, options);
+    }
 
     const respostaCopiloto = await copilot.process(phone, sessao, msg);
 
@@ -1426,6 +1466,12 @@ ${SITE_URL}`;
     }
 
     // ── PARCELAMENTO ──
+    const duvida = options.understood ? null : await copilot.askUnclear(sessaoComPhone, msg);
+
+    if (duvida) {
+      return duvida;
+    }
+
     if (isParcelamento(msg)) {
       const parcela = parsearParcelamento(msg, todayIso());
 

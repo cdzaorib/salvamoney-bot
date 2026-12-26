@@ -266,7 +266,7 @@ const PAIRS = [
 ];
 
 const LEAVE_DEBT = '(?:sair d[aeo]s? (?:dividas?|rotativo|cheque especial)|(?:pagar|quitar|negociar|renegociar|resolver)(?: as?| minhas?)? dividas?|limpar (?:o )?(?:meu )?nome)';
-const INVOICE = '(?:(?:as?|os?|minhas?|meu|d[aeo]) )*(?:faturas?|cartao)(?: (?:de credito|toda|tudo|inteir[ao]|total|completa|(?:d?esse|d?este|do) mes|do cartao))*(?: de (?:r\\$ ?)?\\d[\\d.,]*)?(?: (?:toda|tudo|inteir[ao]))?';
+const INVOICE = '(?:(?:as?|os?|minhas?|meu|d[aeo]) )*(?:faturas?|cartao)(?: (?:de credito|toda|tudo|inteir[ao]|total|completa|(?:d?esse|d?este|do) mes|do cartao))*(?: de (?:r\\$ ?)?\\d[\\d.,]*(?: reais)?)?(?: (?:toda|tudo|inteir[ao]))?';
 const IN_PARTS = 'em \\d{1,2} ?(?:x|vezes|parcelas)';
 const SHOULD = '(?:(?:eu )?(?:devo|posso|da para|quero|queria|vou|preciso|consigo|como|e (?:bom|ruim|melhor)|vale a pena|compensa)(?: posso| faco para)? )?';
 const CHOICES = [

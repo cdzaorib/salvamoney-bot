@@ -51,7 +51,8 @@ function isDeleteCommand(message) {
 }
 
 function isParcelamento(message) {
-  return /parcelei|parcelad[oa]|\bem\s+\d+\s*(?:x|vezes|parcelas)\b|\b\d+\s*x\s+de\b/i.test(message);
+  // "2x pizza 40" são duas pizzas. "Geladeira 2500 10x" e "seguro 12x 150" são parcelas.
+  return /parcelei|parcelad[oa]|\bem\s+\d+\s*(?:x|vezes|parcelas)\b|\b\d+\s*(?:x|vezes|parcelas)\s+de\s+(?:r\$\s*)?\d|\b\d+\s*x\s+(?:de\b|sem juros|(?:r\$\s*)?\d)|\d(?:\s+reais)?\s+\d+\s*x$/i.test(message);
 }
 
 // "Parcelei em 3x" sem o valor: vale perguntar. "Dá pra comprar em 10x?" é outra conversa.

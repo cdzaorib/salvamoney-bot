@@ -36,6 +36,7 @@ const { createSpendingView } = require('./spending-view');
 const { createSubscriptionService } = require('./subscription-service');
 const { SIM, createSuggestions } = require('./suggestions');
 const { createToldInvoiceService } = require('./told-invoice-service');
+const { askInReais, readUnclear } = require('./unclear-expense');
 const { createUpcomingBills } = require('./upcoming-bill-service');
 const { createUserDataStore, hasOpenQuestion, hasValidAccessSession, sessionTag } = require('./user-data');
 const { saysNeverMind } = require('./value-fix');
@@ -297,7 +298,11 @@ function createCopilotService({
 
       const completed = expenseGuard.completeExpense(pending, answer.text, answer);
 
-      return completed?.expense ? { ...completed, clear: true } : completed;
+      if (completed?.again) {
+        Object.assign(getContext() || {}, { relido: completed.again });
+      }
+
+      return completed?.expense || completed?.again ? { ...completed, clear: true } : completed;
     },
     guardar: async (phone, session, pending, answer) => await savings.reply(session, pending, answer),
     investir: async (phone, session, pending, answer) => await investments.reply(session, pending, answer),
@@ -337,6 +342,7 @@ function createCopilotService({
   }
 
   const handlers = [
+    (session, phone, text) => askInReais(text, dateUtils.todayIso(now())),
     (session, phone, text) => lastRecord.process(session, phone, text),
     (session, phone, text) => corrections.process(session, phone, text),
     (session, phone, text) => {
@@ -442,6 +448,13 @@ function createCopilotService({
       : null;
   }
 
+  // Uma frase com duas leituras ou dois pedidos: pergunta em vez de escolher.
+  async function askUnclear(session, text) {
+    return hasValidAccessSession(session)
+      ? await inOrder(sessionTag(session), async () => await respond(session.phone, session, readUnclear(text, dateUtils.todayIso(now()))))
+      : null;
+  }
+
   async function askMissing(session, text) {
     const command = normalizedCommand(text);
     const [, reply] = ALONE.find(([pattern]) => pattern.test(command)) || [];
@@ -450,7 +463,11 @@ function createCopilotService({
       return await suggest(session, { message: 'Boa! 👏 Quanto você guardou?', template: `guardei ${VALUE_SLOT}` });
     }
 
-    return reply || await askUpcoming(session, text) || await askExpense(session, parsearGastoIncompleto(text, dateUtils.todayIso(now())));
+    const known = parsearGastoIncompleto(text, dateUtils.todayIso(now()));
+    // Um número sem mais nada pode ser a resposta da pergunta que ainda está aberta.
+    const isAnswer = known?.solto && hasOpenQuestion(session, now());
+
+    return reply || await askUpcoming(session, text) || await askExpense(session, isAnswer ? null : known);
   }
 
   // "Aluguel 900 dia 28", dito antes do dia 28: ainda não é gasto, mas o dinheiro já pode ficar separado.
@@ -553,6 +570,7 @@ function createCopilotService({
     askExpense,
     askIncome,
     askMissing,
+    askUnclear,
     askUpcoming,
     beforeExpense,
     confirmExpense,

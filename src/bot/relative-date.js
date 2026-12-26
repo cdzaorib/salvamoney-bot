@@ -102,7 +102,7 @@ const PERIODS = [
   [/\b(?:n|pr)?o (?:fim|final) d(?:o|este|esse) (mes|ano)\b/, ([, unit], today) => ({ due: unit === 'mes' ? monthEnd(today, 0) : `${today.slice(0, 4)}-12-31` })],
   [/\bno (?:comeco|inicio) d(?:o|este|esse) mes\b/, (_, today) => ({ date: `${today.slice(0, 8)}${String(Math.min(EARLY_IN_MONTH, Number(today.slice(8)))).padStart(2, '0')}` })],
   // "Em janeiro" ou, logo depois do valor, só "janeiro": "IPVA 1800 janeiro".
-  [new RegExp(`(?:\\b(?:em|no mes de|durante) |(?<=\\d ))${MONTH}(?: (?:de |do ano de )?(\\d{4})| do ano (passado|que vem)| d?(?:este|esse) ano)?(?=$|[\\s,.!])`), monthOf],
+  [new RegExp(`(?:\\b(?:em|no mes de|durante) |(?<=\\d (?:reais )?))${MONTH}(?: (?:de |do ano de )?(\\d{4})| do ano (passado|que vem)| d?(?:este|esse) ano)?(?=$|[\\s,.!])`), monthOf],
   [/\b(?:n?(?:este|esse)|no) mes\b(?! de\b)/, (_, today) => ({ date: today })],
 ];
 

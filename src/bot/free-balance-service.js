@@ -79,7 +79,7 @@ function parseFreeBalanceCommand(text) {
     return { action: INVOICE.test(command) ? 'invoice' : 'bills' };
   }
 
-  const [, now, extras, saving] = command.match(WITH_BALANCE) || [];
+  const [, now, extras, saving] = command.replace(/ reais\b/g, '').match(WITH_BALANCE) || [];
 
   if (now) {
     return {

@@ -35,7 +35,7 @@ const SALARY_COMMAND = new RegExp(
 );
 
 function payrollReply(text, year) {
-  const command = String(text || '').trim().normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ');
+  const command = String(text || '').trim().normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+reais\b/gi, '').replace(/\s+/g, ' ');
   if (!/^salario liquido(?: |$)/i.test(command)) return null;
 
   const match = command.match(SALARY_COMMAND);

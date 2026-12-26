@@ -2,6 +2,9 @@
 
 const { daysBetween, isBankName } = require('./bank/classify');
 const { isBillName, isMonthlyName } = require('./bot/bill-names');
+const { detectarCategoria } = require('./bot/categories');
+const { RIDE_99, readPairs } = require('./bot/expense-pairs');
+const { readForeign } = require('./bot/foreign-amount');
 const { takeWhen } = require('./bot/relative-date');
 const { normalizeText } = require('./bot/text-utils');
 
@@ -16,7 +19,8 @@ function parseMoney(raw) {
 
   let n = c;
 
-  if (/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(c)) {
+  // Aqui o ponto separa o milhar: "1.200" são mil e duzentos. Em "12.50", ele separa os centavos.
+  if (/^[1-9]\d{0,2}(?:\.\d{3})+(?:,\d{1,2})?$/.test(c)) {
     n = c.replace(/\./g, '').replace(',', '.');
   } else if (c.includes(',') && !c.includes('.')) {
     n = c.replace(',', '.');
@@ -28,7 +32,8 @@ function parseMoney(raw) {
 }
 
 const MONEY = '(?:R\\$\\s*)?\\d{1,3}(?:\\.\\d{3})*(?:[,.]\\d{1,2})?|(?:R\\$\\s*)?\\d+(?:[,.]\\d{1,2})?';
-const OPENING = /^(?:(?:eu|e|j[aá]|tamb[eé]m|ent[aã]o|a[ií]|agora|olha|opa|oi|acabei de|acabo de|ops+|epa|eita|ih+|xi+|vish|putz|poxa|desculp[ae]|perd[aã]o|ali[aá]s|n[aã]o(?=,))[,:!.]*\s+)+/i;
+// O traço também abre a frase: "- mercado 50" vem de uma lista, e "-50 mercado" diz que o dinheiro saiu.
+const OPENING = /^(?:[-–—•*]\s*(?=\S))?(?:(?:eu|e|j[aá]|tamb[eé]m|ent[aã]o|a[ií]|agora|olha|opa|oi|acabei de|acabo de|ops+|epa|eita|ih+|xi+|vish|putz|poxa|desculp[ae]|perd[aã]o|ali[aá]s|n[aã]o(?=,))[,:!.]*\s+)*/i;
 const PLACE = '(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[aoô]|para)';
 // "Adicionar uber 20", "coloca 20 de uber aí" e "novo gasto: uber 20" pedem a anotação: o verbo não é parte do nome.
 const NOTE = `(?:${[
@@ -72,7 +77,7 @@ const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:
   'separ(?:ar?|e|ei|ando)', 'reserv(?:ar|e|ei|ando)', 'agend(?:ar|e|ei|ando)', '(?:agenda|marquei) (?:[oa] |uma? )?(?:dentista|consulta|medic[oa]|exames?|pagamento|boleto|conta)',
   'emprestei', 'joguei', 'botei', 'coloquei', 'pus', 'vendi', 'perdi', 'achei', 'cobrei', 'devolv\\w+', 'falt(?:a|ou)',
   'sera', 'quanto', 'quando', 'quais', 'qual', 'onde', 'como', 'por ?que', 'saldo', 'limite', 'no maximo', 'me segur\\w+', 'custam?',
-  '(?:me|nos) (?:deu|deram|pag\\w+|mand\\w+|dev\\w+)', 'minhas? faturas?', '(?:faturas?|cartao)\\b.*\\b(?:veio|vem|esta|ta|fechou|fecha|vence)', 'chegou', 'chegaram',
+  '(?:me|nos) (?:deu|deram|pag\\w+|mand\\w+|dev\\w+|emprest\\w+)', 'minhas? faturas?', '(?:faturas?|cartao)\\b.*\\b(?:veio|vem|esta|ta|fechou|fecha|vence)', 'chegou', 'chegaram',
   'e (?:de )?(?:r\\$ ?)?\\d[\\d.,]*',
 ].join('|')})\\b`);
 // "Não gastei 50 no mercado" e "alterar o aluguel para 950" têm um valor e um nome, mas não são gastos.
@@ -86,19 +91,35 @@ const LINK_WORDS = /^(?:(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[ao]|para) )+(?:(?:os
 // "O ipva foi 1800 em janeiro" já aconteceu. "Pago 1800 de ipva em janeiro" conta um costume.
 const HAPPENED = /\b(?:foi|foram|deu|deram|custou|custaram|ficou|saiu)\b/;
 const HABIT = /^(?:gasto|pago)\b/i;
-const UNIT = /^(?:dias?|m[eê]s|meses|anos?|horas?|vezes|parcelas?|por (?:cento|dia|semana|m[eê]s|ano)|ao m[eê]s|mensa(?:l|is)|(?:tod[oa]s?|cada)(?: (?:os|o|as|a))?(?: (?:dias?|semanas?|m[eê]s|meses|anos?))?$)/i;
+const UNIT = /^(?:dias?|m[eê]s|meses|anos?|horas?|minutos?|vezes|parcelas?|pessoas?|km|por (?:cento|dia|semana|m[eê]s|ano)|ao m[eê]s|mensa(?:l|is)|(?:tod[oa]s?|cada)(?: (?:os|o|as|a))?(?: (?:dias?|semanas?|m[eê]s|meses|anos?))?$)/i;
 const ANOTHER_AMOUNT = /(?:^|\s)(?:e|mais|\+)\s+(?:R\$\s*)?\d|,\s+(?:R\$\s*)?\d/i;
 // "mercado 50, uber 20 e feira" é uma lista, não o nome de um lugar.
-const LIST_LEFTOVER = /\D\d.*(?:,| e ).|(?:,| e ).*\d/i;
+const LIST_LEFTOVER = /^e\s|\D\d.*(?:,| e ).|(?:,| e ).*\d/i;
 // "No débito" e "no pix" dizem como foi pago, não onde. No cartão, o dinheiro só sai na fatura.
 const PAYMENT = /(?:^|\s)(?:(?:n[oa]|em|com(?:\s+o)?|pelo|via)\s+(?:(cart[aã]o\s+de\s+d[eé]bito|d[eé]bito|pix|dinheiro|esp[eé]cie)|(cart[aã]o(?:\s+de\s+cr[eé]dito)?|cr[eé]dito(?!\s+d[eoa]\b)))(?=\s|$)|(?<!\bd[eoa]\s)(?:(d[eé]bito|pix)|(cr[eé]dito))$|[aà]\s+vista(?=\s|$))/i;
 
+const COIN = /(\d)\s*(?:reais|real|contos?|pilas?|mangos?)\b/gi;
+
 function cleanText(text) {
   return text
-    .replace(/(\d)\s*(?:reais|real|contos?|pilas?|mangos?)\b/gi, '$1')
-    .replace(/\b(?:reais?|contos?)\b/gi, '')
+    .replace(COIN, '$1')
+    .replace(/\breais\b/gi, '')
+    .replace(/(^|\s)[-–—](?=\d)/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// O aplicativo 99, a cachaça 51 e o bar 1001: um nome só de algarismos.
+const JUST_A_NUMBER = /^\d{2,4}$/;
+const APP_99 = new RegExp(`^(${RIDE_99})\\s+(${MONEY})$`, 'i');
+// Em "99 pop 25 reais" e "gasolina 200 reais posto 7", quem tem "reais" é o valor. O outro número é do nome.
+const IN_REAIS = new RegExp(`(?<![\\d.,])(${MONEY})\\s*(?:reais|real|contos?|pilas?|mangos?)(?!\\p{L})`, 'giu');
+
+function saidInReais(text) {
+  const [marked, another] = [...String(text).matchAll(IN_REAIS)];
+  const rest = marked && !another ? text.replace(marked[0], ' ').replace(/\s+/g, ' ').trim() : '';
+
+  return /\d/.test(rest) && (/\p{L}/u.test(rest) || JUST_A_NUMBER.test(rest)) ? { rest, valor: parseMoney(marked[1]) } : null;
 }
 
 function takePayment(text) {
@@ -109,12 +130,12 @@ function takePayment(text) {
 }
 
 function placeName(text) {
-  return (text.replace(LINK_WORDS, '') || text).replace(/[\s,.;:]+$/, '').trim();
+  return (text.replace(LINK_WORDS, '') || text).replace(/^[-–—=:]\s+|[\s,.;:=–—-]+$/g, '').trim();
 }
 
 // "comprei um tênis de 300" fala do tênis, não de "um tênis de".
 function itemName(text) {
-  return text.replace(/^(?:n?[oa]s?|em|um|uma|uns|umas|meu|minha)\s+/i, '').replace(/[\s,:]*(?:\s(?:(?:custou|deu|foi|ficou|saiu|veio)(?: em| por| de)?|de|por|no valor de))?[\s,:]*$/i, '').trim();
+  return text.replace(/^(?:n?[oa]s?|em|um|uma|uns|umas|meu|minha)\s+/i, '').replace(/[\s,:]*(?:\s(?:(?:custou|deu|foi|ficou|saiu|veio)(?: em| por| de)?|de|por|no valor de))?[\s,:=–—-]*$/i, '').trim();
 }
 
 // "Dia 10" é uma data e "em 2027" é um ano.
@@ -126,7 +147,8 @@ function isDate(before, amount) {
 const QUANTITY = '(?:1\\s|\\d{1,3}\\s+(?=\\p{L}+s\\s)|\\d+(?:[.,]\\d+)?\\s*(?=(?:kg|g|ml|l|un|lt)\\s))\\s*(?!(?:[dn]?[oa]s?|de|pr[ao]s?|para|com|em|uns|umas)\\s)';
 const SEVERAL = new RegExp(`^(${QUANTITY}.+?)\\s+(?:(de|por|deu|custou|custaram)\\s+)?(${MONEY})(?:\\s+(${PLACE}\\s+.+))?$`, 'iu');
 
-function amountAndName(text, isExplicit) {
+function amountAndName(said, isExplicit) {
+  const text = cleanText(said);
   const several = text.match(SEVERAL);
 
   if (several) {
@@ -134,7 +156,29 @@ function amountAndName(text, isExplicit) {
     return several[2]?.toLowerCase() === 'de' && !/^1\s/.test(several[1]) ? null : { desc: [several[1], several[4]].filter(Boolean).join(' '), valor: parseMoney(several[3]) };
   }
 
+  const priced = saidInReais(said);
+
+  if (priced) {
+    return { desc: placeName(itemName(priced.rest)), valor: priced.valor };
+  }
+
+  const [, app, fare] = text.match(APP_99) || [];
+
+  if (app) {
+    return { desc: app, valor: parseMoney(fare) };
+  }
+
+  const { isSure, one } = readPairs(text) || {};
+
+  if (one || isSure) {
+    return one ? { desc: placeName(itemName(one.rest)), valor: parseMoney(one.amount) } : null;
+  }
+
   const first = text.match(new RegExp(`^(${MONEY})\\s+(.+)$`, 'i'));
+
+  if (first && !/\p{L}/u.test(first[2])) {
+    return first[1] === '99' && JUST_A_NUMBER.test(first[2]) ? { desc: '99', valor: parseMoney(first[2]) } : null;
+  }
 
   if (first && !UNIT.test(first[2])) {
     return { desc: placeName(first[2]).replace(/^[oa]s?\s+/i, ''), valor: parseMoney(first[1]) };
@@ -149,7 +193,23 @@ function amountAndName(text, isExplicit) {
   // "comprei pão 8 na padaria". Sem o verbo, só vale um nome curto: "uber 20 no inter".
   const middle = text.match(new RegExp(`^(${isExplicit ? '\\D+?' : '(?!(?:l[aá]|hoje|se|foi|foram|deu|eu|n[oó]s|me) )\\p{L}+(?:\\s\\p{L}+)?'})\\s+(${MONEY})\\s+(${PLACE}\\s+.+)$`, 'iu'));
 
-  return middle ? { desc: `${itemName(middle[1])} ${middle[3]}`, valor: parseMoney(middle[2]) } : null;
+  return middle ? { desc: `${itemName(middle[1])} ${middle[3]}`, valor: parseMoney(middle[2]) } : aroundValue(text, isExplicit);
+}
+
+const isKnown = (name) => detectarCategoria(name) !== 'Outros';
+
+// "Farmácia 35 remédio" e "mercado 50 nubank": o nome vem dos dois lados do valor.
+function aroundValue(text, isExplicit) {
+  const [, before, amount, after] = text.match(new RegExp(`^(\\p{L}+(?:\\s\\p{L}+)?)\\s+(${MONEY})\\s+(\\p{L}+(?:\\s\\p{L}+)?)$`, 'iu')) || [];
+
+  if (!before || UNIT.test(after) || !(isExplicit || isKnown(before) || isKnown(after))) {
+    return null;
+  }
+
+  const [bank] = [before, after].filter(isBankName);
+  const name = [before, after].filter((part) => part !== bank).join(' ');
+
+  return { desc: bank ? `${name} no ${bank}` : name, valor: parseMoney(amount) };
 }
 
 // "Passei o cartão no mercado 300" e "usei 300 do cartão" são compras no cartão. O de outra pessoa, não.
@@ -195,6 +255,9 @@ function isStillToCome({ ahead, isRecent, rest }, verb) {
   return ahead && (/^pago\b/i.test(verb) || (!isRecent && (hasSpent(verb) ? HABIT.test(verb) : !HAPPENED.test(normalizeText(rest)))));
 }
 
+// "Não gastei 50" não é gasto, e "20 dólares" não diz quanto deu em reais.
+const isNotExpense = (texto) => NEVER_SPENT.test(normalizeText(texto).trim()) || Boolean(readForeign(texto));
+
 // Lê um gasto escrito do jeito de cada pessoa. Com `hoje`, entende também "ontem", "dia 20" e "em agosto".
 function parsearGasto(texto, hoje = '') {
   const when = readDate(texto, hoje);
@@ -204,11 +267,11 @@ function parsearGasto(texto, hoje = '') {
   const [justSpent = ''] = (!spoken.verb && opened !== rest && /acab[eo]i? de/i.test(rest) && opened.match(JUST_SPENT)) || [];
   const verb = spoken.verb || justSpent;
 
-  if (NEVER_SPENT.test(normalizeText(texto).trim()) || isStillToCome(when, verb) || (verb ? isToPay(verb, spoken.said) : NOTES.test(opened) || NOT_SPENT.test(normalizeText(texto)))) {
+  if (isNotExpense(texto) || isStillToCome(when, verb) || (verb ? isToPay(verb, spoken.said) : NOTES.test(opened) || NOT_SPENT.test(normalizeText(texto)))) {
     return null;
   }
 
-  const said = cleanText(spoken.said.slice(justSpent.length)).replace(ABOUT, '').replace(ALREADY_PAID, '');
+  const said = spoken.said.slice(justSpent.length).trim().replace(ABOUT, '').replace(ALREADY_PAID, '');
   const text = verb && isBillName(said) ? said.replace(PAID_LATE, '') : said;
   const paid = takePayment(text);
   // "gastei 120 no cartão": sem o lugar, o jeito de pagar é tudo o que a pessoa contou.
@@ -243,12 +306,16 @@ function soundsLikeTalk(texto, hoje = '') {
 const HALF_NOTE = /^(?:anot|registr)|\b(?:gasto|despesa|compra|gastei|paguei|comprei)\b/i;
 const VAGUE = /\b(?:muito|demais|pouco|tudo|nada|menos|mais|bastante|tanto|besteiras?|gastos?|despesas?|compras?|cobrancas?|dinheiro|errado|algo|algum\w*|coisas?|isso|isto|aqui)\b/;
 
+// "800" e "R$ 800" não dizem de quê. Já "5" pode ser a opção de uma lista, e "123456", uma tag.
+const LONE_VALUE = /^(?:(?:R\$\s*)?\d[\d.,]* ?reais|R\$\s*\d[\d.,]*|\d{2,5}(?:[.,]\d{1,2})?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?)$/i;
+
 // "Gastei 50" e "paguei a luz": devolve o que já se sabe, para perguntar só o que falta.
 function parsearGastoIncompleto(texto, hoje = '') {
   const { date, rest } = readDate(texto, hoje);
-  const { said, verb } = readVerb(rest);
+  const { opened, said, verb } = readVerb(rest.replace(/[.!]+$/, ''));
+  const isLone = !verb && LONE_VALUE.test(opened.trim());
 
-  if (!verb || /\?\s*$/.test(texto) || NEVER_SPENT.test(normalizeText(texto).trim())) {
+  if (!(verb || isLone) || /\?\s*$/.test(texto) || isNotExpense(texto)) {
     return null;
   }
 
@@ -256,7 +323,9 @@ function parsearGastoIncompleto(texto, hoje = '') {
   const known = { ...(date && date !== hoje ? { data: date } : {}), ...(paid.conta ? { conta: paid.conta } : {}) };
 
   if (new RegExp(`^(?:${MONEY})$`, 'i').test(paid.rest)) {
-    return parseMoney(paid.rest) > 0 ? { ...known, valor: parseMoney(paid.rest) } : null;
+    const valor = parseMoney(paid.rest);
+
+    return valor > 0 ? { ...known, valor, ...(isLone ? { solto: true } : {}) } : null;
   }
 
   const desc = placeName(itemName(paid.rest));
@@ -274,7 +343,13 @@ const CLEAR_AMOUNT = new RegExp([
   '^R\\$\\s*\\d', `^(?:${MONEY})\\s+(?:reais|real|contos?|${PLACE})\\s`, '^(?:\\d{2,}|\\d+[.,]\\d{2})\\s+\\p{L}+(?<!s)$',
   `^\\D+\\s(?:${MONEY})(?:\\s+(?:reais|contos?))?(?:\\s+${PLACE}\\s.+)?$`,
 ].join('|'), 'iu');
-const NEXT_EXPENSE = /\s*(?:\n|;|,(?!\d)|\s(?:e|mais|\+)\s(?:mais\s)?)\s*/i;
+// "Gastei 50 no mercado e guardei 100": o segundo valor não é um gasto.
+const DEEDS = 'guardei|poupei|juntei|economizei|investi|apliquei|recebi|ganhei|emprestei|transferi|vendi|devolvi|tirei|saquei|separei|depositei|coloquei';
+const OTHER_DEED = new RegExp(`^(?:(?:eu|j[aá]|tamb[eé]m|depois)\\s+)*(?:${DEEDS})\\b`, 'i');
+const NEXT_EXPENSE = new RegExp(`\\s*(?:\\n|;|,(?!\\d)|\\.(?=\\s+\\p{L})|\\s(?:e|mais|\\+)\\s(?:mais\\s)?|(?<!(?<!\\p{L})(?:que|eu|j[aá]|n[aã]o))\\s(?=(?:gastei|paguei|comprei|${DEEDS})\\s))\\s*`, 'iu');
+
+const splitExpenses = (text) => text.split(NEXT_EXPENSE)
+  .map((part) => part.replace(/^[-•*]\s*/, '').replace(/\s+(?:a[ií]|depois|tamb[eé]m|e)$/i, '').trim()).filter(Boolean);
 
 // "gastei 20 no uber e 30 no almoço" ou uma lista com um gasto por linha. Se uma parte não for
 // clara, nada é lido: anotar metade seria pior do que perguntar.
@@ -288,10 +363,20 @@ function parsearVariosGastos(texto, hoje = '') {
     return null;
   }
 
-  const parts = listed.split(NEXT_EXPENSE).map((part) => part.replace(/^[-•*]\s*/, '').trim()).filter(Boolean);
+  const parts = splitExpenses(listed).flatMap((part) => {
+    const pairs = readPairs(part);
+
+    return pairs?.isSure ? pairs.many : [part];
+  });
+
+  if (parts.some((part) => OTHER_DEED.test(part))) {
+    return null;
+  }
+
   const expenses = parts.map((part) => {
     const said = part.replace(SPENT, '');
-    const isClear = CLEAR_AMOUNT.test(readDate(said, hoje).rest);
+    const text = readDate(said, hoje).rest;
+    const isClear = CLEAR_AMOUNT.test(text) || APP_99.test(text) || saidInReais(text);
 
     return isClear ? parsearGasto(verb || part !== said ? `gastei ${said}` : said, hoje) : null;
   });
@@ -301,30 +386,128 @@ function parsearVariosGastos(texto, hoje = '') {
     : null;
 }
 
-// "em 10x", "em 10 vezes" ou "em 10x de 200", que traz o valor de cada parcela.
-const PLAN = new RegExp(`(?:,?\\s*parcelad[oa])?,?\\s*\\b(?:em\\s+)?(\\d{1,2})\\s*(?:x|vezes|parcelas)\\b(?:\\s+(?:iguais\\s+)?de\\s+(${MONEY})(?:\\s+reais)?)?(?:\\s+sem juros)?`, 'i');
+// "Almoço 35 sobremesa 12" pode ser uma lista ou o nome de um gasto só. Devolve as duas leituras.
+function parsearListaIncerta(texto, hoje = '') {
+  const { many = [], isSure } = readPairs(readVerb(readDate(texto, hoje).rest).said) || {};
+  const gasto = many.length && !isSure ? parsearGasto(texto, hoje) : null;
+  const lista = many.slice(0, -1).reduce((text, part) => text.replace(part, `${part},`), String(texto || '').replace(/\s+/g, ' ').trim());
+  const gastos = gasto && parsearVariosGastos(lista, hoje);
+
+  return gastos ? { gasto, gastos, lista } : null;
+}
+
+// "em 10x", "em 10 vezes" ou "em 10x de 200", que traz o valor de cada parcela. "10x 200" também, mas
+// sem o "em": "TV em 10x 2000" diz o total depois.
+const EQUAL = '(?:\\s+(?:iguais|fixas|sem juros))*';
+const PLAN = new RegExp(`(?:,?\\s*parcelad[oa])?,?\\s*\\b(em\\s+)?(\\d{1,2})\\s*(?:x|vezes|parcelas)\\b${EQUAL}(?:\\s+(de\\s+)?(${MONEY})(?![\\d.,]*\\d)(?:\\s+reais)?(?:\\s+cada(?: uma)?)?)?${EQUAL}`, 'i');
+
+// O preço à vista não costuma ser menor do que isto perto da soma das parcelas. O 42 de "tênis 42 em 3x de 100" é do nome.
+const CASH_SHARE = 0.4;
+
+const installments = ({ data, desc }, parcelas, valor) => ({ desc, parcelas, valor, ...(data ? { data } : {}) });
+
+function readPlan(texto) {
+  const text = String(texto || '').trim();
+  const [whole, says, count, each, amount] = text.match(PLAN) || [];
+
+  return whole ? { amount, isEach: Boolean(each), isTotal: Boolean(amount && says && !each), parcelas: Number(count), rest: text.replace(whole, ' ').replace(/\s+/g, ' ').trim() } : null;
+}
+
+const sumOf = ({ amount, parcelas }) => Math.round(parseMoney(amount) * 100) * parcelas / 100;
+
+// "Fone 199,90 em 3x de 66,63" traz os dois valores. Com juros, vale a soma das parcelas.
+function withCashPrice(plan, hoje) {
+  const known = parsearGasto(plan.rest, hoje);
+  const sum = sumOf(plan);
+  const cents = plan.parcelas / 100;
+
+  return known && known.valor <= sum + cents && known.valor >= sum * CASH_SHARE ? installments(known, plan.parcelas, sum - known.valor <= cents ? known.valor : sum) : null;
+}
 
 function parsearParcelamento(texto, hoje = '') {
-  const text = String(texto || '').trim();
-  const plan = text.match(PLAN);
+  const plan = readPlan(texto);
 
   if (!plan) {
     return null;
   }
 
-  const parcelas = Number(plan[1]);
-  const rest = text.replace(plan[0], ' ').replace(/\s+/g, ' ').trim();
-  // Sem o total na frase, um valor simbólico só para ler o nome e a data.
-  const gasto = parsearGasto(plan[2] ? `${rest} 1` : rest, hoje);
+  const { amount, isTotal, parcelas, rest } = plan;
 
-  if (!gasto) {
+  if (!amount || isTotal) {
+    const known = parsearGasto(isTotal ? `${rest} ${amount}` : rest, hoje);
+
+    return known && installments(known, parcelas, known.valor);
+  }
+
+  // Sem o total na frase, um valor simbólico só para ler o nome e a data.
+  const named = withCashPrice(plan, hoje) || parsearGasto(`${rest} 1`, hoje);
+
+  return named && (named.parcelas ? named : installments(named, parcelas, sumOf(plan)));
+}
+
+// "Seguro 12x 150" não diz se 150 é cada parcela ou o total. Devolve as duas leituras.
+function parsearParcelaIncerta(texto, hoje = '') {
+  const plan = readPlan(texto);
+
+  if (!plan?.amount || plan.isEach || plan.isTotal || withCashPrice(plan, hoje)) {
     return null;
   }
 
-  const { data, desc } = gasto;
-  const valor = plan[2] ? Math.round(parseMoney(plan[2]) * 100) * parcelas / 100 : gasto.valor;
+  const { amount, parcelas, rest } = plan;
+  const readings = [`${rest} em ${parcelas}x de ${amount}`, `${rest} ${amount} em ${parcelas}x`].map((text) => ({ ...parsearParcelamento(text, hoje), texto: text }));
 
-  return { desc, parcelas, valor, ...(data ? { data } : {}) };
+  return readings.every(({ valor }) => valor > 0) ? readings : null;
+}
+
+// "Paguei 60 e recebi 10 de troco" fala de um gasto só.
+const SAME_DEAL = /\b(?:troco|desconto|cashback|reembolso|de volta)\b/i;
+const NAMED_AMOUNT = new RegExp(`^(?:${MONEY})(?:\\s+reais)?\\s+${PLACE}\\s`, 'i');
+const LEADING_DAY = /^(?:hoje|ontem|anteontem)[,\s]+/i;
+const MAX_REQUEST_LENGTH = 400;
+
+// O que uma parte da frase pede: um gasto, uma compra parcelada ou outra coisa, como "guardei". Sem verbo,
+// ela segue a parte anterior: "guardei 100 na reserva e 50 na viagem". Vazio quando não dá para saber.
+function requestOf(part, last) {
+  const [deed] = part.match(OTHER_DEED) || [];
+
+  if (deed) {
+    return /\d/.test(part) ? deed : '';
+  }
+
+  if (parsearParcelamento(part)) {
+    return 'parcelas';
+  }
+
+  if (SPENT.test(part)) {
+    return /\d/.test(part) || parsearGastoIncompleto(part)?.desc ? 'gasto' : '';
+  }
+
+  return OTHER_DEED.test(last) ? NAMED_AMOUNT.test(part) && last : (parsearGasto(part) || parsearVariosGastos(part)) && 'gasto';
+}
+
+// Pedidos diferentes na mesma frase: "recebi 3000 e paguei 900 de aluguel". Os gastos comuns ficam na
+// frente, numa lista só. Null quando a frase tem um pedido só ou uma parte que não dá para entender.
+function pedidosJuntos(texto) {
+  const text = String(texto || '').trim();
+  const [day = ''] = text.match(LEADING_DAY) || [];
+  const spent = [];
+  const others = [];
+  let last = '';
+
+  for (const part of text.length > MAX_REQUEST_LENGTH || SAME_DEAL.test(text) ? [] : splitExpenses(text.slice(day.length))) {
+    const request = requestOf(part, last);
+
+    if (!request) {
+      return null;
+    }
+
+    (request === 'gasto' ? spent : others).push(`${day}${request === last && OTHER_DEED.test(last) && !OTHER_DEED.test(part) ? `${last} ` : ''}${part}`);
+    last = request;
+  }
+
+  const requests = [spent.join(', '), ...others].filter(Boolean);
+
+  return others.length && requests.length > 1 ? requests : null;
 }
 
 module.exports = {
@@ -332,7 +515,10 @@ module.exports = {
   parseMoney,
   parsearGasto,
   parsearGastoIncompleto,
+  parsearListaIncerta,
+  parsearParcelaIncerta,
   parsearParcelamento,
   parsearVariosGastos,
+  pedidosJuntos,
   soundsLikeTalk,
 };

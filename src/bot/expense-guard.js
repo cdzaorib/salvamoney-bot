@@ -8,7 +8,7 @@ const { billTitle, findNickname, invoiceOf, isSameInvoice, isStoreName, readCard
 const { isAbout } = require('./card-bills');
 const { addDaysIso } = require('./card-cycle');
 const { compareExpenses } = require('./duplicate-finder');
-const { MONEY_TEXT, formatCents, formatDateBr, formatMoney, fromCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
+const { MONEY_TEXT, formatCents, formatDateBr, formatMoney, fromCents, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
 const { normalizeText } = require('./text-utils');
 const { sessionTag } = require('./user-data');
 const { saysItIsWrong, saysNeverMind } = require('./value-fix');
@@ -66,7 +66,14 @@ function takeCard({ conta, desc }, cards) {
 const AMOUNT_ANSWER = new RegExp(`^(?:(?:foi|foram|deu|custou|paguei|gastei|uns|umas|mais ou menos|cerca de|e|so) )*(${MONEY_TEXT})(?: reais)?$`, 'i');
 const NAME_START = /^(?:(?:foi|gastei|paguei|comprei) )?(?:(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[ao]|para) )?(?:(?:os?|as?|uma?) )?/i;
 // Outro pedido no lugar da resposta: "ajuda", "meus gastos", "quanto posso gastar".
-const NOT_A_NAME = /[\d?]|^(?:ajuda|menu|comandos|ver|meus?|minhas?|quant[oa]s?|qua(?:l|is)|como|onde|quando|resumo|relatorio|fechamento|revisar|painel|metas?|perfil|gastos?|list\w+|hoje|apagar|desfazer|conciliar|assinaturas|simular|investir|guard\w+|receb\w+|ganh\w+|ativar|desativar|sair|oi|ola|bom|boa|obrigad[oa]|valeu|ok|sim|nao|talvez|acho|sei la|depende|tanto faz)\b/;
+const NOT_A_NAME = /[\d?]|^(?:ajuda|menu|comandos|ver|meus?|minhas?|quant[oa]s?|qua(?:l|is)|como|onde|quando|resumo|relatorio|fechamento|revisar|painel|metas?|perfil|gastos?|list\w+|hoje|apagar|desfazer|conciliar|assinaturas|simular|investir|guard\w+|receb\w+|ganh\w+|entrou|saldo|tenho|nada|nenhum\w*|ativar|desativar|sair|oi|ola|bom|boa|obrigad[oa]|valeu|ok|sim|nao|talvez|acho|sei la|depende|tanto faz)\b/;
+// "800" e, depois da pergunta, "recebi" ou "poupança": o valor não era de um gasto.
+const MEANT = [
+  ['(?:recebi|ganhei|entrou|caiu)(?: (?:hoje|agora|na conta))*', (value) => `recebi ${value}`],
+  ['(?:guardei|poupei|juntei|(?:(?:n[ao]|para|pr[ao]|d[ao]|[oa]|minha|meu) )*(?:poupanca|caixinha|cofrinho|reserva))', (value) => `guardei ${value}`],
+  ['(?:d[eo] )?(?:salario|renda)', (value) => `meu salário é ${value}`],
+  ['(?:(?:saldo|tenho)(?: (?:hoje|agora|[nd]a conta|no banco))*|n[ao] (?:minha )?(?:conta|banco))', (value) => `tenho ${value} na conta`],
+].map(([meaning, command]) => [new RegExp(`^(?:(?:foi|e|era|eu|que|isso|[oa]|meu|minha) )*${meaning}$`), command]);
 
 function answeredName(text) {
   const answer = String(text || '').trim().replace(/[.!]+$/, '');
@@ -301,6 +308,13 @@ function createExpenseGuard({
   async function askMissing(session, known) {
     const pending = { ...known, acao: 'gasto', validadeMin: ANSWER_MINUTES };
 
+    if (known.solto) {
+      return {
+        message: `${formatMoney(known.valor)} de quê? 💸 Se foi um gasto, responda o nome, como *mercado*.\nSe não foi, responda *recebi*, *guardei* ou *tenho na conta*.`,
+        pending,
+      };
+    }
+
     if (known.valor) {
       return known.conta === 'cartao' ? askWhat(known) : { message: `${formatMoney(known.valor)} com o quê? 💸 Responda, por exemplo: *mercado*.`, pending };
     }
@@ -316,8 +330,13 @@ function createExpenseGuard({
   }
 
   // Devolve o gasto completo, uma mensagem ou null, se a pessoa mudou de assunto.
-  function completeExpense({ conta, data, desc, onde, sugestao, valor }, text, { yes }) {
+  function completeExpense({ conta, data, desc, onde, solto, sugestao, valor }, text, { yes }) {
     const known = { ...(conta ? { conta } : {}), ...(data ? { data } : {}) };
+    const [, command] = (solto && MEANT.find(([pattern]) => pattern.test(normalizedCommand(text)))) || [];
+
+    if (command) {
+      return { again: command(plainValue(valor)) };
+    }
 
     if (valor && onde && (yes || isBillDescription(answeredName(text)))) {
       return { expense: { ...(data ? { data } : {}), desc: billTitle(onde === CARD ? '' : onde), valor } };

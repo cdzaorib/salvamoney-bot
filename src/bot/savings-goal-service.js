@@ -106,7 +106,7 @@ function parseSavingsSimulationCommand(text) {
   if (!/^simular\s+economia(?:\s|$)/i.test(command)) {
     return null;
   }
-  const match = command.match(SIMULATION_PATTERN);
+  const match = command.replace(/\s+reais\b/gi, '').match(SIMULATION_PATTERN);
   if (!match) {
     return { action: 'simulate', error: SIMULATION_USAGE };
   }

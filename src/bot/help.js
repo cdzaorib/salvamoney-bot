@@ -10,6 +10,7 @@ const TOPICS = [
     lines: [
       'gastei 30 no mercado',
       'mercado 50, uber 20 e farmácia 35',
+      'recebi 3000 e paguei 900 de aluguel',
       'gastei 120 em 3x no cartão',
       'comprei um tênis de 300 em 3x',
       'minhas parcelas',

@@ -214,6 +214,11 @@ Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domíni
 | Mensagem | O que acontece |
 | --- | --- |
 | `ajuda` · `ajuda guardar` | Mostra os assuntos ou os comandos de um deles |
+| `mercado R$ 50` · `aluguel 1.200` · `50 reais no uber` | Anota o gasto. O valor pode vir com “R$”, com “reais” ou só o número |
+| `mercado 50 uber 20` | Anota os dois gastos, mesmo sem vírgula |
+| “recebi 3000 e paguei 900 de aluguel” | Atende os dois pedidos, um de cada vez |
+| `R$ 800` | Pergunta de que é o valor, porque pode ser gasto, dinheiro que entrou ou que foi guardado |
+| `seguro 12x 150` | Pergunta se R$ 150 é cada parcela ou o total. Com “12x de 150” ou “150 em 12x”, anota direto |
 | “tô gastando muito com delivery?” | Compara com os meses anteriores |
 | “dá pra comprar um celular de 1500 em 10x?” | Simula a compra |
 | “teto de 400 com lazer” | Cria um aviso para esse limite |
@@ -226,6 +231,10 @@ Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domíni
 | “não paguei a luz” · “não comprei o tênis” | Tira o que foi anotado, ou confirma que a conta continua para pagar |
 
 - Valor por extenso funciona: “cinquenta reais”, “dois mil e quinhentos”, “40 conto”.
+- Com dois números na frase, vale o que tem “R$” ou “reais”: em “tênis 42 R$ 300”, o tênis custou R$ 300. Sem isso, o bot separa o preço do que é tamanho, quantidade, endereço ou modelo e, se restar dúvida, pergunta: “São 2 gastos ou um só?”.
+- Uma mensagem pode ter até cinco pedidos diferentes. Se um deles precisar de resposta, o bot faz a pergunta e diz o que enviar depois.
+- O bot só anota em reais. “20 dólares no steam” recebe a pergunta de quanto deu em reais.
+- Uma compra com entrada e parcelas vai em duas mensagens, para o total ficar certo. O bot mostra as duas já escritas.
 - `desfazer`, `apagar último` e `errei, foi 700` valem para gasto, conta a pagar, conta fixa, despesa anual, fatura, pagamento de fatura, dinheiro guardado, meta, saldo, salário, cartão e limite. Uma lista enviada na mesma mensagem se desfaz inteira. Depois de três dias, é preciso dizer o nome: `apagar conta boleto`.
 - “Na verdade é 350” logo depois de uma pergunta, como `posso comprar um tênis de 300?`, refaz a pergunta com o valor novo e não mexe no último gasto.
 - “O mercado foi 60” logo depois de `mercado 50` pode ser o valor certo ou outra compra: o bot pergunta. Se duas contas têm o mesmo nome, ele também pergunta qual mudou.

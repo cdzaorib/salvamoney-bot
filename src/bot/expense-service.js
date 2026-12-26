@@ -11,7 +11,7 @@ const {
   validCategories,
 } = require('./categories');
 const { MESES } = require('./date-utils');
-const { formatDateBr } = require('./finance-utils');
+const { MONEY_TEXT, formatDateBr } = require('./finance-utils');
 const { takeDate } = require('./relative-date');
 const { normalizeText } = require('./text-utils');
 
@@ -30,7 +30,7 @@ const REQUEST_WORDS = new RegExp(`\\b(?:${[
 function readDeletion(text, today) {
   const { date, rest } = takeDate(text, today);
   const message = normalizeText(rest);
-  const value = parseMoney((rest.match(/(?:R\$\s*)?\d+(?:[,.]\d{1,2})?/) || [])[0]);
+  const value = parseMoney((rest.match(new RegExp(MONEY_TEXT, 'i')) || [])[0]);
   const words = message.replace(REQUEST_WORDS, ' ').replace(/[^a-z\s]+/g, ' ').split(/\s+/).filter((word) => word.length >= 3);
 
   return { date, isLatest: MEANS_LATEST.test(message) && !date && !value && !words.length, value, words };
