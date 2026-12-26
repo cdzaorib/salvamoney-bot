@@ -246,6 +246,7 @@ Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domíni
 - O que foi avisado a outra pessoa, como uma divisão ou uma cobrança, não volta com `desfazer`: use `cancelar cobrança 1`.
 - Quando falta o valor, o dia, a pessoa ou o número de parcelas, o bot pergunta e a resposta completa o pedido.
 - `saquei 100` conta como gasto, do mesmo jeito que o saque aparece no extrato. Quem anota cada compra paga em dinheiro pode tirar o saque com `apagar saque`, para não contar duas vezes.
+- A foto de um comprovante entra no dia que aparece nela ou, se não houver data, no dia de hoje. Pix recebido e transferência entre contas próprias não viram gasto.
 - “Isso mesmo”, “pode lançar” e 👍 valem como sim. Se a resposta não der para entender, o bot repete a pergunta, e `cancelar` encerra.
 - Um “sim” enviado depois de outro assunto não executa nada: o bot mostra a pergunta antes. Depois de três mensagens sobre outra coisa, ela deixa de valer.
 - Dinheiro que entra não vira gasto: “caiu o 13º, 3000” recebe uma orientação do que fazer com ele.
