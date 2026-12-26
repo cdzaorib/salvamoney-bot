@@ -348,7 +348,8 @@ function createAssistantService({
 
       const resumed = await respond(phone, session, await conversationService.process(session, result.resumeText));
 
-      return resumed ? `${result.message}\n\n${resumed}` : result.message;
+      // Sem resposta agora, a pessoa precisa saber que a pergunta não foi adiante.
+      return `${result.message}\n\n${resumed || 'Não consegui responder à sua mensagem agora. Pode mandar de novo?'}`;
     }
 
     return result.message;

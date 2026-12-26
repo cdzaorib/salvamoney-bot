@@ -265,15 +265,18 @@ test('a mensagem anterior dá sentido ao "e se for 500?"', async () => {
 });
 
 test('o pedido feito antes do consentimento continua depois do "aceito"', async () => {
-  const seed = lifeSeed();
+  // Sem resposta pronta, a IA falha: a pessoa fica sabendo que a pergunta não foi adiante.
+  for (const [replies, expected] of [[[{ intent: 'can_spend', valor: 300 }], /IA ativada[^]*Depois de gastar R\$ 300/], [[], /IA ativada[^]*Não consegui responder[^]*mandar de novo\?$/]]) {
+    const seed = lifeSeed();
 
-  delete seed.grupos.SALVAMONEY.usuarios[ana.tag].privacidade;
+    delete seed.grupos.SALVAMONEY.usuarios[ana.tag].privacidade;
 
-  const chat = chatWith([{ intent: 'can_spend', valor: 300 }], { seed });
+    const chat = chatWith(replies, { seed });
 
-  assert.match(await chat.say(ana, 'rola um tênis de 300?'), /aceito/i);
-  assert.equal(chat.prompts.length, 0);
-  assert.match(await chat.say(ana, 'aceito'), /Depois de gastar R\$ 300/);
+    assert.match(await chat.say(ana, 'rola um tênis de 300?'), /aceito/i);
+    assert.equal(chat.prompts.length, 0);
+    assert.match(await chat.say(ana, 'aceito'), expected);
+  }
 });
 
 test('painel desligado não aparece para a IA nem é aberto por ela', async () => {
