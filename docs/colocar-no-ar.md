@@ -1,0 +1,106 @@
+# Colocar o SalvaMoney no ar
+
+O bot roda em um serviço do Railway ligado a este repositório. Quando a branch conectada recebe uma mudança, o Railway [publica a versão nova sozinho](https://docs.railway.com/deployments/github-autodeploys). Por isso, faça os passos 1 a 3 antes de juntar a versão nova na `main`.
+
+## 1. Guarde uma cópia dos dados
+
+No [console do Firebase](https://firebase.google.com/docs/database/manage-data-console), abra **Realtime Database**, aba **Data**, e escolha **Export JSON** no menu de três pontos. O arquivo tem dados pessoais: guarde no seu computador, nunca no GitHub.
+
+A versão nova só acrescenta informações. A cópia é a sua garantia.
+
+## 2. Confira o serviço no Railway
+
+Abra o projeto do SalvaMoney e, em **Settings** do serviço, confira:
+
+- **Repositório e branch:** este repositório, na `main`.
+- **Domínio público:** precisa existir um, como `https://salvamoney-bot.up.railway.app`. O painel usa esse endereço sozinho.
+- **Healthcheck Path:** `/health`. Assim a versão nova [só entra no lugar da antiga](https://docs.railway.com/deployments/healthchecks) depois de responder.
+- **Réplicas:** uma só. O bot organiza as mensagens na própria memória.
+
+## 3. Preencha as variáveis
+
+Em **Variables**, use **New Variable** ou cole várias de uma vez no **RAW Editor**. As mudanças [só valem depois de clicar em **Deploy**](https://docs.railway.com/variables). Chaves e senhas ficam só ali: nunca em conversa, print ou no GitHub.
+
+**Sem estas, o bot não funciona:**
+
+| Variável | O que é |
+| --- | --- |
+| `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE` | O endereço, a chave e o nome da instância do WhatsApp na Evolution API |
+| `FIREBASE_DB_URL` | O endereço do Realtime Database |
+| `FIREBASE_SERVICE_ACCOUNT_BASE64` | O arquivo da conta de serviço do Firebase, em base64. Se o serviço já usa outra das opções do `.env.example`, mantenha |
+| `WEBHOOK_TOKEN` | Um texto longo inventado por você, só com letras e números. Sem ele, o bot recusa todas as mensagens |
+| `DASHBOARD_TOKEN` | Outro texto longo, diferente do primeiro |
+
+**Para foto, áudio e IA:** toda chamada paga precisa de preço e cotação, para respeitar o limite do mês. Sem isso, ela fica bloqueada.
+
+```env
+GROQ_API_KEY=
+DEEPSEEK_API_KEY=
+USD_BRL_RATE=
+AI_MONTHLY_BUDGET_BRL=60
+ADMIN_PHONE=
+DEEPSEEK_PRICE_INPUT_USD_PER_MTOK=0.30
+DEEPSEEK_PRICE_OUTPUT_USD_PER_MTOK=1.20
+GROQ_FALLBACK_PRICE_INPUT_USD_PER_MTOK=0.17
+GROQ_FALLBACK_PRICE_OUTPUT_USD_PER_MTOK=0.36
+GROQ_LEGACY_PRICE_INPUT_USD_PER_MTOK=0.17
+GROQ_LEGACY_PRICE_OUTPUT_USD_PER_MTOK=0.36
+GROQ_AUDIO_PRICE_USD_PER_HOUR=0.04
+GROQ_VISION_PRICE_USD_PER_REQUEST=0.004
+```
+
+- `USD_BRL_RATE` é a cotação do dólar no dia. `ADMIN_PHONE` é o seu WhatsApp com 55 e DDD, só números, para o aviso de gasto com IA.
+- Preços conferidos em 26/12/2026 nas páginas da [DeepSeek](https://api-docs.deepseek.com/quick_start/pricing/) (valor do horário de pico) e da [Groq](https://console.groq.com/docs/models). O da foto é uma estimativa para cima, com o [modelo de imagem atual](https://console.groq.com/docs/model/qwen/qwen3.8-27b). Eles mudam: confira antes de colar.
+- Se o serviço ainda usa um modelo que a Groq [desligou](https://console.groq.com/docs/deprecations), o bot troca pelo atual e avisa no log.
+
+**Para juntar o banco:** siga o [guia do Meu Pluggy](pluggy-preview.md).
+
+## 4. Ligue o WhatsApp ao bot
+
+Na Evolution API, abra os webhooks da instância:
+
+- **URL:** `https://SEU-DOMINIO/webhook?webhook_token=SEU_WEBHOOK_TOKEN`
+- **Evento:** `messages.upsert`
+- **webhookBase64:** ligado, para receber foto e áudio
+
+Confira também se a instância está conectada. Depois de muito tempo parada, pode ser preciso ler o QR code outra vez.
+
+## 5. Teste
+
+Abra `https://SEU-DOMINIO/health`. A resposta certa começa com `{"ok":true`. Depois, mande pelo WhatsApp:
+
+1. `ajuda`
+2. `recebo 3000 todo dia 5` e `meu saldo é 1000`, com os seus números
+3. `gastei 50 almoço` e, em seguida, `desfazer`
+4. `quanto posso gastar?` e `fechamento semanal`
+5. a foto de um comprovante e um áudio curto
+
+## 6. Ligue os recursos, um por vez
+
+Os recursos abaixo começam desligados. Crie a variável com o valor `true`, clique em **Deploy** e mande a mensagem de teste. Para desligar, troque por `false`: os dados continuam guardados.
+
+| Variável | Mensagem de teste |
+| --- | --- |
+| `FEATURE_CARDS` | `adicionar cartão Nubank fecha dia 3 vence dia 10` |
+| `FEATURE_WEB_PANEL` | `painel` |
+| `FEATURE_FINANCIAL_ADVISOR` | `orientação financeira` |
+| `FEATURE_SHARED_GOALS` | `criar meta viagem 3000` e `convidar 123456 para a meta viagem`, com a tag da outra pessoa |
+| `FEATURE_PERSONALITIES` | `personalidades` |
+| `FEATURE_FRIENDS` e `FEATURE_SPLITS` | `adicionar amigo 123456` e, depois do aceite, `dividir 80 mercado com Carlos` |
+| `FEATURE_PROACTIVE_MESSAGES` | Não tem mensagem: envia os lembretes das cobranças entre amigos |
+| `FEATURE_CONVERSATIONAL_AI` | `por onde eu começo a organizar minha vida?`. O bot pede o seu `aceito` antes de usar a IA |
+| `FEATURE_INVESTMENT_RESEARCH` | `pesquisar investimentos`. Precisa de `BRAVE_API_KEY` e do [preço da busca](https://api-dashboard.search.brave.com/documentation/pricing) em `BRAVE_PRICE_USD_PER_1000_REQUESTS` |
+
+## Se algo der errado
+
+Os avisos aparecem no log do serviço, no Railway.
+
+| O que acontece | O que fazer |
+| --- | --- |
+| `❌ Variáveis ausentes` no log | Preencha as variáveis que ele lista |
+| O bot não responde e o log mostra `Webhook recusado` | O token do endereço na Evolution está diferente do `WEBHOOK_TOKEN` |
+| O bot não responde e o log não mostra `Webhook recebido` | Confira o endereço, o evento e se a instância do WhatsApp está conectada |
+| Foto e áudio não funcionam | Confira `GROQ_API_KEY`, os preços da Groq, `USD_BRL_RATE` e o `webhookBase64` |
+| A IA não responde e o log mostra `[ai]` com `bloqueado_` | Falta preço ou cotação, ou o limite do mês acabou |
+| A IA quase nunca responde e o log mostra `[ai]` com `timeout` | Aumente o tempo de espera: `DEEPSEEK_TIMEOUT_MS=6000` e `AI_TEXT_DEADLINE_MS=8000` |
+| A versão nova deu problema | Em **Deployments**, abra os três pontos da última versão boa e escolha [**Rollback**](https://docs.railway.com/guides/roll-back-bad-deploy). Código e variáveis voltam como estavam |

@@ -19,7 +19,9 @@ const NEXT_ROUND_DAYS = 45;
 const SIM = 'Responda *SIM* ou *NÃO*.';
 
 const WANT = '(?:(?:eu|a gente|n[oó]s) )?(?:(?:quero|queria|queremos|pretendo|penso em|sonho em|planejo|preciso|precisamos|vou querer|gostaria de)|(?:estou|t[oôá]|tou|estamos) (?:querendo|pensando em|planejando|a fim de))(?: muito)? ';
-const BUY = new RegExp(`^${WANT}(?:comprar|trocar de|pegar) (.+)$`, 'i');
+// "Quero trocar de personalidade" (ou de banco) não tem preço.
+const NOT_FOR_SALE = '(?!(?:personalidade|modo|tom|categoria|conta|cart[aã]o|banco|senha|nome|tag|dia|data|meta)\\b)';
+const BUY = new RegExp(`^${WANT}(?:(?:comprar|pegar) |trocar de ${NOT_FOR_SALE})(.+)$`, 'i');
 const LIVE = new RegExp(`^${WANT}(?:fazer|ter|dar|pagar) ((?:a |o |uma? |minha |meu )?(?:nossa? )?(?:viage(?:m|ns)|curso|faculdade|p[oó]s|mestrado|interc[aâ]mbio|festa|casamento|reforma|obra|cirurgia|tratamento|reserva|entrada)\\b.*)$`, 'i');
 const TRAVEL = new RegExp(`^${WANT}(viajar|casar|reformar)\\b(.*)$`, 'i');
 const TRIP = { casar: 'Casamento', reformar: 'Reforma', viajar: 'Viagem' };

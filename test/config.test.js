@@ -74,3 +74,23 @@ test('route tokens are mandatory by default and flexible only in explicit local 
     delete require.cache[configPath];
   }
 });
+
+test('retired Groq models are replaced, with a warning that shows only the variable and the new model', () => {
+  const { resolveGroqModel, retiredModelWarnings } = require('../src/config');
+  const env = {
+    GROQ_FALLBACK_MODEL: 'openai/gpt-oss-20b',
+    GROQ_MODEL: ' llama-3.1-8b-instant ',
+    GROQ_VISION_MODEL: 'meta-llama/llama-4-scout-17b-16e-instruct',
+  };
+
+  assert.equal(resolveGroqModel('GROQ_MODEL', 'padrao', env), 'openai/gpt-oss-20b');
+  assert.equal(resolveGroqModel('GROQ_VISION_MODEL', 'padrao', env), 'qwen/qwen3.8-27b');
+  assert.equal(resolveGroqModel('GROQ_VISION_MODEL', 'padrao', { GROQ_VISION_MODEL: 'outro/modelo' }), 'outro/modelo');
+  assert.equal(resolveGroqModel('GROQ_VISION_MODEL', 'padrao', { GROQ_VISION_MODEL: ' ' }), 'padrao');
+  assert.equal(resolveGroqModel('GROQ_VISION_MODEL', 'padrao', {}), 'padrao');
+  assert.deepEqual(retiredModelWarnings(env), [
+    '⚠️ GROQ_MODEL tem um modelo que a Groq desligou. Usando openai/gpt-oss-20b.',
+    '⚠️ GROQ_VISION_MODEL tem um modelo que a Groq desligou. Usando qwen/qwen3.8-27b.',
+  ]);
+  assert.deepEqual(retiredModelWarnings({}), []);
+});

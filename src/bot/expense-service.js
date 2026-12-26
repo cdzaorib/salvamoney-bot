@@ -10,6 +10,7 @@ const {
   normalizeCustomCategories,
   validCategories,
 } = require('./categories');
+const { isoFrom, parseIso } = require('./card-cycle');
 const { MESES } = require('./date-utils');
 const { MONEY_TEXT, formatDateBr } = require('./finance-utils');
 const { takeDate } = require('./relative-date');
@@ -43,6 +44,14 @@ function formatMoney(value) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+// O dia que a foto ou a IA leu pode não existir ou ainda não ter chegado. Sem um dia bom, vale hoje.
+function purchaseDay(value, today) {
+  const iso = String(value || '').replace(/^(\d{2})\/(\d{2})\/(\d{4})$/, '$3-$2-$1').slice(0, 10);
+  const { day, monthIndex, year } = parseIso(iso) || {};
+
+  return day && iso === isoFrom(year, monthIndex, day) && iso <= today ? iso : today;
 }
 
 function noonOf(iso) {
@@ -594,8 +603,9 @@ ${siteUrl}`;
     const category = await categoryFor(session, description, expense.cat);
 
     const recordedAt = now();
-    const day = expense.data || todayIso(recordedAt);
-    const isToday = day === todayIso(recordedAt);
+    const today = todayIso(recordedAt);
+    const day = purchaseDay(expense.data, today);
+    const isToday = day === today;
     // A compra de ontem fica no mês de ontem.
     const date = isToday ? recordedAt : noonOf(day);
     const saved = await transactionStore.saveExpense({

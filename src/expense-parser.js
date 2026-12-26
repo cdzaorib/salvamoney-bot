@@ -242,15 +242,15 @@ function isToPay(verb, said) {
 }
 
 // Só o que já passou é a data do gasto: em "paguei o aluguel do mês que vem", o mês fica no nome. O
-// vencimento também não é: "paguei o boleto que vence dia 28" foi pago hoje.
+// vencimento também não é: "paguei o boleto que vence dia 28" e "paguei a luz dia 10/11/2026" foram pagos hoje.
 function readDate(texto, hoje) {
   // Sem "paguei", o "boleto 300 para sexta" ainda vai vencer.
   const isBill = isBillName(texto) && !hasSpent(readVerb(texto).verb);
   const { ahead = false, date = null, due = null, isDue = false, rest } = hoje ? takeWhen(texto, hoje, { isBill }) : {};
   // No dia 2, "mercado 50 dia 30" é de dias atrás. A conta que vence dia 30 ainda vai chegar.
-  const isRecent = Boolean(date && due) && daysBetween(date, hoje) <= RECENT_DAYS && daysBetween(hoje, due) > FAR_DAYS && !isMonthlyName(rest);
+  const isRecent = Boolean(date && due) && date <= hoje && daysBetween(date, hoje) <= RECENT_DAYS && daysBetween(hoje, due) > FAR_DAYS && !isMonthlyName(rest);
 
-  return { ahead, date, isRecent, rest: date || isDue ? rest : String(texto || '').trim() };
+  return { ahead, date: date > hoje ? null : date, isRecent, rest: date || isDue ? rest : String(texto || '').trim() };
 }
 
 // "Uber 20 dia 28", dito no dia 22, ainda não é gasto. "Gastei 20 no uber dia 28" é do mês passado.

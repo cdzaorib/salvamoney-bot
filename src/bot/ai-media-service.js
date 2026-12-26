@@ -1,8 +1,18 @@
 'use strict';
 
 const { errorSummary } = require('../error-summary');
+const { parseMoney } = require('../expense-parser');
 const { validCategories } = require('./categories');
+const { plainValue } = require('./finance-utils');
 const { normalizeText } = require('./text-utils');
+
+// O que entrou ou só mudou de conta não é gasto, mesmo que o comprovante mostre um valor.
+const NOT_SPENT = /\b(?:recebid[oa]s?|mesma titularidade|entre (?:minhas |suas )?contas(?: proprias)?)\b/;
+
+// Da resposta da IA só interessa isto. O valor pode vir como número ou como texto: "1.234,56".
+function readExpense({ cat, data, desc, valor }) {
+  return { cat, data, desc, valor: parseMoney(valor) || 0 };
+}
 
 function createAiMediaService({
   aiProviderRouter,
@@ -201,7 +211,7 @@ Nunca invente valores. Se não informou valor ao registrar, pergunte.`;
       const json = JSON.parse(match[0]);
 
       if (json.acao === 'registrar') {
-        return await registrarGasto(sessao, json, 'ia');
+        return await registrarGasto(sessao, readExpense(json), 'ia');
       }
 
       if (json.acao === 'resumo') {
@@ -216,7 +226,7 @@ Nunca invente valores. Se não informou valor ao registrar, pergunte.`;
       }
 
       if (json.acao === 'parcelar') {
-        return await registrarParcelamento(sessao, json);
+        return await registrarParcelamento(sessao, { ...readExpense(json), parcelas: Number(json.parcelas) });
       }
     } catch (_) {
       // Retorna texto livre da IA.
@@ -240,7 +250,7 @@ Nunca invente valores. Se não informou valor ao registrar, pergunte.`;
       return '⚠️ Imagem recebida sem arquivo. Ative *webhookBase64* na Evolution API.';
     }
 
-    const resposta = await analisarImagem(base64, mimeType);
+    const resposta = await analisarImagem(base64, mimeType, todayIso());
     const match = resposta.match(/\{[\s\S]*?\}/);
 
     if (!match) {
@@ -253,12 +263,13 @@ Nunca invente valores. Se não informou valor ao registrar, pergunte.`;
       return 'Recebi a imagem, mas não encontrei um gasto claro. Tente mandar com legenda: _mercado 45,90_';
     }
 
-    return await registrarGasto(sessao, {
-      desc: json.desc,
-      valor: Number(json.valor || 0),
-      cat: json.cat,
-      data: json.data,
-    }, 'imagem');
+    const expense = readExpense(json);
+
+    if (NOT_SPENT.test(normalizeText(expense.desc))) {
+      return `Esse dinheiro entrou ou só mudou de conta, então não anotei como gasto. 👍 Se você recebeu, envie *recebi ${plainValue(expense.valor || 80)}*.`;
+    }
+
+    return await registrarGasto(sessao, expense, 'imagem');
   }
 
   async function processarAudio(phone, mediaInfo, processarMensagem) {

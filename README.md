@@ -4,6 +4,7 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 
 - O [guia do assistente financeiro](docs/assistente-financeiro.md) explica cada recurso, com os comandos e as regras de cálculo. Também traz a configuração do Qwen e a migração para PostgreSQL.
 - O [guia do banco](docs/pluggy-preview.md) explica a conciliação pelo Meu Pluggy.
+- O [guia para colocar no ar](docs/colocar-no-ar.md) leva do backup até o primeiro teste no WhatsApp.
 
 ## Recursos
 
@@ -40,6 +41,8 @@ O que a pessoa pede sobre os próprios dados funciona sem ligar nada. IA, painel
 
 ## 🚀 Deploy no Railway (grátis)
 
+Para atualizar um bot que já existe, siga o [passo a passo para colocar no ar](docs/colocar-no-ar.md): backup, variáveis, testes e como voltar atrás.
+
 ### 1. Crie conta no Railway
 Acesse: https://railway.app e entre com GitHub.
 
@@ -59,7 +62,7 @@ Variáveis novas para produção (detalhes no `.env.example`):
 - Painel: `PANEL_URL`, só quando o bot não está no domínio público do Railway
 - Pesquisa: `BRAVE_API_KEY`
 - Custos: `AI_MONTHLY_BUDGET_BRL` e divisão por categoria, `ADMIN_PHONE`, `USD_BRL_RATE` e as tarifas `*_PRICE_*` (obrigatórias para qualquer chamada externa, inclusive áudio e imagem)
-- Modelo Groq: `GROQ_MODEL=openai/gpt-oss-20b` (o antigo `llama-3.1-8b-instant` foi desativado nos planos Free/Developer)
+- Modelos Groq: `GROQ_MODEL=openai/gpt-oss-20b` para texto e `GROQ_VISION_MODEL=qwen/qwen3.8-27b` para fotos. Os antigos `llama-3.1-8b-instant` e `llama-4-scout` [foram desligados](https://console.groq.com/docs/deprecations); quem ainda tem esses nomes nas variáveis usa os novos, com um aviso no log
 - Flags: `FEATURE_*` (cada uma com `true` explícito)
 - Timeouts/schedulers: `AI_*_MS`, `DEEPSEEK_TIMEOUT_MS`, `BRAVE_TIMEOUT_MS`, `PROACTIVE_*`
 
@@ -76,7 +79,7 @@ O Railway vai gerar uma URL tipo:
 ### 5. Configure o Webhook na Evolution API
 No painel da Evolution API:
 - Vá em **Webhooks**
-- Cole a URL: `https://SUA-URL.railway.app/webhook`
+- Cole a URL: `https://SUA-URL.railway.app/webhook?webhook_token=SEU_WEBHOOK_TOKEN`
 - Ative o evento de mensagens: **messages.upsert**
 
 ---

@@ -52,6 +52,26 @@ function resolveFeatureFlags(env = process.env, currentNodeEnv = nodeEnv) {
   );
 }
 
+// Modelos que a Groq desligou (https://console.groq.com/docs/deprecations). Quem ainda tem o nome
+// antigo nas variáveis usa o substituto, com um aviso no log.
+const RETIRED_GROQ_MODELS = {
+  'llama-3.1-8b-instant': 'openai/gpt-oss-20b',
+  'meta-llama/llama-4-scout-17b-16e-instruct': 'qwen/qwen3.8-27b',
+};
+const GROQ_MODEL_ENV = ['GROQ_MODEL', 'GROQ_FALLBACK_MODEL', 'GROQ_VISION_MODEL'];
+
+function resolveGroqModel(name, fallback, env = process.env) {
+  const chosen = String(env[name] || '').trim() || fallback;
+
+  return RETIRED_GROQ_MODELS[chosen] || chosen;
+}
+
+function retiredModelWarnings(env = process.env) {
+  return GROQ_MODEL_ENV
+    .filter((name) => RETIRED_GROQ_MODELS[String(env[name] || '').trim()])
+    .map((name) => `⚠️ ${name} tem um modelo que a Groq desligou. Usando ${resolveGroqModel(name, '', env)}.`);
+}
+
 // O Railway informa sozinho o endereço público do serviço, sem o "https://".
 function resolvePanelUrl(env = process.env) {
   const railway = String(env.RAILWAY_PUBLIC_DOMAIN || '').trim();
@@ -70,11 +90,10 @@ const config = {
   groqApiKey: process.env.GROQ_API_KEY,
   groqChatUrl: 'https://api.groq.com/openai/v1/chat/completions',
   groqAudioUrl: 'https://api.groq.com/openai/v1/audio/transcriptions',
-  // llama-3.1-8b-instant foi desativado nos planos Free/Developer da Groq.
-  groqModel: process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
-  groqVisionModel: process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct',
+  groqModel: resolveGroqModel('GROQ_MODEL', 'openai/gpt-oss-20b'),
+  groqVisionModel: resolveGroqModel('GROQ_VISION_MODEL', 'qwen/qwen3.8-27b'),
   groqAudioModel: process.env.GROQ_AUDIO_MODEL || 'whisper-large-v3-turbo',
-  groqFallbackModel: process.env.GROQ_FALLBACK_MODEL || 'openai/gpt-oss-20b',
+  groqFallbackModel: resolveGroqModel('GROQ_FALLBACK_MODEL', 'openai/gpt-oss-20b'),
   groqFallbackTimeoutMs: envNumber('GROQ_FALLBACK_TIMEOUT_MS', 2500),
   groqMaxRetries: envNumber('GROQ_MAX_RETRIES', 1),
   // Download + transcrição/leitura cabem na meta de 20 segundos para áudio e imagem.
@@ -214,7 +233,7 @@ function validateEnv() {
     );
   }
 
-  for (const warning of featureWarnings(config)) {
+  for (const warning of [...retiredModelWarnings(), ...featureWarnings(config)]) {
     console.warn(warning);
   }
 }
@@ -278,6 +297,8 @@ module.exports = {
   envFlag,
   featureWarnings,
   resolveFeatureFlags,
+  resolveGroqModel,
   resolvePanelUrl,
+  retiredModelWarnings,
   validateEnv,
 };

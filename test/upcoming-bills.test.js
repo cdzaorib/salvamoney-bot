@@ -59,6 +59,22 @@ test('no começo do mês, uma compra do fim do mês passado é anotada na hora',
   assert.equal(expenses(chat).length, 3);
 });
 
+test('com o ano escrito, um dia que ainda não chegou também não vira gasto', async () => {
+  for (const text of ['boleto 300 dia 10/01/2027', 'boleto 300 dia 10/01/27', 'boleto 300 dia 10 de janeiro de 2027', 'passagem 800 dia 10/03/2027', 'mercado 50 dia 28/12/2026']) {
+    const chat = start();
+
+    assert.match(await chat.say(ana, text), /não anotei/, text);
+    assert.equal(expenses(chat).length, 0, text);
+  }
+
+  const chat = start();
+
+  // O que já foi pago é de hoje: o dia por vir é o vencimento.
+  await chat.say(ana, 'paguei o boleto 300 dia 10/01/2027');
+  await chat.say(ana, 'mercado 50 dia 10/12/2026');
+  assert.deepEqual(expenses(chat).map(({ date, desc, value }) => [desc, value, date]), [['boleto', 300, '2026-12-22'], ['mercado', 50, '2026-12-10']]);
+});
+
 test('um comando com o dia por vir continua sendo o mesmo comando', async () => {
   const chat = start({});
 

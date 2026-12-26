@@ -205,7 +205,7 @@ function resolvePersonality(value) {
 function parsePersonalityCommand(text) {
   const command = normalizedCommand(text);
 
-  if (/^(personalidades|listar personalidades|quais (sao as )?personalidades|ver personalidades|modos)$/.test(command)) {
+  if (/^(?:(?:(?:quero )?(?:mudar|trocar|alterar|escolher|definir|ver|listar)(?: (?:de|a|minha))* |quais (?:sao )?(?:as )?)?personalidades?|modos)$/.test(command)) {
     return { action: 'list' };
   }
 

@@ -25,6 +25,10 @@ test('personalidades: seis opções com lista, teste e troca por comandos natura
   assert.match(await harness.say(USERS.ana, 'quero o modo sincerão'), /trocada para 😎 Sincerão/);
   assert.equal(harness.userValue(USERS.ana, 'preferencias/personalidade/id'), 'sincerao');
   assert.match(await harness.say(USERS.ana, 'minha personalidade'), /Sincerão/);
+
+  for (const text of ['personalidade', 'mudar personalidade', 'quero trocar de personalidade', 'mudar minha personalidade', 'quais as personalidades?']) {
+    assert.match(await harness.say(USERS.ana, text), /Personalidades disponíveis:[^]*Sincerão[^\n]*\(atual\)/, text);
+  }
 });
 
 test('personalidades: reconhece erros de digitação e recusa nomes desconhecidos', async () => {

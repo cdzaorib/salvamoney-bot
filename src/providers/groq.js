@@ -94,7 +94,7 @@ function createGroqClient(config) {
     return (await transcreverAudioDetalhado(base64Audio, mimeType)).text;
   }
 
-  async function analisarImagem(base64Image, mimeType = 'image/jpeg') {
+  async function analisarImagem(base64Image, mimeType = 'image/jpeg', today = new Date().toISOString().slice(0, 10)) {
     if (!config.groqApiKey) {
       throw new Error('GROQ_API_KEY ausente.');
     }
@@ -127,6 +127,14 @@ Regras de categoria:
 - netflix, spotify, cinema, bar, festa, ingresso → Lazer
 - academia, gym, musculação, pilates → Academia
 
+Regras da data:
+- Use o dia da compra ou do pagamento que aparece na imagem. Hoje é ${today}.
+- Sem data na imagem, responda "data":null.
+
+No pagamento da fatura de um cartão, escreva em desc "fatura" e o nome do cartão.
+
+Dinheiro recebido, depósito, dinheiro guardado e transferência entre contas da mesma pessoa não são gasto.
+
 Se não encontrar gasto claro:
 {"encontrou_gasto":false}
 
@@ -150,6 +158,8 @@ Nunca invente valor.`,
         ],
         temperature: 0.1,
         max_tokens: 400,
+        // O Qwen pode "pensar" antes de responder. Aqui basta ler o valor.
+        ...(String(config.groqVisionModel || '').startsWith('qwen/') ? { reasoning_effort: 'none' } : {}),
       },
       {
         timeout: config.groqVisionTimeoutMs || 60000,
