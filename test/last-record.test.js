@@ -3,52 +3,10 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { asksUndo, readUndo, undoneText } = require('../src/bot/last-record');
-const { ALL_FEATURES, USERS, baseSeed, createHarness, friendsSeed } = require('./helpers/assistant-harness');
+const { USERS, friendsSeed } = require('./helpers/assistant-harness');
+const { chatWith } = require('./helpers/finance-chat');
 
 const { ana, bia } = USERS;
-const NUBANK = { apelido: 'Nubank', atualizadoEm: '2026-09-01T12:00:00.000Z', diaFechamento: 21, diaVencimento: 28, padrao: true };
-
-// Uma conversa em 20/10/2026, com R$ 3.000 na conta e salário de R$ 4.000 no dia 5. Cada mensagem chega um minuto depois.
-function chatWith(data = {}, options = {}) {
-  const chat = createHarness({
-    features: { ...ALL_FEATURES, conversationalAi: false },
-    now: new Date('2026-10-20T12:00:00Z'),
-    seed: baseSeed({
-      111111: {
-        cartoes: { c1: NUBANK },
-        perfilFinanceiro: { diaRecebimento: 5, rendaMensal: 4000 },
-        saldoInformado: { data: '2026-10-20', em: '2026-10-20T11:00:00.000Z', valor: 3000 },
-        ...data,
-      },
-    }),
-    ...options,
-  });
-
-  async function say(text) {
-    chat.clock.now = new Date(chat.clock.now.getTime() + 60000);
-
-    return String(await chat.say(ana, text));
-  }
-
-  async function talk(...texts) {
-    let reply = '';
-
-    for (const text of texts) {
-      reply = await say(text);
-    }
-
-    return reply;
-  }
-
-  // No banco de verdade, um registro que só tem campos vazios não existe.
-  const exists = (item) => (item && typeof item === 'object' ? Object.values(item).some(exists) : item !== null && item !== undefined);
-  const list = (node) => Object.values(chat.userValue(ana, node) || {}).filter(exists);
-  const spent = () => Object.values(chat.userValue(ana, 'gastos') || {}).flatMap((month) => Object.values(month || {}).filter(Boolean))
-    .map(({ cat, desc, value }) => `${desc} ${value} ${cat}`);
-  const free = async () => (await say('quanto posso gastar?')).match(/ainda tem \*R\$ ([\d.,]+)/)?.[1];
-
-  return { ...chat, free, list, say, sayAs: chat.say, spent, talk };
-}
 
 test('"desfazer" e "apagar último" só valem quando a frase fala do último registro', () => {
   const today = '2026-10-20';
@@ -307,4 +265,17 @@ test('apelido de amigo e aviso semanal também voltam ao que eram', async () => 
   await chat.talk('ativar fechamento semanal', 'desfazer');
   assert.equal(chat.userValue(ana, 'preferencias/relatorioSemanal'), null);
   assert.deepEqual(chat.spent(), ['mercado 50 Alimentação']);
+});
+
+test('sem nada recente, "desfazer" explica, em vez de apagar um gasto antigo', async () => {
+  const old = { cat: 'Alimentação', createdAt: '2026-10-05T12:00:00.000Z', date: '2026-10-05', desc: 'mercado', value: 50 };
+
+  for (const text of ['desfazer', 'volta atrás', 'reverter']) {
+    const chat = chatWith({ gastos: { '2026_9': { g1: old } } });
+
+    assert.match(await chat.say(text), /Não encontrei nada recente para desfazer/, text);
+    assert.deepEqual(chat.spent(), ['mercado 50 Alimentação'], text);
+    assert.match(await chat.say('apagar último'), /Apaguei/, text);
+    assert.deepEqual(chat.spent(), [], text);
+  }
 });

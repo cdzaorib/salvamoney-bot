@@ -101,6 +101,7 @@ No painel da Evolution API:
 | `resumo do mês` · `hoje` · `lista` | Mostra os gastos anotados |
 | `apagar último` · `apagar mercado` | Apaga o último na hora; pelo nome, mostra a lista e pergunta qual |
 | `desfazer` · `errei, foi 700` | Volta atrás ou corrige o valor do que acabou de ser anotado: gasto, conta, fatura, dinheiro guardado, saldo ou salário |
+| `mudar aluguel para 950` · `não paguei a luz` | Muda o valor de uma conta ou tira um pagamento anotado, pelo nome |
 | `painel` | Envia o link do painel (com `FEATURE_WEB_PANEL=true`) |
 | `ajuda` · `ajuda guardar` | Mostra os assuntos ou os comandos de um deles |
 

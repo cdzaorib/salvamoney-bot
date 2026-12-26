@@ -853,15 +853,18 @@ function createObligationService({
   async function confirmReceipt(session, rawCommand) {
     const tag = sessionTag(session);
     const command = await resolveAmbiguousNumber(tag, rawCommand);
-    const selection = await selectEntry(tag, command, 'credor',
-      ({ charge, estado }) => estado === ESTADOS.INFORMADO || isPayable(charge, today()));
+    // "Recebi 600" só confirma uma cobrança em que esse valor caiba. Sem ela, é dinheiro que entrou, e outro
+    // serviço responde. "Recebi 1" é o número da lista.
+    const isJustMoney = Boolean(command.amount) && !command.index && !command.name && !(rawCommand.ambiguousNumber && command.amount < 10);
+    const selection = await selectEntry(tag, command, 'credor', ({ charge, estado }) => (estado === ESTADOS.INFORMADO || isPayable(charge, today())) &&
+      (!isJustMoney || toCents(command.amount) <= saldoCents(charge)));
 
     if (selection.unknownName) {
       return null;
     }
 
     if (selection.none) {
-      return command.index || command.amount || command.name
+      return !isJustMoney && (command.index || command.amount || command.name)
         ? 'Não encontrei cobrança em aberto para confirmar recebimento. Veja: cobranças'
         : null;
     }

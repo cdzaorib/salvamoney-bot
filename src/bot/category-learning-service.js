@@ -6,7 +6,7 @@ const { isImported } = require('../services/transaction-store');
 const { addMonthsIso } = require('./card-cycle');
 const { customCategoryId, detectarCategoria, normalizeCategoryName, validCategories } = require('./categories');
 const { canBeCategory, comparable, findCategory, matchesTarget, newValueOf, parseCategoryCommand, parseTarget } = require('./category-command');
-const { formatCents, formatDateBr, formatMoney, normalizedCommand, toCents } = require('./finance-utils');
+const { formatCents, formatDateBr, formatMoney, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { RULES_PATH } = require('./merchant-rules-service');
 const { expenseLine, planName } = require('./review-service');
 const { normalizeText } = require('./text-utils');
@@ -220,6 +220,11 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
       (!justNow || now().getTime() - Date.parse(expense.createdAt) <= JUST_NOW_MS)).sort(newestFirst).slice(0, 1);
   }
 
+  // O gasto mais novo com esse nome, deste mês ou do passado. "Uber 30" é o uber de R$ 30.
+  async function findExpense(tag, name) {
+    return findExpenses(await recentExpenses(tag), parseTarget(name, today()), {})[0] || null;
+  }
+
   // Depois de "mudar uber para 30", "errei, foi 35" ainda fala do uber, mesmo que ele não seja o último.
   async function lastExpense(tag, recent, target) {
     const [newest] = findExpenses(recent, target, { justNow: true });
@@ -237,7 +242,9 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
     const expense = isLast && !target.hasDay ? await lastExpense(tag, recent, target) : findExpenses(recent, target, { justNow: isLast })[0];
 
     if (!expense) {
-      return isLast ? `Qual gasto você quer corrigir? Exemplo: *mudar uber para ${command.name}*.` : null;
+      const isAnother = !isLast && !target.names.length ? `Não achei nenhum gasto de ${formatMoney(parsePositiveMoney(target.numbers[0]))}. ` : '';
+
+      return isLast || isAnother ? `${isAnother}Qual gasto você quer corrigir? Exemplo: *mudar uber para ${command.name}*.` : null;
     }
 
     if (expense.parcelaId && !isImported(expense)) {
@@ -545,8 +552,11 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
       return null;
     }
 
-    // Outra conversa espera resposta: "é lazer" pode ser a resposta dela.
-    if (command.known && Date.parse(session.pendingAction?.expiresAt) > now().getTime()) {
+    const { acao, expiresAt, passo } = session.pendingAction || {};
+    // Outra conversa espera resposta: "é lazer" pode ser a resposta dela. Estas esperam só sim ou não.
+    const isYesOrNo = acao === 'categoria' && ['anteriores', 'regra'].includes(passo);
+
+    if (command.known && !isYesOrNo && Date.parse(expiresAt) > now().getTime()) {
       return null;
     }
 
@@ -560,7 +570,7 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
     return await actions[command.action]();
   }
 
-  return { categorize, forgetCategory, learnedCategory, process, reply, uncategorized };
+  return { categorize, findExpense, forgetCategory, learnedCategory, process, reply, uncategorized };
 }
 
 module.exports = { createCategoryLearningService };

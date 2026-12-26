@@ -367,6 +367,8 @@ function parseChargePaidCommand(command) {
     return {
       action: 'mark_paid',
       index: Number(match[1]),
+      // "recebi 50", sem uma cobrança com esse número, também é dinheiro que entrou.
+      maybeMoney: /^recebi\s+\d{2}$/.test(command),
       scope: 'sent',
     };
   }
@@ -1059,7 +1061,7 @@ function createChargeService({
     }
 
     if (!selected.charge) {
-      return 'Não encontrei essa cobrança. Liste primeiro com: cobranças recebidas ou cobranças enviadas.';
+      return command.maybeMoney ? null : 'Não encontrei essa cobrança. Liste primeiro com: cobranças recebidas ou cobranças enviadas.';
     }
 
     if (selected.charge.status !== 'aceita') {

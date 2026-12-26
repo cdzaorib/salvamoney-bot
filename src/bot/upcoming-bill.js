@@ -192,6 +192,8 @@ const ARRIVED = [
   new RegExp(`^(?:(?:a|o|minha|meu) )?(?<nome>(?:(?:conta|boleto|fatura|mensalidade|carn[eê]) d[eoa]s? \\D{2,30}?)|luz|energia|[aá]gua|g[aá]s|internet|condom[ií]nio|telefone|celular|aluguel) (?:chegou|veio)(?: (?:em|por|de|no valor de))? (?<valor>${MONEY_TEXT})(?: reais)?$`, 'i'),
   new RegExp(`^(?:chegou|veio) (?:a|o|minha|meu|um|uma) (?<nome>(?:conta|boleto|fatura|mensalidade|carn[eê])(?: d[eoa]s? \\D{2,30}?)?)(?: (?:em|por|de|no valor de|deu))? (?<valor>${MONEY_TEXT})(?: reais)?$`, 'i'),
 ];
+// "O boleto veio 350" e "a escola ficou 900" também, quando o nome é de conta.
+const CAME_AS = new RegExp(`^(?:(?:a|o|minha|meu|ess[ea]) )?(?<nome>\\p{L}\\D{1,30}?) (?:(?:d?esse|d?este) m[eê]s )?(?:chegou|veio|deu|ficou)(?: (?:em|por|de|no valor de))? (?<valor>${MONEY_TEXT})(?: reais)?$`, 'iu');
 // "Devo 50 para o João": combinado entre pessoas, sem juros nem parcela.
 const OWE = new RegExp(`^(?:eu )?(?:devo|(?:estou|t[oô]|tou) devendo|fiquei (?:devendo|de pagar)|tenho que pagar) (?<valor>${MONEY_TEXT})(?: reais)? (?:para|pra|pro|ao?) (?:[oa] )?(?<nome>\\p{L}[\\p{L} ]{1,29})$`, 'iu');
 
@@ -204,7 +206,10 @@ function named(match) {
 
 // "A conta de luz veio 120" e "chegou um boleto de 300".
 function readArrived(value) {
-  return named(ARRIVED.map((pattern) => clean(value).match(pattern)).find(Boolean));
+  const text = clean(value);
+  const bill = named(text.match(CAME_AS));
+
+  return named(ARRIVED.map((pattern) => text.match(pattern)).find(Boolean)) || (bill && isBillName(bill.nome) ? bill : null);
 }
 
 // Com o dia, "tenho que pagar 50 para o João sexta" é uma conta como as outras.

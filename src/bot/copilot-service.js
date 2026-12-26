@@ -1,5 +1,6 @@
 'use strict';
 
+const { getContext } = require('../ai/request-context');
 const { parsearGastoIncompleto } = require('../expense-parser');
 const { createPanelAccess } = require('../panel/panel-access');
 const { createSelicClient } = require('../research/selic-client');
@@ -7,6 +8,7 @@ const { createAnnualExpenseService } = require('./annual-expense-service');
 const { createBankSyncService } = require('./bank-sync-service');
 const { createCategoryLearningService } = require('./category-learning-service');
 const { VALUE_SLOT } = require('./command-builder');
+const { createCorrectionService } = require('./correction-service');
 const { createDebtsView } = require('./debts-view');
 const { createExpenseGuard } = require('./expense-guard');
 const { createFinanceData } = require('./finance-data');
@@ -36,10 +38,12 @@ const { SIM, createSuggestions } = require('./suggestions');
 const { createToldInvoiceService } = require('./told-invoice-service');
 const { createUpcomingBills } = require('./upcoming-bill-service');
 const { createUserDataStore, hasOpenQuestion, hasValidAccessSession, sessionTag } = require('./user-data');
+const { saysNeverMind } = require('./value-fix');
 const { createWeeklyClosingService } = require('./weekly-closing-service');
 
 const PENDING_TYPE = 'copiloto';
 const PENDING_MINUTES = 30;
+const OPTION = /^(?:(?:e |a |o )?(?:opcao |numero )?([1-9])|(?:a |o )?(primeir[oa]|segund[oa]|terceir[oa]))$/;
 const CANCEL_CSV = /^cancel(?:ar?|e) (?:a |essa )?fatura$/;
 const SAVED_ALONE = /^(?:guardei|economizei|poupei|juntei)(?: (?:um |uma )?(?:dinheir\w+|pouco|grana|valor|algo))?$/;
 // Nestas perguntas o "não" também grava: a fatura vira gasto, as compras ficam separadas, a pessoa não tem dívida.
@@ -144,6 +148,9 @@ function createCopilotService({
   const inOrder = createSerialQueue();
   const openQuestion = questions || createOpenQuestion({ getSession, now, saveSession });
   const lastRecord = createLastRecordService({ balanceLine, dateUtils, financeData, isLastQuestion: openQuestion.isLast, now, runCommand });
+  const corrections = createCorrectionService({
+    balanceLine, categories, dateUtils, financeData, findOpenBill: upcoming.findOpen, lastSaved: lastRecord.justNoted, now, runCommand,
+  });
 
   async function balanceLine(session, phone) {
     const { balance } = await balances.calculate(session, phone);
@@ -172,6 +179,15 @@ function createCopilotService({
   async function respond(phone, session, result) {
     if (!result || typeof result === 'string') {
       return result || null;
+    }
+
+    // Um pedido que só o bot sabe atender, como apagar um gasto: quem chamou começa de novo com ele.
+    if (result.again) {
+      if (result.clear) {
+        await writePending(phone, session, null);
+      }
+
+      return { again: result.again, isTyped: result.isTyped };
     }
 
     // A pergunta respondida fecha antes: anotar o gasto pode abrir outra.
@@ -228,7 +244,27 @@ function createCopilotService({
 
       await writePending(phone, session, null);
 
-      return await runCommand(phone, session, comando.replace(VALUE_SLOT, plainValue(answer.valor)));
+      const command = comando.replace(VALUE_SLOT, plainValue(answer.valor));
+
+      // Se depois vier "na verdade é 350", o que muda é o comando, não o número solto.
+      Object.assign(getContext() || {}, { relido: command });
+
+      return await runCommand(phone, session, command);
+    },
+    // Saídas numeradas: cada uma roda um comando ou anota um gasto. Com uma só, basta o SIM.
+    async opcao(phone, session, { opcoes }, { no, text, yes }) {
+      const options = Object.values(opcoes || {});
+      const plain = normalizedCommand(text);
+      const [, digit, word] = plain.match(OPTION) || [];
+      const at = digit ? Number(digit) - 1 : word ? ['primeir', 'segund', 'terceir'].indexOf(word.slice(0, -1)) : options.length === 1 && yes ? 0
+        : options.findIndex(({ palavras }) => palavras && new RegExp(`^(?:\\S+ ){0,3}(?:${palavras})(?: \\S+){0,3}$`).test(plain));
+      const { comando, gasto } = options[at] || {};
+
+      if (comando || gasto) {
+        return { clear: true, ...(gasto ? { expense: gasto } : { again: comando }) };
+      }
+
+      return no ? { clear: true, message: 'Tudo bem, não mudei nada.' } : digit ? 'Responda com um dos números da lista.' : null;
     },
     conta_avulsa: async (phone, session, pending, answer) => await upcoming.reply(session, phone, pending, answer),
     contas: async (phone, session, pending, answer) =>
@@ -302,6 +338,7 @@ function createCopilotService({
 
   const handlers = [
     (session, phone, text) => lastRecord.process(session, phone, text),
+    (session, phone, text) => corrections.process(session, phone, text),
     (session, phone, text) => {
       if (isUndoReviewCommand(text)) {
         return review.undo(session);
@@ -312,6 +349,7 @@ function createCopilotService({
     (session, phone, text) => bankSync.process(session, phone, text),
     (session, phone, text) => expenseGuard.process(session, phone, text),
     (session, phone, text) => toldInvoices.process(session, phone, text),
+    (session, phone, text) => corrections.notSpent(session, phone, text),
     (session, phone, text) => closing.process(session, phone, text),
     (session, phone, text) => balances.process(session, phone, text),
     (session, phone, text) => purchases.process(session, phone, text),
@@ -346,6 +384,7 @@ function createCopilotService({
     return await runHandlers(phone, session, command) || await runElsewhere(session, command);
   }
 
+  // Volta a resposta, null, ou { again } com o pedido que deve entrar no lugar desta mensagem.
   async function process(phone, session, text) {
     if (!hasValidAccessSession(session)) {
       return null;
@@ -355,7 +394,7 @@ function createCopilotService({
     const current = { ...session, phone };
 
     return await inOrder(sessionTag(session), async () =>
-      (!asksUndo(text) && await handlePending(phone, current, text)) || await runHandlers(phone, current, text));
+      (!asksUndo(text) && !saysNeverMind(text) && await handlePending(phone, current, text)) || await runHandlers(phone, current, text));
   }
 
   // Quem grava por conta própria avisa aqui o que vai mudar, para "desfazer" e "apagar último" valerem.
@@ -517,9 +556,13 @@ function createCopilotService({
     askUpcoming,
     beforeExpense,
     confirmExpense,
+    explainFix: async (session, text) => (hasValidAccessSession(session)
+      ? await inOrder(sessionTag(session), async () => await lastRecord.explain(session, text)) : null),
     forgetCategory: categories.forgetCategory,
     freeBalance,
     learnedCategory: categories.learnedCategory,
+    // A compra parcelada grava muitos gastos de uma vez, sem passar por `onExpenseSaved`.
+    markSaved: () => { financeData.markNoted(); },
     onExpenseSaved,
     moneyFacts: async (session) => await inOrder(sessionTag(session), async () => await loadFacts(session)),
     // O painel entra na mesma fila da conversa: as duas telas nunca mudam a mesma coisa ao mesmo tempo.

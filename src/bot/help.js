@@ -18,6 +18,7 @@ const TOPICS = [
       'maior gasto do mês · minha média de gastos',
       'errei, foi 35 · mudar uber para 30',
       'desfazer · apagar último · apagar mercado',
+      'não comprei o tênis · não paguei a luz',
     ],
     name: 'gastos',
     names: 'gastos?|compras?|parcelas?|parcelamentos?|lancamentos?',
@@ -45,7 +46,7 @@ const TOPICS = [
     lines: [
       'contas a pagar',
       'boleto 300 dia 28 (separo o dinheiro até você pagar)',
-      'aluguel 1200 todo dia 10',
+      'aluguel 1200 todo dia 10 · mudar aluguel para 1300',
       'minhas contas: luz 150, internet 99 e academia 90',
       'listar fixos · apagar fixo internet · apagar conta boleto',
       'minhas assinaturas',

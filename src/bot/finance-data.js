@@ -200,6 +200,7 @@ function createFinanceData({ dateUtils, db, firebaseOps, now = () => new Date() 
   return {
     commit,
     hasNoted,
+    markNoted,
     lastNote,
     listExpenses,
     monthKeyOf,

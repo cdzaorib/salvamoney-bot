@@ -17,7 +17,7 @@ const { goalCents, listSavings } = require('./month-goal');
 const { NODE: ONE_OFF_BILLS, firstDay, readOneOffs } = require('./one-off-bill');
 const { nextPayday, previousPayday } = require('./payday');
 const { normalizeText } = require('./text-utils');
-const { sessionTag } = require('./user-data');
+const { hasOpenQuestion, sessionTag } = require('./user-data');
 
 const HALF_CYCLE_DAYS = 15;
 const INFORMED_DAYS = 7;
@@ -34,6 +34,7 @@ const CHOOSING = /^(?:so|somente|apenas|foi|foram|[oa]s?|d[oa]s?|e|ja|tinham?|sa
 const VIEW = /^(?:quanto (?:eu )?(?:ainda )?(?:posso gastar|(?:me )?sobra|tenho livre|tenho (?:pra|para) gastar|da (?:pra|para) gastar)|(?:meu )?(?:saldo|dinheiro) livre|saldo ate o (?:pagamento|salario))(?: (?:ate|antes do?) .{1,30}| (?:este|esse|no) mes| hoje| agora)?$/;
 const BALANCE = new RegExp(`^(?:${TELL_VERB} )?(?:(?:meu|o|novo) )*saldo(?: (?:atual|de hoje|na conta|no banco|em conta|agora))?:?(?: (?:e|esta|ta|ficou))?(?: (?:em|de|para))? (-?\\s?${MONEY_TEXT})(?: (?:reais|hoje|agora))?$`, 'i');
 const HAS = /^(?:(?:eu|hoje|agora|so) )*(?:tenho|tem|estou com|to com) (.+?)(?: (?:hoje|agora))?$/;
+const JUST_MONEY = new RegExp(`^(${MONEY_TEXT})(?: reais)?$`, 'i');
 const IN_PLACE = new RegExp(`^(${MONEY_TEXT})(?: reais)? (?:na|no|em) (?:minha |meu )?(.+)$`, 'i');
 // Saldo, gastos que ainda não estão no bot e quanto guardar, tudo na mesma frase.
 const WITH_BALANCE = new RegExp(`^(?:quanto (?:eu )?(?:ainda )?posso gastar|saldo ate o (?:pagamento|salario))(?: com)? saldo (?:de )?(${MONEY_TEXT})(?: reais)?` +
@@ -96,7 +97,15 @@ function parseFreeBalanceCommand(text) {
   const check = !/\b\d{1,2} ?x\b/.test(command) && CHECK.map((pattern) => command.match(pattern)).find(Boolean);
   const value = check ? parsePositiveMoney(check[2]) : null;
 
-  return value ? { action: 'check', value, verb: check[1] || 'gastar' } : null;
+  if (value) {
+    return { action: 'check', value, verb: check[1] || 'gastar' };
+  }
+
+  // "Tenho 2500", sem dizer onde: quase sempre é o que está na conta, mas é a pessoa quem confirma.
+  const [, loose] = (command.match(HAS)?.[1] || '').match(JUST_MONEY) || [];
+  const has = loose ? parsePositiveMoney(loose) : null;
+
+  return has && has <= MAX_BALANCE ? { action: 'where', value: has } : null;
 }
 
 function joinPt(items) {
@@ -579,6 +588,16 @@ function createFreeBalanceService({
     return [...lines, left < 0 ? waitUntil : sourceLine(balance)].filter(Boolean).join('\n');
   }
 
+  // Com uma pergunta em aberto, "tenho 17" pode ser a idade que ela pediu.
+  function where(session, { value }) {
+    const typed = plainValue(value);
+
+    return hasOpenQuestion(session, now()) ? null : {
+      message: `Esses *${formatShort(toCents(value))}* são o que você tem na conta hoje? Responda *SIM* ou *NÃO*.\nSe for para investir: *tenho ${typed} para investir*.`,
+      pending: { acao: 'comando', comando: `tenho ${typed} na conta` },
+    };
+  }
+
   async function process(session, phone, text) {
     const command = parseFreeBalanceCommand(text);
 
@@ -592,6 +611,7 @@ function createFreeBalanceService({
       inform: () => inform(session, phone, command),
       invoice: () => invoice(session, phone),
       view: () => view(session, phone),
+      where: () => where(session, command),
     };
 
     return await actions[command.action]();

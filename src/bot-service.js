@@ -40,6 +40,7 @@ const { createHelp } = require('./bot/help');
 const { createIntentRouterService } = require('./bot/intent-router-service');
 const { glossaryReply } = require('./bot/money-glossary');
 const { createMonthlySummaryService, isMonthlySummaryCommand } = require('./bot/monthly-summary-service');
+const { createLastMessage } = require('./bot/last-message');
 const { createOpenQuestion, isShortAnswer } = require('./bot/open-question');
 const { payrollReply } = require('./bot/payroll-service');
 const { createInstallmentProjection, isInstallmentProjectionCommand } = require('./bot/installment-projection');
@@ -97,6 +98,7 @@ const FIND_TAG_COMMAND_PATTERN = /^(buscar|procurar|encontrar) tag(?: (.+))?$/;
 const TAG_ACCOUNT_REQUIRED_MESSAGE = 'Para usar o SalvaMoney, crie sua conta pelo WhatsApp usando: criar conta SeuNome ou entre com sua tag: entrar 123456.';
 const INSTALLMENT_HELP = 'Para anotar um parcelamento, me diga o valor total e em quantas vezes. Exemplo: *comprei TV 1200 em 12x*.';
 const MAX_EXPENSES_PER_MESSAGE = 15;
+const MAX_ROUNDS = 2;
 const DUPLICATE_MESSAGE_REPLY = '✅ Essa mensagem já foi registrada antes. Nada foi duplicado.';
 const NOTHING_TO_CANCEL = 'Não há nenhuma pergunta em aberto para cancelar.\nPara voltar atrás no que você acabou de anotar, envie *desfazer*.';
 const AI_DISABLED_MEDIA_MESSAGE = 'Você desativou a IA, e áudio/imagem precisam dela. Envie em texto (ex.: mercado 45,90) ou reative com: ativar IA';
@@ -508,6 +510,7 @@ function createBotService({
     userService,
   });
   const questions = createOpenQuestion({ getSession, now, saveSession });
+  const lastMessage = createLastMessage({ isLastQuestion: questions.isLast, now });
   const copilot = createCopilotService({
     dateUtils,
     db,
@@ -645,6 +648,10 @@ function createBotService({
       tipo,
     });
 
+    if (duplicate) {
+      copilot.markSaved();
+    }
+
     return duplicate ? DUPLICATE_MESSAGE_REPLY : result;
   }
 
@@ -723,6 +730,8 @@ function createBotService({
       if (!shouldCheckAlerts(response)) {
         return response;
       }
+
+      copilot.markSaved();
 
       const balance = await loadFreeBalance(session).catch((err) => {
         console.error('Erro ao calcular o saldo livre depois do parcelamento:', errorSummary(err));
@@ -1018,10 +1027,14 @@ function createBotService({
     const context = await assistantService.requestContext(sessaoAtual, options);
     const run = () => runWithContext(context, async () => {
       const resposta = await processarMensagemInterna(phone, texto, mediaInfo, options);
-      const { anotados, avisou } = getContext();
+      const { anotados, avisou, relido } = getContext();
 
       if (avisou && !anotados) {
         await remember(sessaoAtual, [], { isNew: true });
+      }
+
+      if (texto) {
+        lastMessage.keep(phone, { isSaved: Boolean(anotados || avisou), text: relido || texto });
       }
 
       // O áudio já chega aqui transcrito por dentro de outra mensagem: conta uma vez só.
@@ -1119,8 +1132,30 @@ function createBotService({
       return respostaConta;
     }
 
+    // "Na verdade é 350" muda a última frase, quando ela ainda não foi anotada.
+    const reread = options.isReread || options.understood || !hasValidAccessSession(sessao) ? null : lastMessage.reread(phone, typed, sessao.pendingAction);
+
+    if (reread?.text) {
+      Object.assign(getContext() || {}, { relido: reread.text });
+
+      return await processarMensagemInterna(phone, reread.text, null, { ...options, isReread: true });
+    }
+
+    if (reread) return reread.message;
+
     const respostaCopiloto = await copilot.process(phone, sessao, msg);
-    if (respostaCopiloto) return respostaCopiloto;
+
+    // "Na verdade não comprei o tênis" vira "não comprei o tênis", que vira "apagar tênis". Tem limite,
+    // porque um pedido que levasse a ele mesmo nunca terminaria.
+    const rounds = options.rounds || 0;
+
+    if (respostaCopiloto?.again && rounds < MAX_ROUNDS) {
+      const { again, isTyped } = respostaCopiloto;
+
+      return await processarMensagemInterna(phone, again, null, { ...options, rounds: rounds + 1, understood: !isTyped, ...(isTyped ? { fix: typed } : {}) });
+    }
+
+    if (typeof respostaCopiloto === 'string') return respostaCopiloto;
 
     const payroll = payrollReply(msg, dateParts(now()).year);
     if (payroll) return payroll;
@@ -1471,7 +1506,7 @@ ${SITE_URL}`;
       return respostaIA;
     }
 
-    return await questions.repeat(phone, { onlyIfLast: true }) || smallTalkReply(typed) || `🤔 Não entendi. Tente:
+    return await questions.repeat(phone, { onlyIfLast: true }) || await copilot.explainFix(sessaoComPhone, options.fix || typed) || smallTalkReply(typed) || `🤔 Não entendi. Tente:
 _gastei 50 almoço_
 _35 uber_
 _apagar último_

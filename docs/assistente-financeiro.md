@@ -221,10 +221,15 @@ Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domíni
 | `300 na poupança` · `quero comprar um notebook de 3000` | Sugere guardar ou criar a meta. Só grava depois do SIM |
 | `apagar mercado` | Mostra os gastos parecidos e pergunta qual. Só `apagar último` apaga na hora |
 | `desfazer` · `volta atrás` | Volta atrás no que a última mensagem anotou ou apagou. Enviado de novo, traz de volta |
-| `errei, foi 700` | Corrige o valor do que acabou de ser anotado |
+| `errei, foi 700` · `errei` | Corrige o valor do que acabou de ser anotado, ou pergunta o que mudou |
+| `mudar aluguel para 950` · “a netflix subiu para 55” · “o boleto veio 350” | Muda o valor da conta com esse nome, sem criar um gasto |
+| “não paguei a luz” · “não comprei o tênis” | Tira o que foi anotado, ou confirma que a conta continua para pagar |
 
 - Valor por extenso funciona: “cinquenta reais”, “dois mil e quinhentos”, “40 conto”.
 - `desfazer`, `apagar último` e `errei, foi 700` valem para gasto, conta a pagar, conta fixa, despesa anual, fatura, pagamento de fatura, dinheiro guardado, meta, saldo, salário, cartão e limite. Uma lista enviada na mesma mensagem se desfaz inteira. Depois de três dias, é preciso dizer o nome: `apagar conta boleto`.
+- “Na verdade é 350” logo depois de uma pergunta, como `posso comprar um tênis de 300?`, refaz a pergunta com o valor novo e não mexe no último gasto.
+- “O mercado foi 60” logo depois de `mercado 50` pode ser o valor certo ou outra compra: o bot pergunta. Se duas contas têm o mesmo nome, ele também pergunta qual mudou.
+- O dia, o cartão e o nome de um gasto ainda não mudam pela conversa. O bot avisa e pede para desfazer e contar de novo.
 - O que foi avisado a outra pessoa, como uma divisão ou uma cobrança, não volta com `desfazer`: use `cancelar cobrança 1`.
 - Quando falta o valor, o bot pergunta e a resposta completa o pedido.
 - “Isso mesmo”, “pode lançar” e 👍 valem como sim. Se a resposta não der para entender, o bot repete a pergunta, e `cancelar` encerra.

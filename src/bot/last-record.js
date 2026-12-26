@@ -85,6 +85,9 @@ function amountsOf(changes) {
 }
 
 const capitalized = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+const changedText = (title, value, old) => (money(value) === money(old)
+  ? `${capitalized(title)} já está em *${money(value)}*.`
+  : `Pronto ✅ ${capitalized(title)} agora é *${money(value)}* (antes, ${money(old)}).`);
 const listed = (value) => (value ? `, ${value}` : '');
 
 function phrase(title, { de, para }, show) {
@@ -130,4 +133,4 @@ function undoneText(changes) {
   return shown.join('\n') || '↩️ Pronto, voltei ao que era antes.';
 }
 
-module.exports = { amountsOf, asksUndo, capitalized, isEntry, money, nodeOf, readUndo, undoneText };
+module.exports = { amountsOf, asksUndo, capitalized, changedText, isEntry, money, nodeOf, readUndo, undoneText };

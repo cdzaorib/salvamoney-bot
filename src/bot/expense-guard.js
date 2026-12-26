@@ -11,6 +11,7 @@ const { compareExpenses } = require('./duplicate-finder');
 const { MONEY_TEXT, formatCents, formatDateBr, formatMoney, fromCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { normalizeText } = require('./text-utils');
 const { sessionTag } = require('./user-data');
+const { saysItIsWrong, saysNeverMind } = require('./value-fix');
 
 const BILL_DAYS = 20;
 const CARD_HISTORY_DAYS = 45;
@@ -70,8 +71,10 @@ const NOT_A_NAME = /[\d?]|^(?:ajuda|menu|comandos|ver|meus?|minhas?|quant[oa]s?|
 function answeredName(text) {
   const answer = String(text || '').trim().replace(/[.!]+$/, '');
   const name = answer.replace(NAME_START, '');
+  // "Errei" e "não era isso" desistem do valor: não dizem com o que foi o gasto.
+  const isName = !NOT_A_NAME.test(normalizeText(answer)) && !saysItIsWrong(answer) && !saysNeverMind(answer);
 
-  return name && name.split(/\s+/).length <= 4 && !NOT_A_NAME.test(normalizeText(answer)) ? name : '';
+  return name && name.split(/\s+/).length <= 4 && isName ? name : '';
 }
 
 // Cuida do gasto digitado: pagar a fatura não é gastar de novo e o que já veio do

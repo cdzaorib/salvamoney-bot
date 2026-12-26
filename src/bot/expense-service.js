@@ -705,8 +705,9 @@ Se foi errado: _apagar último_`;
     // Só vale o último quando a pessoa não disse qual: "já tinha pago a luz" fala da luz.
     if (isLatest) {
       // O que veio do banco entrou de uma vez: entre essas compras, nenhuma é a última.
+      // Os gastos de uma lista entram no mesmo instante: o último é o que veio por último.
       const latest = items.filter((item) => !isImported(item))
-        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+        .reduce((last, item) => (last && String(last.createdAt || '') > String(item.createdAt || '') ? last : item), null);
 
       if (!latest) {
         return 'As compras deste mês vieram do banco ou da fatura. Diga qual apagar, como *apagar mercado*.\nPara tirar tudo o que entrou da última vez: *desfazer conciliação* ou *desfazer importação*.';

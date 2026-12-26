@@ -381,6 +381,8 @@ const THANKS = /^(?:(?:muito |mt |mto )?(?:obrigad[oa]|obg|brigad[oa]|agradecid[
 const LAUGH = /^(?:(?:k{2,}|(?:ha|he|rs|hue){2,}h?|rs)[ !]*)+$/;
 const FINE = /^(?:ok|okay|blz|beleza|certo|entendi|combinado|ta bom|ta certo|esta bem|tudo bem|tudo certo|pode ser|fechou|joia|tranquilo|bom|bem)$/;
 
+const LEAVE = /^(?:(?:ah |entao )?(?:deix[ae]|esque(?:ce|ca|cer))(?: (?:isso|tudo|quieto|(?:pra|para) la))?)$/;
+
 // Não pede nada, então não precisa de conta nem de IA.
 function thanksReply(text) {
   const command = normalizedCommand(text);
@@ -398,6 +400,10 @@ function smallTalkReply(text) {
 
   if (FINE.test(command)) {
     return 'Combinado! 👍 Quando quiser, é só escrever.';
+  }
+
+  if (LEAVE.test(command)) {
+    return 'Tudo bem! 👍 Para voltar atrás no que você acabou de anotar, envie *desfazer*.';
   }
 
   const { no, sure } = readAnswer(text);

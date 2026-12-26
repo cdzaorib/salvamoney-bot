@@ -28,7 +28,7 @@ function parseMoney(raw) {
 }
 
 const MONEY = '(?:R\\$\\s*)?\\d{1,3}(?:\\.\\d{3})*(?:[,.]\\d{1,2})?|(?:R\\$\\s*)?\\d+(?:[,.]\\d{1,2})?';
-const OPENING = /^(?:(?:eu|e|j[aá]|tamb[eé]m|ent[aã]o|a[ií]|agora|olha|opa|oi|acabei de|acabo de)[,:]?\s+)+/i;
+const OPENING = /^(?:(?:eu|e|j[aá]|tamb[eé]m|ent[aã]o|a[ií]|agora|olha|opa|oi|acabei de|acabo de|ops+|epa|eita|ih+|xi+|vish|putz|poxa|desculp[ae]|perd[aã]o|ali[aá]s|n[aã]o(?=,))[,:!.]*\s+)+/i;
 const PLACE = '(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[aoô]|para)';
 // "Adicionar uber 20", "coloca 20 de uber aí" e "novo gasto: uber 20" pedem a anotação: o verbo não é parte do nome.
 const NOTE = `(?:${[
@@ -64,7 +64,7 @@ const PAID_LATE = /[\s,]+(?:que\s+)?(?:j[aá]\s+)?(?:(?:estava|tava)\s+)?(?:venc
 const ABOUT = /^(?:uns|umas|cerca de|mais ou menos|quase|s[oó]|por volta de|em torno de)\s+(?=(?:R\$\s*)?\d)/i;
 // Sem "gastei" na frente, "35 uber" é um gasto. "Agora ganho 4000", "tenho que pagar 900 de IPTU",
 // "emprestei 50 pro Carlos" e "50 reais é muito?" têm valor, mas falam de outra coisa.
-const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:mud[ae]|tro(?:ca|que)|corri(?:ge|ja)|alter[ae]|errei|ops|na verdade|quis dizer)\\b(?! d[eoa]\\b)|\\b(?:${[
+const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:errei|na verdade|quis dizer|correcao)\\b(?! d[eoa]\\b)|\\b(?:${[
   'ganh(?:o|a|ei|ar|ando)', 'receb(?:o|e|i|er|endo)', 'salarios?', 'rendas?(?! (?:para|de) [a-z])', 'emprego', 'promovid[oa]', 'entrou', 'sobrou', 'sobra',
   'tenho', 'tem', 'preciso', 'precisa', 'vou', 'vai', 'vamos', 'quero', 'queria', 'pretendo', 'devo', 'posso', 'consigo', 'amanha',
   'lembr(?:a|ar|e|ete)', 'avis(?:a|ar|e)', 'guard(?:ei|ar|ando)', 'junt(?:ei|ar|ando)', 'economiz(?:ei|ar|ando)', 'poup(?:ei|ar)',
@@ -75,6 +75,12 @@ const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:
   '(?:me|nos) (?:deu|deram|pag\\w+|mand\\w+|dev\\w+)', 'minhas? faturas?', '(?:faturas?|cartao)\\b.*\\b(?:veio|vem|esta|ta|fechou|fecha|vence)', 'chegou', 'chegaram',
   'e (?:de )?(?:r\\$ ?)?\\d[\\d.,]*',
 ].join('|')})\\b`);
+// "Não gastei 50 no mercado" e "alterar o aluguel para 950" têm um valor e um nome, mas não são gastos.
+// "Troca de óleo 150" e "ajuste da calça 30" são.
+const NEVER_SPENT = new RegExp(`^(?:(?:eu|mas|e|ops|opa|eita|hoje|ainda|acho que|entao)[, ]+)*(?:(?:nao|nunca|jamais|nem)\\b(?!,)|(?:${[
+  'alter(?:ar?|e)', 'mud(?:ar|a|e)', 'trocar', 'troque', 'ajust(?:ar|a)', 'atualiz(?:ar|a|e)', 'edit(?:ar|a|e)', 'corrig(?:ir|e)', 'corrija', 'modific(?:ar|a)', 'modifique', 'renome(?:ar|ia|ie)',
+  'aument(?:ar|a|e)', 'diminu(?:ir|i|a)', 'reduz(?:ir|a)?', 'subir', 'baix(?:ar|e)', '(?:troca|ajuste|baixa)(?=.* (?:para|pra|pro|por) )',
+].join('|')})\\b(?! d[eoa]\\b))|\\b(?:subiu|aumentou|baixou|caiu|diminuiu|passou|mudou|reajustou)(?: de \\S+(?: reais)?)? (?:para|pra) (?:r\\$ ?)?\\d`);
 // "paguei 600 de IPVA" e "gastei 50 com uber" falam do IPVA e do uber.
 const LINK_WORDS = /^(?:(?:com|em|n[oa]s?|numa?|d[eoa]s?|pr[ao]|para) )+(?:(?:os?|as?|uma?s?|uns) )?/i;
 // "O ipva foi 1800 em janeiro" já aconteceu. "Pago 1800 de ipva em janeiro" conta um costume.
@@ -198,7 +204,7 @@ function parsearGasto(texto, hoje = '') {
   const [justSpent = ''] = (!spoken.verb && opened !== rest && /acab[eo]i? de/i.test(rest) && opened.match(JUST_SPENT)) || [];
   const verb = spoken.verb || justSpent;
 
-  if (isStillToCome(when, verb) || (verb ? isToPay(verb, spoken.said) : NOTES.test(opened) || NOT_SPENT.test(normalizeText(texto)))) {
+  if (NEVER_SPENT.test(normalizeText(texto).trim()) || isStillToCome(when, verb) || (verb ? isToPay(verb, spoken.said) : NOTES.test(opened) || NOT_SPENT.test(normalizeText(texto)))) {
     return null;
   }
 
@@ -242,7 +248,7 @@ function parsearGastoIncompleto(texto, hoje = '') {
   const { date, rest } = readDate(texto, hoje);
   const { said, verb } = readVerb(rest);
 
-  if (!verb || /\?\s*$/.test(texto)) {
+  if (!verb || /\?\s*$/.test(texto) || NEVER_SPENT.test(normalizeText(texto).trim())) {
     return null;
   }
 
@@ -278,7 +284,7 @@ function parsearVariosGastos(texto, hoje = '') {
   const { date, rest } = when;
   const { opened, said: listed, verb } = readVerb(rest);
 
-  if (isStillToCome(when, verb) || isToPay(verb, listed) || (!verb && NOTES.test(opened))) {
+  if (NEVER_SPENT.test(normalizeText(list)) || isStillToCome(when, verb) || isToPay(verb, listed) || (!verb && NOTES.test(opened))) {
     return null;
   }
 

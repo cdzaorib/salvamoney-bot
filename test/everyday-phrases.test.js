@@ -109,6 +109,7 @@ test('cumprimento e "por favor" não atrapalham o pedido', () => {
   assert.equal(thanksReply('gastei 30 no top'), null);
   assert.match(smallTalkReply('e aí, beleza?'), /Oi!/);
   assert.match(smallTalkReply('sim'), /nenhuma pergunta em aberto/);
+  assert.match(smallTalkReply('deixa pra lá'), /Tudo bem![^]*envie \*desfazer\*/);
   assert.equal(smallTalkReply('uber 20'), null);
 });
 
