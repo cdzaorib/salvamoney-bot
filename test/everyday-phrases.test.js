@@ -115,8 +115,8 @@ test('cumprimento e "por favor" não atrapalham o pedido', () => {
 
 test('a ajuda responde um assunto por vez e só mostra o que está ligado', () => {
   const siteUrl = 'https://site.example/';
-  const all = createHelp({ features: { cards: true, friends: true, sharedGoals: true, splits: true, webPanel: true }, siteUrl });
-  const none = createHelp({ siteUrl });
+  const all = createHelp({ features: { cards: true, friends: true, sharedGoals: true, splits: true, webPanel: true }, seeMore: () => `🌐 Site:\n${siteUrl}` });
+  const none = createHelp({});
 
   assert.match(all('oi'), /criar conta Carlos/);
   assert.match(all('oi', { hasAccount: true }), /Oi! 👋/);

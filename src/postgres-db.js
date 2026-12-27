@@ -24,13 +24,19 @@ function child(node, key) {
   return node && typeof node === 'object' && Object.hasOwn(node, key) ? node[key] : null;
 }
 
+// O PostgreSQL não guarda o caractere nulo em texto, e ele não aparece para ninguém.
+function toJson(value) {
+  return JSON.stringify(value, (_, item) => (typeof item === 'string' && item.includes('\0') ? item.replaceAll('\0', '') : item));
+}
+
 function replaceAt(root, path, value) {
   if (!path.length) return value;
   const [key, ...rest] = path;
   const nextValue = replaceAt(child(root, key), rest, value);
   if (nextValue == null && child(root, key) == null) return root;
 
-  const canKeepArray = Array.isArray(root) && /^(0|[1-9]\d{0,5})$/.test(key);
+  // Uma lista só continua lista sem buracos: em JSON o buraco vira null, que o Firebase nunca devolve.
+  const canKeepArray = Array.isArray(root) && nextValue != null && /^(0|[1-9]\d{0,5})$/.test(key) && Number(key) <= root.length;
   const next = canKeepArray ? root.slice() : { ...(typeof root === 'object' && root ? root : {}) };
   if (nextValue == null) delete next[key];
   else Object.defineProperty(next, key, { value: nextValue, enumerable: true, configurable: true, writable: true });
@@ -54,7 +60,7 @@ function createPostgresDb(pool) {
       const { root, result } = changeRoot(rows[0].payload);
       if (root !== undefined) {
         await connection.query('UPDATE salvamoney_rtdb SET payload = $1::jsonb WHERE id = 1',
-          [JSON.stringify(root ?? {})]);
+          [toJson(root ?? {})]);
       }
       await connection.query('COMMIT');
       return result;
@@ -117,4 +123,4 @@ function createPostgresDb(pool) {
   };
 }
 
-module.exports = { createPool, createPostgresDb };
+module.exports = { createPool, createPostgresDb, toJson };

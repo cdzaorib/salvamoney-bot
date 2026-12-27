@@ -57,6 +57,22 @@ GROQ_VISION_PRICE_USD_PER_REQUEST=0.004
 
 **Para juntar o banco:** siga o [guia do Meu Pluggy](pluggy-preview.md).
 
+### Guardar os dados no Railway, em vez do Firebase
+
+O bot copia tudo do Firebase para um Postgres na primeira publicação, confere a cópia e só então entra no ar. O Firebase fica como estava. Faça isso com o bot parado, para nenhum gasto ficar de fora.
+
+1. No projeto, crie um Postgres só para o SalvaMoney, separado do Postgres da Evolution. Com o nome `salvamoney-db`, por exemplo.
+2. No serviço do bot, crie as variáveis `STORAGE_BACKEND=postgres` e `DATABASE_URL=${{salvamoney-db.DATABASE_URL}}`. Mantenha as do Firebase: a cópia usa elas.
+3. Em **Settings**, preencha **Pre-Deploy Command** com `npm run migrate:postgres -- --apply`. Se a cópia falhar, o Railway [não publica](https://docs.railway.com/deployments/pre-deploy-command). Nas próximas publicações, o comando vê que os dados já estão lá e não mexe em nada.
+4. Publique e procure `Cópia concluída e conferida` no log.
+
+Antes de mudar, saiba:
+
+- **O site antigo para de acompanhar o bot**, porque ele lê e grava direto no Firebase. Use o painel (`FEATURE_WEB_PANEL=true` e a mensagem `painel`).
+- **Feche o Firebase depois que tudo estiver funcionando.** Na aba **Rules** do Realtime Database, publique as regras de [`database.rules.json`](../database.rules.json). Com elas, só o servidor do bot consegue ler a cópia antiga.
+- **Não deixe o plano vencer.** Sem plano pago, o Railway [apaga os volumes depois de um prazo](https://docs.railway.com/pricing/plans).
+- **Para voltar ao Firebase**, troque para `STORAGE_BACKEND=firebase`. O que foi anotado no Postgres não volta junto.
+
 ## 4. Ligue o WhatsApp ao bot
 
 Na Evolution API, abra os webhooks da instância:
@@ -100,6 +116,7 @@ Os avisos aparecem no log do serviço, no Railway.
 | O que acontece | O que fazer |
 | --- | --- |
 | Os serviços aparecem parados, ou o Railway responde `Your trial has expired` | Escolha um plano e ligue os serviços de novo, como no passo 2 |
+| `O Firebase não respondeu` ou `Não foi possível copiar` no log | Confira as variáveis do Firebase e o `DATABASE_URL`. Nada foi copiado, e o Firebase está como antes |
 | `❌ Variáveis ausentes` no log | Preencha as variáveis que ele lista |
 | O bot não responde e o log mostra `Webhook recusado` | O token do endereço na Evolution está diferente do `WEBHOOK_TOKEN` |
 | O bot não responde e o log não mostra `Webhook recebido` | Confira o endereço, o evento e se a instância do WhatsApp está conectada |

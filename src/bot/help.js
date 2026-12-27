@@ -228,7 +228,7 @@ const EXAMPLES = [
   'recebo 3000 todo dia 5', 'gastei 30 no mercado', 'quanto posso gastar?', 'quanto devo guardar?', 'como investir', 'fechamento semanal',
 ];
 
-function mainText({ greeting, hasAccount, siteUrl }) {
+function mainText({ greeting, hasAccount, seeMore }) {
   return [
     greeting && hasAccount ? 'Oi! 👋 O que você quer ver?' : 'Olá, eu sou o SalvaMoney 💰',
     ...(greeting && hasAccount ? [] : ['Anoto seus gastos, mostro quanto ainda dá para gastar e ajudo você a guardar e investir.']),
@@ -244,14 +244,12 @@ function mainText({ greeting, hasAccount, siteUrl }) {
     '',
     `Para ver mais, envie *ajuda* e o assunto: ${TOPICS.map(({ name }) => name).join(', ')}.`,
     'Exemplo: *ajuda gastos*',
-    '',
-    '🌐 Site:',
-    siteUrl,
+    ...(seeMore ? ['', seeMore] : []),
   ].join('\n');
 }
 
 // Ajuda curta, com um assunto por vez. `features` diz o que está ligado neste servidor.
-function createHelp({ features = {}, siteUrl }) {
+function createHelp({ features = {}, seeMore = () => '' }) {
   const active = {
     ...features,
     privacy: Object.values(features).some(Boolean),
@@ -262,7 +260,7 @@ function createHelp({ features = {}, siteUrl }) {
     const greeting = HELLO.test(command);
 
     if (greeting || HELP.test(command)) {
-      return mainText({ greeting, hasAccount, siteUrl });
+      return mainText({ greeting, hasAccount, seeMore: seeMore({ hasAccount }) });
     }
 
     const topic = topicNamed(command.match(TOPIC)?.[1]);

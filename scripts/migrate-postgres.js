@@ -3,14 +3,36 @@
 require('dotenv').config();
 
 const assert = require('node:assert/strict');
+const { isDeepStrictEqual } = require('node:util');
 const { config } = require('../src/config');
+const { errorSummary } = require('../src/error-summary');
 const { createFirebaseDb, get, ref } = require('../src/firebase-db');
-const { createPool, createPostgresDb } = require('../src/postgres-db');
+const { createPool, createPostgresDb, toJson } = require('../src/postgres-db');
+
+// O Firebase devolve como lista tudo que tem chaves 0, 1, 2… Se um item do meio foi apagado, sobra um
+// buraco, que em JSON vira null. Nesse caso a lista vira objeto, com as mesmas chaves.
+function withoutHoles(value) {
+  if (!value || typeof value !== 'object') return value;
+
+  const entries = Object.entries(value).filter(([, item]) => item != null).map(([key, item]) => [key, withoutHoles(item)]);
+
+  return Array.isArray(value) && entries.length === value.length ? entries.map(([, item]) => item) : Object.fromEntries(entries);
+}
+
+function countAccounts(root) {
+  return Object.values(root.grupos || {}).reduce((total, group) => total + Object.keys(group?.usuarios || {}).length, 0);
+}
 
 async function migrate({ firebase, pool, apply }) {
-  const source = (await get(ref(firebase, '/'))).val();
-  assert.ok(source && typeof source === 'object' && !Array.isArray(source), 'Origem Firebase vazia ou inválida.');
-  console.log('Raízes encontradas:', Object.keys(source).length);
+  if (apply && await hasImport(pool)) {
+    console.log('O Postgres já tem os dados do bot. Nada foi copiado.');
+    return;
+  }
+
+  const root = (await get(ref(firebase, '/'))).val();
+  assert.ok(root && typeof root === 'object' && !Array.isArray(root), 'Origem Firebase vazia ou inválida.');
+  const source = JSON.parse(toJson(withoutHoles(root)));
+  console.log(`Contas encontradas no Firebase: ${countAccounts(source)}. Tamanho: ${Math.ceil(JSON.stringify(source).length / 1024)} KB.`);
   if (!apply) return;
 
   const connection = await pool.connect();
@@ -26,8 +48,8 @@ async function migrate({ firebase, pool, apply }) {
       'INSERT INTO salvamoney_rtdb (id, payload) VALUES (1, $1::jsonb) ON CONFLICT (id) DO NOTHING',
       [JSON.stringify(source)]);
     const { rows } = await connection.query('SELECT payload FROM salvamoney_rtdb WHERE id = 1 FOR UPDATE');
-    if (!require('node:util').isDeepStrictEqual(rows[0]?.payload, source)) {
-      throw new Error('O destino já tem dados diferentes. A importação preservou o estado existente.');
+    if (!isDeepStrictEqual(rows[0]?.payload, source)) {
+      throw new Error('A cópia ficou diferente da origem. Nada foi gravado.');
     }
     await connection.query('COMMIT');
   } catch (error) {
@@ -37,7 +59,13 @@ async function migrate({ firebase, pool, apply }) {
     connection.release();
   }
   await createPostgresDb(pool).verifyImported();
-  console.log('Importação concluída. Conteúdo conferido com o snapshot do Firebase.');
+  console.log('Cópia concluída e conferida com o Firebase. O Firebase continua como estava.');
+}
+
+async function hasImport(pool) {
+  const { rows } = await pool.query("SELECT to_regclass('salvamoney_rtdb') IS NOT NULL AS found");
+
+  return rows[0].found && (await pool.query('SELECT 1 FROM salvamoney_rtdb WHERE id = 1')).rows.length === 1;
 }
 
 async function main() {
@@ -56,9 +84,16 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().catch(() => {
+  // Com endereço ou credencial errada, o Firebase tenta para sempre em vez de responder com erro.
+  setTimeout(() => {
+    console.error('O Firebase não respondeu em 60 segundos. Nada foi copiado.');
+    process.exit(1);
+  }, 60000);
+
+  main().then(() => process.exit(0), (error) => {
     console.error('Não foi possível copiar e validar os dados. Confira as credenciais, a origem e o estado do destino.');
-    process.exitCode = 1;
+    console.error('Erro:', errorSummary(error));
+    process.exit(1);
   });
 }
 

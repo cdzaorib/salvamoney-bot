@@ -281,8 +281,9 @@ Ao habilitar o Ollama, o usuário precisa aceitar a nova configuração de priva
 
 ## PostgreSQL no Railway
 
-Use primeiro um ambiente de teste. A aplicação pode usar `STORAGE_BACKEND=postgres` e uma conexão por rede privada definida em `DATABASE_URL`. Em um ambiente com um serviço chamado `Postgres`, a referência é `${{Postgres.DATABASE_URL}}`. A compatibilidade usa uma linha JSONB com o formato existente e serializa as gravações. Isso facilita a transição de um bot pessoal sem alterar o formato dos gastos e das sessões.
+Com `STORAGE_BACKEND=postgres` e `DATABASE_URL`, o bot guarda tudo em um Postgres. O [guia para colocar no ar](colocar-no-ar.md#guardar-os-dados-no-railway-em-vez-do-firebase) traz o passo a passo.
 
-`npm run migrate:postgres` conta as chaves de primeiro nível na origem. `npm run migrate:postgres -- --apply` copia para uma tabela exclusiva do bot, confere o conteúdo e preserva um destino que já tenha conteúdo diferente. Use credenciais do Firebase e do Postgres nas variáveis do ambiente de execução.
-
-O site público atual usa o Firebase diretamente para ler e gravar. Migre primeiro o site para uma API autenticada do SalvaMoney e valide os dois clientes com dados de teste. No corte, pause os processos que gravam no Firebase, confira a cópia no Postgres, teste os fluxos e só então libere as gravações no Postgres. Guarde a origem como backup. Depois do primeiro lançamento em Postgres, qualquer retorno ao Firebase exige conciliar os lançamentos feitos no novo banco.
+- `npm run migrate:postgres` só conta as contas e o tamanho dos dados no Firebase.
+- `npm run migrate:postgres -- --apply` copia, confere e grava em uma tabela exclusiva do bot. Se ela já tem dados, nada muda.
+- Os dados ficam em uma linha JSONB, no mesmo formato do Firebase, e as gravações entram uma de cada vez. Serve para um bot pessoal: com 2 mil gastos, gravar levou 18 ms em teste; com 20 mil, 136 ms.
+- O site público lê e grava direto no Firebase e não acompanha o Postgres. Nesse modo, as respostas do bot levam ao painel.

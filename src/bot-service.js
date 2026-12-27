@@ -237,7 +237,7 @@ function existingAccountMessage(user) {
   ].join('\n');
 }
 
-function welcomeSignupMessage(user, fallbackName) {
+function welcomeSignupMessage(user, fallbackName, siteFollowsBot) {
   const name = user.name || fallbackName;
 
   return [
@@ -245,7 +245,7 @@ function welcomeSignupMessage(user, fallbackName) {
     '',
     `Sua tag de acesso é: ${user.tag || user.shareTag}`,
     '',
-    'Use essa tag para entrar no site e no WhatsApp.',
+    siteFollowsBot ? 'Use essa tag para entrar no site e no WhatsApp.' : 'Guarde essa tag: ela identifica a sua conta.',
     '',
     'Para começar, me conte quanto você ganha: *recebo 3000 todo dia 5*.',
     'Com isso eu digo quanto é bom guardar e quanto ainda dá para gastar.',
@@ -326,7 +326,12 @@ function createBotService({
   const SITE_URL = config.siteUrl;
   const TIME_ZONE = config.timeZone;
   const features = config.features || {};
-  const helpReply = createHelp({ features, siteUrl: SITE_URL });
+  const panelIsOn = Boolean(features.webPanel && config.panelUrl);
+  // O site lê o Firebase. Com os dados no Postgres, ele fica parado no tempo: quem mostra tudo é o painel.
+  const siteFollowsBot = config.storageBackend !== 'postgres';
+  const siteLines = siteFollowsBot ? `🌐 Site:\n${SITE_URL}` : '';
+  const panelLine = panelIsOn ? '🌐 Para ver tudo no navegador, envie *painel*' : '';
+  const helpReply = createHelp({ features, seeMore: ({ hasAccount }) => siteLines || (hasAccount ? panelLine : '') });
   const { getSession, saveSession } = sessionStore;
   const { ref, get, push, set, update, remove, transaction } = firebaseOps || defaultFirebaseOps();
   const circuitBreaker = providedCircuitBreaker || createCircuitBreaker({
@@ -378,7 +383,7 @@ function createBotService({
     onCategoryRemoved: async (session, name) => await copilot.forgetCategory(session, name),
     onSaved: async (session, path) => await copilot.onExpenseSaved(session, path),
     remember,
-    siteUrl: SITE_URL,
+    seeMore: siteFollowsBot ? `🌐 Ver no site:\n${SITE_URL}` : panelLine,
   });
   const {
     apagarGastoPorId,
@@ -506,7 +511,6 @@ function createBotService({
     db,
     firebaseOps: { get, ref, set },
     saveSession,
-    siteUrl: SITE_URL,
     todayIso,
     userService,
   });
@@ -900,7 +904,7 @@ function createBotService({
       updatedAt: todayIso(),
     });
 
-    return welcomeSignupMessage(user, name);
+    return welcomeSignupMessage(user, name, siteFollowsBot);
   }
 
   async function startSignup(phone, sessao, name = '') {
@@ -1008,7 +1012,7 @@ function createBotService({
 
       await clearSignupSession(phone, sessao);
 
-      return welcomeSignupMessage(user, sessao.pendingName);
+      return welcomeSignupMessage(user, sessao.pendingName, siteFollowsBot);
     }
 
     return null;
@@ -1123,8 +1127,10 @@ function createBotService({
     }
 
     if (SITE_COMMAND.test(normalizedQuestionCommand(msg))) {
-      if (!features.webPanel || !config.panelUrl || !hasValidAccessSession(sessao)) {
-        return `🌐 Site:\n${SITE_URL}`;
+      if (!panelIsOn || !hasValidAccessSession(sessao)) {
+        return siteLines || (panelIsOn
+          ? TAG_ACCOUNT_REQUIRED_MESSAGE
+          : 'Ainda não tenho uma página para abrir no navegador. Por aqui, envie *resumo* para ver os gastos do mês.');
       }
 
       msg = 'painel';
@@ -1283,10 +1289,7 @@ function createBotService({
         return respostaIntencaoRoteada;
       }
 
-      return thanksReply(typed) || `${TAG_ACCOUNT_REQUIRED_MESSAGE}
-
-🌐 Site:
-${SITE_URL}`;
+      return thanksReply(typed) || [TAG_ACCOUNT_REQUIRED_MESSAGE, siteLines].filter(Boolean).join('\n\n');
     }
 
     const sessaoComPhone = sessionWithPhone(sessao, phone);

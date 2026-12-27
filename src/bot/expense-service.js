@@ -318,9 +318,10 @@ function createExpenseService({
   onCategoryRemoved = async () => {},
   onSaved = async () => {},
   remember = async () => {},
-  siteUrl,
+  seeMore = '',
   transactionStore: providedTransactionStore,
 }) {
+  const moreLines = seeMore ? `\n\n${seeMore}` : '';
   const dateParts = (date = now()) => dateUtils.dateParts(date);
   const monthKey = (date = now()) => dateUtils.monthKey(date);
   const todayIso = (date = now()) => dateUtils.todayIso(date);
@@ -421,10 +422,7 @@ function createExpenseService({
     const month = MESES[Number(dateParts().month) - 1];
 
     if (!items.length) {
-      return `📭 Nenhum gasto registrado em ${month} ainda.
-
-🌐 Ver no site:
-${siteUrl}`;
+      return `📭 Nenhum gasto registrado em ${month} ainda.${moreLines}`;
     }
 
     const { paidExpenses, pendingCommitments } = splitExpensesByPaymentStatus(items);
@@ -466,9 +464,7 @@ ${siteUrl}`;
     }
 
     lines.push(
-      '',
-      '🌐 Ver no site:',
-      siteUrl,
+      ...(seeMore ? ['', seeMore] : []),
       '',
       'Para apagar: _apagar último_ ou _apagar [valor]_'
     );
@@ -586,10 +582,7 @@ ${siteUrl}`;
 📅 ${chargeLine}
 📂 Categoria: ${category}
 
-A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCase()}/${last.year}.
-
-🌐 Ver no site:
-${siteUrl}`;
+A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCase()}/${last.year}.${moreLines}`;
   }
 
   async function registrarGasto(session, expense, source = 'texto') {
@@ -633,10 +626,7 @@ ${siteUrl}`;
 
     return `✅ *${description}* registrado!
 💸 Valor: ${formatMoney(value)}${isToday ? '' : `\n📅 Data: ${formatDateBr(day)}`}${expense.conta === 'cartao' ? `\n💳 No cartão${expense.cartaoNome ? ` ${expense.cartaoNome}` : ''}` : ''}
-📂 Categoria: ${category}${category === 'Outros' ? '\nPara mudar, responda assim: _isso é lazer_' : ''}
-
-🌐 Ver no site:
-${siteUrl}
+📂 Categoria: ${category}${category === 'Outros' ? '\nPara mudar, responda assim: _isso é lazer_' : ''}${moreLines}
 
 Se foi errado: _apagar último_`;
   }
