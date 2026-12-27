@@ -10,7 +10,9 @@ A versão nova só acrescenta informações. A cópia é a sua garantia.
 
 ## 2. Confira o serviço no Railway
 
-Abra o projeto do SalvaMoney e, em **Settings** do serviço, confira:
+O projeto tem três serviços: o bot, a Evolution API e o Postgres dela. Sem um plano ativo, o Railway [para todos](https://docs.railway.com/pricing/free-plan) e recusa publicações com `Your trial has expired`. Se for o caso, escolha um plano na página **Plans** e ligue de novo o Postgres, a Evolution e o bot, nessa ordem.
+
+Depois, em **Settings** do serviço do bot, confira:
 
 - **Repositório e branch:** este repositório, na `main`.
 - **Domínio público:** precisa existir um, como `https://salvamoney-bot.up.railway.app`. O painel usa esse endereço sozinho.
@@ -97,6 +99,7 @@ Os avisos aparecem no log do serviço, no Railway.
 
 | O que acontece | O que fazer |
 | --- | --- |
+| Os serviços aparecem parados, ou o Railway responde `Your trial has expired` | Escolha um plano e ligue os serviços de novo, como no passo 2 |
 | `❌ Variáveis ausentes` no log | Preencha as variáveis que ele lista |
 | O bot não responde e o log mostra `Webhook recusado` | O token do endereço na Evolution está diferente do `WEBHOOK_TOKEN` |
 | O bot não responde e o log não mostra `Webhook recebido` | Confira o endereço, o evento e se a instância do WhatsApp está conectada |
