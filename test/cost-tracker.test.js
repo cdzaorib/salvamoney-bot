@@ -52,7 +52,7 @@ async function spend(tracker, provider, usage) {
 test('custos: sem tarifa configurada todo provedor fica bloqueado (falha fechada, sem preço fixo no código)', async () => {
   const { tracker } = createTracker({ pricing: { usdBrlRate: null } });
 
-  for (const provider of ['deepseek', 'brave', 'groq-fallback', 'groq-legacy', 'groq-audio', 'groq-vision']) {
+  for (const provider of ['deepseek', 'brave', 'groq-text', 'groq-fallback', 'groq-legacy', 'groq-audio', 'groq-vision']) {
     assert.deepEqual(await tracker.reserve(provider), { allowed: false, reason: 'tarifa_nao_configurada' }, provider);
   }
 

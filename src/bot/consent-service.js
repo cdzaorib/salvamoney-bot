@@ -17,12 +17,16 @@ const COMMANDS = [
 const ACCEPT_PATTERN = /^(sim[, ]+)?(aceito|eu aceito|concordo|aceito os termos|aceitar ia)$/;
 const REFUSE_PATTERN = /^(nao aceito|não aceito|recuso|nao quero|não quero|nao concordo)$/;
 
-function consentNotice({ ollama = false } = {}) {
+// O aviso diz quem recebe os dados. Ao mudar isso, mude também a versão em config.js.
+function consentNotice({ ollama = false, textProvider = 'groq' } = {}) {
+  const external = textProvider === 'deepseek' ? 'DeepSeek e Groq' : 'modelo aberto Qwen, nos servidores da Groq';
+
   return [
-    ollama ? '🔒 Esse recurso usa uma instância Ollama configurada para o SalvaMoney.' : '🔒 Esse recurso usa IA externa (DeepSeek).',
+    ollama ? '🔒 Esse recurso usa uma instância Ollama configurada para o SalvaMoney.' : `🔒 Esse recurso usa IA externa (${external}).`,
     ollama
       ? 'Suas perguntas passam por filtros de privacidade. Para personalizar a resposta, uso dados agregados como categorias, orçamento e metas.'
-      : 'Envio só números agregados, percentuais, categorias e prazos — nunca nome, telefone, e-mail, tag, apelidos ou descrições dos seus gastos.',
+      : 'Para conversar, envio sua pergunta e números somados, como o total por categoria. Se não reconheço um gasto, envio a frase dele para achar a categoria. Fotos e áudios também são lidos lá.',
+    ...(ollama ? [] : ['Tiro das mensagens nome, telefone, e-mail, tag e apelidos. O extrato do banco nunca vai.']),
     'Responda *aceito* para ativar ou *não aceito* para seguir só com respostas locais.',
     'Você pode desativar quando quiser: _desativar IA_.',
   ].join('\n');
@@ -99,7 +103,7 @@ function createConsentService({
   function requestConsent(session, pendingText = null) {
     markPrompt(sessionTag(session), pendingText);
 
-    return consentNotice({ ollama: Boolean(config?.ollama?.baseUrl) });
+    return consentNotice({ ollama: Boolean(config?.ollama?.baseUrl), textProvider: config?.ai?.textProvider });
   }
 
   async function setAiState(tag, estado) {

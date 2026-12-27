@@ -48,7 +48,7 @@ test('contexto conversacional: curto (últimas mensagens) e expira em ~24h, só 
   assert.deepEqual(context.recent('111111'), []);
 });
 
-test('consentimento: aviso antes do primeiro uso da DeepSeek; aceite grava versão e data', async () => {
+test('consentimento: aviso antes do primeiro uso da IA; aceite grava versão e data', async () => {
   const calls = [];
   const aiGateway = {
     complete: async (request) => {
@@ -59,7 +59,9 @@ test('consentimento: aviso antes do primeiro uso da DeepSeek; aceite grava vers�
   const harness = createHarness({ aiGateway, features: AI_FEATURES });
   const notice = await harness.say(USERS.ana, 'e aí, tudo certo por aí?');
 
-  assert.match(notice, /DeepSeek/);
+  assert.match(notice, /Qwen, nos servidores da Groq/);
+  assert.match(notice, /envio a frase dele para achar a categoria/);
+  assert.doesNotMatch(notice, /DeepSeek/);
   assert.match(notice, /aceito/);
   assert.equal(calls.length, 0);
 
@@ -81,16 +83,16 @@ test('consentimento: recusa, revogação e nova versão pedem aceite de novo', a
   await harness.say(USERS.ana, 'e aí, tudo certo por aí?');
   assert.match(await harness.say(USERS.ana, 'não aceito'), /só com respostas locais/);
   assert.equal(harness.userValue(USERS.ana, 'privacidade/ia/estado'), 'recusado');
-  assert.doesNotMatch(await harness.say(USERS.ana, 'e aí, tudo certo por aí?'), /DeepSeek/);
+  assert.doesNotMatch(await harness.say(USERS.ana, 'e aí, tudo certo por aí?'), /IA externa \(/);
 
-  assert.match(await harness.say(USERS.ana, 'ativar IA'), /DeepSeek/);
+  assert.match(await harness.say(USERS.ana, 'ativar IA'), /IA externa \(/);
   await harness.say(USERS.ana, 'aceito');
   assert.match(await harness.say(USERS.ana, 'desativar IA'), /Consentimento revogado/);
   assert.equal(harness.userValue(USERS.ana, 'privacidade/ia/estado'), 'revogado');
   assert.ok(harness.userValue(USERS.ana, 'privacidade/ia/revogadoEm'));
 
   harness.firebase.data.grupos.SALVAMONEY.usuarios[111111].privacidade.ia = { estado: 'aceito', versao: 'versao-antiga' };
-  assert.match(await harness.say(USERS.ana, 'e aí, tudo certo por aí?'), /DeepSeek/);
+  assert.match(await harness.say(USERS.ana, 'e aí, tudo certo por aí?'), /IA externa \(/);
 });
 
 test('consentimento: IA desativada não impede registrar, consultar ou apagar gastos', async () => {

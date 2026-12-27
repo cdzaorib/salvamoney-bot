@@ -110,6 +110,19 @@ function createAssistantService({
     personalityService: features.personalities ? personalityService : null,
     userData,
   });
+
+  // O que sai de todo texto antes de ir para a IA.
+  async function privacyTerms(tag) {
+    const friends = features.friends ? await friendService.activeFriends(tag) : [];
+    const me = await userData.getContact(tag);
+
+    return {
+      knownTags: [tag, ...friends.map((friend) => friend.tag)],
+      names: me?.firstName && me.firstName !== 'Alguém' ? [me.firstName] : [],
+      nicknames: friends.map((friend) => friend.apelido),
+    };
+  }
+
   const conversationService = createConversationService({
     aiGateway,
     askExpense,
@@ -119,11 +132,11 @@ function createAssistantService({
     conversationContext,
     dateUtils,
     expenseService,
-    friendService,
     loadFacts,
     logger,
     now,
     personalityService: features.personalities ? personalityService : null,
+    privacyTerms,
     runCommand,
     splitService,
     suggestCommand,
@@ -424,6 +437,7 @@ function createAssistantService({
 
         context.aiConsent = state === 'aceito';
         context.aiDisabled = state === 'recusado' || state === 'revogado';
+        context.privacyTerms = () => privacyTerms(context.tag);
       } catch (_) {
         context.aiDisabled = true;
       }

@@ -35,6 +35,13 @@ const PROVIDERS = {
     outputKey: 'groqLegacyOutputUsdPerMTok',
     pricing: 'tokens',
   },
+  // Quem conversa com a pessoa (Qwen).
+  'groq-text': {
+    bucket: 'texto',
+    inputKey: 'groqTextInputUsdPerMTok',
+    outputKey: 'groqTextOutputUsdPerMTok',
+    pricing: 'tokens',
+  },
   'groq-vision': {
     bucket: 'reserva',
     pricing: 'request',
@@ -48,6 +55,7 @@ const BUCKET_LIMIT_KEYS = {
   deepseek: 'deepseekBrl',
   pesquisa: 'searchBrl',
   reserva: 'reserveBrl',
+  texto: 'textBrl',
 };
 
 function round6(value) {
@@ -67,6 +75,7 @@ function emptyLedger() {
       deepseek: { chamadas: 0, custo: 0 },
       pesquisa: { chamadas: 0, custo: 0 },
       reserva: { chamadas: 0, custo: 0 },
+      texto: { chamadas: 0, custo: 0 },
     },
     reservasAbertas: 0,
     tokens: { entrada: 0, saida: 0 },

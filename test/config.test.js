@@ -94,3 +94,29 @@ test('retired Groq models are replaced, with a warning that shows only the varia
   ]);
   assert.deepEqual(retiredModelWarnings({}), []);
 });
+
+test('Qwen na Groq conversa por padrão, e mudar quem recebe os dados pede novo aceite', () => {
+  const { defaultConsentVersion, resolveTextProvider } = require('../src/config');
+
+  assert.equal(resolveTextProvider({}), 'groq');
+  assert.equal(resolveTextProvider({ AI_TEXT_PROVIDER: ' DeepSeek ' }), 'deepseek');
+  assert.equal(resolveTextProvider({ DEEPSEEK_API_KEY: 'x' }), 'groq');
+
+  const versions = [{}, { AI_TEXT_PROVIDER: 'deepseek' }, { OLLAMA_BASE_URL: 'http://localhost:11434' }].map(defaultConsentVersion);
+  assert.equal(new Set(versions).size, 3);
+});
+
+test('o log avisa o que falta para o Qwen responder, sem pedir nada da DeepSeek', () => {
+  const { featureWarnings } = require('../src/config');
+  const prices = Object.fromEntries([
+    'groqTextInputUsdPerMTok', 'groqTextOutputUsdPerMTok', 'groqFallbackInputUsdPerMTok', 'groqFallbackOutputUsdPerMTok',
+    'groqLegacyInputUsdPerMTok', 'groqLegacyOutputUsdPerMTok', 'groqAudioUsdPerHour', 'groqVisionUsdPerRequest', 'usdBrlRate',
+  ].map((key) => [key, 1]));
+  const base = { ai: { textProvider: 'groq' }, features: { conversationalAi: true }, groqApiKey: 'x', pricing: { ...prices, deepseekInputUsdPerMTok: null } };
+
+  assert.deepEqual(featureWarnings(base), []);
+  assert.match(featureWarnings({ ...base, groqApiKey: '' }).join(), /sem GROQ_API_KEY/);
+  assert.match(featureWarnings({ ...base, pricing: { ...prices, groqTextInputUsdPerMTok: null } }).join(), /Tarifas da Groq incompletas/);
+  assert.deepEqual(featureWarnings({ ...base, features: {}, pricing: { ...prices, groqTextInputUsdPerMTok: null } }), []);
+  assert.match(featureWarnings({ ...base, ai: { textProvider: 'deepseek' } }).join(), /sem DEEPSEEK_API_KEY/);
+});

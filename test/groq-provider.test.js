@@ -29,8 +29,8 @@ test('groq provider polyfills global File before using SDK file uploads', () => 
   }
 });
 
-// Lê uma foto com a rede trocada por uma resposta pronta e devolve o que foi pedido à Groq.
-async function readPhoto(model, ...args) {
+// Chama a Groq com a rede trocada por uma resposta pronta e devolve o que foi pedido a ela.
+async function callGroq(settings, run) {
   const originalFetch = globalThis.fetch;
   const requests = [];
 
@@ -44,13 +44,15 @@ async function readPhoto(model, ...args) {
 
   try {
     const { createGroqClient } = require('../src/providers/groq');
-    const answer = await createGroqClient({ groqApiKey: 'chave-de-teste', groqMaxRetries: 0, groqVisionModel: model }).analisarImagem('QUJD', ...args);
+    const answer = await run(createGroqClient({ groqApiKey: 'chave-de-teste', groqMaxRetries: 0, ...settings }));
 
     return { answer, ...requests[0], total: requests.length };
   } finally {
     globalThis.fetch = originalFetch;
   }
 }
+
+const readPhoto = (model, ...args) => callGroq({ groqVisionModel: model }, (client) => client.analisarImagem('QUJD', ...args));
 
 test('photo reading uses the configured model without the slow thinking step', async () => {
   const { answer, body, total, url } = await readPhoto('qwen/qwen3.8-27b', 'image/png', '2026-10-20');
@@ -72,4 +74,16 @@ test('photo reading leaves the thinking option out for models that may not accep
   assert.equal(body.model, 'outra/imagem');
   assert.equal('reasoning_effort' in body, false);
   assert.match(body.messages[0].content, /Hoje é \d{4}-\d{2}-\d{2}\./);
+});
+
+test('text answers skip the slow thinking step, each model with the option it accepts', async () => {
+  const chat = (model, json) => callGroq({ groqFallbackModel: 'openai/gpt-oss-20b' }, (client) => client.chatCompletion({ json, messages: [], model }));
+  const qwen = await chat('qwen/qwen3.8-27b', true);
+
+  assert.equal(qwen.body.model, 'qwen/qwen3.8-27b');
+  assert.equal(qwen.body.reasoning_effort, 'none');
+  assert.deepEqual(qwen.body.response_format, { type: 'json_object' });
+  assert.equal((await chat(undefined)).body.model, 'openai/gpt-oss-20b');
+  assert.equal((await chat(undefined)).body.reasoning_effort, 'low');
+  assert.equal('reasoning_effort' in (await chat('outro/modelo')).body, false);
 });

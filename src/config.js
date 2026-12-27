@@ -58,7 +58,7 @@ const RETIRED_GROQ_MODELS = {
   'llama-3.1-8b-instant': 'openai/gpt-oss-20b',
   'meta-llama/llama-4-scout-17b-16e-instruct': 'qwen/qwen3.8-27b',
 };
-const GROQ_MODEL_ENV = ['GROQ_MODEL', 'GROQ_FALLBACK_MODEL', 'GROQ_VISION_MODEL'];
+const GROQ_MODEL_ENV = ['GROQ_MODEL', 'GROQ_TEXT_MODEL', 'GROQ_FALLBACK_MODEL', 'GROQ_VISION_MODEL'];
 
 function resolveGroqModel(name, fallback, env = process.env) {
   const chosen = String(env[name] || '').trim() || fallback;
@@ -70,6 +70,18 @@ function retiredModelWarnings(env = process.env) {
   return GROQ_MODEL_ENV
     .filter((name) => RETIRED_GROQ_MODELS[String(env[name] || '').trim()])
     .map((name) => `⚠️ ${name} tem um modelo que a Groq desligou. Usando ${resolveGroqModel(name, '', env)}.`);
+}
+
+// Quem conversa com a pessoa: Qwen na Groq, a não ser que a DeepSeek seja pedida pelo nome.
+function resolveTextProvider(env = process.env) {
+  return String(env.AI_TEXT_PROVIDER || '').trim().toLowerCase() === 'deepseek' ? 'deepseek' : 'groq';
+}
+
+// Cada versão corresponde a um aviso de privacidade diferente: mudou quem recebe os dados, pede novo aceite.
+function defaultConsentVersion(env = process.env) {
+  if (env.OLLAMA_BASE_URL?.trim()) return '2026-12-ollama-v1';
+
+  return resolveTextProvider(env) === 'deepseek' ? '2026-09-v1' : '2026-12-groq-v1';
 }
 
 // O Railway informa sozinho o endereço público do serviço, sem o "https://".
@@ -91,6 +103,8 @@ const config = {
   groqChatUrl: 'https://api.groq.com/openai/v1/chat/completions',
   groqAudioUrl: 'https://api.groq.com/openai/v1/audio/transcriptions',
   groqModel: resolveGroqModel('GROQ_MODEL', 'openai/gpt-oss-20b'),
+  groqTextModel: resolveGroqModel('GROQ_TEXT_MODEL', 'qwen/qwen3.8-27b'),
+  groqTextTimeoutMs: envNumber('GROQ_TEXT_TIMEOUT_MS', 2500),
   groqVisionModel: resolveGroqModel('GROQ_VISION_MODEL', 'qwen/qwen3.8-27b'),
   groqAudioModel: process.env.GROQ_AUDIO_MODEL || 'whisper-large-v3-turbo',
   groqFallbackModel: resolveGroqModel('GROQ_FALLBACK_MODEL', 'openai/gpt-oss-20b'),
@@ -134,6 +148,7 @@ const config = {
     resultsPerQuery: envNumber('RESEARCH_RESULTS_PER_QUERY', 8),
   },
   ai: {
+    textProvider: resolveTextProvider(),
     textDeadlineMs: envNumber('AI_TEXT_DEADLINE_MS', 3000),
     researchDeadlineMs: envNumber('AI_RESEARCH_DEADLINE_MS', 12000),
     maxRetries: envNumber('AI_MAX_RETRIES', 1),
@@ -141,11 +156,11 @@ const config = {
     circuitCooldownMs: envNumber('AI_CIRCUIT_COOLDOWN_MS', 60000),
     contextMaxMessages: envNumber('AI_CONTEXT_MAX_MESSAGES', 6),
     contextTtlMs: envNumber('AI_CONTEXT_TTL_MS', 24 * 60 * 60 * 1000),
-    consentVersion: process.env.AI_CONSENT_VERSION ||
-      (process.env.OLLAMA_BASE_URL?.trim() ? '2026-12-ollama-v1' : '2026-09-v1'),
+    consentVersion: process.env.AI_CONSENT_VERSION || defaultConsentVersion(),
   },
   budget: {
     monthlyBrl: envNumber('AI_MONTHLY_BUDGET_BRL', 60),
+    textBrl: envNumber('AI_BUDGET_TEXT_BRL', 35),
     deepseekBrl: envNumber('AI_BUDGET_DEEPSEEK_BRL', 35),
     searchBrl: envNumber('AI_BUDGET_SEARCH_BRL', 10),
     reserveBrl: envNumber('AI_BUDGET_RESERVE_BRL', 15),
@@ -156,6 +171,8 @@ const config = {
     usdBrlRate: envOptionalNumber('USD_BRL_RATE'),
     deepseekInputUsdPerMTok: envOptionalNumber('DEEPSEEK_PRICE_INPUT_USD_PER_MTOK'),
     deepseekOutputUsdPerMTok: envOptionalNumber('DEEPSEEK_PRICE_OUTPUT_USD_PER_MTOK'),
+    groqTextInputUsdPerMTok: envOptionalNumber('GROQ_TEXT_PRICE_INPUT_USD_PER_MTOK'),
+    groqTextOutputUsdPerMTok: envOptionalNumber('GROQ_TEXT_PRICE_OUTPUT_USD_PER_MTOK'),
     groqFallbackInputUsdPerMTok: envOptionalNumber('GROQ_FALLBACK_PRICE_INPUT_USD_PER_MTOK'),
     groqFallbackOutputUsdPerMTok: envOptionalNumber('GROQ_FALLBACK_PRICE_OUTPUT_USD_PER_MTOK'),
     groqLegacyInputUsdPerMTok: envOptionalNumber('GROQ_LEGACY_PRICE_INPUT_USD_PER_MTOK'),
@@ -241,7 +258,9 @@ function validateEnv() {
 // Avisos de configuração sem valores secretos: apenas nomes de variáveis.
 function featureWarnings(currentConfig = config) {
   const warnings = [];
-  const { features = {}, deepseek = {}, brave = {}, ollama = {}, pricing = {} } = currentConfig;
+  const { ai = {}, features = {}, deepseek = {}, brave = {}, ollama = {}, pricing = {} } = currentConfig;
+  const chatsOnGroq = Boolean(features.conversationalAi && !ollama.baseUrl && ai.textProvider === 'groq');
+  const chatsOnDeepseek = Boolean(features.conversationalAi && !ollama.baseUrl && !chatsOnGroq);
 
   if (ollama.baseUrl && !features.conversationalAi) {
     warnings.push('⚠️ Configure FEATURE_CONVERSATIONAL_AI=true para ativar o Ollama.');
@@ -251,11 +270,15 @@ function featureWarnings(currentConfig = config) {
     warnings.push('⚠️ FEATURE_WEB_PANEL ativa sem PANEL_URL. O bot não consegue enviar o link do painel.');
   }
 
-  if (features.conversationalAi && !ollama.baseUrl && !deepseek.apiKey) {
+  if (chatsOnGroq && !currentConfig.groqApiKey) {
+    warnings.push('⚠️ FEATURE_CONVERSATIONAL_AI ativa sem GROQ_API_KEY. A IA conversacional usará somente regras locais.');
+  }
+
+  if (chatsOnDeepseek && !deepseek.apiKey) {
     warnings.push('⚠️ FEATURE_CONVERSATIONAL_AI ativa sem DEEPSEEK_API_KEY. A IA conversacional usará somente regras locais.');
   }
 
-  if (features.conversationalAi && !ollama.baseUrl && (
+  if (chatsOnDeepseek && (
     pricing.deepseekInputUsdPerMTok === null ||
     pricing.deepseekOutputUsdPerMTok === null ||
     pricing.usdBrlRate === null
@@ -272,6 +295,7 @@ function featureWarnings(currentConfig = config) {
   }
 
   const groqPrices = [
+    ...(chatsOnGroq ? ['groqTextInputUsdPerMTok', 'groqTextOutputUsdPerMTok'] : []),
     'groqLegacyInputUsdPerMTok',
     'groqLegacyOutputUsdPerMTok',
     'groqFallbackInputUsdPerMTok',
@@ -294,10 +318,12 @@ function featureWarnings(currentConfig = config) {
 module.exports = {
   FEATURE_FLAG_ENV,
   config,
+  defaultConsentVersion,
   envFlag,
   featureWarnings,
   resolveFeatureFlags,
   resolveGroqModel,
+  resolveTextProvider,
   resolvePanelUrl,
   retiredModelWarnings,
   validateEnv,

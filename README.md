@@ -34,7 +34,7 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 **Do jeito de cada um**
 
 - Frases livres, ajuda por assunto e explicação de termos, como CDB e reserva de emergência
-- Assistente com IA (DeepSeek), com consentimento individual, e seis personalidades de conversa
+- Assistente com IA (Qwen, modelo aberto, na Groq), com consentimento individual, e seis personalidades de conversa
 - Painel no navegador, com link pessoal enviado pelo WhatsApp
 
 O que a pessoa pede sobre os próprios dados funciona sem ligar nada. IA, painel, amigos e avisos para outras pessoas têm uma feature flag própria (veja [Feature flags e rollback](#feature-flags-e-rollback)).
@@ -57,14 +57,14 @@ Use `.env.example` como base. Mantenha tokens reais fora do repositório.
 
 Variáveis novas para produção (detalhes no `.env.example`):
 
-- IA: `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `GROQ_FALLBACK_MODEL`, `AI_CONSENT_VERSION`
+- IA: `GROQ_TEXT_MODEL`, `GROQ_FALLBACK_MODEL`, `AI_CONSENT_VERSION`. Para usar a DeepSeek: `AI_TEXT_PROVIDER=deepseek` e `DEEPSEEK_API_KEY`
 - Banco: `PLUGGY_PERSONAL_CONNECTIONS` ([como preencher](docs/pluggy-preview.md))
 - Painel: `PANEL_URL`, só quando o bot não está no domínio público do Railway
 - Pesquisa: `BRAVE_API_KEY`
 - Custos: `AI_MONTHLY_BUDGET_BRL` e divisão por categoria, `ADMIN_PHONE`, `USD_BRL_RATE` e as tarifas `*_PRICE_*` (obrigatórias para qualquer chamada externa, inclusive áudio e imagem)
-- Modelos Groq: `GROQ_MODEL=openai/gpt-oss-20b` para texto e `GROQ_VISION_MODEL=qwen/qwen3.8-27b` para fotos. Os antigos `llama-3.1-8b-instant` e `llama-4-scout` [foram desligados](https://console.groq.com/docs/deprecations); quem ainda tem esses nomes nas variáveis usa os novos, com um aviso no log
+- Modelos Groq: `GROQ_TEXT_MODEL=qwen/qwen3.8-27b` para conversar, `GROQ_MODEL=openai/gpt-oss-20b` para achar a categoria de um gasto e `GROQ_VISION_MODEL=qwen/qwen3.8-27b` para fotos. Os antigos `llama-3.1-8b-instant` e `llama-4-scout` [foram desligados](https://console.groq.com/docs/deprecations); quem ainda tem esses nomes nas variáveis usa os novos, com um aviso no log
 - Flags: `FEATURE_*` (cada uma com `true` explícito)
-- Timeouts/schedulers: `AI_*_MS`, `DEEPSEEK_TIMEOUT_MS`, `BRAVE_TIMEOUT_MS`, `PROACTIVE_*`
+- Timeouts/schedulers: `AI_*_MS`, `GROQ_TEXT_TIMEOUT_MS`, `BRAVE_TIMEOUT_MS`, `PROACTIVE_*`
 
 O envio automático do fechamento semanal fica ativo por padrão, mas só alcança quem pediu pelo WhatsApp com `ativar fechamento semanal`. Para desativar a rotina no processo, configure:
 
@@ -120,9 +120,9 @@ A lista completa está no [guia](docs/assistente-financeiro.md) e nas seções a
 | Responsável | Função |
 |---|---|
 | Código local | regras, parsers, cálculos, permissões, validações e gravações |
-| DeepSeek (`deepseek-flash`) | interpretação complexa e redação (somente com consentimento) |
+| Qwen na Groq (`qwen/qwen3.8-27b`) | interpretação complexa e redação (somente com consentimento) e leitura de fotos |
 | Groq Whisper | transcrição de áudio |
-| GPT-OSS na Groq | fallback textual quando a DeepSeek falha ou demora |
+| GPT-OSS na Groq | categoria de um gasto não reconhecido e fallback quando o Qwen falha ou demora |
 | Brave Search API | pesquisa atual de investimentos, só quando o usuário pede |
 
 Fluxo de toda mensagem:
@@ -144,17 +144,17 @@ Garantias:
 
 ## 💸 Controle de custos
 
-- Teto mensal padrão de **R$ 60**: R$ 35 DeepSeek, R$ 10 pesquisa, R$ 15 reserva/fallback (tudo configurável).
+- Teto mensal padrão de **R$ 60**: R$ 35 conversa, R$ 10 pesquisa, R$ 15 reserva/fallback (tudo configurável).
 - Aos **80%**, o administrador (`ADMIN_PHONE`) recebe um aviso (uma vez por mês). No limite, novas chamadas externas são bloqueadas; funções locais continuam.
-- Nenhum preço de provedor está fixo no código: configure as tarifas (`*_PRICE_*`) e o câmbio (`USD_BRL_RATE`). **Sem tarifa, a chamada fica bloqueada** em qualquer provedor (DeepSeek, Brave e Groq — texto, áudio e imagem), para o teto ser rígido.
+- Nenhum preço de provedor está fixo no código: configure as tarifas (`*_PRICE_*`) e o câmbio (`USD_BRL_RATE`). **Sem tarifa, a chamada fica bloqueada** em qualquer provedor (Groq, Brave e DeepSeek), para o teto ser rígido.
 - **Reserva atômica:** antes de cada tentativa (inclusive a nova tentativa após erro transitório), uma única transação do Firebase confere o teto do mês e da categoria e já lança o custo estimado. Se não couber, a chamada não acontece — chamadas simultâneas não passam juntas do limite. Depois da resposta, a reserva é trocada pelo custo real; erro recusado pelo provedor devolve a reserva, e timeout mantém a estimativa (pode ter sido cobrado). O Whisper é cobrado pela duração real do áudio (`GROQ_AUDIO_PRICE_USD_PER_HOUR`, mínimo de 10 s).
 - O consumo fica em `sistema/custosIA/{AAAA-MM}` (totais, contagem e `reservasAbertas`, sem conteúdo). Uma reserva interrompida (ex.: reinício no meio da chamada) continua contando no total — o erro é sempre para o lado de gastar menos.
 
 ## 🔒 Consentimento e privacidade
 
-Antes do primeiro recurso com DeepSeek, o bot mostra um aviso curto e pede `aceito`. Ficam guardados estado, versão (`AI_CONSENT_VERSION`) e data. Mudar a versão pede novo aceite.
+Antes do primeiro recurso com IA, o bot mostra um aviso curto e pede `aceito`. Ficam guardados estado, versão (`AI_CONSENT_VERSION`) e data. Mudar a versão pede novo aceite.
 
-Enviado à IA: valores agregados em reais inteiros (livre até o salário, médias, faixas de economia, valor e prazo das metas, total de parcelas por mês), percentuais, categorias padrão, prazos e dados calculados. **Nunca** vão: nome, telefone, e-mail, tag, apelidos (viram `PESSOA_1`), nome das metas, identificadores do Firebase, descrições das transações, extrato do banco nem histórico bruto. Há uma camada de redação no gateway como trava final.
+Enviado à IA: valores agregados em reais inteiros (livre até o salário, médias, faixas de economia, valor e prazo das metas, total de parcelas por mês), percentuais, categorias padrão, prazos e dados calculados. **Nunca** vão: nome, telefone, e-mail, tag, apelidos (viram `PESSOA_1`), nome das metas, identificadores do Firebase, extrato do banco nem histórico bruto. A frase de um gasto só vai quando o bot não o reconhece, para achar a categoria, sem nome, telefone nem tag. Há uma camada de redação no gateway como trava final.
 
 O contexto da conversa fica **só em memória**: últimas 6 mensagens ou ~24 h. No Firebase ficam apenas dados financeiros informados, preferências e configurações.
 
@@ -274,7 +274,7 @@ Pesquisa: exige idade, perfil de risco, objetivo, prazo, liquidez, reserva e dí
 
 | Variável | Subsistema |
 |---|---|
-| `FEATURE_CONVERSATIONAL_AI` | IA conversacional (DeepSeek + consentimento) |
+| `FEATURE_CONVERSATIONAL_AI` | IA conversacional (Qwen na Groq + consentimento) |
 | `FEATURE_PERSONALITIES` | Personalidades |
 | `FEATURE_FRIENDS` | Amigos |
 | `FEATURE_SPLITS` | Divisões e cobranças (requer amigos) |
@@ -289,7 +289,7 @@ Em produção cada flag só liga com o valor `true`. Em `NODE_ENV=development`, 
 
 Gastos, conciliação, revisão, fechamento, economia, investimentos, assinaturas e metas individuais não têm flag: respondem só a quem pediu e só com os dados da própria pessoa. O que roda sozinho depende de um pedido no WhatsApp (`ativar fechamento semanal`, `ativar conciliação`).
 
-**Rollback:** defina a flag do subsistema com problema como `false` no Railway e reinicie o serviço. Os dados gravados continuam no Firebase (as mudanças são aditivas) e voltam a ser usados quando a flag for religada. Com todas as flags desligadas ficam só os comandos sobre os próprios dados; cobranças criadas no fluxo novo continuam aparecendo e respondendo pelos comandos antigos (`cobranças recebidas`, `aceitar cobrança 1`). Para parar só o consumo de IA sem desligar recursos, reduza `AI_MONTHLY_BUDGET_BRL` ou remova `DEEPSEEK_API_KEY`/`BRAVE_API_KEY`.
+**Rollback:** defina a flag do subsistema com problema como `false` no Railway e reinicie o serviço. Os dados gravados continuam no Firebase (as mudanças são aditivas) e voltam a ser usados quando a flag for religada. Com todas as flags desligadas ficam só os comandos sobre os próprios dados; cobranças criadas no fluxo novo continuam aparecendo e respondendo pelos comandos antigos (`cobranças recebidas`, `aceitar cobrança 1`). Para parar só o consumo de IA sem desligar recursos, reduza `AI_MONTHLY_BUDGET_BRL` ou remova `BRAVE_API_KEY`.
 
 ## 🗃️ Dados e migração
 
@@ -394,7 +394,7 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/safe-log.js` | Máscaras para logs de telefone, texto, valores e mídia |
 | `src/dashboard-page.js` | HTML atual do dashboard |
 | `src/expense-parser.js` | Parser de valor, gasto simples e parcelamento |
-| `src/ai/ai-gateway.js` | DeepSeek → GPT-OSS com timeout, retry único, circuit breaker, orçamento e consentimento |
+| `src/ai/ai-gateway.js` | Qwen → GPT-OSS com timeout, retry único, circuit breaker, orçamento e consentimento |
 | `src/ai/privacy.js` | Redação e sanitização de tudo que sai para provedores externos |
 | `src/ai/cost-tracker.js` | Orçamento mensal com reserva atômica, tarifas configuráveis e alertas ao administrador |
 | `src/ai/request-context.js` | Contexto por mensagem (consentimento, `messageId`) |

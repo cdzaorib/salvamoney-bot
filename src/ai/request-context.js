@@ -14,7 +14,15 @@ function getContext() {
   return storage.getStore() || null;
 }
 
+// O que precisa sair do texto antes de ir para a IA: tags, o nome da pessoa e os apelidos dos amigos.
+async function contextPrivacy() {
+  const context = getContext();
+
+  return { knownTags: context?.tag ? [context.tag] : [], names: [], nicknames: [], ...await context?.privacyTerms?.() };
+}
+
 module.exports = {
+  contextPrivacy,
   getContext,
   runWithContext,
 };

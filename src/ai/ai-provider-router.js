@@ -1,7 +1,7 @@
 'use strict';
 
-const { sanitizeMessages } = require('./privacy');
-const { getContext } = require('./request-context');
+const { redactText, restorePlaceholders, sanitizeMessages } = require('./privacy');
+const { contextPrivacy, getContext } = require('./request-context');
 
 const DEFAULT_TIMEOUT_MS = 8000;
 // Mesmo teto de saída usado por groq.chamarIA; base da reserva de orçamento.
@@ -67,7 +67,7 @@ function estimateTokens(value) {
 
 // Roteador usado pelos serviços existentes. Sem aiGateway o comportamento é o
 // original (Groq). Com aiGateway, tarefas permitidas e usuários com consentimento
-// usam DeepSeek → GPT-OSS; o caminho Groq legado respeita orçamento e circuit breaker.
+// usam a IA que conversa → GPT-OSS; o caminho Groq legado respeita orçamento e circuit breaker.
 function createAiProviderRouter({
   aiGateway,
   circuitBreaker,
@@ -123,10 +123,27 @@ function createAiProviderRouter({
       return resolveFallback(fallback);
     }
 
+    let privacy = {};
+
+    if (aiGateway?.isEnabled?.() && getContext()?.aiConsent === true) {
+      try {
+        privacy = await contextPrivacy();
+      } catch (_) {
+        // Sem saber quais nomes tirar, nada sai daqui.
+        return resolveFallback(fallback);
+      }
+    }
+
+    const names = Object.assign(
+      privacy.names?.[0] ? { '[usuario]': privacy.names[0] } : {},
+      ...resolvedMessages.map((message) => redactText(message.content, privacy).placeholders)
+    );
+
     if (aiGateway) {
       const result = await aiGateway.complete({
         json,
         messages: resolvedMessages,
+        privacy,
         task,
       });
 
@@ -134,10 +151,10 @@ function createAiProviderRouter({
         const answer = json && result.json ? JSON.stringify(result.json) : result.text;
 
         // Resposta vazia não pode virar "não entendi": vale a que o bot já tinha pronta.
-        return String(answer || '').trim() ? answer : resolveFallback(fallback);
+        return String(answer || '').trim() ? restorePlaceholders(answer, names) : resolveFallback(fallback);
       }
 
-      // A DeepSeek era elegível e falhou (ou o orçamento bloqueou): não empilha
+      // A IA era elegível e falhou (ou o orçamento bloqueou): não empilha
       // uma terceira chamada externa; devolve a resposta determinística.
       if (!['feature_desativada', 'tarefa_nao_permitida', 'sem_consentimento', 'sem_provedor'].includes(result.reason)) {
         return resolveFallback(fallback);
@@ -149,13 +166,11 @@ function createAiProviderRouter({
     // Com a IA conversacional ativa, o Groq legado segue as mesmas regras:
     // só com consentimento e sempre com o conteúdo sanitizado.
     if (aiGateway?.isEnabled?.()) {
-      const context = getContext();
-
-      if (context?.aiConsent !== true) {
+      if (getContext()?.aiConsent !== true) {
         return resolveFallback(fallback);
       }
 
-      legacyMessages = sanitizeMessages(resolvedMessages, { knownTags: context.tag ? [context.tag] : [] });
+      legacyMessages = sanitizeMessages(resolvedMessages, privacy);
     }
 
     if (!hasGroq()) {
@@ -182,7 +197,7 @@ function createAiProviderRouter({
         requests: 1,
       }).catch(() => 0);
 
-      return cleanResponse || resolveFallback(fallback);
+      return cleanResponse ? restorePlaceholders(cleanResponse, names) : resolveFallback(fallback);
     } catch (err) {
       circuitBreaker?.recordFailure('groq-legacy');
       // Timeout pode ter sido faturado: a estimativa reservada fica lançada.

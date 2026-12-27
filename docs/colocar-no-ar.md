@@ -37,12 +37,11 @@ Em **Variables**, use **New Variable** ou cole várias de uma vez no **RAW Edito
 
 ```env
 GROQ_API_KEY=
-DEEPSEEK_API_KEY=
 USD_BRL_RATE=
 AI_MONTHLY_BUDGET_BRL=60
 ADMIN_PHONE=
-DEEPSEEK_PRICE_INPUT_USD_PER_MTOK=0.30
-DEEPSEEK_PRICE_OUTPUT_USD_PER_MTOK=1.20
+GROQ_TEXT_PRICE_INPUT_USD_PER_MTOK=0.80
+GROQ_TEXT_PRICE_OUTPUT_USD_PER_MTOK=4.00
 GROQ_FALLBACK_PRICE_INPUT_USD_PER_MTOK=0.17
 GROQ_FALLBACK_PRICE_OUTPUT_USD_PER_MTOK=0.36
 GROQ_LEGACY_PRICE_INPUT_USD_PER_MTOK=0.17
@@ -52,7 +51,9 @@ GROQ_VISION_PRICE_USD_PER_REQUEST=0.004
 ```
 
 - `USD_BRL_RATE` é a cotação do dólar no dia. `ADMIN_PHONE` é o seu WhatsApp com 55 e DDD, só números, para o aviso de gasto com IA.
-- Preços conferidos em 26/12/2026 nas páginas da [DeepSeek](https://api-docs.deepseek.com/quick_start/pricing/) (valor do horário de pico) e da [Groq](https://console.groq.com/docs/models). O da foto é uma estimativa para cima, com o [modelo de imagem atual](https://console.groq.com/docs/model/qwen/qwen3.8-27b). Eles mudam: confira antes de colar.
+- Preços conferidos em 27/12/2026 na página da [Groq](https://console.groq.com/docs/models). O da foto é uma estimativa para cima. Eles mudam: confira antes de colar.
+- A IA que conversa e lê fotos é o [Qwen 3.8 27B](https://console.groq.com/docs/model/qwen/qwen3.8-27b), um modelo aberto que roda nos servidores da Groq. Ele está em teste lá e tem [limite de uso](https://console.groq.com/docs/rate-limits): veja o da sua conta nas configurações da Groq. Se o Qwen falhar em uma conversa, o bot tenta o GPT-OSS 20B, outro modelo aberto.
+- A Groq diz que [não guarda as mensagens por padrão](https://console.groq.com/docs/your-data), mas pode manter registros por até 30 dias para investigar erro ou abuso. Para evitar isso, ligue **Zero Data Retention** nas configurações de dados da conta.
 - Se o serviço ainda usa um modelo que a Groq [desligou](https://console.groq.com/docs/deprecations), o bot troca pelo atual e avisa no log.
 
 **Para juntar o banco:** siga o [guia do Meu Pluggy](pluggy-preview.md).
@@ -122,5 +123,6 @@ Os avisos aparecem no log do serviço, no Railway.
 | O bot não responde e o log não mostra `Webhook recebido` | Confira o endereço, o evento e se a instância do WhatsApp está conectada |
 | Foto e áudio não funcionam | Confira `GROQ_API_KEY`, os preços da Groq, `USD_BRL_RATE` e o `webhookBase64` |
 | A IA não responde e o log mostra `[ai]` com `bloqueado_` | Falta preço ou cotação, ou o limite do mês acabou |
-| A IA quase nunca responde e o log mostra `[ai]` com `timeout` | Aumente o tempo de espera: `DEEPSEEK_TIMEOUT_MS=6000` e `AI_TEXT_DEADLINE_MS=8000` |
+| A IA quase nunca responde e o log mostra `[ai]` com `timeout` | Aumente o tempo de espera: `GROQ_TEXT_TIMEOUT_MS=6000` e `AI_TEXT_DEADLINE_MS=8000` |
+| O log mostra `groq-text` com `error` muitas vezes | O limite de uso do Qwen pode ter acabado. O modelo reserva responde enquanto isso. Veja o limite na conta da Groq |
 | A versão nova deu problema | Em **Deployments**, abra os três pontos da última versão boa e escolha [**Rollback**](https://docs.railway.com/guides/roll-back-bad-deploy). Código e variáveis voltam como estavam |

@@ -1540,7 +1540,7 @@ function createBotService({
       return perguntaDeNovo;
     }
 
-    // ── IA CONVERSACIONAL (DeepSeek com consentimento) ──
+    // ── IA CONVERSACIONAL (com consentimento) ──
     const respostaConversa = options.understood ? null : await assistantService.processFallback(phone, sessaoComPhone, msg);
 
     if (respostaConversa) {

@@ -163,6 +163,14 @@ function redactText(value, {
   };
 }
 
+// Devolve os nomes à resposta que volta da IA.
+function restorePlaceholders(text, placeholders) {
+  return Object.entries(placeholders).reduce(
+    (result, [placeholder, name]) => result.split(placeholder).join(name),
+    String(text || '')
+  );
+}
+
 function redactPlainText(value, options = {}) {
   return redactText(value, options).text;
 }
@@ -290,6 +298,7 @@ module.exports = {
   redactPlainText,
   redactText,
   replaceFolded,
+  restorePlaceholders,
   sanitizeForExternal,
   sanitizeMessages,
 };

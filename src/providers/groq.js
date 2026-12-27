@@ -10,6 +10,15 @@ if (!globalThis.File) {
 const axios = require('axios');
 const Groq = require('groq-sdk');
 
+// Estes modelos "pensam" antes de responder, o que gasta tempo e dinheiro. Aqui basta a resposta.
+function thinkingOptions(model) {
+  const name = String(model || '');
+
+  if (name.startsWith('qwen/')) return { reasoning_effort: 'none' };
+
+  return name.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {};
+}
+
 function createGroqClient(config) {
   const client = config.groqApiKey
     ? new Groq({
@@ -46,7 +55,7 @@ function createGroqClient(config) {
         messages: mensagens,
         temperature: 0.2,
         max_tokens: 500,
-        ...(String(config.groqModel || '').startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}),
+        ...thinkingOptions(config.groqModel),
       },
       {
         maxRetries: 0,
@@ -158,8 +167,7 @@ Nunca invente valor.`,
         ],
         temperature: 0.1,
         max_tokens: 400,
-        // O Qwen pode "pensar" antes de responder. Aqui basta ler o valor.
-        ...(String(config.groqVisionModel || '').startsWith('qwen/') ? { reasoning_effort: 'none' } : {}),
+        ...thinkingOptions(config.groqVisionModel),
       },
       {
         timeout: config.groqVisionTimeoutMs || 60000,
@@ -169,7 +177,7 @@ Nunca invente valor.`,
     return r.choices?.[0]?.message?.content?.trim() || '';
   }
 
-  // Fallback textual (GPT-OSS). A repetição fica a cargo do gateway de IA.
+  // Texto: Qwen para conversar, GPT-OSS como reserva. A repetição fica a cargo do gateway de IA.
   async function chatCompletion({
     json = false,
     maxTokens = 600,
@@ -189,7 +197,7 @@ Nunca invente valor.`,
         temperature,
         max_tokens: maxTokens,
         ...(json ? { response_format: { type: 'json_object' } } : {}),
-        ...(String(model || '').startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}),
+        ...thinkingOptions(model),
       },
       {
         maxRetries: 0,

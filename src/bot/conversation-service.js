@@ -1,6 +1,6 @@
 'use strict';
 
-const { foldText, redactText } = require('../ai/privacy');
+const { foldText, redactText, restorePlaceholders } = require('../ai/privacy');
 const { validateSchema } = require('../ai/schema');
 const { parsearGasto } = require('../expense-parser');
 const { ACTION_INTENTS, HELP_TOPICS, actionLines, resolveAction, spokenName } = require('./ai-actions');
@@ -155,11 +155,11 @@ function createConversationService({
   conversationContext,
   dateUtils,
   expenseService,
-  friendService,
   loadFacts = async () => ({}),
   logger = console,
   now = () => new Date(),
   personalityService,
+  privacyTerms,
   runCommand,
   splitService,
   suggestCommand,
@@ -231,13 +231,6 @@ function createConversationService({
     };
   }
 
-  function restorePlaceholders(text, placeholders) {
-    return Object.entries(placeholders).reduce(
-      (result, [placeholder, nickname]) => result.split(placeholder).join(nickname),
-      String(text || '')
-    );
-  }
-
   // Resposta curta, sem ofensa e sem número que não esteja nos dados ou na mensagem da pessoa.
   function finalizeReply(text, placeholders, sources) {
     const reply = limitLines(restorePlaceholders(text, placeholders), 6);
@@ -303,13 +296,7 @@ function createConversationService({
       return unlessExpense ? null : consentService.requestConsent(session, text);
     }
 
-    const friends = friendService && features.friends ? await friendService.activeFriends(tag) : [];
-    const me = await userData.getContact(tag);
-    const privacy = {
-      knownTags: [tag, ...friends.map((friend) => friend.tag)],
-      names: me?.firstName && me.firstName !== 'Alguém' ? [me.firstName] : [],
-      nicknames: friends.map((friend) => friend.apelido),
-    };
+    const privacy = await privacyTerms(tag);
     const redacted = redactText(text, privacy);
     const personality = personalityService ? await personalityService.getPersonality(tag) : 'equilibrado';
     const history = conversationContext ? conversationContext.recent(tag) : [];

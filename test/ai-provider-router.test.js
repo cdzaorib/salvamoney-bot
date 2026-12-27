@@ -115,3 +115,33 @@ test('AI provider router timeout returns fallback safely', async () => {
 
   assert.equal(response, 'fallback de timeout');
 });
+
+test('frase de gasto vai para a IA sem o nome da pessoa e o apelido dos amigos, que voltam na resposta', async () => {
+  const { runWithContext } = require('../src/ai/request-context');
+  const sent = [];
+  const router = createAiProviderRouter({
+    aiGateway: { complete: async () => ({ ok: false, reason: 'tarefa_nao_permitida' }), isEnabled: () => true },
+    config: { groqApiKey: 'chave-de-teste' },
+    groq: {
+      chamarIA: async (messages) => {
+        sent.push(messages[0].content);
+        return '{"desc":"jantar com PESSOA_1 e [usuario]"}';
+      },
+    },
+  });
+  const ask = (privacyTerms) => runWithContext({ aiConsent: true, privacyTerms, tag: '111111' }, () => router.generateJson({
+    fallback: { desc: 'local' },
+    prompt: 'jantar com o Carlão e a Ana, tag 222222',
+    task: 'expense_category_classifier',
+  }));
+
+  assert.deepEqual(
+    await ask(async () => ({ knownTags: ['111111', '222222'], names: ['Ana'], nicknames: ['Carlão'] })),
+    { desc: 'jantar com Carlão e Ana' }
+  );
+  assert.deepEqual(sent, ['jantar com o PESSOA_1 e a [usuario], tag [tag]']);
+
+  // Sem conseguir ler os nomes, nada sai do bot.
+  assert.deepEqual(await ask(async () => { throw new Error('banco fora do ar'); }), { desc: 'local' });
+  assert.equal(sent.length, 1);
+});
