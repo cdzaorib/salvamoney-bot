@@ -212,18 +212,55 @@ test('frases: "o Carlos pagou e dividiu comigo" e "a Bia rachou comigo" recebem 
   ].join('\n'));
 });
 
-test('frases: "o Carlos dividiu comigo" não muda nada quando quem fala pagou ou quando a frase não é sobre quem fala', async () => {
+test('frases: "o Carlos dividiu comigo" não vira divisão quando a frase não é sobre quem fala ou não diz quantos eram', async () => {
   // Estas frases continuam fora da divisão: seguem para onde sempre seguiram.
-  for (const text of ['paguei 100 do almoço e o Carlos dividiu comigo', 'gastei 100 no almoço e o Carlos rachou comigo',
-    'quem pagou fui eu e o Carlos dividiu comigo', 'a gente dividiu 100 com o Carlos', 'Carlos dividiu 100 com a Bia']) {
+  for (const text of ['a gente dividiu 100 com o Carlos', 'Carlos dividiu 100 com a Bia', 'paguei 90 da pizza e o Carlos dividiu com a gente',
+    'paguei 100 do almoço e meu irmão dividiu comigo']) {
     assert.equal(parseSplitMessage(text, { friends: FRIENDS }), null, text);
   }
+});
+
+test('frases: "paguei 100 e o Carlos dividiu comigo" é a divisão de quem pagou, com prévia e SIM', async () => {
+  for (const text of ['paguei 100 do almoço e o Carlos dividiu comigo', 'gastei 100 no almoço e o Carlos rachou comigo',
+    'paguei 100 do almoço no pix, o Carlos dividiu comigo']) {
+    assert.deepEqual(shares(text), { Carlos: 5000, payer: 5000 }, text);
+    assert.equal(parseSplitMessage(text, { friends: FRIENDS }).draft.description, 'Almoço', text);
+  }
+
+  // Sem o valor, o bot pergunta o total em vez de anotar um gasto com o nome errado.
+  assert.match(parseSplitMessage('quem pagou fui eu e o Carlos dividiu comigo', { friends: FRIENDS }).error, /^Qual foi o valor total\?/);
 
   const harness = createHarness();
+  const preview = await previewOf(harness, 'paguei 100 do almoço e o Carlos dividiu comigo');
 
-  await harness.say(USERS.ana, 'paguei 100 do almoço e o Carlos dividiu comigo');
-  assert.deepEqual(allExpenses(harness, USERS.ana).map((expense) => expense.value), [100]);
-  assert.deepEqual(sentCharges(harness), []);
+  assert.match(preview, /^🧾 Almoço — total R\$ 100,00\n/);
+  assert.match(preview, /Carlos: R\$ 50,00 a cobrar/);
+  assert.deepEqual(written(harness), []);
+  await harness.say(USERS.ana, 'sim');
+  assert.deepEqual(allExpenses(harness, USERS.ana).map((expense) => expense.value), [50]);
+  assert.deepEqual(owedByFriend(harness), { 222222: 50 });
+});
+
+test('frases: "comprei 2 pizzas por 80" divide os R$ 80, e não a quantidade', () => {
+  for (const text of ['comprei 2 pizzas por 80 e dividi com Carlos no pix', 'dividir 2 pizzas por 80 com Carlos', 'paguei 3 cervejas por 45, rachei com Carlos']) {
+    const { draft } = parseSplitMessage(text, { friends: FRIENDS });
+
+    assert.equal(draft.totalCents, text.includes('45') ? 4500 : 8000, text);
+    assert.equal(draft.participants[0].cents, draft.totalCents / 2, text);
+  }
+
+  assert.equal(parseSplitMessage('comprei 2 pizzas por 80 e dividi com Carlos no pix', { friends: FRIENDS }).draft.description, 'Pizzas');
+  // O número de pessoas e o valor por unidade continuam como estavam.
+  assert.deepEqual(shares('dividir 150 da pizza por 3 com Carlos e Bia'), { Bia: 5000, Carlos: 5000, payer: 5000 });
+  assert.deepEqual(shares('dividir 200 por 4 com Carlos'), { Carlos: 5000, payer: 15000 });
+  // "Cada" depois do preço multiplica pela quantidade.
+  assert.equal(parseSplitMessage('dividir 2 ingressos por 150 cada com Carlos', { friends: FRIENDS }).draft.totalCents, 30000);
+  assert.deepEqual(shares('comprei 3 pizzas por 40 cada e dividi com Carlos e Bia'), { Bia: 4000, Carlos: 4000, payer: 4000 });
+});
+
+test('frases: o pedido depois da vírgula não é lido como nome de pessoa', () => {
+  assert.deepEqual(shares('almocei com a Bia, rachei 60 com ela'), { Bia: 3000, payer: 3000 });
+  assert.deepEqual(shares('jantei com o Carlos, dividi 80 com ele'), { Carlos: 4000, payer: 4000 });
 });
 
 test('frases: amigo que já acertou a parte dele não é confundido com quem pagou a conta', () => {

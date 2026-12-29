@@ -33,7 +33,7 @@ const STOP_WORDS = new Set([
   'terca', 'quarto', 'dois', 'duas', 'tres', 'parte', 'somente', 'so', 'soh', 'apenas', 'sem', 'eles', 'elas', 'deve', 'devem',
   'devendo', 'paga', 'pagam', 'pagou', 'vai', 'pagar', 'fica', 'ficou', 'cartao', 'credito', 'debito', 'pix', 'gastei',
   'paguei', 'custou', 'saiu', 'por', 'cento', 'ao', 'todo', 'valor', 'mais', 'nao', 'participei', 'participo', 'entro', ':',
-  ',', ';', 'cobrar', 'cobra', 'cobre', 'ele', 'ela', 'dele', 'dela', 'hoje', 'ontem', 'comigo',
+  ',', ';', 'cobrar', 'cobra', 'cobre', 'ele', 'ela', 'dele', 'dela', 'hoje', 'ontem', 'comigo', 'comprei', 'compramos', 'ja',
 ]);
 
 const TOTAL_QUESTION = 'Qual foi o valor total? Responda só o número, como *150*.';
@@ -84,6 +84,8 @@ const SPEAKER_PAID = /(?:^| )(?:paguei|pagamos|gastei|gastamos|comprei|compramos
 const WITH_SPEAKER = /(?:^| )(?:comigo|conosco|com (?:a gente|nos))(?: |$)/;
 // "Com a gente" não diz quantas pessoas eram.
 const WITH_GROUP = /(?:^| )(?:conosco|com (?:a gente|nos))(?: |$)/;
+// "Comprei 2 pizzas por 80": depois de uma quantidade vem o nome da coisa, e não uma destas palavras.
+const NOT_A_THING = /^(?:reais|real|contos?|pilas?|mil|vez|vezes|parcelas?|pessoas?|partes?|amig[oa]s?|colegas?|por|com|cada|para|pra|pro|entre)$/;
 
 function tokenizeWithOriginal(text) {
   const prepared = String(text || '')
@@ -244,7 +246,9 @@ function unknownNames(tokens, usedIndexes) {
         continue;
       }
 
-      if (STOP_WORDS.has(current.norm) || /\d/.test(current.norm) || !/^[\p{L}][\p{L}'-]*$/u.test(current.original)) {
+      // "Almocei com a Bia, rachei 60": depois da vírgula vem o pedido, e não mais um nome.
+      if (STOP_WORDS.has(current.norm) || /\d/.test(current.norm) || !/^[\p{L}][\p{L}'-]*$/u.test(current.original) ||
+        SPLIT_VERB.test(current.norm) || CHARGE_VERB.test(current.norm)) {
         break;
       }
 
@@ -493,7 +497,7 @@ function paidTheBill(tokens, { end, start }, taken) {
 
   // "O Carlos dividiu a conta comigo": sem um "dividi" de quem fala, a divisão é do amigo.
   if (SPLIT_NEXT.test(words(end + 1, end + 4))) {
-    return !tokens.some(isSplitVerb) && WITH_SPEAKER.test(words(0, tokens.length));
+    return !tokens.some(isSplitVerb) && !SPEAKER_PAID.test(words(0, tokens.length)) && WITH_SPEAKER.test(words(0, tokens.length));
   }
 
   if (!PAID_NEXT.test(words(end + 1, end + 6))) {
@@ -543,6 +547,37 @@ function saysTheySplit(tokens) {
   return tokens.some(({ norm }) => THEY_SPLIT.test(norm)) && !SPEAKER_PAID.test(tokens.map(({ norm }) => norm).join(' '));
 }
 
+// "Paguei 100 do almoço e o Carlos dividiu comigo": quem fala pagou, então a divisão é de quem fala.
+// "Com a gente" fica de fora, porque não diz quantas pessoas eram.
+function theySplitWithPayer(tokens) {
+  const all = tokens.map(({ norm }) => norm).join(' ');
+
+  return tokens.some(({ norm }) => THEY_SPLIT.test(norm)) && SPEAKER_PAID.test(all) && / comigo(?: |$)/.test(all) && !WITH_GROUP.test(all);
+}
+
+// "Comprei 2 pizzas por 80": o 2 é a quantidade, e o preço é o que vem depois do "por".
+// Só vale quando o preço é maior que a quantidade e a frase fala de compra, para "dividir 150 da pizza por 3" seguir como está.
+// Com "cada" depois do preço ("2 ingressos por 150 cada"), a conta é a quantidade vezes o preço.
+function quantitiesIn(tokens, taken) {
+  const saysPrice = tokens.some(({ norm }) => PRICE_VERB.test(norm));
+
+  return tokens.flatMap(({ norm }, at) => {
+    const thing = tokens[at + 1]?.norm || '';
+
+    if (taken.has(at) || !/^\d{1,3}$/.test(norm) || !/^\p{L}{3,}$/u.test(thing) || NOT_A_THING.test(thing)) {
+      return [];
+    }
+
+    const porAt = tokens.findIndex((token, index) => index > at + 1 && index <= at + 4 && token.norm === 'por');
+    const price = porAt < 0 || taken.has(porAt + 1) ? null : moneyValue(tokens[porAt + 1]?.norm || '');
+    const after = tokens[porAt + 2]?.norm || '';
+
+    return price !== null && price > Number(norm) && (price >= 10 || saysPrice) && !PEOPLE.test(after) && !EVERYONE.test(after)
+      ? [{ at, each: after === 'cada', priceAt: porAt + 1 }]
+      : [];
+  });
+}
+
 // "Minha dívida" é um nome; "divida 150 com Carlos" é um pedido.
 function isSplitVerb({ norm, original }, index, tokens) {
   return SPLIT_VERB.test(norm) && (norm !== 'divida' || !(/í/i.test(original) || BEFORE_NOUN.has(tokens[index - 1]?.norm)));
@@ -588,9 +623,13 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
   // O código ou o WhatsApp de um amigo vale como o apelido dele. Daqui em diante a frase é a mesma.
   const text = withNicknames(typed, friends, phoneOwners);
   const tokens = tokenizeWithOriginal(text ?? typed);
-  const splitIntent = hasSplitIntent(tokens);
   const chargeIntent = tokens.some((token) => CHARGE_VERB.test(token.norm));
   const oweIntent = tokens.some((token) => OWE_VERB.test(token.norm));
+  const ownSplit = hasSplitIntent(tokens);
+  // "Paguei 100 e o Carlos dividiu comigo" é a divisão de quem fala, dita de outro jeito.
+  const sharedWithMe = text !== null && !ownSplit && !chargeIntent && !oweIntent && theySplitWithPayer(tokens);
+  const splitIntent = ownSplit || sharedWithMe;
+  const splitVerbAt = tokens.findIndex(sharedWithMe ? ({ norm }) => THEY_SPLIT.test(norm) : isSplitVerb);
   // "O Carlos dividiu comigo" nunca vira divisão: no máximo a resposta diz que quem pagou é quem registra.
   const theirSplit = text !== null && !splitIntent && !chargeIntent && !oweIntent && saysTheySplit(tokens);
 
@@ -608,7 +647,8 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
   const { ambiguous, matches } = findFriendMentions(text, friends);
 
   if (!matches.length && !ambiguous.length) {
-    if (!splitIntent) {
+    // Sem um amigo na frase, "paguei 100 e meu irmão dividiu comigo" segue como um gasto comum.
+    if (!splitIntent || sharedWithMe) {
       return chargeIntent ? chargeWithoutFriend(tokens, friends) : null;
     }
 
@@ -624,7 +664,7 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
 
     return {
       error: friends.length && needsTotal ? TOTAL_QUESTION : askFriend('dividir', friends),
-      ...(friends.length ? { template: withSlots(tokens, { needsFriend: true, valueAt: needsTotal ? tokens.findIndex(isSplitVerb) + 1 : null }) } : {}),
+      ...(friends.length ? { template: withSlots(tokens, { needsFriend: true, valueAt: needsTotal ? splitVerbAt + 1 : null }) } : {}),
     };
   }
 
@@ -683,6 +723,12 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
   }
 
   const mentioned = new Set(usedIndexes);
+
+  // O "dividiu" do amigo é o verbo do pedido: não é nome de compra nem de pessoa.
+  if (sharedWithMe) {
+    tokens.forEach(({ norm }, index) => THEY_SPLIT.test(norm) && usedIndexes.add(index));
+  }
+
   const payment = detectPayment(tokens, cards);
 
   payment.indexes.forEach((index) => usedIndexes.add(index));
@@ -691,11 +737,23 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
 
   installments.indexes.forEach((index) => usedIndexes.add(index));
 
+  const quantities = quantitiesIn(tokens, usedIndexes).map(({ at, each, priceAt }) => {
+    if (each) {
+      const total = (Number(tokens[at].norm) * moneyValue(tokens[priceAt].norm)).toFixed(2).replace('.', ',');
+
+      tokens[priceAt] = { ...tokens[priceAt], norm: total };
+    }
+
+    usedIndexes.add(at);
+
+    return at;
+  });
+
   const headCount = headCountFrom(tokens, usedIndexes, mentioned);
 
   headCount.indexes.forEach((index) => usedIndexes.add(index));
 
-  const own = splitIntent ? ownShareFrom(tokens, usedIndexes, tokens.findIndex(isSplitVerb) + 1) : null;
+  const own = splitIntent ? ownShareFrom(tokens, usedIndexes, splitVerbAt + 1) : null;
 
   (own?.indexes || []).forEach((index) => usedIndexes.add(index));
 
@@ -797,7 +855,7 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
 
   // "Dividir com Carlos 150": o único valor da frase é a conta inteira, não a parte do Carlos.
   const loose = people.filter((person) => Number.isInteger(person.looseAt));
-  const counted = [...installments.indexes, ...headCount.indexes, ...(own?.indexes || [])];
+  const counted = [...installments.indexes, ...quantities, ...headCount.indexes, ...(own?.indexes || [])];
   const amounts = tokens.filter((token, index) => !counted.includes(index) && moneyValue(token.norm) !== null);
   let totalCents = null;
 
@@ -841,7 +899,7 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
   }
 
   if (kind === 'split' && totalCents === null) {
-    return { error: TOTAL_QUESTION, template: withSlots(tokens, { valueAt: tokens.findIndex(isSplitVerb) + 1 }) };
+    return { error: TOTAL_QUESTION, template: withSlots(tokens, { valueAt: splitVerbAt + 1 }) };
   }
 
   // Quem está na conta: os amigos citados, quem pagou e as pessoas que não estão no app.
