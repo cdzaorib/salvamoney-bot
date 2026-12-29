@@ -63,6 +63,13 @@ por uso, em uma conta de desenvolvedor.
   de custos usa o preço do modelo pedido. `ANTHROPIC_REFUSAL_FALLBACK=false` desliga.
 - As tentativas repetidas ficam com a fila do bot (que reserva o custo e respeita o prazo), então o
   SDK é criado com `maxRetries: 0`.
+- As instruções da conversa são iguais para todo mundo e vão marcadas para cache no provedor
+  (`cache_control`): o que muda a cada pedido (data, preferências, memória) vai em outra mensagem,
+  depois da parte fixa. No controle de custos, o que foi lido do cache conta como um décimo do
+  preço de entrada e o que foi gravado nele, como um quarto a mais. Em modelos com leitura ainda
+  mais barata a conta erra para cima, que é o lado seguro do teto.
+- O Opus 5.6 exige retenção de dados de 30 dias na conta da Anthropic. Em conta com retenção zero,
+  o pedido é recusado: use outro modelo ou peça a autorização à Anthropic.
 
 ## Proteções que valem para qualquer provedor
 
@@ -91,5 +98,6 @@ O uso por modelo (chamadas, tokens e custo estimado) fica em `sistema/custosIA/{
 
 Os adaptadores têm testes automáticos com respostas simuladas no formato de cada API. Nenhum deles foi
 exercitado contra o serviço de verdade neste repositório, porque isso exige chave e gera custo. Antes
-de ligar um provedor novo em produção, rode o roteiro de avaliação (`npm run eval:ia`, descrito em
-`docs/avaliacao-conversa.md`) com a chave dele.
+de ligar um provedor novo em produção, rode o roteiro de avaliação com a chave dele
+(`npm run eval:ia -- --confirmo-gasto`, descrito em `docs/avaliacao-conversa.md`). Ele mede uso das
+ferramentas, números inventados, tempo de resposta e custo em 12 conversas fictícias.

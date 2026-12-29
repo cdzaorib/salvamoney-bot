@@ -132,8 +132,21 @@ Estes começam desligados, porque dependem de uma chave de fora ou mandam mensag
 | `FEATURE_WEB_PANEL` | `painel` |
 | `FEATURE_BANK_SYNC` | `conectar banco`. Precisa das chaves do Pluggy, no passo 3 |
 | `FEATURE_PROACTIVE_MESSAGES` | Não tem mensagem: envia os lembretes das cobranças entre amigos |
-| `FEATURE_CONVERSATIONAL_AI` | `por onde eu começo a organizar minha vida?`. O bot pede o seu `aceito` antes de usar a IA |
+| `FEATURE_CONVERSATIONAL_AI` | `por onde eu começo a organizar minha vida?`. O bot pede o seu `aceito` antes de usar a IA. Leia o quadro abaixo antes de ligar |
 | `FEATURE_INVESTMENT_RESEARCH` | `pesquisar investimentos`. Precisa de `BRAVE_API_KEY` e do [preço da busca](https://api-dashboard.search.brave.com/documentation/pricing) em `BRAVE_PRICE_USD_PER_1000_REQUESTS` |
+
+### Antes de ligar a conversa por IA
+
+Com `FEATURE_CONVERSATIONAL_AI=true`, o que não é comando direto vira conversa com um modelo de IA, que consulta os dados da pessoa pelas ferramentas do servidor e escreve a resposta. **Isso gasta por uso**, na conta do provedor escolhido.
+
+1. Escolha o provedor e crie a chave de API na conta de desenvolvedor dele. Assinatura pessoal de ChatGPT ou do Claude não serve: a API é cobrada à parte.
+2. Preencha a chave (por exemplo `ANTHROPIC_API_KEY`) e a fila de modelos em `AI_MODELS`, com o preço de cada um. O formato e os exemplos estão em `docs/provedores-de-ia.md`. Modelo sem preço fica bloqueado.
+3. Confira os tetos: `AI_MONTHLY_BUDGET_BRL` (sistema inteiro, padrão R$ 60) e `AI_USER_MONTHLY_BRL` (por pessoa, padrão R$ 6). Ao chegar no teto, a IA para e o resto do bot continua.
+4. Antes de liberar para todo mundo, meça o modelo: `npm run eval:ia -- --confirmo-gasto` (`docs/avaliacao-conversa.md`).
+
+O que muda para quem usa: o bot mostra um aviso de privacidade novo, dizendo para qual empresa os dados da conversa vão, e pede `aceito`. Quem já tinha aceitado a versão antiga vê o aviso uma vez. Trocar de provedor depois pede o aceite de novo.
+
+Para voltar atrás sem desligar tudo: `AI_AGENT=false` devolve o comportamento antigo (a IA só escolhe um pedido de uma lista), e `AI_NARRATE=false` faz as respostas curtas do bot saírem com o texto do servidor, sem passar pelo modelo.
 
 ## Se algo der errado
 

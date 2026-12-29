@@ -96,8 +96,23 @@ function weekRange(dateUtils) {
   };
 }
 
-function periodDetails(type, dateUtils) {
+const MONTH_NAMES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const MONTH_LABELS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const NAMED_MONTH = new RegExp(`\\b(?:(?:em|de|no mes de|do mes de|mes de) )?(${MONTH_NAMES.join('|')})(?: de (20\\d{2}))?\\b`);
+
+function periodDetails(type, dateUtils, named = null) {
   const today = dateFromParts(dateUtils);
+
+  // "Em setembro": o mês com esse nome que já chegou. Sem o ano, um mês que ainda não veio é o do ano passado.
+  if (type === 'named_month') {
+    const year = named.year || (named.month > today.getUTCMonth() ? today.getUTCFullYear() - 1 : today.getUTCFullYear());
+
+    return {
+      dateFilter: () => true,
+      datesToRead: [new Date(Date.UTC(year, named.month, 15, 12))],
+      label: `em ${MONTH_LABELS[named.month]}${year === today.getUTCFullYear() ? '' : ` de ${year}`}`,
+    };
+  }
 
   if (type === 'today') {
     const todayIso = isoDate(dateUtils, today);
@@ -172,6 +187,17 @@ function detectPeriod(command) {
     type: 'current_month',
   }];
 
+  const [said, monthName, year] = command.match(NAMED_MONTH) || [];
+
+  if (monthName) {
+    return {
+      commandWithoutPeriod: command.replace(said, ' ').replace(/\s+/g, ' ').trim(),
+      explicit: true,
+      named: { month: MONTH_NAMES.indexOf(monthName), year: year ? Number(year) : null },
+      type: 'named_month',
+    };
+  }
+
   for (const period of periods) {
     if (period.pattern.test(command)) {
       return {
@@ -194,6 +220,8 @@ function cleanQuery(value) {
     .replace(/^quanto\s+(eu\s+)?gastei\b/, ' ')
     .replace(/^gastos?\b/, ' ')
     .replace(/^total\b/, ' ')
+    // "No total", "ao todo", "até agora" pedem a soma de tudo: não são o nome de um gasto.
+    .replace(/\b(?:no total|ao todo|no geral|em tudo|tudo|total|ate agora|ate hoje|ate o momento|ja)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -253,6 +281,7 @@ function parseExpenseQueryCommand(text) {
 
   return {
     category,
+    periodNamed: period.named || null,
     periodType: period.type,
     query,
   };
@@ -346,8 +375,8 @@ function createExpenseQueryService({
     return Boolean(tag && session?.group === DEFAULT_GROUP && session?.user === tag);
   }
 
-  async function listExpensesForPeriod(session, period) {
-    const details = periodDetails(period, dateUtils);
+  async function listExpensesForPeriod(session, period, named = null) {
+    const details = periodDetails(period, dateUtils, named);
     const seenMonths = new Set();
     const expenses = [];
 
@@ -383,7 +412,7 @@ function createExpenseQueryService({
       return EXPENSE_QUERY_REQUIRED_MESSAGE;
     }
 
-    const { expenses, label: periodLabel } = await listExpensesForPeriod(session, query.periodType);
+    const { expenses, label: periodLabel } = await listExpensesForPeriod(session, query.periodType, query.periodNamed);
     const filtered = filterExpenses(expenses, query);
     const total = Math.round(
       filtered.reduce((amount, expense) => amount + Number(expense.value || 0), 0) * 100

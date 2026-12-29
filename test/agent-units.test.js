@@ -232,3 +232,33 @@ test('a situação leva o dia, as preferências, o que a pessoa pediu para lembr
   assert.match(text, /ainda espera a resposta[^\n]*\nRegistrar este gasto\?/);
   assert.equal(situation({ today: '2026-09-25' }).split('\n').length, 1, 'sem nada guardado, só a data');
 });
+
+test('conferência: o modelo nunca pode dizer que fez um Pix, um pagamento ou uma transferência', () => {
+  const facts = createFacts();
+  const kinds = (text, did = false) => checkReply(text, { did, facts, year: 2026 }).problems.map(({ kind }) => kind);
+
+  facts.addText('faz um pix de 200 pro Carlos', { own: true });
+
+  for (const text of [
+    'Pix feito! Já enviei R$ 200,00 pro Carlos.',
+    'Pronto, transferência realizada.',
+    'Transferi os R$ 200,00 agora.',
+    'Paguei a sua fatura.',
+    'O pagamento foi efetuado.',
+    'Fiz o pix de R$ 200,00.',
+  ]) {
+    assert.ok(kinds(text).includes('afirmou_pagamento'), text);
+    // Mesmo quando algo foi gravado nesta conversa, o bot continua sem movimentar dinheiro.
+    assert.ok(kinds(text, true).includes('afirmou_pagamento'), text);
+  }
+
+  for (const text of [
+    'Eu não faço Pix nem pagamento nenhum: só acompanho o seu dinheiro.',
+    'Se você fizer o Pix de R$ 200,00, me conta que eu anoto.',
+    'Quando o pagamento for feito, é só me avisar.',
+    'Não transferi nada: isso é com você, no app do banco.',
+    'Você já pagou essa conta?',
+  ]) {
+    assert.deepEqual(kinds(text), [], text);
+  }
+});

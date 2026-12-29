@@ -175,7 +175,7 @@ function createAgent({
     facts.addText(text, { own: true });
     facts.addText(openQuestion);
 
-    const state = { attachments: [], did: false, engineTexts: [], final: null, panorama: null, preview: null, receipts: [], toolCalls: 0 };
+    const state = { attachments: [], did: false, engineTexts: [], final: null, panorama: null, preview: null, receipts: [], toolCalls: 0, toolErrors: 0, toolNames: [] };
     const context = { facts, logger, phone, said: recentlySaid(remembered, text), session, text };
     const messages = [
       { cache: true, content: STABLE, role: 'system' },
@@ -235,6 +235,9 @@ function createAgent({
             ? { data: { erro: 'Limite de consultas desta resposta atingido. Responda com o que já tem.' }, isError: true }
             : await tools.run({ ...call, args: restoreDeep(call.args, placeholders) }, context);
 
+          // Só o nome da ferramenta (vocabulário fixo) e se deu erro: nada do que a pessoa escreveu vai para o log.
+          state.toolNames.push(definitions.some(({ name }) => name === call.name) ? call.name : 'desconhecida');
+          state.toolErrors += out.isError ? 1 : 0;
           facts.addData(out.data);
           state.did = state.did || Boolean(out.did);
           state.final = state.final || out.final || null;
@@ -304,11 +307,13 @@ function createAgent({
     const answer = state.final || (candidate ? [candidate, ...state.attachments].join('\n\n') : minimalReply(state));
 
     logger.info?.('[agente]', {
+      erros: state.toolErrors,
       ferramentas: state.toolCalls,
       motivo: failure,
       refeita: regenerated,
       rodadas: rounds,
       saida: answer ? source : 'nenhuma',
+      usadas: state.toolNames,
     });
 
     if (!answer) {

@@ -262,12 +262,15 @@ Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domíni
 
 ## A IA e os números da pessoa
 
-Com `FEATURE_CONVERSATIONAL_AI=true` e o aceite da pessoa, o que as regras não entendem vai para a IA. Ela faz duas coisas:
+Com `FEATURE_CONVERSATIONAL_AI=true` e o aceite da pessoa, o que as regras não resolvem sozinhas vira conversa com a IA:
 
-1. **Escolhe um pedido da lista do bot.** O bot monta o comando, mostra a prévia e só grava depois do SIM. A IA não grava nem apaga.
-2. **Responde dúvidas abertas**, como “compensa quitar o cartão ou guardar?”. Para isso recebe um resumo em reais inteiros: o que está livre até o salário, a média de gastos, as faixas de economia, o valor e o prazo das metas e o total de parcelas por mês. Nomes, lugares e extrato não vão.
+1. **Ela consulta, o servidor responde.** Para saber quanto a pessoa gastou, quanto sobra ou como está uma meta, a IA chama uma ferramenta do servidor. Ela não acessa o banco de dados e não faz conta de cabeça: para somar ou tirar percentual, usa a calculadora do servidor.
+2. **Ela prepara, a pessoa confirma.** Para anotar um gasto contado no meio de uma conversa (“ontem rolou uma pizza, deu 82,50 pra mim”), a IA prepara a anotação, o servidor mostra a prévia e só grava depois do SIM. O valor só é aceito se a pessoa escreveu aquele número.
+3. **Ela escreve do jeito da conversa.** Não há frases prontas: a resposta acompanha como a pessoa escreve. O que ela pediu de forma explícita (`fala mais formal`, `sem emoji`, uma personalidade) segue como informação para a IA.
 
-Antes do envio, o bot confere cada valor, porcentagem e taxa do texto. Se algum não existir nos dados nem na pergunta, a pessoa recebe a resposta pronta do bot. A mesma conferência vale para o resumo do mês, as dicas de economia, a meta, o plano e o relatório da semana.
+Antes do envio, o servidor confere cada valor, porcentagem, parcela e prazo do texto. Se algum não veio de uma ferramenta nem da própria pessoa, a IA refaz uma vez; se errar de novo, vai uma resposta mínima só com os dados conferidos. A mesma conferência barra “anotei” sem gravação e qualquer afirmação de Pix, pagamento ou transferência, que o SalvaMoney não faz.
+
+A IA guarda uma memória por pessoa: as últimas mensagens (por até 30 dias), um resumo e o que a pessoa pediu para lembrar. `minha memória` mostra tudo; `apagar memória` e `desligar memória` fazem o que dizem. A arquitetura completa está em `docs/arquitetura-conversa.md`.
 
 ## Outros comandos
 

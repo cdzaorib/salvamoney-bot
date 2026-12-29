@@ -24,6 +24,20 @@ const CLAIMS = [
   /^\s*✅/u,
 ];
 
+// O SalvaMoney não movimenta dinheiro. Dizer que fez um Pix, pagou ou transferiu é sempre falso,
+// mesmo quando algo foi gravado nesta conversa.
+const MOVED_MONEY = [
+  /(?:^|[.!?\n]\s*)(?:pronto[,!. ]+)?(?:(?:o|a|seu|sua) )?(?:pix|transferencia|ted|deposito|pagamento) (?:(?:ja )?(?:foi|esta|ta) )?(?:feit[oa]|enviad[oa]|realizad[oa]|efetuad[oa]|concluid[oa])\b(?!\?)/,
+  /(?<!\bnao )(?<!\bnem )\b(?:transferi|paguei|depositei|pixei|quitei)\b/,
+  /(?<!\bnao )(?<!\bnem )\b(?:enviei|mandei|fiz) (?:(?:o|a|um|uma|seu|sua|esse|este) )?(?:pix|transferencia|ted|deposito|pagamento|dinheiro|valor|r\$ ?\d)/,
+];
+
+function claimsPayment(text) {
+  const folded = normalizeText(String(text || ''));
+
+  return MOVED_MONEY.some((pattern) => pattern.test(folded));
+}
+
 function monthsIn(plain) {
   const counts = (pattern) => [...plain.matchAll(pattern)].map(([, count]) => Number(count));
 
@@ -85,6 +99,10 @@ function checkReply(reply, { did = false, facts, forbidden = () => false, year =
 
   if (!did && claimsAction(text)) {
     problems.push({ kind: 'afirmou_acao', note: 'A resposta diz que algo foi feito, mas nada foi gravado agora.' });
+  }
+
+  if (claimsPayment(text)) {
+    problems.push({ kind: 'afirmou_pagamento', note: 'O SalvaMoney não faz Pix, pagamento nem transferência: a resposta não pode dizer que fez. Diga que isso é com a pessoa, no banco dela.' });
   }
 
   if (LEFTOVER.test(text)) {

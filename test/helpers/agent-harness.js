@@ -123,6 +123,8 @@ function everythingSent(model) {
 function createAgentHarness({
   config = {},
   features = AGENT_FEATURES,
+  // Para a avaliação com um provedor de verdade: recebe as peças e devolve o gateway a usar.
+  gateway = null,
   limits = null,
   narrator = null,
   script = [],
@@ -147,14 +149,14 @@ function createAgentHarness({
     check: (tag) => harness.usageLimits.check(tag),
     record: (tag, usage) => harness.usageLimits.record(tag, usage),
   };
-  const aiGateway = createAiGateway({
-    anthropicProvider: model,
+  const gatewayParts = {
     circuitBreaker: createCircuitBreaker(),
     config: { ...merged, features },
     costTracker: lazyTracker,
     logger: { info: (...args) => logs.push(args), warn() {} },
     usageLimits: lazyLimits,
-  });
+  };
+  const aiGateway = gateway ? gateway(gatewayParts) : createAiGateway({ ...gatewayParts, anthropicProvider: model });
 
   harness = createHarness({
     ...options,
@@ -179,6 +181,7 @@ function createAgentHarness({
     firebaseOps: harness.firebase.ops,
     now: () => harness.clock.now,
   });
+  harness.aiGateway = aiGateway;
   harness.logs = logs;
   harness.model = model;
   // O roteiro foi seguido até o fim e o modelo não foi chamado além dele.

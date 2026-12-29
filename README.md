@@ -128,30 +128,40 @@ A lista completa está no [guia](docs/assistente-financeiro.md) e nas seções a
 
 ## 🤖 Arquitetura de IA
 
+**A IA interpreta e escreve. O servidor calcula, confere, autoriza e grava.** Detalhes, decisões e
+custos em [`docs/arquitetura-conversa.md`](docs/arquitetura-conversa.md).
+
 | Responsável | Função |
 |---|---|
-| Código local | regras, parsers, cálculos, permissões, validações e gravações |
-| Qwen na Groq (`qwen/qwen3.8-27b`) | interpretação complexa e redação (somente com consentimento) e leitura de fotos |
-| Groq Whisper | transcrição de áudio |
-| GPT-OSS na Groq | categoria de um gasto não reconhecido e fallback quando o Qwen falha ou demora |
+| Código local (motor de regras) | parsers, cálculos, permissões, validações, prévias e gravações. Funciona sem IA |
+| Modelo de conversa (`AI_MODELS`) | entende a conversa, decide qual ferramenta consultar e escreve a resposta (somente com consentimento) |
+| Modelo rápido (`AI_MODELS_FAST`) | diz com naturalidade respostas curtas do motor e resume a conversa |
+| Groq Whisper e visão | transcrição de áudio e leitura de fotos |
 | Brave Search API | pesquisa atual de investimentos, só quando o usuário pede |
+
+O fornecedor da conversa se troca por configuração (Groq, DeepSeek, Gemini, OpenAI, Anthropic, Ollama
+ou qualquer serviço compatível): ver [`docs/provedores-de-ia.md`](docs/provedores-de-ia.md).
 
 Fluxo de toda mensagem:
 
-1. Regras e parsers determinísticos tentam primeiro (gastos, divisões, cobranças, cartões etc.).
-2. Se necessário, o contexto **sanitizado** vai para a IA.
-3. A IA devolve só intenção/ação estruturada em JSON, escolhida de uma lista fixa de pedidos.
-4. O backend só aceita nome que a pessoa escreveu e valor quando a mensagem tem um, monta o comando e valida usuário, permissões e estado.
-5. Tudo o que grava mostra uma **prévia** e pede `sim`. Se falta o valor, o bot pergunta. Para apagar, a IA só abre a lista.
-6. Somente o backend grava no Firebase — o modelo nunca acessa o banco.
+1. O motor de regras tenta primeiro (gastos, divisões, cobranças, cartões, relatórios, o `sim`).
+2. Se é conversa, a mensagem **sanitizada** vai para o modelo, que consulta os dados por ferramentas
+   do servidor (`panorama`, `buscar_gastos`, `consultar`, `calcular`…). Ele não acessa o banco.
+3. Para gravar, o modelo só **prepara**: o servidor mostra a prévia e espera o `sim`. O valor só é
+   aceito se a pessoa escreveu aquele número.
+4. A resposta é conferida antes do envio. Número que não veio de ferramenta nem da pessoa, "anotei"
+   sem ter gravado ou "Pix feito": o modelo refaz uma vez; se errar de novo, vai uma resposta mínima
+   só com os dados conferidos.
 
 Garantias:
 
 - **Idempotência:** cada mensagem do webhook usa o `messageId` como chave (gravada como hash). Retry, webhook repetido após reinício, `sim` duplicado ou resposta duplicada do modelo não duplicam gravações.
-- **Timeouts e fallback:** texto comum com teto de ~3 s, pesquisa ~12 s, áudio/imagem ~20 s. Uma única nova tentativa só em erro transitório (nunca em loop) e circuit breaker por provedor.
-- **Nenhum número inventado:** o texto escrito pela IA é conferido antes do envio. Se trouxer um valor, uma porcentagem ou uma taxa que não está nos dados nem na pergunta, vai no lugar o texto pronto do bot. Vale para a conversa e para os resumos, planos e relatórios.
+- **Prazos e queda de fornecedor:** cada chamada tem tempo máximo; estourou, falhou ou recusou, o próximo modelo da fila assume. Três falhas seguidas tiram o modelo da fila por um minuto. Uma única nova tentativa, só em erro passageiro.
+- **Nenhum número inventado:** vale para a conversa e para os resumos, planos e relatórios reescritos pela IA.
+- **O sim nunca é interpretado pelo modelo:** quem confirma é a pessoa, e quem lê a confirmação é o servidor.
 - **Falha de IA nunca bloqueia** registro, correção, consulta ou exclusão de gastos: essas rotas são determinísticas e rodam antes da IA.
-- **Logs técnicos** da IA contêm só tarefa, provedor, duração, status, tokens e custo estimado. Erros registram apenas status/código.
+- **Logs técnicos** da IA contêm só tarefa, provedor, duração, status, tokens, custo estimado e os nomes das ferramentas usadas. Nenhum conteúdo de conversa.
+- **Avaliação:** `npm run eval:ia` mede um modelo em 12 conversas fictícias ([`docs/avaliacao-conversa.md`](docs/avaliacao-conversa.md)).
 
 ## 💸 Controle de custos
 
@@ -167,7 +177,7 @@ Antes do primeiro recurso com IA, o bot mostra um aviso curto e pede `aceito`. F
 
 Enviado à IA: valores agregados em reais inteiros (livre até o salário, médias, faixas de economia, valor e prazo das metas, total de parcelas por mês), percentuais, categorias padrão, prazos e dados calculados. **Nunca** vão: nome, telefone, e-mail, tag, apelidos (viram `PESSOA_1`), nome das metas, identificadores do Firebase, extrato do banco nem histórico bruto. A frase de um gasto só vai quando o bot não o reconhece, para achar a categoria, sem nome, telefone nem tag. Há uma camada de redação no gateway como trava final.
 
-O contexto da conversa fica **só em memória**: últimas 6 mensagens ou ~24 h. No Firebase ficam apenas dados financeiros informados, preferências e configurações.
+Com a conversa por IA ligada, cada pessoa tem uma **memória** guardada junto dos dados dela: as últimas mensagens (24, por até 30 dias, já sem nome, telefone e documentos), um resumo automático sem valores e o que ela pediu para lembrar, com as palavras dela. Suposição do modelo não vira fato: um item só entra com um trecho que a pessoa escreveu. Ela pode ver, corrigir, apagar e desligar.
 
 | Mensagem | O que faz |
 |---|---|
@@ -177,7 +187,10 @@ O contexto da conversa fica **só em memória**: últimas 6 mensagens ou ~24 h. 
 | `meus dados` | Resume o que está armazenado |
 | `exportar meus dados` | Envia um JSON com seus dados (sem telefones) |
 | `apagar meus dados` | Pede a frase `APAGAR MEUS DADOS 123456` (10 min) e apaga tudo |
-| `limpar conversa` | Apaga o contexto da IA |
+| `limpar conversa` | Apaga as mensagens guardadas da conversa |
+| `minha memória` | Mostra o que a IA guarda sobre você |
+| `esquecer lembrança 2` · `corrigir lembrança 2 para …` | Apaga ou corrige um item |
+| `apagar memória` · `desligar memória` · `ligar memória` | Apaga tudo / para de guardar e de usar / volta a guardar |
 
 ## 🎭 Personalidades
 

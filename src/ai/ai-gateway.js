@@ -21,6 +21,8 @@ const TASK_POLICIES = {
   intent_router: { chat: true, json: true, maxTokens: 200 },
   legacy_financial_text_parser: { chat: false },
   monthly_summary: { chat: true, maxTokens: 500 },
+  // Só o roteiro de avaliação usa (scripts/eval-ia.js): um modelo dá nota a respostas de conversas fictícias.
+  quality_eval: { chat: true, maxTokens: 400, role: 'chat' },
   savings_goal_tip: { chat: true, maxTokens: 200 },
   weekly_financial_plan: { chat: true, maxTokens: 500 },
   weekly_financial_report: { chat: true, maxTokens: 500 },

@@ -94,7 +94,7 @@ test('precisão: os totais vêm do banco de dados, somados em centavos, e a resp
   assert.deepEqual(found.porCategoria, [{ categoria: 'Alimentação', quantidade: 2, total: 371.35 }]);
   assert.deepEqual(found.itens.map(({ rotulo, valor }) => [rotulo, valor]), [['mercado', 312.45], ['ifood', 58.9]]);
   assert.match(reply, /R\$ 371,35/);
-  assert.deepEqual(agentLogs(harness).at(-1), { ferramentas: 1, motivo: null, refeita: false, rodadas: 2, saida: 'modelo' });
+  assert.deepEqual(agentLogs(harness).at(-1), { erros: 0, ferramentas: 1, motivo: null, refeita: false, rodadas: 2, saida: 'modelo', usadas: ['buscar_gastos'] });
 });
 
 test('precisão: a conta é feita pela calculadora do servidor, só com números conhecidos', async () => {
@@ -150,7 +150,7 @@ test('precisão: se o modelo insiste no valor inventado, vai uma resposta mínim
 
   assert.match(reply, /Seu maior gasto neste mês foi \*mercado\*: R\$ 312,45/);
   assert.doesNotMatch(reply, /999|1\.500/);
-  assert.deepEqual(agentLogs(harness).at(-1), { ferramentas: 1, motivo: 'resposta_reprovada', refeita: true, rodadas: 3, saida: 'minima' });
+  assert.deepEqual(agentLogs(harness).at(-1), { erros: 0, ferramentas: 1, motivo: 'resposta_reprovada', refeita: true, rodadas: 3, saida: 'minima', usadas: ['consultar'] });
 });
 
 test('precisão: sem o dado, a resposta honesta passa e nenhum número aparece', async () => {
@@ -327,7 +327,7 @@ test('falha: provedor fora do ar não derruba o bot; vale a resposta fixa e os c
   const harness = createAgentHarness({ script: [Object.assign(new Error('http_500'), { code: 'erro', retryable: false })] });
 
   assert.match(await harness.say(ana, 'cara, tô meio perdido com grana esse mês'), DEFAULT_REPLY);
-  assert.deepEqual(agentLogs(harness).at(-1), { ferramentas: 0, motivo: 'erro_provedor', refeita: false, rodadas: 1, saida: 'nenhuma' });
+  assert.deepEqual(agentLogs(harness).at(-1), { erros: 0, ferramentas: 0, motivo: 'erro_provedor', refeita: false, rodadas: 1, saida: 'nenhuma', usadas: [] });
   assert.match(await harness.say(ana, 'gastei 12 no café'), /\*café\* — R\$ 12,00/);
   assert.equal(expensesOf(harness).length, 1);
 });
