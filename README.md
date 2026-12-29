@@ -35,6 +35,7 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 
 - Conta ligada ao número de WhatsApp: sem senha, sem código, e com um convite para criar a conta logo na primeira mensagem
 - Tom de conversa que acompanha o jeito de a pessoa escrever, do mais solto ao mais formal, com ou sem emoji
+- Desabafos como "tô sem grana" ou "quero me organizar" recebem uma resposta acolhedora, já com os números da própria pessoa
 - Frases livres, ajuda por assunto e explicação de termos, como CDB e reserva de emergência
 - Assistente com IA (Qwen, modelo aberto, na Groq), com consentimento individual, e seis personalidades de conversa
 - Painel no navegador, com link pessoal enviado pelo WhatsApp
@@ -93,6 +94,7 @@ No painel da Evolution API:
 |---|---|
 | `oi` · `criar conta` · `entrar` · `sair da conta` | A conta é o próprio número de WhatsApp: sem senha nem código. Quem ainda não tem recebe a pergunta "quer criar a sua?" |
 | `como você fala comigo?` · `fala mais formal` · `sem emoji` | O bot acompanha o jeito de a pessoa escrever, e ela pode fixar o tom |
+| `tô sem grana` · `tô preocupado com as contas` · `quero me organizar` · `tenho medo de investir` | Acolhe e mostra o que ajuda: quanto ainda dá para gastar, o retrato da semana, o plano financeiro ou por onde começar a investir |
 | `recebo 3000 todo dia 5` | Guarda a renda e diz quanto é bom, muito bom e excelente guardar |
 | `gastei 50 almoço` · `35 uber` · `mercado 120,50` | Registra o gasto na categoria certa |
 | `comprei um tênis de 300 em 3x` | Lança as três parcelas, uma em cada mês |

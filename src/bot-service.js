@@ -41,6 +41,7 @@ const { createIntentRouterService } = require('./bot/intent-router-service');
 const { glossaryReply } = require('./bot/money-glossary');
 const { createMonthlySummaryService, isMonthlySummaryCommand } = require('./bot/monthly-summary-service');
 const { createLastMessage } = require('./bot/last-message');
+const { moneyTalk } = require('./bot/money-talk');
 const { createOpenQuestion, isShortAnswer } = require('./bot/open-question');
 const { payrollReply } = require('./bot/payroll-service');
 const { formatPhone } = require('./bot/phone');
@@ -1174,9 +1175,11 @@ function createBotService({
     };
     const run = () => runWithContext(context, async () => {
       const interna = await processarMensagemInterna(phone, texto, mediaInfo, options);
+      const { acolhida, anotados, avisou, relido } = getContext();
+      // A frase de acolhida vem antes dos números, quando a pessoa desabafou em vez de pedir.
+      const completa = acolhida && typeof interna === 'string' && interna && interna !== unknown(currentStyle()) ? `${acolhida}\n\n${interna}` : interna;
       // O jeito de falar pode ter mudado nesta mesma mensagem: "pode usar emoji" já responde com emoji.
-      const resposta = voice.finish(interna, tagAtual ? await voice.stateOf(tagAtual) : context.voice);
-      const { anotados, avisou, relido } = getContext();
+      const resposta = voice.finish(completa, tagAtual ? await voice.stateOf(tagAtual) : context.voice);
 
       if (avisou && !anotados) {
         await remember(sessaoAtual, [], { isNew: true });
@@ -1254,8 +1257,11 @@ function createBotService({
     // "Me ajuda a organizar meu dinheiro" já é um comando quando o plano financeiro está ligado.
     // E "quando fecha o nubank?" é respondida pelo cartão cadastrado.
     const about = features.cards ? readCardTalk(typed, todayIso()) : null;
-    const everyday = options.understood || (features.advisor && isPlanCommand(typed)) || (about?.asksDays && about.saysCard && about.name)
-      ? null : everydayCommand(typed);
+    const asTyped = options.understood || (features.advisor && isPlanCommand(typed)) || (about?.asksDays && about.saysCard && about.name);
+    const known = asTyped ? null : everydayCommand(typed);
+    // Um desabafo ("tô sem grana") vira o pedido que ajuda, com uma frase de acolhida na frente.
+    const talk = asTyped || known || options.isPart || mediaInfo?.type ? null : moneyTalk(typed, { features, tone: currentStyle().tone });
+    const everyday = known || talk?.command || null;
 
     if (hasPendingDelete(sessao) && typed && !parseDeleteAnswer(typed, sessao.pendingDelete.candidates)) {
       await clearPendingDeleteSession(phone, sessao);
@@ -1338,6 +1344,15 @@ function createBotService({
       return await assistantService.offerContact(phone, sessionWithPhone(sessao, phone), mediaInfo.contacts);
     }
 
+    // Um desabafo sobre dinheiro: a resposta acolhe antes de mostrar os números da pessoa.
+    if (talk && !openQuestion) {
+      if (talk.reply) {
+        return talk.reply;
+      }
+
+      Object.assign(getContext() || {}, { acolhida: talk.lead });
+    }
+
     const estilo = await voice.process(normalizeAccessTag(sessao.tag || sessao.user), msg);
 
     if (estilo) {
@@ -1398,7 +1413,13 @@ function createBotService({
 
     // Não respondia a pergunta em aberto: era um pedido novo, dito do jeito da pessoa.
     if (everyday && openQuestion) {
+      Object.assign(getContext() || {}, talk?.lead ? { acolhida: talk.lead } : {});
+
       return await processarMensagemInterna(phone, everyday, mediaInfo, { ...options, understood: true });
+    }
+
+    if (talk?.reply && openQuestion) {
+      return talk.reply;
     }
 
     const respostaPreferenciaRelatorioSemanal =
