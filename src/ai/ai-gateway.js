@@ -2,21 +2,22 @@
 
 const { getContext } = require('./request-context');
 const { sanitizeMessages } = require('./privacy');
+const { createOllamaClient } = require('./ollama-client');
 
-// Tarefas que podem ir para a DeepSeek (e para o fallback GPT-OSS). Tarefas ligadas a
-// descrições de transações continuam fora da DeepSeek por regra de privacidade.
+// Tarefas que podem ir para a IA que conversa (Qwen na Groq ou DeepSeek) e para a reserva, o GPT-OSS.
+// As ligadas a descrições de transações ficam fora dela por regra de privacidade.
 const TASK_POLICIES = {
-  advisor_writer: { deepseek: true, maxTokens: 500 },
-  conversation_interpret: { deepseek: true, json: true, maxTokens: 400 },
-  conversation_reply: { deepseek: true, maxTokens: 400 },
-  expense_category_classifier: { deepseek: false },
-  financial_advice: { deepseek: true, maxTokens: 500 },
-  intent_router: { deepseek: true, json: true, maxTokens: 200 },
-  legacy_financial_text_parser: { deepseek: false },
-  monthly_summary: { deepseek: true, maxTokens: 500 },
-  savings_goal_tip: { deepseek: true, maxTokens: 200 },
-  weekly_financial_plan: { deepseek: true, maxTokens: 500 },
-  weekly_financial_report: { deepseek: true, maxTokens: 500 },
+  advisor_writer: { chat: true, maxTokens: 500 },
+  conversation_interpret: { chat: true, json: true, maxTokens: 400 },
+  conversation_reply: { chat: true, maxTokens: 400 },
+  expense_category_classifier: { chat: false },
+  financial_advice: { chat: true, maxTokens: 500 },
+  intent_router: { chat: true, json: true, maxTokens: 200 },
+  legacy_financial_text_parser: { chat: false },
+  monthly_summary: { chat: true, maxTokens: 500 },
+  savings_goal_tip: { chat: true, maxTokens: 200 },
+  weekly_financial_plan: { chat: true, maxTokens: 500 },
+  weekly_financial_report: { chat: true, maxTokens: 500 },
 };
 
 const MIN_ATTEMPT_MS = 250;
@@ -70,13 +71,27 @@ function createAiGateway({
   groqClient,
   logger = console,
   now = () => Date.now(),
+  ollamaClient = config?.ollama?.baseUrl ? createOllamaClient({ config }) : null,
 }) {
   const features = config?.features || {};
   const aiSettings = config?.ai || {};
   const maxRetries = Math.max(0, Math.min(1, Number(aiSettings.maxRetries ?? 1)));
 
-  const providers = [
+  const hasGroq = () => Boolean(config?.groqApiKey && typeof groqClient?.chatCompletion === 'function');
+  const providers = config?.ollama?.baseUrl ? [
     {
+      name: 'ollama',
+      available: () => Boolean(ollamaClient),
+      call: (request) => ollamaClient.chat(request),
+      timeoutMs: Number(config.ollama.timeoutMs || 10000),
+    },
+  ] : [
+    aiSettings.textProvider === 'groq' ? {
+      name: 'groq-text',
+      available: hasGroq,
+      call: (request) => groqClient.chatCompletion({ ...request, model: config.groqTextModel }),
+      timeoutMs: Number(config?.groqTextTimeoutMs || 2500),
+    } : {
       name: 'deepseek',
       available: () => Boolean(deepseekClient?.isConfigured?.()),
       call: (request) => deepseekClient.chat(request),
@@ -84,7 +99,7 @@ function createAiGateway({
     },
     {
       name: 'groq-fallback',
-      available: () => Boolean(config?.groqApiKey && typeof groqClient?.chatCompletion === 'function'),
+      available: hasGroq,
       call: (request) => groqClient.chatCompletion(request),
       timeoutMs: Number(config?.groqFallbackTimeoutMs || 2500),
     },
@@ -107,7 +122,7 @@ function createAiGateway({
     return Boolean(features.conversationalAi);
   }
 
-  // Motivo pelo qual a tarefa não pode usar a DeepSeek neste contexto (ou null).
+  // Motivo pelo qual a tarefa não pode usar a IA neste contexto (ou null).
   function eligibility(task, { requireConsent = true } = {}) {
     const policy = TASK_POLICIES[task];
     const context = getContext();
@@ -116,11 +131,11 @@ function createAiGateway({
       return 'feature_desativada';
     }
 
-    if (!policy?.deepseek) {
+    if (!policy?.chat) {
       return 'tarefa_nao_permitida';
     }
 
-    if (requireConsent && context?.aiConsent !== true) {
+    if (context?.aiDisabled || ((requireConsent || config?.ollama?.baseUrl) && context?.aiConsent !== true)) {
       return 'sem_consentimento';
     }
 
@@ -141,7 +156,8 @@ function createAiGateway({
 
   // Reserva atômica do custo estimado antes de cada tentativa (inclusive retry).
   async function reserve(provider, request) {
-    if (!costTracker) {
+    // A instância Ollama é operada pelo dono do bot. A hospedagem é cobrada fora do contador de tokens.
+    if (!costTracker || provider === 'ollama') {
       return { allowed: true, reservation: null };
     }
 
@@ -248,8 +264,13 @@ function createAiGateway({
 
     const policy = TASK_POLICIES[task] || {};
     const wantsJson = json ?? Boolean(policy.json);
-    const deadline = now() + Number(deadlineMs || aiSettings.textDeadlineMs || 3000);
-    const sanitized = sanitizeMessages(messages, privacy);
+    const defaultDeadline = config?.ollama?.baseUrl ? providers[0].timeoutMs : aiSettings.textDeadlineMs;
+    const deadline = now() + Number(deadlineMs || defaultDeadline || 3000);
+    const tag = getContext()?.tag;
+    const sanitized = sanitizeMessages(messages, {
+      ...privacy,
+      knownTags: [...(privacy.knownTags || []), ...(tag ? [tag] : [])],
+    });
     const request = {
       json: wantsJson,
       maxTokens: maxTokens || policy.maxTokens || 500,

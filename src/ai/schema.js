@@ -1,11 +1,16 @@
 'use strict';
 
 // Validador mínimo de esquema para ações estruturadas devolvidas pela IA.
-// Propriedades desconhecidas são descartadas; tipos inválidos invalidam a ação.
+// Propriedades desconhecidas são descartadas; tipos inválidos invalidam a ação. Com `ignoreInvalid`,
+// o campo inválido vira null: serve para dados que o bot pede de novo quando faltam.
 function validateSchema(schema, value, path = '$') {
   const errors = [];
 
   function check(node, current, currentPath) {
+    if (node.ignoreInvalid) {
+      return validateSchema({ ...node, ignoreInvalid: false, nullable: true }, current, currentPath).value;
+    }
+
     if (current === null || current === undefined) {
       if (node.nullable || node.optional) {
         return current ?? null;

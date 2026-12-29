@@ -21,19 +21,6 @@ const CATEGORY_EMOJI = {
   saude: '💊',
   transporte: '🚗',
 };
-// Compras do dia a dia: repetir no mês não significa assinatura.
-const EVERYDAY_SUBS = new Set([
-  'Apps de transporte',
-  'Bebidas',
-  'Combustível',
-  'Delivery',
-  'Estacionamento e pedágio',
-  'Mercado',
-  'Padaria, café e doces',
-  'Restaurante',
-  'Transporte público',
-]);
-
 function money(cents) {
   return formatMoney(fromCents(cents));
 }
@@ -321,18 +308,6 @@ function rankedPlaces(breakdown) {
   return breakdown.places.filter((place) => place.conhecido || place.count >= 2);
 }
 
-// Frases curtas para o relatório semanal: divisão da maior categoria e lugares que mais pesaram.
-function periodHighlights(breakdown, categoryName) {
-  const category = breakdown ? findCategory(breakdown, categoryName) : null;
-  const subs = category ? category.subs.filter((sub) => sub.totalCents > 0).slice(0, 3) : [];
-  const places = breakdown ? rankedPlaces(breakdown) : [];
-
-  return {
-    detail: subs.length >= 2 ? `sendo ${joinNames(subs.map((sub) => `${sub.nome} ${money(sub.totalCents)}`))}` : '',
-    places: places.length ? placesText(places, 3) : '',
-  };
-}
-
 function subLine(sub, categoryTotal) {
   const head = `• *${sub.nome}* ${money(sub.totalCents)} (${percent(sub.totalCents, categoryTotal)})`;
   const where = placesText(sub.places, 3, sub.totalCents);
@@ -380,7 +355,7 @@ function categoryTip(category) {
   const streaming = category.subs.find((sub) => sub.nome === 'Streaming e assinaturas');
 
   if (streaming && streaming.places.length >= 3) {
-    return `💡 ${streaming.places.length} assinaturas somam ${money(streaming.totalCents)} no mês — ${money(streaming.totalCents * 12)} por ano. Veja todas: minhas assinaturas`;
+    return `💡 ${streaming.places.length} assinaturas somam ${money(streaming.totalCents)} no mês — ${money(streaming.totalCents * 12)} por ano. Veja todas: *minhas assinaturas*`;
   }
 
   return '';
@@ -399,7 +374,7 @@ function monthTip({ breakdown, comparison = null, previousLabel = '' }) {
   const up = comparison?.categories?.[0];
 
   if (up && up.anteriorCents > 0 && up.deltaCents >= 5000 && up.deltaCents * 100 >= up.anteriorCents * 20) {
-    return `💡 ${up.nome} subiu ${signedPercent(up.deltaCents, up.anteriorCents)} em relação a ${previousLabel}. Veja o que mudou: _detalhar ${up.nome.toLowerCase()}_`;
+    return `💡 ${up.nome} subiu ${signedPercent(up.deltaCents, up.anteriorCents)} em relação a ${previousLabel}. Veja o que mudou: *detalhar ${up.nome.toLowerCase()}*`;
   }
 
   return '';
@@ -517,7 +492,7 @@ function monthMessage({
   projectionCents = null,
 }) {
   if (!breakdown.count) {
-    return `📭 Ainda não há gastos em ${monthLabel} para analisar. Registre um: _mercado 45,90_`;
+    return `📭 Ainda não há gastos em ${monthLabel} para analisar. Registre um: *mercado 45,90*`;
   }
 
   const days = cutoffDay || daysInMonth || breakdown.days.size || 1;
@@ -599,7 +574,7 @@ function monthMessage({
   }
 
   if (pendingCents > 0) {
-    lines.push(`⏳ Cobranças pendentes (fora do total): ${money(pendingCents)}`);
+    lines.push(`⏳ Ainda por vir neste mês (fora do total): ${money(pendingCents)}`);
   }
 
   const tip = monthTip({ breakdown, comparison, previousLabel });
@@ -608,7 +583,7 @@ function monthMessage({
     lines.push(tip);
   }
 
-  lines.push('', `Para abrir uma categoria: _detalhar ${shown[0].nome.toLowerCase()}_ · _minhas assinaturas_`);
+  lines.push('', `Para abrir uma categoria: *detalhar ${shown[0].nome.toLowerCase()}* · *minhas assinaturas*`);
 
   return lines.join('\n');
 }
@@ -636,7 +611,7 @@ function topPlacesMessage({ breakdown, monthLabel }) {
   const places = rankedPlaces(breakdown);
 
   if (!places.length) {
-    return `Ainda não identifiquei estabelecimentos nos gastos de ${monthLabel}. Dica: registre com o nome do lugar, ex.: _ifood 42_ ou _assaí 310_.`;
+    return `Ainda não identifiquei estabelecimentos nos gastos de ${monthLabel}. Dica: registre com o nome do lugar, ex.: *ifood 42* ou *assaí 310*.`;
   }
 
   return [
@@ -646,140 +621,15 @@ function topPlacesMessage({ breakdown, monthLabel }) {
   ].join('\n');
 }
 
-function placeKeyOf(expense) {
-  const info = classifyExpense(expense);
-  const place = placeOf(expense, info);
-
-  return place ? place.key : `g:${normalizeText(cleanDescription(expense.desc))}`;
-}
-
-// Assinaturas e contas recorrentes a partir dos últimos meses (mais recente por último).
-function detectRecurring(months = []) {
-  const groups = new Map();
-
-  months.forEach((expenses, monthIndex) => {
-    (expenses || []).forEach((expense) => {
-      const cents = toCents(expense?.value);
-
-      if (cents <= 0 || expense.parcelaId) {
-        return;
-      }
-
-      const info = classifyExpense(expense);
-      const place = placeOf(expense, info) || { key: `g:${normalizeText(cleanDescription(expense.desc))}`, nome: displayName(expense.desc) };
-      const group = groups.get(place.key) || {
-        assinatura: info.assinatura,
-        categoria: info.categoria,
-        key: place.key,
-        meses: new Map(),
-        nome: place.nome,
-        sub: info.sub,
-      };
-      const month = group.meses.get(monthIndex) || { cents: 0, count: 0 };
-
-      month.cents += cents;
-      month.count += 1;
-      group.meses.set(monthIndex, month);
-      groups.set(place.key, group);
-    });
-  });
-
-  const lastIndex = months.length - 1;
-
-  return [...groups.values()].map((group) => {
-    const values = [...group.meses.values()];
-    const single = values.every((month) => month.count === 1);
-    const amounts = values.map((month) => month.cents).sort((a, b) => a - b);
-    const median = amounts[Math.floor(amounts.length / 2)];
-    const stable = amounts.every((amount) => Math.abs(amount - median) <= median * 0.15);
-    const repeated = group.meses.size >= 2 && single && stable && !EVERYDAY_SUBS.has(group.sub);
-
-    if (!group.assinatura && !repeated) {
-      return null;
-    }
-
-    const latestMonth = Math.max(...group.meses.keys());
-
-    return {
-      ativa: latestMonth >= lastIndex - 1,
-      categoria: group.categoria,
-      conhecida: group.assinatura,
-      key: group.key,
-      mensalCents: group.meses.get(latestMonth).cents,
-      meses: group.meses.size,
-      nome: group.nome,
-    };
-  }).filter((item) => item && item.ativa).sort((a, b) => b.mensalCents - a.mensalCents || a.nome.localeCompare(b.nome));
-}
-
-function recurringMessage({ fixed = [], installments = [], recurring = [] }) {
-  if (!recurring.length && !fixed.length && !installments.length) {
-    return [
-      'Ainda não identifiquei assinaturas ou contas recorrentes nos seus gastos.',
-      'Dica: registre com o nome do serviço (ex.: _netflix 44,90_) ou cadastre: _gasto fixo internet 99 dia 10_',
-    ].join('\n');
-  }
-
-  const lines = ['🔁 *Assinaturas e contas recorrentes*'];
-  let monthly = 0;
-
-  if (recurring.length) {
-    lines.push('', 'Identificadas nos seus gastos:');
-    recurring.slice(0, 12).forEach((item) => {
-      monthly += item.mensalCents;
-      lines.push(`• ${item.nome}: ${money(item.mensalCents)}/mês (${money(item.mensalCents * 12)}/ano)`);
-    });
-  }
-
-  const recurringKeys = new Set(recurring.map((item) => item.key));
-  const extraFixed = fixed.filter((item) => !recurringKeys.has(placeKeyOf(item)));
-
-  if (extraFixed.length) {
-    lines.push('', 'Gastos fixos cadastrados:');
-    extraFixed.slice(0, 10).forEach((item) => {
-      const cents = toCents(item.value);
-
-      monthly += cents;
-      lines.push(`• ${displayName(item.desc)}: ${money(cents)}/mês${item.dia ? ` (dia ${item.dia})` : ''}`);
-    });
-  }
-
-  if (installments.length) {
-    const total = installments.reduce((sum, item) => sum + toCents(item.value), 0);
-
-    lines.push('', `Parcelas neste mês: ${installments.length} — ${money(total)}`);
-    installments.slice(0, 5).forEach((item) => {
-      lines.push(`• ${cleanDescription(item.desc)}: ${money(toCents(item.value))}${item.parcelaNum && item.parcelaTotal ? ` (${item.parcelaNum}/${item.parcelaTotal})` : ''}`);
-    });
-  }
-
-  if (monthly > 0) {
-    lines.push('', `Total recorrente: *${money(monthly)} por mês* — ${money(monthly * 12)} por ano.`);
-    lines.push('Vale revisar o que você realmente usa: cada assinatura cancelada vira dinheiro para sua meta.');
-  }
-
-  return lines.join('\n');
-}
-
 module.exports = {
   buildBreakdown,
   categoryMessage,
-  cleanDescription,
   compareBreakdowns,
   comparisonMessage,
-  detectRecurring,
-  displayName,
-  emojiFor,
   findCategory,
-  findSub,
   monthMessage,
-  monthTip,
-  money,
-  periodHighlights,
-  placeKeyOf,
   placesMessage,
   projectMonth,
-  recurringMessage,
   significantWords,
   subcategoryMessage,
   topPlacesMessage,

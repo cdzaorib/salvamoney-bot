@@ -3,6 +3,7 @@
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { normalizeText } = require('./text-utils');
 
+const PREFERENCE = 'preferencias/relatorioSemanal';
 const DEFAULT_WEEKLY_REPORT_PREFERENCE = {
   ativo: true,
   diaSemana: 0,
@@ -23,6 +24,8 @@ const STATUS_COMMANDS = new Set([
   'status relatorio semanal',
   'relatorio semanal automatico',
 ]);
+// O envio da semana é o fechamento; o nome antigo continua valendo.
+const CLOSING_NAME = /\bfechamento(?: (?:semanal|da semana))?\b/;
 
 const WEEK_DAYS = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
 const WEEK_DAY_LABELS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
@@ -31,8 +34,12 @@ function normalizedCommand(value) {
   return normalizeText(value).trim().replace(/[?!.]+$/g, '').replace(/\s+/g, ' ');
 }
 
+function weeklyName(value) {
+  return CLOSING_NAME.test(normalizedCommand(value)) ? 'Fechamento semanal' : 'Relatório semanal';
+}
+
 function parseWeeklyReportPreferenceCommand(value) {
-  const command = normalizedCommand(value);
+  const command = normalizedCommand(value).replace(CLOSING_NAME, 'relatorio semanal');
 
   if (ACTIVATE_COMMANDS.has(command)) {
     return { type: 'activate' };
@@ -92,6 +99,7 @@ function createWeeklyReportPreferencesService({
   db,
   firebaseOps,
   now = () => new Date().toISOString(),
+  remember = async () => {},
 }) {
   const { get, ref, update } = firebaseOps;
 
@@ -102,7 +110,7 @@ function createWeeklyReportPreferencesService({
   }
 
   function preferencePath(session) {
-    return `grupos/${DEFAULT_GROUP}/usuarios/${session.user}/preferencias/relatorioSemanal`;
+    return `grupos/${DEFAULT_GROUP}/usuarios/${session.user}/${PREFERENCE}`;
   }
 
   async function processarPreferenciaRelatorioSemanal(session, text) {
@@ -117,10 +125,12 @@ function createWeeklyReportPreferencesService({
     }
 
     const path = preferencePath(session);
+    const name = weeklyName(text);
+    const example = `${name.toLowerCase()} domingo 20h`;
 
     if (command.type === 'activate' || command.type === 'configure') {
       if (command.valid === false) {
-        return 'Não consegui configurar esse horário. Use, por exemplo: configurar relatório semanal domingo 20h';
+        return `Não consegui configurar esse horário. Use, por exemplo: configurar ${example}`;
       }
 
       const preference = {
@@ -135,28 +145,30 @@ function createWeeklyReportPreferencesService({
         updatedAt: now(),
       };
 
+      await remember(session, [PREFERENCE]);
       await update(ref(db, path), preference);
 
       return command.type === 'configure'
-        ? `Relatório semanal configurado ✅ Vou te enviar ${everyDayLabel(preference)} às ${formatSchedule(preference)}.`
-        : 'Relatório semanal ativado ✅ Vou te enviar todo domingo às 20h.';
+        ? `${name} configurado ✅ Vou te enviar ${everyDayLabel(preference)} às ${formatSchedule(preference)}.`
+        : `${name} ativado ✅ Vou te enviar todo domingo às 20h.`;
     }
 
     if (command.type === 'deactivate') {
+      await remember(session, [PREFERENCE]);
       await update(ref(db, path), {
         ativo: false,
         updatedAt: now(),
       });
 
-      return 'Relatório semanal desativado.';
+      return `${name} desativado.`;
     }
 
     const snapshot = await get(ref(db, path));
     const preference = snapshot.val() || {};
 
     return preference.ativo === true
-      ? `Relatório semanal automático está ativo: ${dayLabel(preference)} às ${formatSchedule(preference)}.`
-      : 'Relatório semanal automático está desativado. Para ativar, envie: ativar relatório semanal';
+      ? `${name} automático está ativo: ${dayLabel(preference)} às ${formatSchedule(preference)}.`
+      : `${name} automático está desativado. Para ativar, envie: ativar ${name.toLowerCase()}`;
   }
 
   return {

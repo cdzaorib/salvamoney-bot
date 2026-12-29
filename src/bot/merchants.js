@@ -417,36 +417,6 @@ function findSubcategory(text, category) {
   return findSubcategoryMatch(normalizeText(text), category)?.sub || null;
 }
 
-// Categoria sugerida só pelo catálogo (estabelecimento conhecido ou palavra de subcategoria).
-function categoryFromCatalog(text, { keywords = true } = {}) {
-  const normalized = normalizeText(text);
-  const found = findMerchant(normalized, { includeWeak: false });
-
-  if (found) {
-    return found.categoria;
-  }
-
-  if (!keywords) {
-    return null;
-  }
-
-  let best = null;
-
-  for (const category of Object.keys(SUBCATEGORIES)) {
-    if (category === 'Outros') {
-      continue;
-    }
-
-    const match = findSubcategoryMatch(normalized, category, { strongOnly: true });
-
-    if (match && (!best || match.length > best.length)) {
-      best = { category, length: match.length };
-    }
-  }
-
-  return best?.category || null;
-}
-
 function sameCategory(a, b) {
   return normalizeText(a) === normalizeText(b);
 }
@@ -472,11 +442,6 @@ function classifyExpense(expense) {
     estabelecimento: found?.nome || null,
     sub: sub || DEFAULT_SUBCATEGORY,
   };
-}
-
-function subcategoriesOf(category) {
-  return (SUBCATEGORIES[Object.keys(SUBCATEGORIES).find((key) => sameCategory(key, category))] || [])
-    .map((entry) => entry.sub);
 }
 
 // Localiza uma subcategoria pelo nome ou por uma palavra dela (ex.: "delivery", "mercado").
@@ -516,12 +481,8 @@ function resolveSubcategory(query) {
 
 module.exports = {
   DEFAULT_SUBCATEGORY,
-  MERCHANTS,
-  SUBCATEGORIES,
-  categoryFromCatalog,
   classifyExpense,
   findMerchant,
   findSubcategory,
   resolveSubcategory,
-  subcategoriesOf,
 };

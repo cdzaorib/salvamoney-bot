@@ -1,6 +1,6 @@
 'use strict';
 
-const { categoryFromCatalog } = require('./merchants');
+const { findMerchant } = require('./merchants');
 const { normalizeText } = require('./text-utils');
 
 const CATEGORIAS = {
@@ -39,6 +39,45 @@ const CATEGORIAS = {
     'hortifruti',
     'lanchonete',
     'rappi',
+    'acougue',
+    'agua de coco',
+    'agua mineral',
+    'bolo',
+    'cachorro quente',
+    'cerveja',
+    'chope',
+    'chopp',
+    'coxinha',
+    'esfiha',
+    'esfirra',
+    'frango',
+    'fruta',
+    'hot dog',
+    'janta',
+    'marmitex',
+    'mercearia',
+    'pao',
+    'pipoca',
+    'refrigerante',
+    'sacolao',
+    'salgadinho',
+    'suco',
+    'sushi',
+    'tapioca',
+    'verdura',
+    'vinho',
+    'vinhos',
+    'arroz',
+    'carne',
+    'carnes',
+    'conveniencia',
+    'leite',
+    'ovos',
+    'queijo',
+    'refeicao',
+    'refri',
+    'salada',
+    'sobremesa',
   ],
   Transporte: [
     'combustivel',
@@ -56,6 +95,32 @@ const CATEGORIAS = {
     'pedagio',
     'pedágio',
     'transporte',
+    'ipva',
+    'licenciamento',
+    'seguro do carro',
+    'bilhete unico',
+    'borracharia',
+    'borracheiro',
+    'cabify',
+    'cnh',
+    'conserto da moto',
+    'conserto do carro',
+    'detran',
+    'diesel',
+    'etanol',
+    'lava jato',
+    'lava rapido',
+    'lavagem da moto',
+    'lavagem do carro',
+    'mecanico',
+    'oficina',
+    'pneu',
+    'pneus',
+    'revisao do carro',
+    'seguro da moto',
+    'troca do oleo',
+    'troca de oleo',
+    'zona azul',
   ],
   Saude: [
     'farmacia',
@@ -71,6 +136,16 @@ const CATEGORIAS = {
     'plano',
     'unimed',
     'saude',
+    'drogaria',
+    'laboratorio',
+    'nutricionista',
+    'oculos',
+    'pediatra',
+    'psicologa',
+    'psicologo',
+    'psiquiatra',
+    'terapia',
+    'vacina',
   ],
   Lazer: [
     'cinema',
@@ -88,6 +163,21 @@ const CATEGORIAS = {
     'ingresso',
     'parque',
     'lazer',
+    'airbnb',
+    'aposta',
+    'globoplay',
+    'hbo',
+    'hotel',
+    'loteria',
+    'mega sena',
+    'museu',
+    'passeio',
+    'playstation',
+    'pousada',
+    'steam',
+    'viagem',
+    'viagens',
+    'xbox',
   ],
   Moradia: [
     'condominio',
@@ -104,6 +194,21 @@ const CATEGORIAS = {
     'wifi',
     'moradia',
     'casa',
+    'casas bahia',
+    'botijao',
+    'colchao',
+    'credito no celular',
+    'diarista',
+    'eletricista',
+    'encanador',
+    'faxina',
+    'fogao',
+    'geladeira',
+    'moveis',
+    'pedreiro',
+    'recarga',
+    'sofa',
+    'telefone',
   ],
   Educacao: [
     'faculdade',
@@ -113,8 +218,14 @@ const CATEGORIAS = {
     'escola',
     'udemy',
     'aula',
+    'aulas',
     'educacao',
     'educacao',
+    'colegio',
+    'creche',
+    'matricula',
+    'papelaria',
+    'universidade',
   ],
   Roupas: [
     'camisa',
@@ -129,6 +240,14 @@ const CATEGORIAS = {
     'loja',
     'short',
     'blusa',
+    'bermuda',
+    'casaco',
+    'chinelo',
+    'cueca',
+    'jaqueta',
+    'jeans',
+    'moletom',
+    'sandalia',
   ],
   Academia: [
     'musculacao',
@@ -139,8 +258,16 @@ const CATEGORIAS = {
     'gym',
     'creatina',
     'whey',
+    'smart fit',
+    'smartfit',
   ],
 };
+
+// Só valem como palavra inteira: "casamento" não é casa, "símbolo" não é bolo, "Paula" não é aula e "imposto" não é posto.
+const WHOLE_WORDS = new Set(['aula', 'aulas', 'bolo', 'carne', 'carnes', 'casa', 'ovos', 'pneu', 'pneus', 'posto', 'prime', 'vinho', 'vinhos']);
+// "Sexta-feira" não é feira, o Mercado Livre não é mercado, "plano do celular" não é o de saúde, e o carnê não é a carne.
+const LOOK_ALIKES = [/\b(?:segunda|terca|quarta|quinta|sexta)[- ]feira\b/g, /\bmercado ?(?:livre|pago)\b/g, /\bplanos? d[aeo] (?!saude|odonto|dent)/g];
+const CARNE_BOOK = /(?<!\p{L})carnês?(?!\p{L})/giu;
 
 const CATEGORIAS_VALIDAS = [
   'Alimentacao',
@@ -198,6 +325,13 @@ function normalizeCategoryName(value) {
     .slice(0, 40);
 }
 
+function customCategoryId(name) {
+  return normalizeText(name)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 50);
+}
+
 function normalizeCustomCategories(value) {
   const entries = Array.isArray(value)
     ? value
@@ -214,39 +348,35 @@ function normalizeCustomCategories(value) {
         : String(category.palavras || category.keywords || '')
           .split(/[,;]/);
 
-      // Regra aprendida ("ifood é Lazer"): aponta palavras para uma categoria que
-      // pode ser padrão; o nome da categoria não entra como palavra-chave.
-      const isRule = category.regra === true;
-
       return {
         id: category.id || normalizeText(name).replace(/\W+/g, '-'),
         nome: name,
         palavras: uniqueWords([
-          ...(isRule ? [] : [name]),
+          name,
           ...(words || []),
         ]),
-        ...(isRule ? { regra: true } : {}),
       };
     })
-    .filter((category) => category.nome && (category.regra
-      ? category.palavras.length > 0
-      : !CATEGORIAS_VALIDAS.includes(getCategoryKey(category.nome))));
+    .filter((category) => category.nome && !CATEGORIAS_VALIDAS.includes(getCategoryKey(category.nome)));
 }
 
 function validCategories(customCategories = []) {
   return [
     ...CATEGORIAS_VALIDAS.map(getCategoryLabel),
-    ...normalizeCustomCategories(customCategories)
-      .filter((category) => !category.regra)
-      .map((category) => category.nome),
+    ...normalizeCustomCategories(customCategories).map((category) => category.nome),
   ];
 }
+
+// Comida e transporte também acontecem todo mês, mas não têm dia para vencer.
+const HABITS = new Set(['Alimentação', 'Lazer', 'Roupas', 'Transporte']);
+// Estes têm: o mecânico e o hotel são combinados para um dia.
+const SCHEDULED = /\b(?:cnh|conserto|hotel|mecanico|oficina|passeio|pneus?|pousada|revisao|viage(?:m|ns))\b/;
 
 function matchWords(normalizedText, words = []) {
   for (const word of words) {
     const normalizedWord = normalizeText(word);
 
-    if (normalizedWord.length <= 3) {
+    if (normalizedWord.length <= 3 || WHOLE_WORDS.has(normalizedWord)) {
       if (new RegExp(`(^|\\W)${escapeRE(normalizedWord)}(\\W|$)`, 'i').test(normalizedText)) {
         return true;
       }
@@ -259,21 +389,19 @@ function matchWords(normalizedText, words = []) {
 }
 
 function detectarCategoria(texto, customCategories = []) {
-  const normalizedText = normalizeText(texto);
-  const custom = normalizeCustomCategories(customCategories);
+  const normalizedText = LOOK_ALIKES.reduce((text, pattern) => text.replace(pattern, ' '), normalizeText(String(texto || '').normalize('NFC').replace(CARNE_BOOK, ' ')));
 
-  // Ordem: regras que o usuário ensinou, categorias personalizadas, estabelecimentos
-  // conhecidos (ex.: "99 food" é delivery, "mercado livre" não é mercado) e listas gerais.
-  for (const category of [...custom.filter((item) => item.regra), ...custom.filter((item) => !item.regra)]) {
+  for (const category of normalizeCustomCategories(customCategories)) {
     if (matchWords(normalizedText, category.palavras)) {
       return category.nome;
     }
   }
 
-  const merchantCategory = categoryFromCatalog(normalizedText, { keywords: false });
+  // Loja conhecida vence palavra solta: "99 food" é comida, não corrida.
+  const merchant = findMerchant(normalizedText, { includeWeak: false });
 
-  if (merchantCategory) {
-    return merchantCategory;
+  if (merchant) {
+    return merchant.categoria;
   }
 
   for (const [category, words] of Object.entries(CATEGORIAS)) {
@@ -282,14 +410,19 @@ function detectarCategoria(texto, customCategories = []) {
     }
   }
 
-  return categoryFromCatalog(normalizedText) || 'Outros';
+  return 'Outros';
+}
+
+// "Mercado" e "uber" são gastos do dia a dia. "Mecânico 800 dia 28" é um compromisso.
+function isHabitName(name) {
+  return HABITS.has(detectarCategoria(name)) && !SCHEDULED.test(normalizeText(name));
 }
 
 function categoriaFinal(desc, categoriaSugerida, customCategories = []) {
   const suggestedCategory = getCategoryKey(categoriaSugerida);
   const categories = validCategories(customCategories);
   const customCategory = normalizeCustomCategories(customCategories)
-    .find((category) => !category.regra && normalizeText(category.nome) === normalizeText(categoriaSugerida));
+    .find((category) => normalizeText(category.nome) === normalizeText(categoriaSugerida));
   const suggestedLabel = CATEGORIAS_VALIDAS.includes(suggestedCategory)
     ? getCategoryLabel(suggestedCategory)
     : customCategory?.nome;
@@ -307,11 +440,11 @@ function categoriaFinal(desc, categoriaSugerida, customCategories = []) {
 }
 
 module.exports = {
-  CATEGORIAS_VALIDAS,
+  HABITS,
   categoriaFinal,
+  customCategoryId,
   detectarCategoria,
-  getCategoryKey,
-  getCategoryLabel,
+  isHabitName,
   normalizeCategoryName,
   normalizeCustomCategories,
   validCategories,

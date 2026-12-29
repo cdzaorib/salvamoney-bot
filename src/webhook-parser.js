@@ -39,6 +39,11 @@ function createWebhookParser() {
     return (body?.data || body)?.message || {};
   }
 
+  function invoiceDocument(message) {
+    const doc = message?.documentMessage || message?.documentWithCaptionMessage?.message?.documentMessage;
+    return doc && (/\.csv$/i.test(doc.fileName || '') || /^text\/csv(?:;|$)/i.test(doc.mimetype || '')) ? doc : null;
+  }
+
   function getTextFromWebhook(body) {
     const msg = getEvolutionMsg(body);
 
@@ -47,6 +52,7 @@ function createWebhookParser() {
       msg?.extendedTextMessage?.text ||
       msg?.imageMessage?.caption ||
       msg?.videoMessage?.caption ||
+      invoiceDocument(msg)?.caption ||
       ''
     );
   }
@@ -109,6 +115,15 @@ function createWebhookParser() {
   function getMediaInfo(body) {
     const data = body?.data || body;
     const msg = getEvolutionMsg(body);
+    const invoice = invoiceDocument(msg);
+    if (invoice) {
+      return {
+        type: 'invoice-csv',
+        base64: invoice.base64 || msg.base64 || data.base64 || body?.base64 || null,
+        mediaUrl: null,
+        mimeType: 'text/csv',
+      };
+    }
 
     const audioMsg =
       msg?.audioMessage ||

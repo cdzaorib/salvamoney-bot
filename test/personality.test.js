@@ -25,6 +25,10 @@ test('personalidades: seis opções com lista, teste e troca por comandos natura
   assert.match(await harness.say(USERS.ana, 'quero o modo sincerão'), /trocada para 😎 Sincerão/);
   assert.equal(harness.userValue(USERS.ana, 'preferencias/personalidade/id'), 'sincerao');
   assert.match(await harness.say(USERS.ana, 'minha personalidade'), /Sincerão/);
+
+  for (const text of ['personalidade', 'mudar personalidade', 'quero trocar de personalidade', 'mudar minha personalidade', 'quais as personalidades?']) {
+    assert.match(await harness.say(USERS.ana, text), /Personalidades disponíveis:[^]*Sincerão[^\n]*\(atual\)/, text);
+  }
 });
 
 test('personalidades: reconhece erros de digitação e recusa nomes desconhecidos', async () => {
@@ -67,7 +71,7 @@ test('Econômico: só critica com orçamento, meta ou prioridade e explica o imp
 
   assert.match(budget, /92% do orçamento do mês\. Restam R\$ 80,00/);
   assert.equal(containsForbiddenWord(budget), false);
-  assert.match(economicoComment('economico', { economiaProjetada: 200, totalMes: 100, valorMeta: 500 }), /abaixo da meta/);
+  assert.match(economicoComment('economico', { faltaParaMeta: 300, totalMes: 100, valorMeta: 500 }), /faltam R\$ 300,00 para guardar os R\$ 500,00/);
   assert.match(economicoComment('economico', { prioridades: ['quitar o carro'], totalMes: 100 }), /quitar o carro/);
 });
 

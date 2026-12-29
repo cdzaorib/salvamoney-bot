@@ -425,3 +425,33 @@ test('config: modelo legado padrão da Groq é GPT-OSS (llama-3.1-8b-instant foi
     delete require.cache[configPath];
   }
 });
+
+const QWEN_CONFIG = {
+  ...BASE_CONFIG,
+  ai: { ...BASE_CONFIG.ai, textProvider: 'groq' },
+  groqTextModel: 'qwen/qwen3.8-27b',
+  groqTextTimeoutMs: 200,
+};
+
+test('com o Qwen na Groq, a conversa usa esse modelo e a DeepSeek não é chamada', async () => {
+  const deepseek = fakeProvider([{ text: 'não deveria', usage: {} }]);
+  const groq = fakeGroq([{ text: 'Guarde R$ 300', usage: { inputTokens: 100, outputTokens: 10 } }]);
+  const result = await consented(() => createGateway({ config: QWEN_CONFIG, deepseek, groq })
+    .complete({ messages: [{ content: 'quanto guardo?', role: 'user' }], task: 'conversation_reply' }));
+
+  assert.deepEqual(result, { ok: true, provider: 'groq-text', text: 'Guarde R$ 300' });
+  assert.equal(groq.calls[0].model, 'qwen/qwen3.8-27b');
+  assert.equal(deepseek.calls.length, 0);
+});
+
+test('Qwen no limite de uso ou fora do ar: responde o modelo reserva', async () => {
+  for (const status of [429, 404, 400]) {
+    // O erro da Groq chega sem "retryable", como no SDK dela.
+    const groq = fakeGroq([Object.assign(new Error('x'), { status }), { text: 'Oi', usage: {} }]);
+    const result = await consented(() => createGateway({ config: QWEN_CONFIG, groq })
+      .complete({ messages: [{ content: 'oi', role: 'user' }], task: 'conversation_reply' }));
+
+    assert.equal(result.provider, 'groq-fallback');
+    assert.deepEqual(groq.calls.map((call) => call.model), ['qwen/qwen3.8-27b', undefined]);
+  }
+});

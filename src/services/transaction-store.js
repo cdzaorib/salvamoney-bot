@@ -25,6 +25,21 @@ function isPendingChargeCommitment(item) {
     );
 }
 
+// Compra no cartão conta quando é feita, mas o dinheiro só sai quando a fatura vence.
+function isCardPurchase(item) {
+  return Boolean(item && (item.conta === 'cartao' || item.origem === 'fatura_csv' || item.cartaoId || item.parcelaId));
+}
+
+// Veio pronta do banco ou da fatura, com o valor exato e o nome do extrato.
+function isImported(item) {
+  return item?.origem === 'banco' || item?.origem === 'fatura_csv';
+}
+
+// Conta dividida ou cobrança: outra pessoa depende deste valor.
+function isShared(item) {
+  return item?.origem === 'cobranca' || item?.origem === 'divisao';
+}
+
 function splitExpensesByPaymentStatus(expenses = []) {
   return expenses.reduce((result, expense) => {
     const target = isPendingChargeCommitment(expense)
@@ -45,7 +60,7 @@ function createTransactionStore({
   firebaseOps,
   monthKey,
 } = {}) {
-  const { get, push, ref, remove, set } = firebaseOps || getFirebaseOps();
+  const { get, push, ref, remove, set, update } = firebaseOps || getFirebaseOps();
 
   function normalizePhone(phone) {
     return String(phone || '').replace(/\D/g, '');
@@ -184,8 +199,10 @@ function createTransactionStore({
     return legacyResult;
   }
 
-  async function saveFixedExpense({ fixedExpense, group, user }) {
-    return await push(ref(db, fixedExpensesPath(group, user)), fixedExpense);
+  async function saveFixedExpense({ fixedExpense, group, id, user }) {
+    const path = fixedExpensesPath(group, user);
+
+    return id ? await update(ref(db, `${path}/${id}`), fixedExpense) : await push(ref(db, path), fixedExpense);
   }
 
   async function removeExpenseById({
@@ -267,7 +284,10 @@ function createTransactionStore({
 
 module.exports = {
   createTransactionStore,
+  isCardPurchase,
+  isImported,
   isCountableExpense,
   isPendingChargeCommitment,
+  isShared,
   splitExpensesByPaymentStatus,
 };

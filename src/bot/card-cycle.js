@@ -62,11 +62,24 @@ function addMonthsIso(iso, months) {
   return parsed ? isoFrom(parsed.year, parsed.monthIndex + months, parsed.day) : null;
 }
 
+function monthsBetween(from, to) {
+  const start = parseIso(from);
+  const end = parseIso(to);
+
+  return (end.year - start.year) * 12 + end.monthIndex - start.monthIndex;
+}
+
+function addDaysIso(iso, days) {
+  return new Date(Date.parse(String(iso).slice(0, 10)) + days * 86400000).toISOString().slice(0, 10);
+}
+
 module.exports = {
+  addDaysIso,
   addMonthsIso,
   computeCycle,
   daysInMonth,
   isoFrom,
+  monthsBetween,
   parseIso,
   validDay,
 };

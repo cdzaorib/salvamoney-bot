@@ -56,8 +56,7 @@ function bankConnectPage({ nonce, scriptUrl }) {
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:system-ui,sans-serif;background:#0a1628;color:#f0f4ff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
 main{width:100%;max-width:440px;background:#1a3060;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:26px}
-h1{font-size:1.25rem;color:#00c896;margin-bottom:6px}
-.who{font-size:.9rem;color:#8ba0cc;margin-bottom:18px;min-height:1.2em}
+h1{font-size:1.25rem;color:#00c896;margin-bottom:14px}
 ul{list-style:none;margin-bottom:20px}
 li{font-size:.9rem;line-height:1.45;padding:8px 0 8px 26px;position:relative;border-bottom:1px solid rgba(255,255,255,.06)}
 li::before{content:"✓";position:absolute;left:2px;color:#00c896;font-weight:700}
@@ -72,10 +71,9 @@ button:disabled{opacity:.45;cursor:default}
 <body>
 <main>
 <h1>Conectar seu banco</h1>
-<p class="who" id="who"></p>
 <ul>
-<li>A senha do banco é digitada no ambiente seguro da Pluggy. O SalvaMoney não recebe nem guarda.</li>
-<li>O acesso é só de leitura: saldo, lançamentos, cartão e investimentos.</li>
+<li>A senha do banco é digitada na tela segura do Pluggy. O SalvaMoney não recebe nem guarda.</li>
+<li>O acesso é só de leitura: saldo, compras e fatura.</li>
 <li>Você pode sair quando quiser enviando <b>desconectar banco</b> no WhatsApp.</li>
 </ul>
 <button id="start" disabled>Preparando…</button>
@@ -88,8 +86,7 @@ button:disabled{opacity:.45;cursor:default}
   var KEY = 'salvamoney-banco';
   var button = document.getElementById('start');
   var statusEl = document.getElementById('status');
-  var whoEl = document.getElementById('who');
-  var match = /[#&]t=([A-Za-z0-9_-]{40,64})(?:&|$)/.exec(location.hash || '');
+  var match = /^#([\\w-]{43})$/.exec(location.hash || '');
   var token = match ? match[1] : null;
   var session = null;
   var finished = false;
@@ -128,25 +125,19 @@ button:disabled{opacity:.45;cursor:default}
     var error = result && result.data && result.data.error;
 
     if (error === 'link_invalido') { return 'Este link expirou ou já foi usado. Peça um novo no WhatsApp enviando: conectar banco'; }
-    if (error === 'limite_de_conexoes') { return 'Você atingiu o limite de bancos conectados. No WhatsApp, envie: desconectar banco'; }
-    if (error === 'item_nao_autorizado' || error === 'item_invalido') { return 'Não foi possível confirmar essa conexão. Peça um novo link no WhatsApp: conectar banco'; }
-    if (result && result.status === 429) { return 'Muitas tentativas. Aguarde alguns minutos e tente de novo.'; }
-
+    if (error === 'limite') { return 'Você atingiu o limite de bancos conectados. No WhatsApp, envie: desconectar banco'; }
+    if (error === 'conexao_recusada') { return 'Não foi possível confirmar essa conexão. Peça um novo link no WhatsApp: conectar banco'; }
     return 'Não consegui falar com o serviço agora. Tente de novo em instantes.';
   }
 
   function register(itemId) {
     setStatus('Banco autorizado. Registrando a conexão…');
-    post('/api/banco/item', { token: token, itemId: itemId }).then(function (result) {
-      if (!result.ok && result.data && result.data.error === 'link_invalido') {
-        fail('O link expirou antes de eu registrar a conexão. Se o resumo do banco já chegou no WhatsApp, está tudo certo. Se não chegou, peça um novo link enviando: conectar banco');
-        return;
-      }
+    post('/api/banco/registrar', { token: token, itemId: itemId }).then(function (result) {
       if (!result.ok) { fail(reason(result)); return; }
       finished = true;
       try { sessionStorage.removeItem(KEY); } catch (e) {}
       button.classList.add('hidden');
-      setStatus((result.data.banco || 'Banco') + ' conectado! Pode voltar ao WhatsApp: vou mandar um resumo por lá.', 'ok');
+      setStatus((result.data.banco || 'Banco') + ' conectado! Pode voltar ao WhatsApp.', 'ok');
     }).catch(function () { fail(reason(null)); });
   }
 
@@ -190,10 +181,9 @@ button:disabled{opacity:.45;cursor:default}
   }
 
   button.addEventListener('click', openWidget);
-  post('/api/banco/connect-token', { token: token }).then(function (result) {
+  post('/api/banco/abrir', { token: token }).then(function (result) {
     if (!result.ok || !result.data.accessToken) { fail(reason(result)); return; }
     session = result.data;
-    if (session.nome) { whoEl.textContent = 'Conta SalvaMoney de ' + session.nome; }
     button.disabled = false;
     button.textContent = session.updateItem ? 'Reconectar meu banco' : 'Conectar meu banco';
   }).catch(function () { fail(reason(null)); });

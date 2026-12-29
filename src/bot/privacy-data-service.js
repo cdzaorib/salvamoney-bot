@@ -1,6 +1,9 @@
 'use strict';
 
+const { ROOT: PANEL_ROOT } = require('../panel/panel-access');
 const { normalizedCommand } = require('./finance-utils');
+const { ROOT: GOALS_ROOT, leaveChanges } = require('./goal-service');
+const { readAnswer } = require('./open-question');
 const { sessionTag, userPath } = require('./user-data');
 
 const DELETE_CONFIRMATION_TTL_MS = 10 * 60 * 1000;
@@ -58,7 +61,7 @@ function deletionPhrase(tag) {
 }
 
 function createPrivacyDataService({
-  bankService = null,
+  bankDeletion = async () => ({}),
   conversationContext,
   db,
   firebaseOps,
@@ -80,22 +83,22 @@ function createPrivacyDataService({
   function viewMessage({ account, record }) {
     const perfil = record.perfilFinanceiro || {};
     const privacidade = record.privacidade || {};
-    const bankLine = bankService?.privacyLine(record) || '';
 
     return [
       '📂 Dados guardados no SalvaMoney:',
       `Conta: nome, e-mail${account?.email ? '' : ' (vazio)'}, tag e WhatsApp`,
-      `Gastos: ${countExpenses(record.gastos)} · Fixos: ${countEntries(record.fixos)} · Parcelamentos incluídos nos gastos`,
-      `Entradas de dinheiro: ${countExpenses(record.entradas)}`,
+      `Gastos: ${countExpenses(record.gastos)} · Fixos: ${countEntries(record.fixos)} · Contas avulsas: ${countEntries(record.contasAvulsas)} · Parcelamentos incluídos nos gastos`,
       `Cobranças enviadas: ${countEntries(record.cobrancasEnviadas)} · recebidas: ${countEntries(record.cobrancasRecebidas)}`,
       `Divisões: ${countEntries(record.divisoes)} · Amigos: ${countEntries(record.amigos)} · Cartões: ${countEntries(record.cartoes)}`,
-      `Metas: ${countEntries(record.metasEconomia)} · Alertas: ${countEntries(record.alertas)} · Pesquisas: ${countEntries(record.pesquisas)}`,
-      ...(bankLine ? [bankLine] : []),
+      `Metas: ${countEntries(record.metasEconomia) + countEntries(record.metas)} · Valores guardados: ${countEntries(record.economias)} · Despesas anuais: ${countEntries(record.despesasAnuais)}`,
+      `Bancos conectados: ${countEntries(record.bancos?.itens)}`,
+      `Banco: ${countEntries(record.banco?.movimentos)} lançamentos conferidos · Regras de categoria: ${countEntries(record.regrasEstabelecimento)}`,
+      `Alertas: ${countEntries(record.alertas)} · Pesquisas: ${countEntries(record.pesquisas)}`,
       `Perfil financeiro: ${Object.keys(perfil).length ? 'preenchido' : 'vazio'} · Preferências: ${Object.keys(record.preferencias || {}).join(', ') || 'padrão'}`,
       `IA externa: ${privacidade.ia?.estado || 'não perguntado'} · Pesquisa externa: ${privacidade.pesquisaExterna?.ativo ? 'ativa' : 'desativada'}`,
       '',
       'Conversas com a IA ficam só em memória por até 24h e não são gravadas.',
-      `Comandos: exportar meus dados · apagar meus dados · desativar IA${bankLine ? ' · desconectar banco' : ''}`,
+      'Comandos: exportar meus dados · apagar meus dados · desativar IA',
     ].join('\n');
   }
 
@@ -148,8 +151,8 @@ function createPrivacyDataService({
     });
 
     return [
-      '⚠️ Isso apaga de forma definitiva sua conta, gastos, entradas, fixos, metas, alertas, cartões, amigos, divisões, preferências, conexões bancárias e o vínculo deste WhatsApp.',
-      'Cópias de cobranças que estão com outras pessoas continuam com elas.',
+      '⚠️ Isso apaga de forma definitiva sua conta, gastos, fixos, metas, alertas, cartões, amigos, divisões, preferências e o vínculo deste WhatsApp.',
+      'Cópias de cobranças que estão com outras pessoas continuam com elas. Metas em dupla continuam com a outra pessoa, sem o que você guardou.',
       '',
       'Para confirmar, envie exatamente:',
       deletionPhrase(tag),
@@ -171,7 +174,7 @@ function createPrivacyDataService({
     }
 
     if (String(text || '').trim() !== deletionPhrase(tag)) {
-      if (['cancelar', 'cancela', 'nao', 'desistir'].includes(normalizedCommand(text))) {
+      if (readAnswer(text).no) {
         await saveSession(phone, cleanSession);
 
         return 'Exclusão cancelada. Nenhum dado foi apagado.';
@@ -188,6 +191,12 @@ function createPrivacyDataService({
       [`shareTags/${tag}`]: null,
     };
 
+    Object.assign(multipath, await bankDeletion(data.record));
+
+    if (data.record.painel?.acesso) {
+      multipath[`${PANEL_ROOT}/${data.record.painel.acesso}`] = null;
+    }
+
     if (data.phone) {
       multipath[`users/${data.phone}`] = null;
       multipath[`transactionsByUser/${data.phone}`] = null;
@@ -200,10 +209,9 @@ function createPrivacyDataService({
       multipath[`${userPath(friendTag)}/amigos/${tag}/atualizadoEm`] = timestamp;
     });
 
-    // Conexões bancárias: encerra no Pluggy e apaga os índices fora do registro do usuário.
-    if (bankService) {
-      Object.assign(multipath, await bankService.deletionPaths(tag, data.record));
-    }
+    // Metas em dupla continuam com quem fica.
+    await Promise.all(Object.keys(data.record.metas || {}).map(async (id) =>
+      Object.assign(multipath, leaveChanges(id, await userData.read(`${GOALS_ROOT}/${id}`), tag))));
 
     await update(ref(db), multipath);
     await saveSession(phone, null);

@@ -16,7 +16,6 @@ function createAccountService({
   db,
   firebaseOps,
   saveSession,
-  siteUrl,
   todayIso,
   userService,
 }) {

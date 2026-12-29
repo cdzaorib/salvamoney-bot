@@ -57,6 +57,7 @@ function webhookAuthorized(req, webhookToken, requireToken = false) {
 }
 
 module.exports = {
+  bearerToken,
   dashboardAuthorized,
   routeAuthorized,
   tokenMatches,

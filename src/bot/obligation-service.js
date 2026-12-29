@@ -79,8 +79,6 @@ function parseReason(original) {
   return match ? match[1].trim().slice(0, 140) : '';
 }
 
-const NO_OPEN_RECEIPT_MESSAGE = 'Não encontrei cobrança em aberto para confirmar recebimento. Veja: cobranças';
-
 function parsePaymentForms(command, { bareVerbs, connectors, friendVerbs }) {
   let match = command.match(new RegExp(`^${bareVerbs}(?:\\s+(?:a\\s+)?cobranca)?$`));
 
@@ -642,19 +640,31 @@ function createObligationService({
     };
   }
 
+  // "Paguei 50 pro Carlos" e "recebi 600" dizem um valor. Sem cobrança aberta, é um gasto ou dinheiro que entrou, e
+  // outro serviço responde. "Recebi 1" é o número da lista.
+  function saysValue(command, { ambiguousNumber }) {
+    return Boolean(command.amount) && !command.index && !(ambiguousNumber && command.amount < 10);
+  }
+
+  // Sem dizer de quem, só conta a cobrança em que esse valor caiba.
+  function mayBeAbout(command, charge, hasValue) {
+    return !hasValue || Boolean(command.name) || toCents(command.amount) <= saldoCents(charge);
+  }
+
   // ─── AÇÕES DO DEVEDOR ──────────────────────────────────
   async function informPayment(session, rawCommand) {
     const tag = sessionTag(session);
     const command = await resolveAmbiguousNumber(tag, rawCommand);
-    const selection = await selectEntry(tag, command, 'devedor',
-      ({ charge, estado }) => isPayable(charge, today()) || estado === ESTADOS.INFORMADO);
+    const hasValue = saysValue(command, rawCommand);
+    const selection = await selectEntry(tag, command, 'devedor', ({ charge, estado }) => (isPayable(charge, today()) || estado === ESTADOS.INFORMADO) &&
+      mayBeAbout(command, charge, hasValue));
 
     if (selection.unknownName) {
       return null;
     }
 
     if (selection.none) {
-      return command.index || command.amount || command.name
+      return !hasValue && (command.index || command.amount || command.name)
         ? 'Não encontrei cobrança em aberto para informar pagamento. Veja: cobranças'
         : null;
     }
@@ -855,16 +865,17 @@ function createObligationService({
   async function confirmReceipt(session, rawCommand) {
     const tag = sessionTag(session);
     const command = await resolveAmbiguousNumber(tag, rawCommand);
-    const selection = await selectEntry(tag, command, 'credor',
-      ({ charge, estado }) => estado === ESTADOS.INFORMADO || isPayable(charge, today()));
+    const hasValue = saysValue(command, rawCommand);
+    const selection = await selectEntry(tag, command, 'credor', ({ charge, estado }) => (estado === ESTADOS.INFORMADO || isPayable(charge, today())) &&
+      mayBeAbout(command, charge, hasValue));
 
     if (selection.unknownName) {
       return null;
     }
 
     if (selection.none) {
-      return command.index || command.amount || command.name
-        ? NO_OPEN_RECEIPT_MESSAGE
+      return !hasValue && (command.index || command.amount || command.name)
+        ? 'Não encontrei cobrança em aberto para confirmar recebimento. Veja: cobranças'
         : null;
     }
 
@@ -1448,7 +1459,6 @@ function createObligationService({
 }
 
 module.exports = {
-  NO_OPEN_RECEIPT_MESSAGE,
   chargeExpenseId,
   createObligationService,
   parseObligationCommand,

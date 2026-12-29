@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Seu painel · SalvaMoney</title>
+  <link rel="preload" href="/painel/gabarito.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/painel/painel.css">
+  <script src="/painel/painel.js" defer></script>
+</head>
+<body>
+  <header class="topo">
+    <p class="marca">SalvaMoney</p>
+    <button type="button" class="discreto" id="sair" hidden>Sair</button>
+  </header>
+  <main id="conteudo">
+    <p class="recado" role="status">Buscando seus números…</p>
+    <noscript><p class="recado">Ative o JavaScript do navegador para abrir o painel.</p></noscript>
+  </main>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

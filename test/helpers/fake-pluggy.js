@@ -1,124 +1,85 @@
 'use strict';
 
-// Pluggy simulado para os testes: mesma interface do cliente real, dados em memória.
-function createFakePluggy({ configured = true } = {}) {
-  const state = {
-    accounts: new Map(),
-    calls: [],
-    connectTokens: [],
-    deleted: [],
-    failDelete: false,
-    failItems: false,
-    investments: new Map(),
-    items: new Map(),
-    refreshed: [],
-    transactions: new Map(),
-  };
+const connection = { clientId: 'cliente-exemplo', clientSecret: 'segredo-exemplo', itemIds: ['item'] };
+const account = (fields) => ({ currencyCode: 'BRL', itemId: 'item', name: 'Conta', number: '1', owner: 'Ana Lima', ...fields });
+const CARD = account({ id: 'card', name: 'Nubank', number: '9876', subtype: 'CREDIT_CARD', type: 'CREDIT' });
+const BANK = account({ balance: 1250.5, id: 'bank', subtype: 'CHECKING_ACCOUNT', type: 'BANK' });
 
-  function fail(code) {
-    const error = new Error(`pluggy_${code}`);
+const movement = (id, fields = {}) => ({
+  accountId: 'card', amount: 10, currencyCode: 'BRL', date: '2026-12-10T00:00:00.000Z', description: `Loja ${id}`, id,
+  status: 'POSTED', type: 'DEBIT', ...fields,
+});
+const onCard = (id, description, amount, date, fields = {}) => movement(id, { amount, date: `${date}T00:00:00.000Z`, description, ...fields });
+// No Pluggy, a saída da conta é negativa e a compra no cartão é positiva.
+const fromBank = (id, description, amount, date, fields = {}) => onCard(id, description, amount, date, {
+  accountId: 'bank', type: amount < 0 ? 'DEBIT' : 'CREDIT', ...fields,
+});
+const installment = (num, total, purchaseDate) => ({
+  creditCardMetadata: { installmentNumber: num, totalInstallments: total, ...(purchaseDate ? { purchaseDate } : {}) },
+});
 
-    error.code = code;
-
-    return error;
-  }
-
-  const client = {
-    async createConnectToken(options = {}) {
-      state.calls.push('createConnectToken');
-      state.connectTokens.push(options);
-
-      return `connect-token-${state.connectTokens.length}`;
-    },
-    async deleteItem(itemId) {
-      state.calls.push('deleteItem');
-
-      if (state.failDelete) {
-        throw fail('unavailable');
-      }
-
-      state.deleted.push(itemId);
-      state.items.delete(itemId);
-    },
-    async getItem(itemId) {
-      state.calls.push('getItem');
-
-      if (state.failItems) {
-        throw fail('unavailable');
-      }
-
-      if (!state.items.has(itemId)) {
-        throw fail('not_found');
-      }
-
-      return state.items.get(itemId);
-    },
-    isConfigured() {
-      return configured;
-    },
-    async listAccounts(itemId) {
-      state.calls.push('listAccounts');
-
-      return state.accounts.get(itemId) || [];
-    },
-    async listInvestments(itemId) {
-      state.calls.push('listInvestments');
-
-      return state.investments.get(itemId) || [];
-    },
-    async listTransactions(accountId, { from, to } = {}) {
-      state.calls.push('listTransactions');
-
-      return (state.transactions.get(accountId) || []).filter((transaction) => {
-        const day = String(transaction.date).slice(0, 10);
-
-        return (!from || day >= from) && (!to || day <= to);
-      });
-    },
-    async refreshItem(itemId) {
-      state.calls.push('refreshItem');
-      state.refreshed.push(itemId);
-    },
-  };
-
-  // Monta uma conexão completa. Cada conta pode trazer a lista de transações.
-  function addItem({ accounts = [], clientUserId, connector = 'Nubank', id, investments = [], status = 'UPDATED' }) {
-    state.items.set(id, {
-      clientUserId,
-      connector: { id: 201, name: connector },
-      id,
-      lastUpdatedAt: '2026-09-25T14:00:00.000Z',
-      status,
-    });
-    state.accounts.set(id, accounts.map(({ transactions: _transactions, ...account }) => ({ ...account, itemId: id })));
-    accounts.forEach((account) => state.transactions.set(account.id, account.transactions || []));
-    state.investments.set(id, investments);
-  }
-
-  let counter = 0;
-
-  function transaction(fields) {
-    counter += 1;
-
-    return {
-      amount: 0,
-      date: '2026-09-20T00:00:00.000Z',
-      description: 'Lançamento',
-      id: `tx-${String(counter).padStart(4, '0')}`,
-      status: 'POSTED',
-      type: 'DEBIT',
-      ...fields,
-    };
-  }
+// Servidor de mentira com o formato oficial das respostas. `world` pode mudar durante o teste.
+function fakePluggy(world = {}) {
+  const calls = [];
 
   return {
-    addItem,
-    client,
-    state,
-    transaction,
+    calls,
+    fetchImpl: async (url, options = {}) => {
+      const { accounts = [CARD], bills = [], fail = () => false, item = {}, items = {}, pages = [[]] } = world;
+      const { pathname, searchParams } = new URL(url);
+
+      calls.push({ body: options.body ? JSON.parse(options.body) : null, headers: options.headers, method: options.method, pathname, query: Object.fromEntries(searchParams) });
+
+      if (fail(pathname, searchParams)) {
+        return { ok: false };
+      }
+
+      // As conexões criadas pelo link, uma por banco.
+      const linkedId = pathname.match(/^\/items\/(.+)$/)?.[1];
+
+      if (options.method === 'DELETE') {
+        delete items[linkedId];
+
+        return { json: async () => ({}), ok: true };
+      }
+
+      if (items[linkedId]) {
+        return { json: async () => ({ id: linkedId, lastUpdatedAt: '2026-12-22T08:00:00.000Z', status: 'UPDATED', ...items[linkedId] }), ok: true };
+      }
+
+      const page = Number(searchParams.get('after') || 0);
+      const mine = (pages[page] || []).filter((entry) => entry.accountId === searchParams.get('accountId'));
+      const responses = {
+        '/accounts': { results: accounts },
+        '/auth': { apiKey: 'chave-temporaria' },
+        '/connect_token': { accessToken: 'autorizacao-da-tela' },
+        '/bills': { results: bills },
+        '/items/item': { connector: { id: 200 }, id: 'item', lastUpdatedAt: '2026-12-22T08:00:00.000Z', status: 'UPDATED', ...item },
+        '/v2/transactions': {
+          next: pages[page + 1] ? `?accountId=x&after=${page + 1}` : null,
+          results: mine,
+        },
+      };
+
+      return { json: async () => responses[pathname], ok: true };
+    },
   };
 }
 
+// Variável de ambiente com a conexão de um usuário dos testes.
+function connectedEnv(user, extra = {}) {
+  return { PLUGGY_PERSONAL_CONNECTIONS: JSON.stringify({ [user.phone]: { ...connection, tag: user.tag, ...extra } }) };
+}
+
 module.exports = {
-  createFakePluggy,
+  BANK,
+  CARD,
+  account,
+  connectedEnv,
+  connection,
+  fakePluggy,
+  fromBank,
+  installment,
+  movement,
+  onCard,
 };

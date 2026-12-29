@@ -8,11 +8,33 @@ function pathParts(path) {
   return String(path || '').split('/').filter(Boolean);
 }
 
+// Mesmas recusas do Firebase real: sem isso um teste passa e a gravação falha em produção.
+function assertValidUpdate(values) {
+  const paths = Object.keys(values || {}).map((path) => pathParts(path).join('/'));
+  const hasUndefined = (value) => value === undefined ||
+    (value && typeof value === 'object' && Object.values(value).some(hasUndefined));
+
+  paths.forEach((path) => {
+    if (/[.#$[\]]/.test(path)) {
+      throw new Error(`Caminho inválido no Firebase: ${path}`);
+    }
+
+    if (paths.some((other) => other !== path && other.startsWith(`${path}/`))) {
+      throw new Error(`Atualização sobreposta no Firebase: ${path}`);
+    }
+  });
+
+  Object.entries(values || {}).forEach(([path, value]) => {
+    if (hasUndefined(value)) {
+      throw new Error(`Valor indefinido no Firebase: ${path}`);
+    }
+  });
+}
+
 // optimisticTransactions simula a concorrência otimista do Firebase: o handler
 // roda, o commit espera o próximo ciclo e, se outro escritor mudou o nó nesse
 // intervalo, o handler roda de novo com o valor atual.
-// removeNullOnUpdate reproduz o Firebase real, em que gravar null apaga o nó.
-function createFakeFirebase(seed = {}, { optimisticTransactions = false, removeNullOnUpdate = false } = {}) {
+function createFakeFirebase(seed = {}, { optimisticTransactions = false } = {}) {
   const data = clone(seed) || {};
   const pushes = [];
   const removals = [];
@@ -118,14 +140,10 @@ function createFakeFirebase(seed = {}, { optimisticTransactions = false, removeN
       };
     },
     async update(path, value) {
+      assertValidUpdate(value);
       updates.push({ path, value: clone(value) });
 
       Object.entries(value || {}).forEach(([key, fieldValue]) => {
-        if (removeNullOnUpdate && fieldValue === null) {
-          removeValue(`${path}/${key}`);
-          return;
-        }
-
         setValue(`${path}/${key}`, fieldValue);
       });
     },

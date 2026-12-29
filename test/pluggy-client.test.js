@@ -1,185 +1,125 @@
 'use strict';
 
-const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createPluggyClient, jwtExpiresAt, safeId } = require('../src/pluggy/pluggy-client');
-const { signPluggyPayload, verifyPluggySignature } = require('../src/pluggy/webhook-signature');
+const test = require('node:test');
+const { createPluggyClient } = require('../src/bank/pluggy-client');
+const { BANK, CARD, account, connection, fakePluggy, movement } = require('./helpers/fake-pluggy');
 
-const CONFIG = { pluggy: { baseUrl: 'https://api.pluggy.test', clientId: 'id-do-cliente', clientSecret: 'segredo-do-cliente', timeoutMs: 1000 } };
+const NOW = new Date('2026-12-22T15:00:00.000Z');
+const PERIOD = { from: '2026-11-01', to: '2026-12-22' };
 
-function jwt(expSeconds) {
-  const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+async function snapshot(options) {
+  const fake = fakePluggy(options);
+  const client = createPluggyClient({ fetchImpl: fake.fetchImpl, now: () => NOW });
 
-  return `${encode({ alg: 'HS256' })}.${encode({ exp: expSeconds })}.assinatura`;
+  return { ...await client.fetchSnapshot(connection, PERIOD), calls: fake.calls };
 }
 
-function httpError(status, data = {}) {
-  const error = new Error(`Request failed with status code ${status}`);
-
-  error.response = { data, status };
-
-  return error;
-}
-
-// Servidor HTTP simulado: cada rota devolve uma lista de respostas, na ordem.
-function createHttp(routes) {
-  const requests = [];
-
-  return {
-    requests,
-    async request(options) {
-      const path = options.url.replace('https://api.pluggy.test/', '');
-      const key = `${options.method} ${path}`;
-      const queue = routes[key];
-
-      requests.push({ ...options, key });
-
-      if (!queue || !queue.length) {
-        throw httpError(404);
-      }
-
-      const next = queue.length > 1 ? queue.shift() : queue[0];
-      const result = typeof next === 'function' ? next(options) : next;
-
-      if (result instanceof Error) {
-        throw result;
-      }
-
-      return { data: result };
-    },
-  };
-}
-
-function createClient(routes, { now = () => new Date('2026-09-25T15:00:00.000Z') } = {}) {
-  const http = createHttp({ 'post auth': [{ apiKey: jwt(Math.floor(new Date('2026-09-25T17:00:00.000Z').getTime() / 1000)) }], ...routes });
-  const sleeps = [];
-  const client = createPluggyClient({ config: CONFIG, httpClient: http, now, sleep: async (ms) => sleeps.push(ms) });
-
-  return { client, http, sleeps };
-}
-
-test('pluggy: autentica uma vez, reutiliza a chave e nunca segue redirecionamento', async () => {
-  const { client, http } = createClient({
-    'get items/item-0001': [{ id: 'item-0001', status: 'UPDATED' }],
+test('traz a compra da fatura aberta e ignora o agendamento da conta', async () => {
+  const { rows } = await snapshot({
+    accounts: [CARD, BANK],
+    pages: [[
+      movement('a', { status: 'PENDING' }),
+      movement('b', { accountId: 'bank', amount: -20, status: 'PENDING' }),
+      movement('c', { accountId: 'bank', amount: -30 }),
+    ]],
   });
 
-  await Promise.all([client.getItem('item-0001'), client.getItem('item-0001')]);
-  await client.getItem('item-0001');
-
-  const auth = http.requests.filter((request) => request.key === 'post auth');
-
-  assert.equal(auth.length, 1, 'chamadas simultâneas e seguintes usam a mesma chave');
-  assert.deepEqual(auth[0].data, { clientId: 'id-do-cliente', clientSecret: 'segredo-do-cliente', nonExpiring: false });
-  assert.ok(http.requests.every((request) => request.maxRedirects === 0));
-  assert.ok(http.requests.filter((request) => request.key !== 'post auth').every((request) => request.headers['X-API-KEY']));
+  assert.deepEqual(rows.map(({ cents, flow, kind, open }) => [kind, cents, flow, open]), [
+    ['CREDIT', 1000, 'saida', true],
+    ['BANK', 3000, 'saida', false],
+  ]);
 });
 
-test('pluggy: chave vencida é renovada antes da próxima chamada', async () => {
-  let current = new Date('2026-09-25T15:00:00.000Z');
-  const { client, http } = createClient({ 'get items/item-0001': [{ id: 'item-0001' }] }, { now: () => current });
+test('separa crédito de débito e converte compra internacional pelo valor em reais', async () => {
+  const { missingValue, rows } = await snapshot({ pages: [[
+    movement('payment', { amount: -500, type: 'CREDIT' }),
+    movement('usd', { amount: 10, amountInAccountCurrency: 55.4, currencyCode: 'USD' }),
+    movement('unknown', { amount: 10, amountInAccountCurrency: null, currencyCode: 'USD' }),
+    movement('zero', { amount: 0 }),
+  ]] });
 
-  await client.getItem('item-0001');
-  current = new Date('2026-09-25T16:59:30.000Z');
-  await client.getItem('item-0001');
-
-  assert.equal(http.requests.filter((request) => request.key === 'post auth').length, 2);
-  assert.equal(jwtExpiresAt('não-é-jwt'), null);
+  assert.deepEqual(rows.map(({ cents, flow }) => [cents, flow]), [[50000, 'entrada'], [5540, 'saida']]);
+  assert.equal(missingValue, 1);
 });
 
-test('pluggy: 401 renova a chave uma vez; limite de taxa e falha de leitura são repetidos', async () => {
-  const { client, http, sleeps } = createClient({
-    'get accounts': [httpError(401), httpError(429), httpError(503), { results: [{ id: 'acc-0001' }] }],
+test('percorre as páginas sem repetir a movimentação', async () => {
+  const { partial, rows } = await snapshot({ pages: [[movement('a')], [movement('a'), movement('b')], [movement('c')]] });
+
+  assert.equal(rows.length, 3);
+  assert.equal(partial, false);
+});
+
+test('parcela datada no dia da compra vai para o mês em que é cobrada', async () => {
+  const withDate = (num) => movement(`p${num}`, {
+    creditCardMetadata: { installmentNumber: num, purchaseDate: '2026-09-10T00:00:00.000Z', totalInstallments: 10 },
+    date: '2026-09-10T00:00:00.000Z', description: 'TV',
   });
-
-  assert.deepEqual(await client.listAccounts('item-0001'), [{ id: 'acc-0001' }]);
-  assert.equal(http.requests.filter((request) => request.key === 'post auth').length, 2);
-  assert.deepEqual(sleeps, [400, 800]);
-});
-
-test('pluggy: escrita que falha no servidor não é repetida', async () => {
-  const { client, http } = createClient({ 'patch items/item-0001': [httpError(500)] });
-
-  await assert.rejects(() => client.refreshItem('item-0001'), (err) => err.code === 'unavailable');
-  assert.equal(http.requests.filter((request) => request.key === 'patch items/item-0001').length, 1);
-});
-
-test('pluggy: transações seguem o cursor e caem na paginação antiga se o endpoint novo não existir', async () => {
-  const cursor = createClient({
-    'get v2/transactions': [
-      { next: '/v2/transactions?accountId=acc-0001&after=cursor-2', results: [{ id: 't1' }] },
-      { next: null, results: [{ id: 't2' }] },
-    ],
+  const noDate = (num) => movement(`q${num}`, {
+    creditCardMetadata: { installmentNumber: num, totalInstallments: 3 }, date: '2026-12-05T00:00:00.000Z', description: 'SOFA',
   });
+  const { calls, rows } = await snapshot({ pages: [[1, 2, 3, 4, 5].map(withDate).concat([1, 2, 3].map(noDate))] });
 
-  assert.deepEqual(await cursor.client.listTransactions('acc-0001', { from: '2026-09-01', to: '2026-09-26' }), [{ id: 't1' }, { id: 't2' }]);
-
-  const pages = cursor.http.requests.filter((request) => request.key === 'get v2/transactions');
-
-  assert.deepEqual(pages.map((request) => request.params.after), [undefined, 'cursor-2']);
-  assert.equal(pages[0].params.dateFrom, '2026-09-01');
-
-  const legacy = createClient({
-    'get transactions': [
-      { results: [{ id: 'a' }], totalPages: 2 },
-      { results: [{ id: 'b' }], totalPages: 2 },
-    ],
-  });
-
-  assert.deepEqual(await legacy.client.listTransactions('acc-0001', { from: '2026-09-01', to: '2026-09-26' }), [{ id: 'a' }, { id: 'b' }]);
-  assert.deepEqual(legacy.http.requests.filter((request) => request.key === 'get transactions').map((request) => request.params.page), [1, 2]);
+  assert.deepEqual(rows.map(({ date, description, parcela }) => [description, parcela.num, date]), [
+    ['TV', 3, '2026-11-10'],
+    ['SOFA', 1, '2026-12-05'],
+    ['TV', 4, '2026-12-10'],
+  ]);
+  assert.equal(calls.find(({ pathname }) => pathname === '/v2/transactions').query.dateFrom, '2025-12-01');
 });
 
-test('pluggy: ids são validados antes de irem para a URL e erros não carregam segredos', async () => {
-  const { client, http } = createClient({ 'get items/item-0001': [httpError(500, { message: 'falha segredo-do-cliente' })] });
+test('antecipação de parcelas no mesmo dia continua na data em que foi cobrada', async () => {
+  const { rows } = await snapshot({ pages: [[8, 9, 10].map((num) => movement(`p${num}`, {
+    creditCardMetadata: { installmentNumber: num, totalInstallments: 10 }, description: 'TV',
+  }))] });
 
-  assert.throws(() => safeId('../auth'), (err) => err.code === 'invalid_id');
-  await assert.rejects(() => client.getItem('item/../../auth'), (err) => err.code === 'invalid_id');
-  assert.equal(http.requests.length, 0, 'id inválido não chega a fazer chamada');
-
-  await assert.rejects(() => client.getItem('item-0001'), (err) => {
-    assert.equal(err.code, 'unavailable');
-    assert.doesNotMatch(`${err.message} ${JSON.stringify(err)}`, /segredo-do-cliente/);
-
-    return true;
-  });
+  assert.deepEqual(rows.map(({ date }) => date), ['2026-12-10', '2026-12-10', '2026-12-10']);
 });
 
-test('pluggy: sem credenciais não chama a API; apagar conexão inexistente conta como feito', async () => {
-  const offline = createPluggyClient({ config: { pluggy: {} }, httpClient: { request: async () => assert.fail('não deveria chamar') } });
+test('Pix sem nome usa quem recebeu, e o horário vale no fuso do Brasil', async () => {
+  const { rows } = await snapshot({ accounts: [BANK], pages: [[movement('pix', {
+    accountId: 'bank', amount: -80, date: '2026-12-22T01:30:00.000Z', description: 'PIX ENVIADO', operationType: 'PIX',
+    paymentData: { receiver: { documentNumber: { value: '123.456.789-00' }, name: 'Bruno Alves' } },
+  })]] });
 
-  assert.equal(offline.isConfigured(), false);
-  await assert.rejects(() => offline.getItem('item-0001'), (err) => err.code === 'not_configured');
-
-  const { client } = createClient({ 'delete items/item-0001': [httpError(404)] });
-
-  await client.deleteItem('item-0001');
+  assert.equal(rows[0].description, 'PIX ENVIADO - Bruno Alves');
+  assert.equal(rows[0].date, '2026-12-21');
+  assert.equal(rows[0].transfer, true);
 });
 
-test('pluggy: token de conexão leva o usuário opaco, o webhook e o item em reconexão', async () => {
-  const { client, http } = createClient({ 'post connect_token': [{ accessToken: 'tok-widget' }] });
+test('lê faturas com pagamento e mantém a conciliação quando o banco não as publica', async () => {
+  const bills = [{
+    billClosingDate: '2026-12-03T00:00:00.000Z', dueDate: '2026-12-10T00:00:00.000Z', id: 'b',
+    payments: [{ amount: 300, paymentDate: '2026-12-09T00:00:00.000Z' }], totalAmount: 812.35,
+  }];
+  const ok = await snapshot({ accounts: [CARD, BANK], bills });
+  const missing = await snapshot({ bills, fail: (path) => path === '/bills', pages: [[movement('a')]] });
 
-  assert.equal(await client.createConnectToken({ clientUserId: 'abc', itemId: 'item-0001', webhookUrl: 'https://bot.example/webhook/pluggy' }), 'tok-widget');
-  assert.deepEqual(http.requests.at(-1).data, {
-    itemId: 'item-0001',
-    options: { avoidDuplicates: true, clientUserId: 'abc', webhookUrl: 'https://bot.example/webhook/pluggy' },
-  });
+  assert.deepEqual(ok.bills.map(({ account: _, ...bill }) => bill), [{
+    closingDate: '2026-12-03', dueDate: '2026-12-10', payments: [{ cents: 30000, date: '2026-12-09' }], totalCents: 81235,
+  }]);
+  assert.equal(ok.accounts.find(({ kind }) => kind === 'BANK').balanceCents, 125050);
+  assert.equal(ok.accounts.find(({ kind }) => kind === 'CREDIT').balanceCents, null);
+  assert.deepEqual([missing.bills.length, missing.rows.length, missing.available, missing.partial], [0, 1, true, false]);
 });
 
-test('assinatura do webhook: aceita a válida e recusa adulteração, atraso e formato errado', () => {
-  const now = new Date('2026-09-25T15:00:00.000Z');
-  const timestamp = Math.floor(now.getTime() / 1000);
-  const rawBody = Buffer.from('{"event":"item/updated","itemId":"item-0001"}');
-  const header = signPluggyPayload({ rawBody, secret: 'segredo-novo', timestamp });
-  const verify = (fields) => verifyPluggySignature({ header, now, rawBody, secrets: ['segredo-novo'], ...fields });
+test('autorização vencida, banco fora do ar e conta sem cartão são sinalizados', async () => {
+  const expired = await snapshot({ item: { consentExpiresAt: '2026-12-01T00:00:00.000Z' } });
+  const broken = await snapshot({ fail: (path) => path === '/v2/transactions' });
+  const empty = await snapshot({ accounts: [] });
 
-  assert.deepEqual(verify(), { valid: true });
-  assert.deepEqual(verify({ secrets: ['segredo-antigo', 'segredo-novo'] }), { valid: true }, 'troca de segredo');
-  assert.equal(verify({ rawBody: Buffer.from('{"event":"item/updated","itemId":"item-9999"}') }).reason, 'signature_mismatch');
-  assert.equal(verify({ secrets: ['outro'] }).reason, 'signature_mismatch');
-  assert.equal(verify({ now: new Date(now.getTime() + 301 * 1000) }).reason, 'timestamp_out_of_tolerance');
-  assert.equal(verify({ header: 't=abc,v1=123' }).reason, 'malformed_header');
-  assert.equal(verify({ header: `${header},v1=${'0'.repeat(64)}` }).reason, 'malformed_header', 'assinatura duplicada');
-  assert.equal(verify({ header: '' }).reason, 'missing_header');
-  assert.equal(verify({ secrets: [] }).reason, 'no_secret');
-  assert.equal(verify({ rawBody: undefined }).reason, 'invalid_payload');
+  assert.deepEqual([expired, broken, empty].map(({ available, partial, problems }) => [available, partial, problems[0]]), [
+    [false, true, 'autorizacao'],
+    [false, true, 'indisponivel'],
+    [false, true, 'sem_contas'],
+  ]);
+  await assert.rejects(snapshot({ fail: (path) => path === '/auth' }));
+});
+
+test('a chave da conta continua a mesma depois de renovar a autorização', async () => {
+  const before = await snapshot({ pages: [[movement('a')]] });
+  const after = await snapshot({ accounts: [{ ...CARD, id: 'outro' }], pages: [[movement('z', { accountId: 'outro' })]] });
+
+  assert.equal(before.rows[0].account, after.rows[0].account);
+  assert.notEqual(before.rows[0].key, after.rows[0].key);
 });

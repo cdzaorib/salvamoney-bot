@@ -10,6 +10,15 @@ if (!globalThis.File) {
 const axios = require('axios');
 const Groq = require('groq-sdk');
 
+// Estes modelos "pensam" antes de responder, o que gasta tempo e dinheiro. Aqui basta a resposta.
+function thinkingOptions(model) {
+  const name = String(model || '');
+
+  if (name.startsWith('qwen/')) return { reasoning_effort: 'none' };
+
+  return name.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {};
+}
+
 function createGroqClient(config) {
   const client = config.groqApiKey
     ? new Groq({
@@ -46,7 +55,7 @@ function createGroqClient(config) {
         messages: mensagens,
         temperature: 0.2,
         max_tokens: 500,
-        ...(String(config.groqModel || '').startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}),
+        ...thinkingOptions(config.groqModel),
       },
       {
         maxRetries: 0,
@@ -94,7 +103,7 @@ function createGroqClient(config) {
     return (await transcreverAudioDetalhado(base64Audio, mimeType)).text;
   }
 
-  async function analisarImagem(base64Image, mimeType = 'image/jpeg') {
+  async function analisarImagem(base64Image, mimeType = 'image/jpeg', today = new Date().toISOString().slice(0, 10)) {
     if (!config.groqApiKey) {
       throw new Error('GROQ_API_KEY ausente.');
     }
@@ -127,6 +136,14 @@ Regras de categoria:
 - netflix, spotify, cinema, bar, festa, ingresso → Lazer
 - academia, gym, musculação, pilates → Academia
 
+Regras da data:
+- Use o dia da compra ou do pagamento que aparece na imagem. Hoje é ${today}.
+- Sem data na imagem, responda "data":null.
+
+No pagamento da fatura de um cartão, escreva em desc "fatura" e o nome do cartão.
+
+Dinheiro recebido, depósito, dinheiro guardado e transferência entre contas da mesma pessoa não são gasto.
+
 Se não encontrar gasto claro:
 {"encontrou_gasto":false}
 
@@ -150,6 +167,7 @@ Nunca invente valor.`,
         ],
         temperature: 0.1,
         max_tokens: 400,
+        ...thinkingOptions(config.groqVisionModel),
       },
       {
         timeout: config.groqVisionTimeoutMs || 60000,
@@ -159,7 +177,7 @@ Nunca invente valor.`,
     return r.choices?.[0]?.message?.content?.trim() || '';
   }
 
-  // Fallback textual (GPT-OSS). A repetição fica a cargo do gateway de IA.
+  // Texto: Qwen para conversar, GPT-OSS como reserva. A repetição fica a cargo do gateway de IA.
   async function chatCompletion({
     json = false,
     maxTokens = 600,
@@ -179,7 +197,7 @@ Nunca invente valor.`,
         temperature,
         max_tokens: maxTokens,
         ...(json ? { response_format: { type: 'json_object' } } : {}),
-        ...(String(model || '').startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}),
+        ...thinkingOptions(model),
       },
       {
         maxRetries: 0,

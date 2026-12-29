@@ -90,36 +90,36 @@ test('educação: não captura gastos nem comandos de outros recursos', () => {
   }
 });
 
+test('educação: antes da IA, só a pergunta que é exatamente o tema', () => {
+  const strict = (text) => matchQuestion(text, { strict: true })?.topic?.id || null;
+
+  assert.equal(strict('como funciona o cartão de crédito?'), 'cartao-de-credito');
+  assert.equal(strict('por que investir?'), 'por-que-investir');
+  assert.equal(strict('compensa largar o aluguel e financiar um apê?'), null);
+  assert.equal(strict('reserva de emergência'), null);
+});
+
 test('integração: explicação vem com os números do próprio usuário', async () => {
   const harness = createHarness({ seed: profileSeed() });
-  const reserve = await harness.say(USERS.ana, 'o que é reserva de emergência?');
-
-  assert.match(reserve, /\*Reserva de emergência\*/);
-  assert.match(reserve, /No seu caso: meta de R\$ 13\.200,00 \(6 meses de R\$ 2\.200,00\)\. Você informou R\$ 3\.000,00 guardados — faltam R\$ 10\.200,00\./);
-
-  const debts = await harness.say(USERS.ana, 'como sair das dívidas?');
+  const debts = await harness.say(USERS.ana, `aula ${TRAIL.indexOf('dividas') + 1}`);
 
   assert.match(debts, /Você registrou uma dívida de cartão de R\$ 2\.000,00 a 12% ao mês: é ela que vem primeiro\./);
-  assert.match(debts, /Para ver o plano completo: _orientação financeira_/);
 
   const card = await harness.say(USERS.ana, 'como funciona o cartão de crédito?');
 
   assert.match(card, /Seu cartão Nubank fecha dia 3 e vence dia 10/);
+  // Outra pessoa, sem cadastro: mesma explicação, sem os números de ninguém.
+  const other = await harness.say(USERS.carlos, 'como funciona o cartão de crédito?');
 
-  // Outro usuário, sem perfil: mesma explicação, sem a nota pessoal.
-  const other = await harness.say(USERS.carlos, 'o que é reserva de emergência?');
-
-  assert.match(other, /\*Reserva de emergência\*/);
-  assert.doesNotMatch(other, /No seu caso/);
-  assert.doesNotMatch(other, /13\.200/);
+  assert.match(other, /\*Cartão de crédito e rotativo\*/);
+  assert.doesNotMatch(other, /Seu cartão/);
 });
 
 test('integração: comparações, trilha com progresso por usuário e dica do dia', async () => {
   const harness = createHarness({ seed: profileSeed() });
-  const comparison = await harness.say(USERS.ana, 'poupança ou tesouro selic?');
+  const comparison = await harness.say(USERS.ana, 'consórcio ou financiamento?');
 
-  assert.match(comparison, /\*Poupança ou Tesouro Selic\?\*/);
-  assert.match(comparison, /não é recomendação individual/);
+  assert.match(comparison, /\*Consórcio ou financiamento\?\*/);
 
   const first = await harness.say(USERS.ana, 'próxima aula');
 
@@ -139,30 +139,21 @@ test('integração: comparações, trilha com progresso por usuário e dica do d
   assert.ok(TIPS.some((item) => tip.includes(item)));
 });
 
-test('integração: "onde investir" orienta por prazo e mantém a pesquisa só sob pedido', async () => {
+test('integração: o que já tinha resposta continua igual e o tema desconhecido ganha uma saída', async () => {
   const harness = createHarness({ seed: profileSeed() });
-  const reply = await harness.say(USERS.ana, 'onde devo investir?');
 
-  assert.match(reply, /Não existe "o melhor investimento"/);
-  assert.match(reply, /_pesquisar investimentos_/);
-
-  const dayTrade = await harness.say(USERS.ana, 'o que é day trade?');
-
-  assert.match(dayTrade, /Eu não recomendo esse tipo de operação/);
-});
-
-test('integração: tema desconhecido orienta em vez de "não entendi"; flag desligada preserva o fluxo antigo', async () => {
-  const harness = createHarness({ seed: profileSeed() });
-  const unknown = await harness.say(USERS.ana, 'o que é pix automático?');
-
-  assert.match(unknown, /Ainda não tenho uma explicação pronta sobre "pix automatico"/);
-  assert.match(unknown, /_temas_/);
-  // Comandos já existentes continuam com seus donos.
+  // O glossário responde primeiro, curto.
+  assert.match(await harness.say(USERS.ana, 'o que é CDB?'), /É um empréstimo que você faz ao banco/);
   assert.match(await harness.say(USERS.ana, 'meu perfil de investidor'), /Seu perfil financeiro:/);
   assert.match(await harness.say(USERS.ana, 'mercado 45,90'), /registrado/);
 
+  const unknown = await harness.say(USERS.ana, 'o que é pix automático?');
+
+  assert.match(unknown, /Ainda não tenho uma explicação pronta sobre "pix automatico"/);
+  assert.match(unknown, /\*temas\*/);
+
   const off = createHarness({ features: { ...ALL_FEATURES, education: false }, seed: profileSeed() });
 
-  assert.match(await off.say(USERS.ana, 'o que é CDB?'), /Não entendi/);
-  assert.match(await off.say(USERS.ana, 'onde devo investir?'), /pesquisar investimentos/);
+  assert.match(await off.say(USERS.ana, 'o que é CDB?'), /É um empréstimo que você faz ao banco/);
+  assert.doesNotMatch(await off.say(USERS.ana, 'próxima aula'), /Aula 1/);
 });

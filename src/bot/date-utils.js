@@ -15,11 +15,6 @@ const MESES = [
   'Dezembro',
 ];
 
-// Relógio usado quando nenhum serviço informa a data. Aceita dateUtils sem "now".
-function currentDate(dateUtils) {
-  return typeof dateUtils?.now === 'function' ? dateUtils.now() : new Date();
-}
-
 function createDateUtils({ monthIndexMode, now = () => new Date(), timeZone }) {
   function dateParts(date = now()) {
     return Object.fromEntries(
@@ -51,7 +46,6 @@ function createDateUtils({ monthIndexMode, now = () => new Date(), timeZone }) {
   return {
     dateParts,
     monthKey,
-    now,
     todayIso,
   };
 }
@@ -59,5 +53,4 @@ function createDateUtils({ monthIndexMode, now = () => new Date(), timeZone }) {
 module.exports = {
   MESES,
   createDateUtils,
-  currentDate,
 };

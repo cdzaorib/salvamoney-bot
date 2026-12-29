@@ -62,7 +62,7 @@ test('idempotência: resposta duplicada do modelo não registra o gasto duas vez
 
   const harness = createHarness({ aiGateway, features: { ...ALL_FEATURES, conversationalAi: true }, seed });
 
-  assert.match(await harness.say(USERS.ana, 'torrei 42 no cinema'), /Registrar este gasto\? cinema — R\$ 42,00 \(Lazer\)/);
+  assert.match(await harness.say(USERS.ana, 'lá se foram 42 no cinema'), /Registrar este gasto\? cinema — R\$ 42,00 \(Lazer\)/);
 
   const pending = harness.sessions[USERS.ana.phone];
 

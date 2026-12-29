@@ -5,12 +5,9 @@ const test = require('node:test');
 
 const { detectarCategoria } = require('../src/bot/categories');
 const { classifyExpense, findMerchant, resolveSubcategory } = require('../src/bot/merchants');
-const { createDateUtils } = require('../src/bot/date-utils');
 const {
   buildBreakdown,
   categoryMessage,
-  detectRecurring,
-  periodHighlights,
   projectMonth,
 } = require('../src/bot/spending-insights');
 const { parseInsightCommand, resolveTarget } = require('../src/bot/spending-insights-service');
@@ -77,7 +74,7 @@ test('categorias: estabelecimentos conhecidos e regras do usuário definem a cat
   assert.equal(detectarCategoria('99'), 'Transporte');
   assert.equal(detectarCategoria('uber eats'), 'Alimentação');
   assert.equal(detectarCategoria('mercado livre'), 'Outros');
-  assert.equal(detectarCategoria('ifood', [{ nome: 'Lazer', palavras: ['ifood'], regra: true }]), 'Lazer');
+  assert.equal(detectarCategoria('ifood', [{ nome: 'Trabalho', palavras: ['ifood'] }]), 'Trabalho');
 });
 
 test('parser: "99" como nome do aplicativo não vira o valor do gasto', () => {
@@ -126,18 +123,6 @@ test('raio-x puro: projeção não multiplica contas mensais nem parcelas', () =
   // 300 variáveis em 10 dias → +600 nos 20 dias restantes; fixos não se repetem.
   assert.equal(projectMonth(expenses, { dayOfMonth: 10, daysInMonth: 30 }), 210000);
   assert.equal(projectMonth(expenses, { dayOfMonth: 2, daysInMonth: 30 }), null);
-});
-
-test('assinaturas: catálogo, repetição mensal estável e compras do dia a dia fora', () => {
-  const months = [
-    [expense('netflix', 44.9, 'Lazer'), expense('aluguel', 1200, 'Moradia'), expense('ifood', 40, 'Alimentação')],
-    [expense('netflix', 44.9, 'Lazer'), expense('aluguel', 1200, 'Moradia'), expense('ifood', 41, 'Alimentação')],
-    [expense('spotify', 21.9, 'Lazer'), expense('aluguel', 1250, 'Moradia'), expense('ifood', 40, 'Alimentação')],
-  ];
-  const recurring = detectRecurring(months);
-
-  assert.deepEqual(recurring.map((item) => item.nome), ['Aluguel', 'Netflix', 'Spotify']);
-  assert.equal(recurring[0].mensalCents, 125000);
 });
 
 test('comandos: períodos, alvos e o que deve seguir para a consulta antiga', () => {
@@ -203,19 +188,6 @@ test('integração: raio-x do mês traz categorias, comparação com o mesmo per
   assert.match(previous, /Total: \*R\$ 534,80\* em 5 gastos/);
 });
 
-test('integração: assinaturas somam custo mensal e anual sem duplicar gasto fixo', async () => {
-  const harness = createHarness({ seed: seedWithHistory() });
-
-  await registerMonth(harness, USERS.ana);
-
-  const reply = await harness.say(USERS.ana, 'minhas assinaturas');
-
-  assert.match(reply, /• Smart Fit: R\$ 119,90\/mês \(R\$ 1\.438,80\/ano\)/);
-  assert.match(reply, /• Netflix: R\$ 44,90\/mês/);
-  assert.match(reply, /Gastos fixos cadastrados:\n• Internet: R\$ 99,90\/mês \(dia 10\)/);
-  assert.match(reply, /Total recorrente: \*R\$ 264,70 por mês\* — R\$ 3\.176,40 por ano\./);
-});
-
 test('integração: consulta livre continua na busca antiga e nada muda com a flag desligada', async () => {
   const harness = createHarness({ seed: seedWithHistory() });
 
@@ -250,63 +222,14 @@ test('integração: raio-x usa apenas os gastos do próprio usuário', async () 
   assert.match(carlos, /Você gastou \*R\$ 500,00\* com delivery — 1 gasto/);
 });
 
-test('relatório semanal: frases curtas com a divisão da maior categoria e os lugares', () => {
-  const breakdown = buildBreakdown([
-    expense('ifood', 62.5, 'Alimentação'),
-    expense('ifood', 48, 'Alimentação'),
-    expense('99 food', 39.9, 'Alimentação'),
-    expense('mercado assai', 310, 'Alimentação'),
-    expense('presente da tia', 80, 'Outros'),
-  ]);
-
-  assert.deepEqual(periodHighlights(breakdown, 'Alimentação'), {
-    detail: 'sendo Mercado R$ 310,00 e Delivery R$ 150,40',
-    places: 'Assaí R$ 310,00, iFood R$ 110,50 (2x) e 99Food R$ 39,90',
+test('integração: parcela dos próximos dias fica fora do total e aparece à parte', async () => {
+  const harness = createHarness({
+    seed: baseSeed({
+      111111: { gastos: { '2026_8': { a: expense('mercado', 100, 'Alimentação', '2026-09-10'), b: expense('tv (2/3x)', 200, 'Outros', '2026-09-28', { parcelaId: 'p1' }) } } },
+    }),
   });
+  const reply = await harness.say(USERS.ana, 'raio-x');
 
-  // Categoria de um tipo só não ganha "sendo"; compra avulsa sem loja conhecida não é "lugar".
-  assert.deepEqual(periodHighlights(buildBreakdown([expense('presente da tia', 80, 'Outros')]), 'Outros'), { detail: '', places: '' });
-  assert.deepEqual(periodHighlights(null, 'Alimentação'), { detail: '', places: '' });
-});
-
-test('integração: relatório semanal detalha a maior categoria e respeita a flag', async () => {
-  // O relatório semanal usa o relógio real: os gastos entram com a data de hoje.
-  const dateUtils = createDateUtils({ monthIndexMode: 'zero', timeZone: 'America/Sao_Paulo' });
-  const today = dateUtils.todayIso();
-  const seed = () => baseSeed({
-    111111: {
-      gastos: {
-        [dateUtils.monthKey()]: {
-          a: expense('ifood', 62.5, 'Alimentação', today),
-          b: expense('ifood', 48, 'Alimentação', today),
-          c: expense('99 food', 39.9, 'Alimentação', today),
-          d: expense('mercado assai', 310, 'Alimentação', today),
-          e: expense('uber', 23.9, 'Transporte', today),
-        },
-      },
-    },
-    222222: { gastos: { [dateUtils.monthKey()]: { z: expense('shopee', 900, 'Compras', today) } } },
-  });
-  const report = await createHarness({ seed: seed() }).say(USERS.ana, 'relatório da semana');
-
-  assert.match(report, /Ana, seus gastos dos últimos 7 dias: R\$ 484,30 \(5 registros\)/);
-  assert.match(report, /Maior categoria: Alimentação — R\$ 460,40, sendo Mercado R\$ 310,00 e Delivery R\$ 150,40/);
-  assert.match(report, /Onde mais foi: Assaí R\$ 310,00, iFood R\$ 110,50 \(2x\) e 99Food R\$ 39,90/);
-  assert.doesNotMatch(report, /Shopee|900/, 'gastos de outra pessoa não entram');
-  assert.ok((report.match(/^\d\. /gm) || []).length <= 3);
-
-  // Relatório antigo (sem personalidades nem divisões): o texto continua e o detalhe vai no fim.
-  const legacy = await createHarness({
-    features: { ...ALL_FEATURES, friends: false, personalities: false, proactive: false, splits: false },
-    seed: seed(),
-  }).say(USERS.ana, 'relatório da semana');
-
-  assert.match(legacy, /^Relatório da semana:/);
-  assert.match(legacy, /🔎 Alimentação: sendo Mercado R\$ 310,00 e Delivery R\$ 150,40\.\n🏪 Onde mais foi: Assaí/);
-
-  const off = await createHarness({ features: { ...ALL_FEATURES, insights: false, personalization: false }, seed: seed() }).say(USERS.ana, 'relatório da semana');
-
-  assert.match(off, /^Seu resumo da semana:\nGastos dos últimos 7 dias: R\$ 484,30/);
-  assert.match(off, /Maior categoria: Alimentação — R\$ 460,40\n/);
-  assert.doesNotMatch(off, /sendo|Onde mais foi/);
+  assert.match(reply, /Total: \*R\$ 100,00\* em 1 gasto/);
+  assert.match(reply, /Ainda por vir neste mês \(fora do total\): R\$ 200,00/);
 });

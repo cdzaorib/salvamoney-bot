@@ -5,7 +5,6 @@ const { parseMoney } = require('../expense-parser');
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { detectarCategoria } = require('./categories');
-const { currentDate } = require('./date-utils');
 const { normalizeText } = require('./text-utils');
 
 const CHARGE_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -361,12 +360,15 @@ function parseChargePaidCommand(command) {
   }
 
   match = command.match(/^recebi(?:\s+o\s+pagamento\s+da)?\s+cobranca\s+(\d+)$/) ||
-    command.match(/^recebi\s+(\d+)$/);
+    // "recebi 2" é a cobrança da lista; "recebi 3000" é dinheiro que entrou.
+    command.match(/^recebi\s+(\d{1,2})$/);
 
   if (match) {
     return {
       action: 'mark_paid',
       index: Number(match[1]),
+      // "recebi 50", sem uma cobrança com esse número, também é dinheiro que entrou.
+      maybeMoney: /^recebi\s+\d{2}$/.test(command),
       scope: 'sent',
     };
   }
@@ -742,14 +744,14 @@ function createChargeService({
       ? new Date(`${value}T12:00:00`)
       : new Date(value);
 
-    return Number.isNaN(parsed.getTime()) ? currentDate(dateUtils) : parsed;
+    return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
   }
 
   async function prepareLinkedExpenseUpdate(charge, status, {
     onlyIfChanged = false,
     useChargeDate = false,
   } = {}) {
-    const date = useChargeDate ? chargeReferenceDate(charge) : currentDate(dateUtils);
+    const date = useChargeDate ? chargeReferenceDate(charge) : new Date();
     const monthKey = charge.pendenteGastoMes || charge.pagamentoGastoMes || dateUtils.monthKey(date);
     const expenseId = charge.pendenteGastoId || charge.pagamentoGastoId || chargeExpenseId(charge.id);
     const expensePath = chargeExpensePath(charge.tagDestino, monthKey, expenseId);
@@ -1059,7 +1061,7 @@ function createChargeService({
     }
 
     if (!selected.charge) {
-      return 'Não encontrei essa cobrança. Liste primeiro com: cobranças recebidas ou cobranças enviadas.';
+      return command.maybeMoney ? null : 'Não encontrei essa cobrança. Liste primeiro com: cobranças recebidas ou cobranças enviadas.';
     }
 
     if (selected.charge.status !== 'aceita') {

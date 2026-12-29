@@ -1,11 +1,12 @@
 'use strict';
 
+const assert = require('node:assert/strict');
 const { createBotService } = require('../../src/bot-service');
 const { createFakeFirebase } = require('./fake-firebase');
 
 const ALL_FEATURES = {
   advisor: true,
-  bankSync: true,
+  bankLink: true,
   cards: true,
   conversationalAi: false,
   education: true,
@@ -15,8 +16,9 @@ const ALL_FEATURES = {
   personalities: true,
   personalization: true,
   proactive: true,
-  salaryPlan: true,
+  sharedGoals: true,
   splits: true,
+  webPanel: true,
 };
 
 const USERS = {
@@ -69,16 +71,16 @@ function createHarness({
   braveClient = null,
   configOverrides = {},
   costTracker = null,
+  env = {},
   features = ALL_FEATURES,
-  firebaseOptions = {},
+  fetchImpl = async () => assert.fail('chamada externa não esperada no teste'),
   firebaseOpsOverrides = {},
   groq = {},
   logger = { error() {}, info() {}, warn() {} },
   now = new Date('2026-09-25T15:00:00.000Z'),
-  pluggyClient = null,
   seed = friendsSeed(),
 } = {}) {
-  const firebase = createFakeFirebase(seed, firebaseOptions);
+  const firebase = createFakeFirebase(seed);
   const sessions = Object.fromEntries(Object.values(USERS).map((user) => [user.phone, sessionFor(user)]));
   const sent = [];
   const clock = { now };
@@ -96,6 +98,8 @@ function createHarness({
     },
     costTracker,
     db: {},
+    env,
+    fetchImpl,
     firebaseOps: { ...firebase.ops, ...firebaseOpsOverrides },
     groq,
     logger,
@@ -104,11 +108,12 @@ function createHarness({
       return true;
     },
     now: () => clock.now,
-    pluggyClient,
     safeLog: { logMediaUrl: (value) => value, logText: (value) => value, maskPhone: (value) => value },
     sessionStore: {
       getSession: async (phone) => sessions[phone] || null,
       saveSession: async (phone, data) => {
+        // Uma pergunta gravada sem telefone se perde, e a resposta da pessoa vira "não entendi".
+        assert.match(String(phone), /^\d+$/, 'sessão gravada sem telefone');
         sessions[phone] = data;
       },
     },

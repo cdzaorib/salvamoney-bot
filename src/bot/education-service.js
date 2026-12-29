@@ -114,9 +114,9 @@ function pairTopic(a, b) {
   return TOPICS.find((topic) => (topic.pares || []).some((pair) => pair.includes(a.id) && pair.includes(b.id))) || null;
 }
 
-function resolveChoice(left, right) {
-  const a = findTopicIn(left, { anchor: 'end' }) || findTopicIn(left, { exact: true });
-  const b = findTopicIn(right, { anchor: 'start' }) || findTopicIn(right, { exact: true });
+function resolveChoice(left, right, { strict }) {
+  const a = (strict ? null : findTopicIn(left, { anchor: 'end' })) || findTopicIn(left, { exact: true });
+  const b = (strict ? null : findTopicIn(right, { anchor: 'start' })) || findTopicIn(right, { exact: true });
 
   if (!a || !b) {
     return null;
@@ -136,7 +136,9 @@ function resolveChoice(left, right) {
 }
 
 // Identifica o que a mensagem pergunta. Retorna { type, ... } ou null.
-function matchQuestion(text) {
+// Com `strict`, só quando o tema é a pergunta inteira: "vale a pena largar o aluguel e financiar?"
+// fala de financiamento, mas pede uma opinião sobre o caso da pessoa.
+function matchQuestion(text, { strict = false } = {}) {
   const command = normalizedCommand(text).replace(/[,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
 
   if (!command || command.length > MAX_QUESTION_LENGTH) {
@@ -152,7 +154,7 @@ function matchQuestion(text) {
   let match = command.match(DIFFERENCE_PATTERN);
 
   if (match) {
-    const choice = resolveChoice(match[1], match[2]);
+    const choice = resolveChoice(match[1], match[2], { strict });
 
     if (choice) {
       return choice;
@@ -162,7 +164,7 @@ function matchQuestion(text) {
   match = command.match(CHOICE_PATTERN);
 
   if (match) {
-    const choice = resolveChoice(match[1], match[2]);
+    const choice = resolveChoice(match[1], match[2], { strict });
 
     if (choice) {
       return choice;
@@ -173,7 +175,8 @@ function matchQuestion(text) {
   const bare = command.replace(/^(?:o|a|os|as|um|uma)\s+/, '');
   const exact = TERM_INDEX.find((entry) => entry.bare && entry.term === bare)?.topic || null;
 
-  if (exact) {
+  // Sozinho, o nome do tema também pode ser a resposta de outra pergunta.
+  if (exact && !strict) {
     return { topic: exact, type: 'topic' };
   }
 
@@ -184,7 +187,7 @@ function matchQuestion(text) {
       continue;
     }
 
-    const topic = findTopicIn(explained[1]);
+    const topic = findTopicIn(explained[1], { exact: strict });
 
     if (topic) {
       return { topic, type: 'topic' };
@@ -201,7 +204,7 @@ function relatedLine(topic) {
     .map((id) => getTopic(id))
     .filter(Boolean)
     .slice(0, 3)
-    .map((related) => `_${related.rotulo}_`);
+    .map((related) => `*${related.rotulo}*`);
 
   return labels.length ? `Veja também: ${labels.join(' · ')}` : '';
 }
@@ -244,7 +247,7 @@ function comparisonMessage({ a, b, entry }) {
     );
   }
 
-  lines.push('', `Para o detalhe de cada um: _o que é ${a.rotulo}_ · _o que é ${b.rotulo}_`, EDUCATIONAL_NOTE);
+  lines.push('', `Para o detalhe de cada um: *o que é ${a.rotulo}* · *o que é ${b.rotulo}*`, EDUCATIONAL_NOTE);
 
   return lines.join('\n');
 }
@@ -252,11 +255,11 @@ function comparisonMessage({ a, b, entry }) {
 function createEducationService({
   dateUtils,
   features = {},
+  financeData,
   now = () => new Date(),
-  userData,
 }) {
   async function readPreferences(tag) {
-    return (await userData.readChild(tag, 'preferencias/educacao')) || {};
+    return (await financeData.read(tag, 'preferencias/educacao')) || {};
   }
 
   // Dicas de comando ligadas ao tema, só com recursos que estão ativos.
@@ -265,37 +268,37 @@ function createEducationService({
     const id = topic.id;
 
     if (['orcamento', 'metas', 'cheque-especial', 'a-vista-ou-parcelado'].includes(id) && features.insights) {
-      hints.push('Para ver para onde seu dinheiro vai: _raio-x_ · _minhas assinaturas_');
+      hints.push('Para ver para onde seu dinheiro vai: *raio-x* · *minhas assinaturas*');
     }
 
-    if (['quanto-guardar', 'por-que-investir', 'como-comecar', 'onde-investir', 'orcamento', 'decimo-terceiro'].includes(id) && features.salaryPlan) {
-      hints.push('Para um plano com os seus números: _plano do salário_');
+    if (['quanto-guardar', 'por-que-investir', 'como-comecar', 'onde-investir', 'orcamento', 'decimo-terceiro'].includes(id)) {
+      hints.push('Com os seus números: *quanto devo guardar?* · *como investir*');
     }
 
-    if (['juros-compostos', 'metas', 'independencia-financeira', 'quanto-guardar'].includes(id) && features.salaryPlan) {
-      hints.push('Faça a sua conta: _simular 300 por mês por 10 anos a 10% ao ano_');
+    if (['juros-compostos', 'metas', 'independencia-financeira', 'quanto-guardar'].includes(id)) {
+      hints.push('Faça a sua conta: *simular investimento 300 por mês por 24 meses*');
     }
 
     if (['onde-investir', 'como-comecar'].includes(id) && features.investmentResearch) {
-      hints.push('Para comparar opções com fontes oficiais: _pesquisar investimentos_');
+      hints.push('Para comparar opções com fontes oficiais: *pesquisar investimentos*');
     }
 
     if (['dividas', 'divida-ou-investir'].includes(id) && features.advisor) {
       hints.push(personal
-        ? 'Para ver o plano completo: _orientação financeira_'
-        : 'Registre aqui: _dívida cartão 2000 juros 12% ao mês_ e peça _orientação financeira_');
+        ? 'Para ver o plano completo: *orientação financeira*'
+        : 'Registre aqui: *dívida cartão 2000 juros 12% ao mês* e peça *orientação financeira*');
     }
 
     if (id === 'perfil-de-investidor' && features.advisor) {
-      hints.push('Para registrar o seu: _sou conservador_ (ou moderado / arrojado)');
+      hints.push('Para registrar o seu: *sou conservador* (ou moderado / arrojado)');
     }
 
     if (id === 'cartao-de-credito' && features.cards && !personal) {
-      hints.push('Cadastre o seu: _adicionar cartão Nubank fecha dia 3 vence dia 10_');
+      hints.push('Cadastre o seu: *adicionar cartão Nubank fecha dia 3 vence dia 10*');
     }
 
-    if (id === 'open-finance' && features.bankSync) {
-      hints.push('Para ligar: _conectar banco_ · Para desligar: _desconectar banco_');
+    if (id === 'open-finance' && features.bankLink) {
+      hints.push('Para ligar: *conectar banco* · Para desligar: *desconectar banco*');
     }
 
     return hints;
@@ -311,13 +314,13 @@ function createEducationService({
       return '';
     }
 
-    const profile = (await userData.readChild(tag, 'perfilFinanceiro')) || {};
+    const profile = (await financeData.read(tag, 'perfilFinanceiro')) || {};
     const income = incomeInfo(profile).conservadora;
     const essentials = Number(profile.despesasEssenciais) > 0 ? Number(profile.despesasEssenciais) : null;
 
     if (id === 'reserva-de-emergencia') {
       if (!essentials) {
-        return features.advisor ? '👤 Para eu calcular a sua meta, envie: _despesas essenciais 2200_' : '';
+        return features.advisor ? '👤 Para eu calcular a sua meta, envie: *despesas essenciais 2200*' : '';
       }
 
       const months = reserveMonths(profile);
@@ -363,7 +366,7 @@ function createEducationService({
     }
 
     if (id === 'cartao-de-credito') {
-      const cards = Object.values((await userData.readChild(tag, 'cartoes')) || {})
+      const cards = Object.values((await financeData.read(tag, 'cartoes')) || {})
         .filter((card) => card && card.apelido && card.diaFechamento);
       const card = cards.find((item) => item.padrao) || cards[0];
 
@@ -391,7 +394,7 @@ function createEducationService({
     const { done, total } = trailProgress(await readPreferences(tag));
     const lines = [
       '📚 *Educação financeira*',
-      'Pergunte do seu jeito: _o que é CDB?_ · _por que investir?_ · _poupança ou Tesouro Selic?_',
+      'Pergunte do seu jeito: *o que é CDB?* · *por que investir?* · *poupança ou Tesouro Selic?*',
       '',
     ];
 
@@ -404,9 +407,9 @@ function createEducationService({
     lines.push(
       '',
       done >= total
-        ? `🎓 Trilha concluída (${total} aulas). Para rever: _reiniciar trilha_`
-        : `🎓 Trilha: ${done ? `você está na aula ${done} de ${total}` : `${total} aulas curtas, na ordem certa`} — envie _próxima aula_`,
-      '💡 _dica do dia_'
+        ? `🎓 Trilha concluída (${total} aulas). Para rever: *reiniciar trilha*`
+        : `🎓 Trilha: ${done ? `você está na aula ${done} de ${total}` : `${total} aulas curtas, na ordem certa`} — envie *próxima aula*`,
+      '💡 *dica do dia*'
     );
 
     return lines.join('\n');
@@ -416,19 +419,16 @@ function createEducationService({
     const total = TRAIL.length;
 
     if (!Number.isInteger(number) || number < 1 || number > total) {
-      return `A trilha tem ${total} aulas. Envie _aula 1_ até _aula ${total}_, ou _próxima aula_.`;
+      return `A trilha tem ${total} aulas. Envie *aula 1* até *aula ${total}*, ou *próxima aula*.`;
     }
 
     const topic = getTopic(TRAIL[number - 1]);
 
-    await userData.updateChild(tag, 'preferencias/educacao', {
-      atualizadoEm: now().toISOString(),
-      aula: number,
-    });
+    await financeData.note(tag, { 'preferencias/educacao/aula': number });
 
     const closing = number >= total
-      ? '🎉 Você concluiu a trilha! Dúvidas novas, é só perguntar: _o que é ...?_'
-      : `Para continuar: _próxima aula_ (${number + 1} de ${total}: ${getTopic(TRAIL[number]).rotulo})`;
+      ? '🎉 Você concluiu a trilha! Dúvidas novas, é só perguntar: *o que é ...?*'
+      : `Para continuar: *próxima aula* (${number + 1} de ${total}: ${getTopic(TRAIL[number]).rotulo})`;
 
     return [`🎓 *Aula ${number} de ${total}*`, await explain(tag, topic), '', closing].join('\n');
   }
@@ -456,7 +456,7 @@ function createEducationService({
       const { done, total } = trailProgress(await readPreferences(tag));
 
       return done >= total
-        ? `🎓 Você já concluiu as ${total} aulas. Para rever: _reiniciar trilha_ ou _aula 5_.`
+        ? `🎓 Você já concluiu as ${total} aulas. Para rever: *reiniciar trilha* ou *aula 5*.`
         : await lesson(tag, done + 1);
     }
 
@@ -467,9 +467,9 @@ function createEducationService({
     }
 
     if (RESET_PATTERN.test(command)) {
-      await userData.updateChild(tag, 'preferencias/educacao', { atualizadoEm: now().toISOString(), aula: 0 });
+      await financeData.note(tag, { 'preferencias/educacao/aula': 0 });
 
-      return 'Trilha reiniciada ✅ Envie _próxima aula_ para começar pela aula 1.';
+      return 'Trilha reiniciada ✅ Envie *próxima aula* para começar pela aula 1.';
     }
 
     if (TIP_PATTERN.test(command)) {
@@ -481,45 +481,37 @@ function createEducationService({
       return null;
     }
 
-    const question = matchQuestion(text);
+    return await answer(tag, matchQuestion(text, { strict: true }));
+  }
 
+  async function answer(tag, question) {
     if (!question || question.type === 'unknown') {
       return null;
     }
 
-    if (question.type === 'comparison') {
-      return comparisonMessage(question);
-    }
-
-    return await explain(tag, question.topic);
+    return question.type === 'comparison' ? comparisonMessage(question) : await explain(tag, question.topic);
   }
 
   // Última tentativa, quando nenhuma outra parte do bot respondeu.
-  function fallback(text) {
+  async function fallback(session, text) {
     const question = matchQuestion(text);
 
-    if (question?.type !== 'unknown' || question.query.length < 3 || VAGUE_QUERY.test(question.query)) {
+    if (question?.type !== 'unknown') {
+      return await answer(sessionTag(session), question);
+    }
+
+    if (question.query.length < 3 || VAGUE_QUERY.test(question.query)) {
       return null;
     }
 
     return [
       `Ainda não tenho uma explicação pronta sobre "${question.query.slice(0, 60)}".`,
-      'Alguns temas que eu explico: _juros compostos_ · _reserva de emergência_ · _Tesouro Direto_ · _CDB_ · _cartão de crédito_ · _como sair das dívidas_',
-      'Para ver todos: _temas_',
+      'Alguns temas que eu explico: *juros compostos* · *reserva de emergência* · *Tesouro Direto* · *CDB* · *cartão de crédito* · *como sair das dívidas*',
+      'Para ver todos: *temas*',
     ].join('\n');
   }
 
-  return {
-    fallback,
-    process,
-    tipOfDay,
-  };
+  return { fallback, process };
 }
 
-module.exports = {
-  cleanQuery,
-  createEducationService,
-  findTopicIn,
-  matchQuestion,
-  topicMessage,
-};
+module.exports = { createEducationService, matchQuestion };

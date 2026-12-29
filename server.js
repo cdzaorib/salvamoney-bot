@@ -8,18 +8,18 @@ const { createCircuitBreaker } = require('./src/ai/circuit-breaker');
 const { createCostTracker } = require('./src/ai/cost-tracker');
 const { createDeepseekClient } = require('./src/ai/deepseek-client');
 const { createMeteredGroq } = require('./src/ai/metered-groq');
-const { captureRawBody, registerBankRoutes } = require('./src/bank-routes');
 const { createBotService } = require('./src/bot-service');
-const { createBankSyncScheduler } = require('./src/bot/bank-sync-scheduler');
 const { createProactiveScheduler } = require('./src/bot/proactive-scheduler');
 const { createWeeklyReportScheduler } = require('./src/bot/weekly-report-scheduler');
 const { config, validateEnv } = require('./src/config');
 const { createFirebaseDb, getFirebaseOps } = require('./src/firebase-db');
 const { createMessageDedupe } = require('./src/message-dedupe');
-const { createPluggyClient } = require('./src/pluggy/pluggy-client');
+const { registerPanelRoutes } = require('./src/panel/panel-routes');
+const { createPool, createPostgresDb } = require('./src/postgres-db');
 const { createGroqClient } = require('./src/providers/groq');
 const { createSendMessage } = require('./src/providers/whatsapp');
 const { createBraveClient } = require('./src/research/brave-client');
+const { registerBankRoutes } = require('./src/bank-routes');
 const { registerRoutes } = require('./src/routes');
 const { createSafeLog } = require('./src/safe-log');
 const { createSessionStore } = require('./src/session-store');
@@ -28,10 +28,10 @@ const { createWebhookParser } = require('./src/webhook-parser');
 validateEnv();
 
 const app = express();
-// O corpo bruto do webhook do Pluggy é guardado para conferir a assinatura.
-app.use(express.json({ limit: config.jsonLimit, verify: captureRawBody }));
+app.use(express.json({ limit: config.jsonLimit }));
 
-const db = createFirebaseDb(config.firebase);
+const pool = config.storageBackend === 'postgres' ? createPool(config.databaseUrl) : null;
+const db = pool ? createPostgresDb(pool) : createFirebaseDb(config.firebase);
 const firebaseOps = getFirebaseOps();
 const safeLog = createSafeLog(config.logSensitiveData);
 const sessionStore = createSessionStore(db);
@@ -59,7 +59,6 @@ const aiGateway = config.features.conversationalAi
   })
   : null;
 const braveClient = config.features.investmentResearch ? createBraveClient({ config }) : null;
-const pluggyClient = config.features.bankSync ? createPluggyClient({ config }) : null;
 const botService = createBotService({
   aiGateway,
   braveClient,
@@ -69,7 +68,6 @@ const botService = createBotService({
   db,
   groq,
   notificationSender: sendMessage,
-  pluggyClient,
   safeLog,
   sessionStore,
 });
@@ -82,7 +80,7 @@ const weeklyReportScheduler = createWeeklyReportScheduler({
   notificationSender: sendMessage,
   timeZone: config.timeZone,
   weeklyReportService: {
-    gerarRelatorioSemanal: botService.gerarRelatorioSemanal,
+    gerarRelatorioSemanal: botService.gerarFechamentoSemanal,
   },
 });
 const proactiveScheduler = createProactiveScheduler({
@@ -96,12 +94,6 @@ const proactiveScheduler = createProactiveScheduler({
   timeZone: config.timeZone,
 });
 
-const bankSyncScheduler = createBankSyncScheduler({
-  bankService: botService.bankService,
-  enabled: config.features.bankSync,
-  intervalMs: Math.min(config.pluggy.syncIntervalMs, 15 * 60 * 1000),
-});
-
 registerRoutes({
   app,
   botService,
@@ -112,14 +104,29 @@ registerRoutes({
   sessionStore,
   webhookParser,
 });
-registerBankRoutes({ app, bankService: botService.bankService, config });
+
+if (config.features.webPanel) {
+  registerPanelRoutes({ app, panel: botService.panel });
+}
+
+let bankTimer = null;
+
+if (config.features.bankLink) {
+  registerBankRoutes({ app, bankLink: botService.bankLink, scriptUrl: config.pluggy.connectScriptUrl });
+}
+
+// Conexões que o Pluggy não encerrou na hora em que a pessoa pediu.
+function retryBankDeletes() {
+  botService.bankLink.retryDeletes().catch(() => console.error('[banco] falha ao repetir o encerramento de conexões.'));
+}
 
 // ─── GRACEFUL SHUTDOWN ────────────────────────────────────
-function shutdown() {
+async function shutdown() {
   console.log('🛑 Encerrando...');
   weeklyReportScheduler.stop();
   proactiveScheduler.stop();
-  bankSyncScheduler.stop();
+  clearInterval(bankTimer);
+  await pool?.end();
   process.exit(0);
 }
 
@@ -127,7 +134,9 @@ process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
 // ─── START ────────────────────────────────────────────────
-app.listen(config.port, () => {
+async function start() {
+  await db.verifyImported?.();
+  app.listen(config.port, () => {
   console.log(`🚀 SalvaMoney v5.5 · porta ${config.port} · provider: evolution`);
   console.log(`🌐 Site: ${config.siteUrl}`);
 
@@ -142,10 +151,22 @@ app.listen(config.port, () => {
 
   weeklyReportScheduler.start();
   proactiveScheduler.start();
-  bankSyncScheduler.start();
+
+  if (config.features.bankLink) {
+    retryBankDeletes();
+    bankTimer = setInterval(retryBankDeletes, 60 * 60 * 1000);
+  }
+
   console.log(
     config.weeklyReportSchedulerEnabled
       ? '✅ Relatório semanal automático ativado para contas opt-in'
       : '⚠️ Scheduler de relatório semanal desativado por configuração'
   );
+  });
+}
+
+start().catch(async () => {
+  console.error('❌ Não foi possível iniciar o armazenamento. Verifique a conexão e a importação de dados.');
+  await pool?.end();
+  process.exitCode = 1;
 });

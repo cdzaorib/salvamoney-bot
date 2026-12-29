@@ -3,6 +3,7 @@
 const { parseMoney } = require('../expense-parser');
 const { createTransactionStore } = require('../services/transaction-store');
 const { detectarCategoria } = require('./categories');
+const { plainValue } = require('./finance-utils');
 const { normalizeText } = require('./text-utils');
 
 const MONEY_PATTERN = '(?:R\\$\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:[,.]\\d{1,2})?';
@@ -129,14 +130,17 @@ function fixedExpenseLine(item, index) {
   return `${index + 1}. ${item.desc || 'Gasto fixo'} — ${formatMoney(item.value)} — ${item.cat || 'Outros'} — dia ${item.dia || '-'}`;
 }
 
-function savedFixedExpenseMessage(fixedExpense) {
+function savedFixedExpenseMessage(fixedExpense, saved) {
   return [
-    '📌 Gasto fixo cadastrado!',
+    saved ? '📌 Gasto fixo atualizado!' : '📌 Gasto fixo cadastrado!',
     `*${fixedExpense.desc}* — ${formatMoney(fixedExpense.value)}`,
     `Categoria: ${fixedExpense.cat}`,
     `Dia: ${fixedExpense.dia}`,
     '',
-    'Ele foi salvo como gasto fixo e não gerou gasto mensal agora.',
+    saved
+      ? `Antes era ${formatMoney(saved.value)}, dia ${saved.dia || '-'}.`
+      : 'Ele foi salvo como gasto fixo e não gerou gasto mensal agora.\n' +
+        `Já separo esse valor em *quanto posso gastar?*. Quando pagar, anote: *paguei ${fixedExpense.desc.toLowerCase()} ${plainValue(fixedExpense.value)}*.`,
   ].join('\n');
 }
 
@@ -154,7 +158,8 @@ function fixedExpenseListMessage(items) {
 
 function deletedFixedExpenseMessage(item) {
   return `🗑️ Gasto fixo removido:
-*${item.desc || 'Gasto fixo'}* — ${formatMoney(item.value)} — dia ${item.dia || '-'}`;
+*${item.desc || 'Gasto fixo'}* — ${formatMoney(item.value)} — dia ${item.dia || '-'}
+Se foi engano, envie *desfazer*.`;
 }
 
 function fixedExpenseSelectionMessage(candidates) {
@@ -204,6 +209,7 @@ function createFixedExpenseService({
   dateUtils,
   db,
   firebaseOps,
+  remember = async () => {},
   transactionStore: providedTransactionStore,
 }) {
   const transactionStore = providedTransactionStore || createTransactionStore({
@@ -223,13 +229,27 @@ function createFixedExpenseService({
       return missingDayMessage();
     }
 
-    await transactionStore.saveFixedExpense({
-      group: session.group,
-      user: session.user,
-      fixedExpense,
+    const { group, user } = session;
+    const name = normalizeText(fixedExpense.desc);
+    // O mesmo nome é a mesma conta: cadastrar de novo corrige o valor em vez de contar duas vezes.
+    const saved = (await transactionStore.listFixedExpensesWithIds({ group, user })).find(({ desc }) => normalizeText(desc) === name);
+
+    if (saved) {
+      await remember(session, [`fixos/${saved.id}`]);
+    }
+
+    const created = await transactionStore.saveFixedExpense({
+      fixedExpense: { ...fixedExpense, cat: saved?.cat || fixedExpense.cat },
+      group,
+      id: saved?.id,
+      user,
     });
 
-    return savedFixedExpenseMessage(fixedExpense);
+    if (!saved && created?.key) {
+      await remember(session, [`fixos/${created.key}`], { isNew: true });
+    }
+
+    return savedFixedExpenseMessage({ ...fixedExpense, cat: saved?.cat || fixedExpense.cat }, saved);
   }
 
   async function listarFixos(session) {
@@ -244,6 +264,7 @@ function createFixedExpenseService({
   }
 
   async function removerFixoSelecionado(session, fixedExpense) {
+    await remember(session, [`fixos/${fixedExpense.id}`]);
     await transactionStore.removeFixedExpenseById({
       group: session.group,
       id: fixedExpense.id,

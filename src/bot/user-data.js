@@ -17,6 +17,13 @@ function hasValidAccessSession(session) {
   return Boolean(tag && session?.group === DEFAULT_GROUP && session?.user === tag);
 }
 
+// Alguma pergunta do bot ainda espera resposta: a próxima mensagem pode ser só "sim" ou um nome.
+function hasOpenQuestion(session, date) {
+  const { pendingAction, pendingDelete, signupStep } = session || {};
+
+  return Boolean(signupStep || pendingDelete || Date.parse(pendingAction?.expiresAt) > date.getTime());
+}
+
 // Acesso a dados de usuário por tag, sem expor telefone em mensagens ou logs.
 function createUserDataStore({ db, firebaseOps }) {
   const { get, ref, update } = firebaseOps;
@@ -86,6 +93,7 @@ function createUserDataStore({ db, firebaseOps }) {
 
 module.exports = {
   createUserDataStore,
+  hasOpenQuestion,
   hasValidAccessSession,
   sessionTag,
   userPath,

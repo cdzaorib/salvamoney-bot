@@ -124,7 +124,7 @@ function createWeeklyReportScheduler({
         group: DEFAULT_GROUP,
         tag,
         user: tag,
-      }, 'relatório da semana');
+      }, 'relatório da semana', { phone });
       const sent = await notificationSender(phone, message);
 
       if (sent === false) {

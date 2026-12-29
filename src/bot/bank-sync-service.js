@@ -1,850 +1,489 @@
 'use strict';
 
-const { createHmac } = require('node:crypto');
-const {
-  accountSummary,
-  categorizeExpense,
-  classifyTransaction,
-  investmentSummary,
-  safeKey,
-} = require('../pluggy/transaction-mapper');
-const { splitExpensesByPaymentStatus } = require('../services/transaction-store');
-const { toCents } = require('./finance-utils');
-const { incomeInfo } = require('./financial-planner');
-const { userPath } = require('./user-data');
+const { createCategorizer } = require('../bank/category-map');
+const { TIPOS, classifyMovements, isSameBillPayment } = require('../bank/classify');
+const { findConnection, parseConnections } = require('../bank/connections');
+const { createPluggyClient } = require('../bank/pluggy-client');
+const { buildSyncPlan } = require('../bank/sync-plan');
+const { addDaysIso, addMonthsIso } = require('./card-cycle');
+const { formatCents, formatDateBr, formatMoney, formatShort, normalizedCommand, toCents } = require('./finance-utils');
+const { sessionTag } = require('./user-data');
 
-// Sincronização dos dados bancários (Pluggy → Firebase). Só lê do Pluggy.
-// Cada transação tem um id fixo, então repetir a sincronização nunca duplica nada.
+const CACHE_MS = 10 * 60 * 1000;
+const MAX_DAYS = 120;
+const LIST_LIMIT = 6;
+const UNDO_PATH = 'banco/ultimoLote';
+const NOT_CONNECTED = 'Nenhuma conexão bancária habilitada para este número e esta conta do SalvaMoney.';
+const UNAVAILABLE = 'O Meu Pluggy não respondeu a tempo ou a configuração precisa de atenção. Confira no aplicativo e tente novamente.';
+const LINK_UNAVAILABLE = 'O banco não respondeu a tempo. Tente de novo em alguns minutos.';
+const PROBLEMS = {
+  autorizacao: '⚠️ Uma conexão precisa ser renovada no Meu Pluggy.',
+  indisponivel: '⚠️ Um dos bancos não respondeu agora.',
+  sem_contas: '⚠️ Uma conexão ainda não mostrou contas nem cartões.',
+};
+// Quem ligou o banco pelo link renova por aqui mesmo, sem o aplicativo do Meu Pluggy.
+const LINK_PROBLEMS = { ...PROBLEMS, autorizacao: '⚠️ Um banco pediu uma nova autorização. Para renovar: *reconectar banco*.' };
 
-const EXPENSE_RECONCILE_DAYS = 2;
-const INCOME_RECONCILE_DAYS = 3;
-const INSTALLMENT_TOLERANCE_CENTS = 2;
-const OVERLAP_DAYS = 7;
-const MANUAL_HISTORY_MIN = 5;
-const WRITE_CHUNK = 300;
-const MAX_SYNC_ROUNDS = 3;
-const SALARY_MIN = 500;
-const SALARY_TOLERANCE = 0.1;
-const READY_STATUS = new Set(['UPDATED', 'OUTDATED']);
-const NEEDS_USER_STATUS = new Set(['LOGIN_ERROR', 'WAITING_USER_INPUT', 'WAITING_USER_ACTION']);
-// Estado local: a conexão existe, mas não foi possível confirmar que pertence a esta pessoa.
-const UNVERIFIED_STATUS = 'NAO_RECONHECIDA';
-const BANK_ID_PREFIX = 'pg_';
+const problemText = (viaLink, problem) => (viaLink ? LINK_PROBLEMS : PROBLEMS)[problem];
 
-// Identificador opaco enviado ao Pluggy no lugar de telefone, tag ou nome.
-function opaqueUserId(tag, secret) {
-  return createHmac('sha256', String(secret || '')).update(`pluggy-user:${tag}`).digest('hex').slice(0, 40);
+function plural(count, one, many) {
+  return `${count} ${count === 1 ? one : many}`;
 }
 
-function addDays(iso, days) {
-  const date = new Date(`${iso}T12:00:00.000Z`);
-
-  date.setUTCDate(date.getUTCDate() + days);
-
-  return date.toISOString().slice(0, 10);
+function shortDate(iso) {
+  return formatDateBr(iso).slice(0, 5);
 }
 
-function dayDiff(a, b) {
-  return Math.round((Date.parse(`${a}T12:00:00.000Z`) - Date.parse(`${b}T12:00:00.000Z`)) / 86400000);
+function bankWarnings({ missingValue, partial, problems, viaLink }) {
+  return [
+    ...new Set(problems.map((problem) => `${problemText(viaLink, problem)} Os números não incluem esse banco.`)),
+    missingValue ? `⚠️ ${plural(missingValue, 'compra em outra moeda veio', 'compras em outra moeda vieram')} sem o valor em reais e não entrou na conta.` : '',
+    partial && !problems.length ? '⚠️ O banco ainda está atualizando e pode faltar alguma movimentação.' : '',
+  ].filter(Boolean);
 }
 
-function isoDay(value) {
-  const match = String(value || '').match(/^\d{4}-\d{2}-\d{2}/);
+const OWN = '(?:(?:com |d[oa]s? |n[oa]s? |de )?(?:[oa]s? )?(?:meus? |minhas? )?)';
+const BANK = '(?:bancos?|contas?(?: do banco)?|cart(?:ao|oes)|pluggy|banco do brasil|bradesco|c6|caixa|inter|itau|mercado pago|neon|nubank|picpay|santander|sicoob|sicredi)';
+// "conciliar banco", "sincroniza com meu banco", "puxa minhas compras do nubank".
+const SYNC = new RegExp(`^(?:me )?(?:(?:concili|sincroniz|atualiz|import|pux|busc)a[r]?|revisar) (?:${OWN}(?:gastos?|compras?|extratos?|transacoes|movimentacoes|lancamentos) )?${OWN}${BANK}(?: ${BANK})?(?: (?:dos |de )?(?:ultimos )?(\\d{1,3}) dias)?$`);
 
-  return match ? match[0] : null;
+function parseSyncCommand(text) {
+  const command = normalizedCommand(text);
+  const sync = command.match(SYNC) || command.match(/^(?:conciliar|conciliacao|conciliacao bancaria)$/);
+
+  if (sync) {
+    return { action: 'sync', days: sync[1] ? Math.min(Math.max(Number(sync[1]), 7), MAX_DAYS) : null };
+  }
+
+  const auto = command.match(/^(ativar|ligar|desativar|desligar|parar) conciliacao(?: automatica)?$/);
+
+  if (auto) {
+    return { action: /^(?:ativar|ligar)$/.test(auto[1]) ? 'auto_on' : 'auto_off' };
+  }
+
+  if (/^desfazer (?:a )?(?:ultima )?conciliacao$/.test(command)) {
+    return { action: 'undo' };
+  }
+
+  return /^(?:meus )?gastos do banco$|^meu mes no banco$/.test(command) ? { action: 'summary' } : null;
 }
 
-function emptyImport() {
-  return {
-    billPaymentCents: 0,
-    billPayments: 0,
-    expenseCents: 0,
-    expenses: 0,
-    ignored: 0,
-    incomeCents: 0,
-    incomes: 0,
-    reconciled: 0,
-    repeated: 0,
-    salaries: [],
-  };
+// De qual lançamento depende cada movimentação conferida. Quem apagou ou juntou o gasto depois
+// não o vê voltar ao desfazer, e pergunta já respondida não é refeita.
+function ownersOf(changes) {
+  const owners = new Map();
+
+  Object.entries(changes).forEach(([path, value]) => {
+    const key = path.endsWith('/bancoId') ? value : path.startsWith('gastos/') && value?.bancoId;
+
+    if (key) {
+      owners.set(`banco/movimentos/${key}`, path.replace(/\/bancoId$/, ''));
+    }
+  });
+
+  return (path) => (path.startsWith('revisao/pendentes/') ? path : owners.get(path) || null);
+}
+
+// O que a pessoa anotou sem os centavos e agora tem o valor certo.
+function exactValues(adjusted, source) {
+  const shown = adjusted.slice(0, 3).map(({ antes, desc, valor }) => `${desc} ${formatShort(toCents(antes))} → ${formatMoney(valor)}`);
+  const more = adjusted.length - shown.length;
+
+  return shown.length ? [`✏️ Valor exato ${source}: ${shown.join(', ')}${more ? ` e mais ${more}` : ''}.`] : [];
 }
 
 function createBankSyncService({
-  config,
-  dateUtils,
-  db,
-  firebaseOps,
-  getCustomCategories,
-  logger = console,
-  now = () => new Date(),
-  pluggyClient,
-  userData,
+  dateUtils, env = process.env, fetchImpl = fetch, financeData, linkedConnection = async () => null, logger = console,
+  notConnected = NOT_CONNECTED, now = () => new Date(), rules,
 }) {
-  const settings = config?.pluggy || {};
-  const { ref, update } = firebaseOps;
+  const connections = parseConnections(env.PLUGGY_PERSONAL_CONNECTIONS);
+  const client = createPluggyClient({ fetchImpl, now });
+  const cache = new Map();
   const running = new Map();
+  const today = () => dateUtils.todayIso(now());
 
-  function monthKeyOf(iso) {
-    return dateUtils.monthKey(new Date(`${iso}T12:00:00.000Z`));
+  // Cadastrada no servidor (Meu Pluggy), de quem cuida do bot.
+  function hasOwnerSetup(session, phone) {
+    return Boolean(findConnection(connections, phone, session));
   }
 
-  function today() {
-    return dateUtils.todayIso(now());
+  async function connectionOf(session, phone) {
+    return findConnection(connections, phone, session) || await linkedConnection(session, phone);
   }
 
-  function userId(tag) {
-    return opaqueUserId(tag, config?.appSecret);
+  async function isConnected(session, phone) {
+    return Boolean(await connectionOf(session, phone));
   }
 
-  // Gravações em lotes; os caminhos de um mesmo lançamento ficam sempre no mesmo lote.
-  function createWriter() {
-    const batches = [{}];
+  function defaultStart(days) {
+    // Mês passado inteiro: cobre a fatura que fechou e compras lançadas com atraso.
+    return days
+      ? addDaysIso(today(), 1 - days)
+      : `${addMonthsIso(today(), -1).slice(0, 7)}-01`;
+  }
+
+  // Guarda por poucos minutos, só em memória, para o SIM não consultar tudo de novo.
+  async function getSnapshot(session, phone, { days = null, fresh = false } = {}) {
+    const connection = await connectionOf(session, phone);
+
+    if (!connection) {
+      return null;
+    }
+
+    const tag = sessionTag(session);
+    const from = defaultStart(days);
+    // Banco ligado ou desligado há pouco: o que estava guardado já não vale.
+    const items = connection.itemIds.join();
+    const saved = cache.get(tag);
+
+    if (!fresh && saved && saved.items === items && saved.expiresAt > now().getTime() && saved.snapshot.from <= from && saved.snapshot.to === today()) {
+      return saved.snapshot;
+    }
+
+    const query = `${tag}:${from}:${items}`;
+
+    if (!running.has(query)) {
+      running.set(query, client.fetchSnapshot(connection, { from, to: today() }).finally(() => running.delete(query)));
+    }
+
+    const snapshot = { ...await running.get(query), viaLink: Boolean(connection.viaLink) };
+
+    if (snapshot.available) {
+      cache.set(tag, { expiresAt: now().getTime() + CACHE_MS, items, snapshot });
+    }
+
+    return snapshot;
+  }
+
+  async function planFor(tag, snapshot) {
+    const period = { from: addMonthsIso(snapshot.from, -2), to: addMonthsIso(snapshot.to, 2) };
+    const [expenses, [bank, pending, customCategories], userRules] = await Promise.all([
+      financeData.listExpenses(tag, period),
+      financeData.readAll(tag, ['banco', 'revisao/pendentes', 'categorias']),
+      rules.load(tag),
+    ]);
 
     return {
-      add(paths) {
-        let current = batches[batches.length - 1];
-
-        if (Object.keys(current).length + Object.keys(paths).length > WRITE_CHUNK) {
-          current = {};
-          batches.push(current);
-        }
-
-        Object.assign(current, paths);
-      },
-      async flush() {
-        for (const batch of batches) {
-          if (Object.keys(batch).length) {
-            await update(ref(db), batch);
-          }
-        }
-      },
+      ...buildSyncPlan({
+        bank: bank || {},
+        categoryOf: createCategorizer({ customCategories: customCategories || {}, ruleFor: userRules.categoryFor }),
+        expenses,
+        monthKeyOf: financeData.monthKeyOf,
+        natureOf: (row) => userRules.natureFor(row.description),
+        now: now(),
+        pending: pending || {},
+        snapshot,
+        tag,
+        today: today(),
+      }),
+      state: bank?.estado || {},
     };
   }
 
-  async function bankData(tag) {
-    return (await userData.readChild(tag, 'bancos')) || {};
+  async function apply(tag, snapshot, plan) {
+    // Conferência sem novidade não apaga a possibilidade de desfazer a anterior.
+    const changed = plan.importadas.length > 0 || plan.ligadas > 0;
+
+    await financeData.commit(tag, {
+      ...plan.changes,
+      'banco/estado/ate': snapshot.to,
+      'banco/estado/iniciadoEm': plan.state.iniciadoEm || now().toISOString(),
+      'banco/estado/sincronizadoEm': now().toISOString(),
+      // Com a autorização renovada, o histórico anterior aponta para ids que não existem mais.
+      ...(plan.renovadas && !changed ? { [UNDO_PATH]: null } : {}),
+    }, changed ? {
+      ownerOf: ownersOf(plan.changes), undoInfo: { importadas: plan.importadas.map(({ id }) => id), ligadas: plan.ligadas }, undoPath: UNDO_PATH,
+    } : {});
   }
 
-  function connectedItemIds(data) {
-    return Object.entries(data?.itens || {}).filter(([, item]) => item).map(([id]) => id);
+  function unavailableMessage(snapshot) {
+    return [
+      ...new Set(snapshot.problems.map((problem) => problemText(snapshot.viaLink, problem))),
+      snapshot.viaLink ? 'Se conectou agora, espere alguns minutos e tente de novo.' : 'Abra o Meu Pluggy, confira a autorização e tente de novo.',
+    ].join('\n');
   }
 
-  // Meses anteriores sem histórico manual entram na primeira importação (até o limite
-  // configurado); onde o usuário já registrava à mão, vale o registro dele.
-  async function initialFrom(tag) {
-    const todayIso = today();
-    const maxDays = Math.min(Math.max(Number(settings.initialDays) || 90, 1), 365);
-    let start = `${todayIso.slice(0, 8)}01`;
+  function sumCents(expenses) {
+    return expenses.reduce((total, expense) => total + toCents(expense.value), 0);
+  }
 
-    for (let step = 0; step < 12; step += 1) {
-      const previous = `${addDays(start, -1).slice(0, 8)}01`;
+  function outsideLines(plan) {
+    const rows = [
+      ...plan.faturas.map((row) => [row, 'fatura do cartão']),
+      ...plan.transferencias.map((row) => [row, 'entre suas contas']),
+      ...plan.investimentos.map((row) => [row, row.flow === 'saida' ? 'guardado/investido' : 'resgate']),
+      ...plan.inteiras.map((row) => [row, 'já entra pelas parcelas']),
+      ...plan.faturasParceladas.map((row) => [row, 'fatura parcelada']),
+    ].sort(([a], [b]) => b.date.localeCompare(a.date));
 
-      if (dayDiff(todayIso, previous) > maxDays) {
-        break;
-      }
+    return rows.length ? [
+      '',
+      `🚫 *Fora da conta* (${plural(rows.length, 'movimentação', 'movimentações')}, não é gasto novo):`,
+      ...rows.slice(0, 4).map(([row, reason]) => `• ${shortDate(row.date)} · ${formatCents(row.cents)} · ${reason}`),
+      ...(rows.length > 4 ? [`• e mais ${rows.length - 4}`] : []),
+    ] : [];
+  }
 
-      const expenses = Object.values((await userData.readChild(tag, `gastos/${monthKeyOf(previous)}`)) || {});
+  function newLines(plan) {
+    const biggest = [...plan.importadas].sort((a, b) => b.value - a.value);
 
-      if (expenses.filter((expense) => expense && expense.origem !== 'banco').length >= MANUAL_HISTORY_MIN) {
-        break;
-      }
+    return biggest.length ? [
+      '',
+      `🆕 *${plural(biggest.length, 'compra nova', 'compras novas')}*: ${formatCents(sumCents(biggest))}`,
+      ...biggest.slice(0, LIST_LIMIT).map((expense) =>
+        `• ${shortDate(expense.date)} · ${expense.desc} · ${formatMoney(expense.value)} · ${expense.cat}`),
+      ...(biggest.length > LIST_LIMIT ? [`• e mais ${biggest.length - LIST_LIMIT}`] : []),
+    ] : [];
+  }
 
-      start = previous;
+  function installmentLine(plan) {
+    const ongoing = plan.parcelamentos.filter(({ last, total }) => last.parcela.num < total);
+    const monthly = ongoing.reduce((total, { last }) => total + toCents(last.valor), 0);
+
+    return ongoing.length
+      ? [`🔁 ${plural(ongoing.length, 'parcelamento em andamento', 'parcelamentos em andamento')}: ${formatCents(monthly)} por mês já reservados nos próximos meses.`]
+      : [];
+  }
+
+  function uncategorizedLine(plan) {
+    const count = plan.importadas.filter(({ cat }) => cat === 'Outros').length;
+
+    return count ? [`📂 ${plural(count, 'compra ficou', 'compras ficaram')} sem categoria. Para organizar: *organizar categorias*.`] : [];
+  }
+
+  function refundLine(plan) {
+    const loose = plan.estornos.filter(({ compra, lancamento }) => !compra && !lancamento);
+    const total = loose.reduce((sum, { row }) => sum + row.cents, 0);
+
+    return loose.length ? [`↩️ ${plural(loose.length, 'estorno', 'estornos')} de ${formatCents(total)} sem a compra correspondente no período.`] : [];
+  }
+
+  function previewMessage(snapshot, plan) {
+    const doubts = plan.duvidas.length;
+
+    return [
+      `🏦 *Conferi seus bancos* de ${shortDate(snapshot.from)} a ${shortDate(snapshot.to)}`,
+      ...bankWarnings(snapshot),
+      '',
+      ...(plan.conhecidas ? [`✅ ${plural(plan.conhecidas, 'compra já estava', 'compras já estavam')} no SalvaMoney.`] : []),
+      ...exactValues(plan.acertadas, 'pelo banco'),
+      ...installmentLine(plan),
+      ...refundLine(plan),
+      ...newLines(plan),
+      ...outsideLines(plan),
+      ...(doubts ? ['', `❓ ${plural(doubts, 'caso precisa', 'casos precisam')} da sua resposta.${plan.importadas.length ? ' Pergunto um por um depois.' : ''}`] : []),
+    ].filter((line, index, lines) => line || lines[index - 1]).join('\n');
+  }
+
+  // Nenhum gasto novo entra no orçamento antes do SIM, a não ser no modo automático.
+  async function preview(session, phone, days) {
+    const snapshot = await getSnapshot(session, phone, { days, fresh: true });
+
+    if (!snapshot.available) {
+      return unavailableMessage(snapshot);
     }
 
-    return start;
-  }
+    const tag = sessionTag(session);
+    const plan = await planFor(tag, snapshot);
+    const text = previewMessage(snapshot, plan);
+    const review = plan.duvidas.length > 0;
 
-  async function loadMonths(tag, months) {
-    const loaded = {};
+    if (!plan.importadas.length || plan.state.automatica) {
+      await apply(tag, snapshot, plan);
 
-    await Promise.all([...months].map(async (month) => {
-      const [gastos, entradas, index] = await Promise.all([
-        userData.readChild(tag, `gastos/${month}`),
-        userData.readChild(tag, `entradas/${month}`),
-        userData.readChild(tag, `bancos/transacoes/${month}`),
-      ]);
+      const ending = plan.importadas.length
+        ? '✅ Lancei as compras novas. Para voltar atrás: *desfazer conciliação*.'
+        : 'Tudo certo: nada novo para lançar.';
 
-      loaded[month] = { entradas: entradas || {}, gastos: gastos || {}, index: index || {} };
-    }));
-
-    return loaded;
-  }
-
-  // Lançamentos digitados pelo usuário ainda sem vínculo com o banco.
-  function manualPools(loaded) {
-    const linked = new Map();
-    const expenses = [];
-    const incomes = [];
-
-    Object.entries(loaded).forEach(([month, data]) => {
-      const typed = Object.entries(data.gastos)
-        .filter(([, expense]) => expense && expense.origem !== 'banco' && isoDay(expense.date))
-        .map(([id, expense]) => ({ ...expense, id }));
-
-      // Cobrança ainda pendente não saiu da conta: não concilia.
-      splitExpensesByPaymentStatus(typed).paidExpenses.forEach((expense) => {
-        if (expense.bancoTransacaoId) {
-          linked.set(String(expense.bancoTransacaoId), { id: expense.id, month });
-          return;
-        }
-
-        expenses.push({
-          // Numa divisão, o que saiu da conta foi o valor cheio, não só a parte do usuário.
-          cents: toCents(expense.valorBruto ?? expense.value),
-          date: isoDay(expense.date),
-          id: expense.id,
-          installment: Number(expense.parcelaTotal) > 1,
-          month,
-          used: false,
-        });
-      });
-
-      Object.entries(data.entradas).forEach(([id, entry]) => {
-        if (!entry || entry.origem === 'banco' || !isoDay(entry.data)) {
-          return;
-        }
-
-        if (entry.bancoTransacaoId) {
-          linked.set(String(entry.bancoTransacaoId), { id, month });
-          return;
-        }
-
-        incomes.push({ cents: toCents(entry.valor), date: isoDay(entry.data), id, month, used: false });
-      });
-    });
-
-    return { expenses, incomes, linked };
-  }
-
-  // Mesmo valor em data próxima: escolhe o mais perto, um para um.
-  function takeMatch(pool, item, reach) {
-    const cents = toCents(item.value);
-    let best = null;
-
-    pool.forEach((candidate) => {
-      if (candidate.used) {
-        return;
-      }
-
-      const distance = Math.abs(dayDiff(candidate.date, item.date));
-      const sameValue = candidate.cents === cents && distance <= reach;
-      // Parcela do cartão: a data da fatura não bate com a da compra, então vale o mês.
-      const sameInstallment = Boolean(item.installment) && candidate.installment &&
-        candidate.month === (item.month || monthKeyOf(item.date)) &&
-        Math.abs(candidate.cents - cents) <= INSTALLMENT_TOLERANCE_CENTS;
-
-      if ((sameValue || sameInstallment) && (!best || distance < best.distance)) {
-        best = { candidate, distance };
-      }
-    });
-
-    if (best) {
-      best.candidate.used = true;
+      return { message: [text, ...(review && !plan.importadas.length ? [] : ['', ending])].join('\n'), review };
     }
 
-    return best?.candidate || null;
-  }
-
-  function importedBankExpenses(loaded, { from } = {}) {
-    return Object.entries(loaded).flatMap(([month, data]) => Object.entries(data.gastos)
-      .filter(([id, expense]) => expense && expense.origem === 'banco' && id.startsWith(BANK_ID_PREFIX) &&
-        isoDay(expense.date) && (!from || isoDay(expense.date) >= from))
-      .map(([key, expense]) => ({
-        date: isoDay(expense.date),
-        description: expense.desc,
-        id: safeKey(expense.banco?.transacao) || key.slice(BANK_ID_PREFIX.length),
-        installment: Number(expense.banco?.parcelas) > 1,
-        isNew: false,
-        key,
-        month,
-        value: expense.value,
-      })));
-  }
-
-  // O registro do usuário fica; o do banco vira só um vínculo.
-  function linkExpense(writer, base, { item, month, twin }) {
-    const paths = {
-      [`${base}/gastos/${twin.month}/${twin.id}/bancoTransacaoId`]: item.id,
-      [`${base}/bancos/transacoes/${month}/${item.id}`]: { id: twin.id, m: twin.month, t: 'c' },
+    return {
+      message: `${text}\n\nResponda *SIM* para lançar as novas ou *NÃO* para deixar como está.`,
+      pending: { acao: 'conciliar', dias: days },
     };
-
-    if (!item.isNew) {
-      paths[`${base}/gastos/${month}/${item.key}`] = null;
-    }
-
-    writer.add(paths);
   }
 
-  // Importa as transações classificadas, conciliando com o que o usuário já registrou.
-  async function importTransactions(tag, { accounts, classified, connectedItems, profile, window }) {
-    const writer = createWriter();
-    const base = userPath(tag);
-    const months = new Set([monthKeyOf(window.from), monthKeyOf(today())]);
-    const result = emptyImport();
-    const fresh = classified.filter((item) => item.kind !== 'ignored');
+  async function confirm(session, phone, pending) {
+    const tag = sessionTag(session);
+    const snapshot = await getSnapshot(session, phone, { days: pending.dias || null });
 
-    classified.filter((item) => item.kind === 'ignored').forEach((item) => {
-      result.ignored += 1;
-
-      if (item.reason === 'pagamento_fatura' && item.accountType !== 'CREDIT') {
-        result.billPayments += 1;
-        result.billPaymentCents += toCents(item.value);
-      }
-    });
-    fresh.forEach((item) => {
-      const reach = item.kind === 'income' ? INCOME_RECONCILE_DAYS : EXPENSE_RECONCILE_DAYS;
-
-      [-reach, 0, reach].forEach((days) => months.add(monthKeyOf(addDays(item.date, days))));
-    });
-
-    const loaded = await loadMonths(tag, months);
-    const indexed = (id) => Object.values(loaded).some((month) => month.index[id]);
-    const customCategories = typeof getCustomCategories === 'function' ? await getCustomCategories(tag) : [];
-    const accountById = new Map(accounts.map((account) => [account.id, account]));
-    const manual = manualPools(loaded);
-    // Lançamentos de uma conexão antiga (banco desconectado e conectado de novo): o Pluggy
-    // gera ids novos, então o mesmo valor no mesmo dia é o mesmo lançamento, que passa a
-    // pertencer à conexão atual em vez de ser importado outra vez.
-    const orphan = (record) => record?.origem === 'banco' && record.banco?.item && !connectedItems.has(record.banco.item);
-    const orphanExpenses = Object.entries(loaded).flatMap(([month, data]) => Object.entries(data.gastos)
-      .filter(([, expense]) => orphan(expense) && isoDay(expense.date))
-      .map(([id, expense]) => ({ cents: toCents(expense.value), date: isoDay(expense.date), id, month, used: false })));
-    const orphanIncomes = Object.entries(loaded).flatMap(([month, data]) => Object.entries(data.entradas)
-      .filter(([, entry]) => orphan(entry) && isoDay(entry.data))
-      .map(([id, entry]) => ({ cents: toCents(entry.valor), date: isoDay(entry.data), id, month, used: false })));
-    // Gastos do banco: os novos desta rodada e os já importados dentro da janela.
-    const bankExpenses = [
-      ...fresh.filter((item) => item.kind === 'expense' && !indexed(item.id)).map((item) => ({ ...item, isNew: true })),
-      ...importedBankExpenses(loaded, { from: window.from }),
-    ].sort((a, b) => a.date.localeCompare(b.date));
-
-    bankExpenses.forEach((item) => {
-      const month = item.month || monthKeyOf(item.date);
-      const alreadyLinked = item.isNew ? manual.linked.get(item.id) : null;
-
-      if (alreadyLinked) {
-        // Vínculo gravado numa rodada anterior que não terminou: só completa o índice.
-        writer.add({ [`${base}/bancos/transacoes/${month}/${item.id}`]: { id: alreadyLinked.id, m: alreadyLinked.month, t: 'c' } });
-        return;
-      }
-
-      const account = accountById.get(item.accountId);
-      const source = {
-        conta: item.accountId,
-        item: account?.itemId || null,
-        ...(item.installment ? { parcelas: item.installments } : {}),
-        transacao: item.id,
-      };
-      const repeated = item.isNew ? takeMatch(orphanExpenses, { ...item, installment: false }, 0) : null;
-
-      if (repeated) {
-        writer.add({
-          [`${base}/gastos/${repeated.month}/${repeated.id}/banco`]: source,
-          [`${base}/bancos/transacoes/${month}/${item.id}`]: { id: repeated.id, m: repeated.month, t: 'g' },
-        });
-        result.repeated += 1;
-        return;
-      }
-
-      const twin = takeMatch(manual.expenses, { ...item, month }, EXPENSE_RECONCILE_DAYS);
-
-      if (twin) {
-        linkExpense(writer, base, { item, month, twin });
-        result.reconciled += 1;
-        return;
-      }
-
-      if (!item.isNew) {
-        return;
-      }
-
-      writer.add({
-        [`${base}/gastos/${month}/${BANK_ID_PREFIX}${item.id}`]: {
-          banco: source,
-          cat: categorizeExpense({
-            category: item.category,
-            categoryId: item.categoryId,
-            customCategories,
-            description: item.searchable || item.description,
-          }),
-          // Meio do dia da transação, e não a hora da importação.
-          createdAt: `${item.date}T12:00:00.000Z`,
-          date: item.date,
-          desc: item.description,
-          importadoEm: now().toISOString(),
-          origem: 'banco',
-          user: tag,
-          value: item.value,
-          viaBot: true,
-        },
-        [`${base}/bancos/transacoes/${month}/${item.id}`]: { t: 'g' },
-      });
-      result.expenses += 1;
-      result.expenseCents += toCents(item.value);
-    });
-
-    const typicalIncome = incomeInfo(profile || {}).media;
-    const salaryMonths = new Set(Object.entries(loaded)
-      .filter(([, data]) => Object.values(data.entradas).some((entry) => entry?.tipo === 'salario'))
-      .map(([month]) => month));
-
-    fresh.filter((item) => item.kind === 'income' && !indexed(item.id)).forEach((item) => {
-      const month = monthKeyOf(item.date);
-      const alreadyLinked = manual.linked.get(item.id);
-
-      if (alreadyLinked) {
-        writer.add({ [`${base}/bancos/transacoes/${month}/${item.id}`]: { id: alreadyLinked.id, m: alreadyLinked.month, t: 'c' } });
-        return;
-      }
-
-      const source = { conta: item.accountId, item: accountById.get(item.accountId)?.itemId || null, transacao: item.id };
-      const repeated = takeMatch(orphanIncomes, item, 0);
-
-      if (repeated) {
-        writer.add({
-          [`${base}/entradas/${repeated.month}/${repeated.id}/banco`]: source,
-          [`${base}/bancos/transacoes/${month}/${item.id}`]: { id: repeated.id, m: repeated.month, t: 'e' },
-        });
-        result.repeated += 1;
-        return;
-      }
-
-      const twin = takeMatch(manual.incomes, item, INCOME_RECONCILE_DAYS);
-
-      if (twin) {
-        writer.add({
-          [`${base}/entradas/${twin.month}/${twin.id}/bancoTransacaoId`]: item.id,
-          [`${base}/bancos/transacoes/${month}/${item.id}`]: { id: twin.id, m: twin.month, t: 'c' },
-        });
-        result.reconciled += 1;
-        return;
-      }
-
-      // Sem a palavra "salário" no extrato: vale o valor parecido com a renda informada,
-      // no máximo uma vez por mês.
-      const nearIncome = Boolean(typicalIncome) && item.value >= SALARY_MIN && !salaryMonths.has(month) &&
-        Math.abs(item.value - typicalIncome) / typicalIncome <= SALARY_TOLERANCE;
-      const salary = item.salary || nearIncome;
-
-      writer.add({
-        [`${base}/entradas/${month}/${BANK_ID_PREFIX}${item.id}`]: {
-          banco: source,
-          createdAt: `${item.date}T12:00:00.000Z`,
-          data: item.date,
-          origem: 'banco',
-          rotulo: salary ? (item.salaryLabel || 'salário') : item.description.slice(0, 40).toLowerCase(),
-          tipo: salary ? 'salario' : 'outros',
-          valor: item.value,
-        },
-        [`${base}/bancos/transacoes/${month}/${item.id}`]: { t: 'e' },
-      });
-      result.incomes += 1;
-      result.incomeCents += toCents(item.value);
-
-      if (salary) {
-        salaryMonths.add(month);
-        result.salaries.push({ data: item.date, provavel: !item.salary, valor: item.value });
-      }
-    });
-
-    await writer.flush();
-
-    return result;
-  }
-
-  // Depois que o usuário digita um gasto: se ele já veio do banco, junta os dois.
-  // Não consulta o Pluggy; usa só o que já foi importado.
-  async function reconcileManual(tag) {
-    const todayIso = today();
-    const months = new Set([monthKeyOf(todayIso), monthKeyOf(addDays(todayIso, -31))]);
-    const loaded = await loadMonths(tag, months);
-    const bankExpenses = importedBankExpenses(loaded).sort((a, b) => a.date.localeCompare(b.date));
-
-    if (!bankExpenses.length) {
-      return [];
+    if (!snapshot?.available) {
+      return hasOwnerSetup(session, phone) ? UNAVAILABLE : LINK_UNAVAILABLE;
     }
 
-    const manual = manualPools(loaded);
-    const writer = createWriter();
-    const base = userPath(tag);
-    const merged = [];
+    // Refaz a conta com o que está gravado agora: algo pode ter sido lançado desde a prévia.
+    const plan = await planFor(tag, snapshot);
 
-    bankExpenses.forEach((item) => {
-      const twin = takeMatch(manual.expenses, item, EXPENSE_RECONCILE_DAYS);
+    await apply(tag, snapshot, plan);
 
-      if (twin) {
-        linkExpense(writer, base, { item, month: item.month, twin });
-        merged.push({ date: item.date, description: item.description, value: item.value });
-      }
-    });
-
-    await writer.flush();
-
-    return merged;
+    return {
+      message: [
+        `✅ Pronto! Lancei ${plural(plan.importadas.length, 'compra', 'compras')} (${formatCents(sumCents(plan.importadas))}) e liguei ${plan.ligadas} que você já tinha anotado.`,
+        ...installmentLine(plan),
+        ...uncategorizedLine(plan),
+        'Para voltar atrás: *desfazer conciliação*.',
+        ...(plan.state.automatica ? [] : ['Quer que eu faça isso sozinho antes do fechamento? Envie *ativar conciliação automática*.']),
+      ].join('\n'),
+      review: plan.duvidas.length > 0,
+    };
   }
 
-  async function runSync(tag, itemId) {
-    const id = safeKey(itemId);
-    const data = await bankData(tag);
-    const stored = id ? data.itens?.[id] : null;
-
-    if (!stored) {
-      return { state: 'unknown' };
+  // Usado pelo fechamento e pelo saldo livre: só lança para quem ligou o modo automático.
+  async function refresh(session, phone) {
+    if (!await isConnected(session, phone)) {
+      return null;
     }
-
-    const base = userPath(tag);
-    const timestamp = now().toISOString();
-    const storedName = stored.conector?.nome || 'Banco';
-    let item;
 
     try {
-      item = await pluggyClient.getItem(id);
-    } catch (err) {
-      if (err.code === 'not_found') {
-        await update(ref(db), {
-          [`${base}/bancos/itens/${id}/atualizadoEm`]: timestamp,
-          [`${base}/bancos/itens/${id}/status`]: 'REMOVIDO',
-        });
+      const tag = sessionTag(session);
+      const snapshot = await getSnapshot(session, phone);
 
-        return { connectorName: storedName, previousStatus: stored.status || null, state: 'removed', status: 'REMOVIDO' };
+      if (!snapshot.available) {
+        return { snapshot };
       }
 
-      throw err;
-    }
+      const plan = await planFor(tag, snapshot);
 
-    // A conexão precisa ter sido criada com o token emitido para este usuário.
-    if (!ownsItem(tag, item)) {
-      logger.warn?.('[banco] conexão recusada: não pertence ao usuário.');
-
-      // Fica visível para a pessoa em vez de parecer "atualizando" para sempre.
-      await update(ref(db), {
-        [`${base}/bancos/itens/${id}/atualizadoEm`]: timestamp,
-        [`${base}/bancos/itens/${id}/avisar`]: null,
-        [`${base}/bancos/itens/${id}/avisarDesde`]: null,
-        [`${base}/bancos/itens/${id}/status`]: UNVERIFIED_STATUS,
-      });
-
-      return { connectorName: storedName, previousStatus: stored.status || null, state: 'forbidden', status: UNVERIFIED_STATUS };
-    }
-
-    const status = String(item.status || '');
-    const connectorName = String(item.connector?.name || storedName).slice(0, 60);
-    const multipath = {
-      [`${base}/bancos/itens/${id}/atualizadoEm`]: timestamp,
-      [`${base}/bancos/itens/${id}/conector`]: { id: item.connector?.id ?? null, nome: connectorName },
-      [`${base}/bancos/itens/${id}/consentimentoExpiraEm`]: item.consentExpiresAt ? new Date(item.consentExpiresAt).toISOString() : null,
-      [`${base}/bancos/itens/${id}/dadosAtualizadosEm`]: item.lastUpdatedAt ? new Date(item.lastUpdatedAt).toISOString() : null,
-      [`${base}/bancos/itens/${id}/erro`]: item.error?.code ? String(item.error.code).slice(0, 60) : null,
-      [`${base}/bancos/itens/${id}/status`]: status,
-    };
-    const common = {
-      // "avisar" fica marcado quando o usuário pediu a conexão ou uma atualização.
-      announce: stored.avisar === true,
-      announceSince: stored.avisar === true ? stored.avisarDesde || null : null,
-      connectorName,
-      first: !stored.importadoDesde,
-      previousStatus: stored.status || null,
-      status,
-    };
-
-    if (!READY_STATUS.has(status)) {
-      await update(ref(db), multipath);
-
-      return { ...common, state: NEEDS_USER_STATUS.has(status) ? 'needs_user' : 'waiting' };
-    }
-
-    const accounts = (await pluggyClient.listAccounts(id))
-      .map((account) => ({ ...account, id: safeKey(account.id), itemId: id }))
-      .filter((account) => account.id);
-    const currentIds = new Set(accounts.map((account) => account.id));
-
-    accounts.forEach((account) => {
-      multipath[`${base}/bancos/contas/${account.id}`] = accountSummary(account, { now: now() });
-    });
-    // Contas que o banco deixou de informar para esta conexão saem da lista.
-    Object.entries(data.contas || {}).forEach(([accountId, account]) => {
-      if (account?.itemId === id && !currentIds.has(accountId)) {
-        multipath[`${base}/bancos/contas/${accountId}`] = null;
-      }
-    });
-
-    const importedFrom = stored.importadoDesde || await initialFrom(tag);
-    const todayIso = today();
-    const lastDay = isoDay(stored.sincronizadoAte);
-    const from = lastDay && addDays(lastDay, -OVERLAP_DAYS) > importedFrom ? addDays(lastDay, -OVERLAP_DAYS) : importedFrom;
-    const window = { from, to: addDays(todayIso, 1) };
-    const importEnabled = settings.importExpenses !== false && data.preferencias?.importarLancamentos !== false;
-    let imported = emptyImport();
-
-    if (importEnabled) {
-      const classified = [];
-
-      for (const account of accounts) {
-        const transactions = await pluggyClient.listTransactions(account.id, window);
-
-        transactions.forEach((transaction) => {
-          classified.push({
-            ...classifyTransaction(transaction, account, { toLocalIso: (date) => dateUtils.todayIso(date) }),
-            accountType: account.type,
-          });
-        });
+      if (plan.state.automatica) {
+        await apply(tag, snapshot, plan);
+      } else {
+        // Nada é lançado, mas as dúvidas já podem ser respondidas na revisão.
+        await financeData.commit(tag, Object.fromEntries(
+          Object.entries(plan.changes).filter(([path]) => path.startsWith('revisao/pendentes/'))));
       }
 
-      imported = await importTransactions(tag, {
-        accounts,
-        classified: classified.filter((entry) => !entry.date || (entry.date >= window.from && entry.date <= window.to)),
-        connectedItems: new Set(connectedItemIds(data)),
-        profile: await userData.readChild(tag, 'perfilFinanceiro'),
-        window,
-      });
+      return { applied: Boolean(plan.state.automatica), plan, snapshot };
+    } catch {
+      logger.error?.('[banco] falha ao atualizar movimentações.');
+      return { failed: true };
+    }
+  }
+
+  // Pagamento de fatura que o banco já mostrou. Só consulta: não lança nada.
+  async function findBillPayment(session, phone, payment) {
+    const snapshot = await getSnapshot(session, phone).catch(() => null);
+
+    if (!snapshot?.available) {
+      return null;
     }
 
-    let investments = null;
+    const { natureFor } = await rules.load(sessionTag(session));
+
+    return classifyMovements(snapshot.rows, snapshot.bills, (row) => natureFor(row.description))
+      .find((row) => isSameBillPayment(row, payment)) || null;
+  }
+
+  function sumRows(rows) {
+    return rows.reduce((total, row) => total + row.cents, 0);
+  }
+
+  // Total do mês sem contar duas vezes: fatura paga e transferência própria ficam de fora.
+  async function summary(session, phone) {
+    const snapshot = await getSnapshot(session, phone);
+
+    if (!snapshot.available) {
+      return unavailableMessage(snapshot);
+    }
+
+    const { natureFor } = await rules.load(sessionTag(session));
+    const start = `${today().slice(0, 7)}-01`;
+    const rows = classifyMovements(snapshot.rows, snapshot.bills, (row) => natureFor(row.description))
+      .filter((row) => row.date >= start && row.flow === 'saida');
+    const spending = rows.filter((row) => row.tipo === TIPOS.GASTO);
+    const outside = [
+      ['fatura do cartão', TIPOS.FATURA], ['entre suas contas', TIPOS.PROPRIA],
+      ['guardado ou investido', TIPOS.INVESTIMENTO], ['fatura parcelada', TIPOS.FATURA_PARCELADA],
+    ].map(([label, tipo]) => [label, sumRows(rows.filter((row) => row.tipo === tipo))]).filter(([, cents]) => cents);
+
+    return [
+      `🏦 *Seu mês no banco* até ${shortDate(snapshot.to)}`,
+      ...bankWarnings(snapshot),
+      '',
+      ...snapshot.accounts.map((account) => {
+        const mine = spending.filter((row) => row.account === account.key);
+
+        return `${account.kind === 'CREDIT' ? '💳' : '🏦'} ${account.name}: ${formatCents(sumRows(mine))} em ${plural(mine.length, 'gasto', 'gastos')}`;
+      }),
+      `*Total gasto: ${formatCents(sumRows(spending))}*`,
+      ...(outside.length ? ['', `🚫 Fora da conta: ${outside.map(([label, cents]) => `${label} ${formatCents(cents)}`).join(', ')}.`] : []),
+      '',
+      'Para lançar no SalvaMoney o que ainda falta, envie *conciliar banco*.',
+    ].join('\n');
+  }
+
+  async function setAuto(session, enabled) {
+    await financeData.note(sessionTag(session), { 'banco/estado/automatica': enabled });
+
+    return enabled
+      ? [
+        '🔄 Conciliação automática ligada.',
+        'Antes de cada fechamento eu confiro o banco, lanço as compras novas e separo o que for duvidoso para você decidir.',
+        'Para desligar: *desativar conciliação automática*.',
+      ].join('\n')
+      : 'Conciliação automática desligada. Quando quiser conferir, envie *conciliar banco*.';
+  }
+
+  async function undo(session) {
+    const tag = sessionTag(session);
+    const record = await financeData.undo(tag, UNDO_PATH);
+
+    if (!record) {
+      return 'Não há conciliação recente para desfazer.';
+    }
+
+    const removed = Object.values(record.importadas || {}).filter((id) => record.apagados.includes(id)).length;
+    const { automatica } = (await financeData.read(tag, 'banco/estado')) || {};
+
+    if (automatica) {
+      await financeData.commit(tag, { 'banco/estado/automatica': false });
+    }
+
+    return [
+      removed
+        ? `↩️ Desfiz a última conciliação: ${plural(removed, 'compra saiu', 'compras saíram')} do SalvaMoney. O que você anotou à mão continua lá.`
+        : '↩️ Desfiz a última conciliação. O que você anotou voltou a ficar como antes.',
+      ...(automatica ? ['Desliguei também a conciliação automática para ela não lançar tudo de novo.'] : []),
+    ].join('\n');
+  }
+
+  async function process(session, phone, text) {
+    const command = parseSyncCommand(text);
+
+    if (!command) {
+      return null;
+    }
+
+    if (!await isConnected(session, phone)) {
+      return notConnected;
+    }
 
     try {
-      investments = await pluggyClient.listInvestments(id);
-    } catch (_) {
-      // Produto opcional: nem toda conexão informa investimentos.
-      investments = null;
-    }
-
-    if (investments) {
-      const investmentIds = new Set();
-
-      investments.forEach((investment) => {
-        const investmentId = safeKey(investment.id);
-
-        if (investmentId) {
-          investmentIds.add(investmentId);
-          multipath[`${base}/bancos/investimentos/${investmentId}`] = investmentSummary({ ...investment, itemId: id }, { now: now() });
-        }
-      });
-      Object.entries(data.investimentos || {}).forEach(([investmentId, investment]) => {
-        if (investment?.itemId === id && !investmentIds.has(investmentId)) {
-          multipath[`${base}/bancos/investimentos/${investmentId}`] = null;
-        }
-      });
-    }
-
-    multipath[`${base}/bancos/itens/${id}/avisar`] = null;
-    multipath[`${base}/bancos/itens/${id}/avisarDesde`] = null;
-    multipath[`${base}/bancos/itens/${id}/importadoDesde`] = importedFrom;
-    multipath[`${base}/bancos/itens/${id}/sincronizadoAte`] = todayIso;
-    multipath[`${base}/bancos/itens/${id}/ultimaSincronizacao`] = timestamp;
-    await update(ref(db), multipath);
-
-    return {
-      ...common,
-      accounts: accounts.map((account) => accountSummary(account, { now: now() })),
-      importEnabled,
-      imported,
-      importedFrom,
-      investments: investments ? investments.length : 0,
-      state: 'ok',
-    };
-  }
-
-  // A conexão só vale se foi criada com o token emitido para este usuário.
-  function ownsItem(tag, item) {
-    if (!config?.appSecret || !item) {
-      return false;
-    }
-
-    if (item.clientUserId) {
-      // O segredo anterior continua valendo durante a troca (APP_SECRET_OLD).
-      return [config.appSecret, config.appSecretOld]
-        .filter(Boolean)
-        .some((secret) => item.clientUserId === opaqueUserId(tag, secret));
-    }
-
-    return settings.allowItemsWithoutUser === true;
-  }
-
-  // Junta o resultado de duas rodadas seguidas da mesma conexão.
-  function mergeResults(previous, current) {
-    if (!previous) {
-      return current;
-    }
-
-    if (current.state !== 'ok') {
-      return previous;
-    }
-
-    const imported = { ...current.imported };
-
-    ['expenseCents', 'expenses', 'incomeCents', 'incomes', 'reconciled', 'repeated'].forEach((field) => {
-      imported[field] = previous.imported[field] + current.imported[field];
-    });
-    imported.salaries = [...previous.imported.salaries, ...current.imported.salaries];
-
-    return {
-      ...current,
-      announce: previous.announce || current.announce,
-      announceSince: previous.announceSince || current.announceSince,
-      first: previous.first,
-      imported,
-      previousStatus: previous.previousStatus,
-    };
-  }
-
-  // Uma sincronização por conexão de cada vez. Pedido que chega no meio faz rodar de novo
-  // ao final, para pegar o que mudou enquanto a primeira estava em andamento. Quem chegou
-  // no meio recebe o mesmo resultado marcado como "joined": só quem iniciou avisa o usuário.
-  async function syncItem(tag, itemId, { direct = false } = {}) {
-    const key = `${tag}:${itemId}`;
-    const current = running.get(key);
-
-    if (current) {
-      current.again = true;
-      current.direct = current.direct || direct === true;
-
-      return { ...(await current.promise), joined: true };
-    }
-
-    const entry = { again: false, direct: direct === true, promise: null };
-
-    entry.promise = (async () => {
-      try {
-        let merged = null;
-
-        for (let round = 0; round < MAX_SYNC_ROUNDS; round += 1) {
-          entry.again = false;
-
-          const result = await runSync(tag, itemId);
-
-          merged = mergeResults(merged, result);
-
-          if (!entry.again || result.state !== 'ok') {
-            break;
-          }
-        }
-
-        return { ...merged, direct: entry.direct };
-      } finally {
-        running.delete(key);
+      if (command.action === 'undo') {
+        return await undo(session);
       }
-    })();
-    running.set(key, entry);
 
-    return await entry.promise;
-  }
-
-  // Transações apagadas no banco (webhook transactions/deleted).
-  async function removeTransactions(tag, transactionIds = []) {
-    const ids = new Set((Array.isArray(transactionIds) ? transactionIds : []).map((id) => safeKey(id)).filter(Boolean));
-
-    if (!ids.size) {
-      return 0;
-    }
-
-    const base = userPath(tag);
-    const index = (await userData.readChild(tag, 'bancos/transacoes')) || {};
-    const multipath = {};
-    let removed = 0;
-
-    Object.entries(index).forEach(([month, entries]) => {
-      Object.entries(entries || {}).forEach(([id, entry]) => {
-        if (!ids.has(id) || !entry || entry.t === 'x') {
-          return;
-        }
-
-        // Lançamento herdado de uma conexão anterior guarda o próprio id e mês no índice.
-        const recordId = safeKey(entry.id) || `${BANK_ID_PREFIX}${id}`;
-        const recordMonth = /^\d{4}_\d{1,2}$/.test(String(entry.m || '')) ? entry.m : month;
-
-        if (entry.t === 'g') {
-          multipath[`${base}/gastos/${recordMonth}/${recordId}`] = null;
-        } else if (entry.t === 'e') {
-          multipath[`${base}/entradas/${recordMonth}/${recordId}`] = null;
-        }
-
-        // O índice fica: uma transação apagada não volta a ser importada.
-        multipath[`${base}/bancos/transacoes/${month}/${id}`] = { t: 'x' };
-        removed += 1;
-      });
-    });
-
-    if (removed) {
-      await update(ref(db), multipath);
-    }
-
-    return removed;
-  }
-
-  // Apaga os dados de uma conexão. Com keepHistory, gastos e entradas já importados ficam.
-  async function removeItemData(tag, itemId, { keepHistory = true } = {}) {
-    const id = safeKey(itemId);
-
-    if (!id) {
-      return { removed: 0 };
-    }
-
-    const base = userPath(tag);
-    const data = await bankData(tag);
-    const writer = createWriter();
-    const accountIds = new Set();
-    let removed = 0;
-
-    writer.add({ [`${base}/bancos/itens/${id}`]: null, [`pluggyItems/${id}`]: null });
-    Object.entries(data.contas || {}).forEach(([accountId, account]) => {
-      if (account?.itemId === id) {
-        accountIds.add(accountId);
-        writer.add({ [`${base}/bancos/contas/${accountId}`]: null });
+      if (command.action === 'summary') {
+        return await summary(session, phone);
       }
-    });
-    Object.entries(data.investimentos || {}).forEach(([investmentId, investment]) => {
-      if (investment?.itemId === id) {
-        writer.add({ [`${base}/bancos/investimentos/${investmentId}`]: null });
+
+      if (command.action !== 'sync') {
+        return await setAuto(session, command.action === 'auto_on');
       }
-    });
 
-    if (!keepHistory) {
-      const [gastos, entradas] = await Promise.all([userData.readChild(tag, 'gastos'), userData.readChild(tag, 'entradas')]);
-      const fromItem = (record) => record?.origem === 'banco' && (record.banco?.item === id || accountIds.has(record.banco?.conta));
-
-      Object.entries(gastos || {}).forEach(([month, items]) => {
-        Object.entries(items || {}).forEach(([expenseId, expense]) => {
-          if (fromItem(expense)) {
-            writer.add({ [`${base}/gastos/${month}/${expenseId}`]: null });
-            removed += 1;
-          }
-        });
-      });
-      Object.entries(entradas || {}).forEach(([month, items]) => {
-        Object.entries(items || {}).forEach(([entryId, entry]) => {
-          if (fromItem(entry)) {
-            writer.add({ [`${base}/entradas/${month}/${entryId}`]: null });
-            removed += 1;
-          }
-        });
-      });
+      return await preview(session, phone, command.days);
+    } catch {
+      logger.error?.('[banco] falha na conciliação.');
+      return hasOwnerSetup(session, phone) ? UNAVAILABLE : LINK_UNAVAILABLE;
     }
-
-    await writer.flush();
-
-    return { removed };
   }
 
-  return {
-    bankData,
-    connectedItemIds,
-    ownsItem,
-    reconcileManual,
-    removeItemData,
-    removeTransactions,
-    syncItem,
-    userId,
-  };
+  return { confirm, findBillPayment, getSnapshot, hasOwnerSetup, process, refresh };
 }
 
 module.exports = {
-  BANK_ID_PREFIX,
-  NEEDS_USER_STATUS,
-  UNVERIFIED_STATUS,
-  READY_STATUS,
-  addDays,
+  bankWarnings,
   createBankSyncService,
-  dayDiff,
-  opaqueUserId,
+  exactValues,
+  parseSyncCommand,
 };
