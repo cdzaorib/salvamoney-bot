@@ -8,10 +8,13 @@ const { ANY_BILL } = require('./bill-payment');
 const { invoiceOf } = require('./card-bill-name');
 const { parseIso } = require('./card-cycle');
 const { HABITS, detectarCategoria, isHabitName } = require('./categories');
+const { chargesIn } = require('./charge-list');
+const { isOpen } = require('./charge-state');
 const { fixedCommand } = require('./command-builder');
 const { MONTH_NAMES } = require('./date-text');
 const { formatDateBr, formatShort, normalizedCommand, plainValue, toCents } = require('./finance-utils');
 const { afterBill, fitOf, moneyLine, paidCommand, untilText } = require('./free-balance-service');
+const { normalizeNickname } = require('./friend-matcher');
 const { parseAmountAnswer } = require('./goals');
 const { billLine, billQuestion } = require('./monthly-bills');
 const { NODE, firstDay, payOneOffs, readOneOffs } = require('./one-off-bill');
@@ -465,6 +468,22 @@ function createUpcomingBills({ balances, canCharge = false, dateUtils, financeDa
     });
   }
 
+  // "Lembrar Carlos", com cobrança aberta para o Carlos, é o lembrete da cobrança dele, e não o de uma conta:
+  // quem responde é o serviço de cobranças.
+  async function isChargeReminder(session, value) {
+    const [, number, name] = normalizedCommand(value).match(/^lembrar (?:(?:a )?cobranca (\d{1,3})|(?:o |a )?(\D+))$/) || [];
+
+    if (!canCharge || (!number && !name)) {
+      return false;
+    }
+
+    const [friends, sent] = await financeData.readAll(sessionTag(session), ['amigos', 'cobrancasEnviadas']);
+    const open = chargesIn(sent).filter((charge) => isOpen(charge, today()));
+    const tag = Object.keys(friends || {}).find((key) => friends[key]?.apelido && normalizeNickname(friends[key].apelido) === normalizeNickname(name || ''));
+
+    return number ? open.length > 0 : open.some((charge) => String(charge.tagDestino) === tag);
+  }
+
   // A conta que chegou, o lembrete e a dívida com alguém.
   async function talk(session, phone, value) {
     if (String(value || '').length > MAX_LENGTH || String(value).includes('\n')) {
@@ -475,6 +494,10 @@ function createUpcomingBills({ balances, canCharge = false, dateUtils, financeDa
 
     if (bill) {
       return arrived(bill);
+    }
+
+    if (reminder && await isChargeReminder(session, value)) {
+      return null;
     }
 
     return reminder ? await remind(session, phone, reminder) : owed && await debt(session, phone, owed);

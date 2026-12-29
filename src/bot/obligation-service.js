@@ -28,7 +28,7 @@ const {
   toCents,
 } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
-const { sessionTag, userPath } = require('./user-data');
+const { hasOpenQuestion, sessionTag, userPath } = require('./user-data');
 
 const REMINDER_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const MONEY = '(?:r\\$\\s*)?\\d{1,3}(?:\\.\\d{3})*(?:,\\d{1,2})?|(?:r\\$\\s*)?\\d+(?:[.,]\\d{1,2})?';
@@ -132,7 +132,17 @@ function parseObligationCommand(text) {
   match = command.match(/^(?:cobrar novamente|lembrar|cobrar de novo|reenviar lembrete)\s+(?:o\s+|a\s+|para\s+)?(.+)$/);
 
   if (match) {
-    return { action: 'remind', index: parseIndex(match[1]), name: parseIndex(match[1]) ? null : match[1] };
+    const index = parseIndex(match[1]);
+
+    // "Lembrar Carlos" também pode ser um pedido sobre uma conta: sem cobrança aberta para ele, a frase segue adiante.
+    return { action: 'remind', index, name: index ? null : match[1], ...(!index && /^lembrar\b/.test(command) ? { soft: true } : {}) };
+  }
+
+  // "Cobrar o Carlos de novo" e "cobrar Carlos", sem valor: havendo cobrança aberta para ele, é o lembrete dela.
+  match = command.match(/^cobrar\s+(?:o\s+|a\s+)?(\D+?)(?:\s+(?:de novo|novamente|outra vez|mais uma vez))?$/);
+
+  if (match) {
+    return { action: 'remind', index: null, name: match[1], soft: true };
   }
 
   if (/^silenciar\s+lembretes?\b/.test(command)) {
@@ -172,16 +182,28 @@ function parseObligationCommand(text) {
     return { action: 'refuse', index: match[2] ? Number(match[2]) : null, reason: parseReason(original) };
   }
 
-  match = command.match(/^contestar(?:\s+(?:a\s+)?cobranca\s+(\d{1,3}))?\b/);
+  // Respostas do jeito que a pessoa fala, sem o número (`natural`): só valem quando dá para saber de qual
+  // cobrança ela fala. Em qualquer outro caso a frase segue para o resto do bot.
+  if (/^(?:(?:ok|sim|ta bom|tudo bem)[, ]+)?(?:eu )?aceito(?: sim)?$|^aceitar$/.test(command)) {
+    return { action: 'accept', index: null, natural: true };
+  }
+
+  if (/^(?:(?:eu )?(?:recuso|nao aceito)|recusar)(?=$|\s+(?:motivo|porque|pois)\b)/.test(command)) {
+    return { action: 'refuse', index: null, natural: true, reason: parseReason(original) };
+  }
+
+  // "Contesto, era 50" é o mesmo pedido de "contestar valor 50". Sem cobrança para contestar, segue adiante (`soft`).
+  match = command.match(/^contest(ar|o)\b,?(?:\s+(?:a\s+)?cobranca\s+(\d{1,3}))?/);
 
   if (match) {
     const suggested = command.match(new RegExp(`\\b(?:valor|sugiro|sugestao|seria|era)\\s*(?:de\\s*)?(${MONEY})`));
 
     return {
       action: 'contest',
-      index: match[1] ? Number(match[1]) : null,
+      index: match[2] ? Number(match[2]) : null,
       reason: parseReason(original),
       suggested: suggested ? parsePositiveMoney(suggested[1]) : null,
+      ...(match[1] === 'o' ? { soft: true } : {}),
     };
   }
 
@@ -226,6 +248,21 @@ function parseObligationCommand(text) {
       name: match[1].replace(/^(o|a)\s+/, ''),
       raw: original,
     };
+  }
+
+  // Quem cobrou responde ao aviso de pagamento: "recebi sim", "chegou", "não chegou", "o Carlos pagou".
+  if (/^(?:(?:sim|ja)[, ]+)?(?:recebi sim|(?:chegou|caiu)(?: sim| aqui)?)$|^sim[, ]+recebi$|^(?:o )?(?:pix|pagamento|dinheiro) (?:ja )?(?:chegou|caiu)$|^(?:ja )?(?:chegou|caiu) o (?:pix|pagamento|dinheiro)$/.test(command)) {
+    return { action: 'confirm_receipt', amount: null, index: null, name: null, natural: true, raw: original };
+  }
+
+  if (/^(?:ainda )?nao (?:chegou|caiu)(?: nada| ainda)?$|^(?:o )?(?:pix|pagamento|dinheiro) (?:ainda )?nao (?:chegou|caiu)$|^(?:ainda )?nao (?:chegou|caiu) o (?:pix|pagamento|dinheiro)$/.test(command)) {
+    return { action: 'deny_receipt', index: null, natural: true };
+  }
+
+  match = command.match(/^(?:o |a )?(\D+?) (?:ja )?pagou$/);
+
+  if (match) {
+    return { action: 'confirm_receipt', amount: null, index: null, name: match[1], natural: true, raw: original };
   }
 
   return null;
@@ -686,7 +723,28 @@ function createObligationService({
     return normalizedCommand(`${chargeTitle(charge)} ${counterpartName(charge, role, nicknames)}`).includes(wanted);
   }
 
-  // `commandFor` diz o comando de cada linha quando há mais de uma cobrança para escolher.
+  // O amigo que a pessoa chama por esse nome ("Carlos", "o Carlos").
+  async function friendNamed(tag, name) {
+    const friends = friendService ? await friendService.listFriends(tag) : [];
+    const normalized = normalizeNickname(name);
+    const withoutArticle = normalized.replace(/^(o|a)\s+/, '');
+
+    return friends.find((item) => item.apelido && [normalized, withoutArticle].includes(normalizeNickname(item.apelido))) || null;
+  }
+
+  // Entre várias cobranças possíveis, vale a do aviso mais recente (até dois dias), se ela for uma delas.
+  async function pointedBy(tag, candidates) {
+    if (candidates.length < 2) {
+      return candidates[0] || null;
+    }
+
+    const note = await numbers.latest(tag);
+
+    return (note && candidates.find(({ charge }) => charge.id === note.id)) || null;
+  }
+
+  // `commandFor` diz o comando de cada linha quando há mais de uma cobrança para escolher. Com `command.byNotice`,
+  // a resposta sem número ("paguei") vale para a cobrança do último aviso.
   async function selectEntry(tag, command, role, filter = () => true, commandFor = null) {
     const all = await numberedOpen(tag);
     const entries = all.filter((entry) => entry.role === role && filter(entry));
@@ -714,11 +772,7 @@ function createObligationService({
     let candidates = entries;
 
     if (command.name) {
-      const friends = friendService ? await friendService.listFriends(tag) : [];
-      const normalized = normalizeNickname(command.name);
-      const withoutArticle = normalized.replace(/^(o|a)\s+/, '');
-      const friend = friends.find((item) => item.apelido &&
-        [normalized, withoutArticle].includes(normalizeNickname(item.apelido)));
+      const friend = await friendNamed(tag, command.name);
 
       if (!friend) {
         return { none: true, unknownName: true };
@@ -739,6 +793,12 @@ function createObligationService({
 
     if (!candidates.length) {
       return { error: null, none: true };
+    }
+
+    const pointed = command.byNotice ? await pointedBy(tag, candidates) : null;
+
+    if (pointed) {
+      return { entry: pointed };
     }
 
     const nicknames = await nicknameMap(tag);
@@ -765,13 +825,18 @@ function createObligationService({
     return !hasValue || Boolean(command.name) || toCents(command.amount) <= saldoCents(charge);
   }
 
+  // "Paguei" e "recebi", sem número, nome ou valor.
+  function isBare(command) {
+    return !command.index && !command.name && !command.amount && !command.chargeId;
+  }
+
   // ─── AÇÕES DO DEVEDOR ──────────────────────────────────
   async function informPayment(session, rawCommand) {
     const tag = sessionTag(session);
     const command = await resolveAmbiguousNumber(tag, rawCommand);
     const hasValue = saysValue(command, rawCommand);
-    const selection = await selectEntry(tag, command, 'devedor', ({ charge, estado }) => (isPayable(charge, today()) || estado === ESTADOS.INFORMADO) &&
-      mayBeAbout(command, charge, hasValue));
+    const selection = await selectEntry(tag, { ...command, byNotice: isBare(command) }, 'devedor',
+      ({ charge, estado }) => (isPayable(charge, today()) || estado === ESTADOS.INFORMADO) && mayBeAbout(command, charge, hasValue));
 
     if (selection.unknownName) {
       return null;
@@ -857,11 +922,11 @@ function createObligationService({
 
   async function withSelectedReceived(session, command, allowedStates, handler, verb) {
     const tag = sessionTag(session);
-    const selection = await selectEntry(tag, command, 'devedor', ({ estado }) => allowedStates.includes(estado),
+    const selection = await selectEntry(tag, { ...command, byNotice: Boolean(command.soft) }, 'devedor', ({ estado }) => allowedStates.includes(estado),
       (index) => `${verb} cobrança ${index}`);
 
     if (selection.none) {
-      return 'Não encontrei essa cobrança entre as que você deve. Veja: cobranças';
+      return command.soft ? null : 'Não encontrei essa cobrança entre as que você deve. Veja: cobranças';
     }
 
     if (selection.error) {
@@ -983,8 +1048,8 @@ function createObligationService({
     const tag = sessionTag(session);
     const command = await resolveAmbiguousNumber(tag, rawCommand);
     const hasValue = saysValue(command, rawCommand);
-    const selection = await selectEntry(tag, command, 'credor', ({ charge, estado }) => (estado === ESTADOS.INFORMADO || isPayable(charge, today())) &&
-      mayBeAbout(command, charge, hasValue));
+    const selection = await selectEntry(tag, { ...command, byNotice: isBare(command) }, 'credor',
+      ({ charge, estado }) => (estado === ESTADOS.INFORMADO || isPayable(charge, today())) && mayBeAbout(command, charge, hasValue));
 
     if (selection.unknownName) {
       return null;
@@ -1277,10 +1342,10 @@ function createObligationService({
 
   async function remindAgain(session, command) {
     const tag = sessionTag(session);
-    const selection = await selectEntry(tag, command, 'credor', () => true);
+    const selection = await selectEntry(tag, command, 'credor', () => true, (index) => `cobrar novamente cobrança ${index}`);
 
     if (selection.none) {
-      return 'Não encontrei cobrança em aberto com essa pessoa. Veja: cobranças';
+      return command.soft ? null : 'Não encontrei cobrança em aberto com essa pessoa. Veja: cobranças';
     }
 
     if (selection.error) {
@@ -1556,8 +1621,45 @@ function createObligationService({
     }, '');
   }
 
+  // ─── RESPOSTAS SOLTAS ──────────────────────────────────
+  // O que cada resposta pede da cobrança: de que lado a pessoa está e em que ponto a cobrança espera por ela.
+  const ANSWERS = {
+    accept: { role: 'devedor', states: [ESTADOS.AGUARDANDO_ACEITE, ESTADOS.CONTESTADA] },
+    confirm_receipt: { role: 'credor', states: [ESTADOS.INFORMADO] },
+    deny_receipt: { role: 'credor', states: [ESTADOS.INFORMADO] },
+    refuse: { role: 'devedor', states: [ESTADOS.AGUARDANDO_ACEITE, ESTADOS.AGUARDANDO_FECHAMENTO, ESTADOS.CONTESTADA] },
+  };
+
+  // "Aceito", "chegou", "o Carlos pagou": vale quando uma cobrança só espera essa resposta (ou o último aviso fala
+  // de uma delas) e a pessoa não tem outra pergunta em aberto. Senão devolve null, e o resto do bot responde.
+  async function answer(session, command, text) {
+    if (hasOpenQuestion(session, now())) {
+      return null;
+    }
+
+    const tag = sessionTag(session);
+    const { role, states } = ANSWERS[command.action];
+    const friend = command.name ? await friendNamed(tag, command.name) : null;
+
+    if (command.name && !friend) {
+      return null;
+    }
+
+    const mine = (await numberedOpen(tag)).filter((entry) => entry.role === role && (!friend || entry.charge.tagDestino === friend.tag));
+    const waiting = mine.filter(({ estado }) => states.includes(estado));
+    // "O Carlos pagou" sem o Carlos ter avisado: vale para a cobrança dele que já pode ser paga, com confirmação.
+    const candidates = waiting.length || !friend ? waiting : mine.filter(({ charge }) => isPayable(charge, today()));
+    const entry = await pointedBy(tag, candidates);
+
+    return entry ? await run(session, { ...command, chargeId: entry.charge.id, name: null, natural: false }, text) : null;
+  }
+
   async function run(session, command, text) {
     const tag = sessionTag(session);
+
+    if (command.natural) {
+      return await answer(session, command, text);
+    }
 
     switch (command.action) {
       case 'list':

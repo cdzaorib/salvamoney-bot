@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { freeBalance } = require('../src/bot/free-balance');
 const { parseObligationCommand } = require('../src/bot/obligation-service');
-const { USERS, createHarness, friendsSeed } = require('./helpers/assistant-harness');
+const { ALL_FEATURES, USERS, createHarness, friendsSeed } = require('./helpers/assistant-harness');
 
 const { ana, bia, carlos } = USERS;
 
@@ -661,4 +661,208 @@ test('pagamento parcial: o resumo não desfaz a conta nem perde o número da par
   await harness.say(carlos, 'resumo');
   assert.deepEqual(first(), [['Pagamento cobrança - Sofá (1/3)', 30], ['Pagamento cobrança - Sofá (1/3)', 20]],
     'volta com o último pagamento, e não com a parcela inteira');
+});
+
+// ─── RESPOSTAS DO JEITO QUE A PESSOA FALA ─────────────────
+// O Carlos recebe o aviso do almoço (Ana) e, um minuto depois, o do cinema (Bia).
+async function twoNotices() {
+  const harness = createHarness({ seed: everyoneFriends() });
+
+  await split(harness);
+  await split(harness, 'dividir 60 do cinema no pix com Carlos', bia);
+
+  return harness;
+}
+
+const aiState = (harness, user) => harness.userValue(user, 'privacidade/ia/estado') ?? null;
+
+test('respostas soltas: o leitor marca as que só valem quando dá para saber a cobrança', () => {
+  ['aceito', 'Aceito sim', 'eu aceito', 'ok, aceito', 'aceitar'].forEach((text) =>
+    assert.deepEqual(parseObligationCommand(text), { action: 'accept', index: null, natural: true }, text));
+  ['recuso', 'não aceito', 'recusar'].forEach((text) =>
+    assert.deepEqual(parseObligationCommand(text), { action: 'refuse', index: null, natural: true, reason: '' }, text));
+  assert.equal(parseObligationCommand('recuso porque não fui').reason, 'não fui');
+  ['recebi sim', 'chegou', 'chegou sim', 'o pix chegou', 'caiu'].forEach((text) =>
+    assert.deepEqual([parseObligationCommand(text).action, parseObligationCommand(text).natural], ['confirm_receipt', true], text));
+  ['não chegou', 'ainda não chegou', 'o pix não caiu'].forEach((text) =>
+    assert.deepEqual(parseObligationCommand(text), { action: 'deny_receipt', index: null, natural: true }, text));
+  assert.deepEqual([parseObligationCommand('o Carlos já pagou').name, parseObligationCommand('a Bia pagou').natural], ['carlos', true]);
+  assert.deepEqual(parseObligationCommand('contesto, era 50'), { action: 'contest', index: null, reason: '', soft: true, suggested: 50 });
+  assert.equal(parseObligationCommand('contestar cobrança 2 valor 50').soft, undefined);
+  assert.deepEqual(parseObligationCommand('cobrar o Carlos de novo'), { action: 'remind', index: null, name: 'carlos', soft: true });
+  assert.deepEqual(parseObligationCommand('cobrar Carlos'), { action: 'remind', index: null, name: 'carlos', soft: true });
+  assert.deepEqual(parseObligationCommand('lembrar Carlos'), { action: 'remind', index: null, name: 'carlos', soft: true });
+  assert.deepEqual(parseObligationCommand('cobrar novamente Carlos'), { action: 'remind', index: null, name: 'carlos' });
+  // Com valor, é uma cobrança nova: quem lê é a divisão.
+  ['cobrar 50 do Carlos', 'cobrar Carlos 50', 'chegou a conta de luz', 'aceito os termos'].forEach((text) =>
+    assert.equal(parseObligationCommand(text), null, text));
+});
+
+test('respostas soltas: "aceito", "recuso" e "não aceito" respondem à única cobrança que espera, sem mexer no aviso da IA', async () => {
+  for (const [text, estado, reply] of [
+    ['aceito', 'aceita', /^Cobrança aceita ✅ \*Almoço\* — para Ana, R\$ 75,00\.$/], ['Aceito sim', 'aceita', /Cobrança aceita ✅/],
+    ['recuso', 'recusada', /^Cobrança recusada: \*Almoço\* — para Ana\./], ['não aceito', 'recusada', /Cobrança recusada/],
+  ]) {
+    const harness = createHarness();
+
+    await split(harness);
+    assert.match(await harness.say(carlos, text), reply, text);
+    assert.equal(receivedCharges(harness)[0].estado, estado, text);
+    assert.equal(aiState(harness, carlos), null, `"${text}" não é resposta sobre a IA`);
+  }
+
+  // Sem cobrança nenhuma, a frase não é das cobranças e também não liga nem desliga a IA.
+  const nothing = createHarness();
+
+  assert.doesNotMatch(await nothing.say(carlos, 'aceito'), /Cobrança|IA ativada/);
+  assert.doesNotMatch(await nothing.say(carlos, 'recuso'), /Cobrança|respostas locais/);
+  assert.equal(aiState(nothing, carlos), null);
+});
+
+test('respostas soltas: com o aviso da IA esperando resposta, "aceito" é da IA e a cobrança continua esperando', async () => {
+  const aiGateway = { complete: async () => ({ json: { confidence: 0.9, intent: 'smalltalk', resposta: 'Oi!' }, ok: true, text: '{}' }) };
+  const harness = createHarness({ aiGateway, features: { ...ALL_FEATURES, conversationalAi: true } });
+
+  await split(harness);
+  assert.match(await harness.say(carlos, 'e aí, tudo certo por aí?'), /aceito/);
+  assert.match(await harness.say(carlos, 'aceito'), /IA ativada/);
+  assert.equal(aiState(harness, carlos), 'aceito');
+  assert.equal(receivedCharges(harness)[0].estado, 'aguardando_aceite');
+
+  // Depois de respondido o aviso, o "aceito" seguinte é da cobrança.
+  assert.match(await harness.say(carlos, 'aceito'), /Cobrança aceita ✅ \*Almoço\*/);
+  assert.equal(receivedCharges(harness)[0].estado, 'aceita');
+});
+
+test('respostas soltas: com mais de uma cobrança, vale a do aviso mais recente; depois de ver a lista, nenhuma', async () => {
+  const harness = await twoNotices();
+
+  assert.match(await harness.say(carlos, 'aceito'), /Cobrança aceita ✅ \*Cinema\* — para Bia, R\$ 30,00\./);
+  assert.match(await harness.say(carlos, 'aceito'), /Cobrança aceita ✅ \*Almoço\* — para Ana, R\$ 75,00\./);
+
+  const listed = await twoNotices();
+
+  await listed.say(carlos, 'cobranças');
+  assert.doesNotMatch(await listed.say(carlos, 'aceito'), /Cobrança aceita/);
+  assert.deepEqual(receivedCharges(listed).map(({ estado }) => estado), ['aguardando_aceite', 'aguardando_aceite']);
+
+  // O aviso de mais de dois dias atrás já não diz de qual cobrança a pessoa fala.
+  const late = await twoNotices();
+
+  late.clock.now = new Date(late.clock.now.getTime() + 49 * 3600000);
+  assert.doesNotMatch(await late.say(carlos, 'recuso'), /recusada/);
+  assert.deepEqual(receivedCharges(late).map(({ estado }) => estado), ['aguardando_aceite', 'aguardando_aceite']);
+});
+
+test('respostas soltas: quem tem outra pergunta em aberto não responde a cobrança sem querer', async () => {
+  const harness = createHarness();
+
+  await split(harness);
+  assert.match(await harness.say(carlos, 'paguei a luz'), /Quanto foi/);
+  assert.ok(harness.sessions[carlos.phone].pendingAction, 'a pergunta do valor continua aberta');
+  assert.doesNotMatch(await harness.say(carlos, 'aceito'), /Cobrança aceita/);
+  assert.equal(receivedCharges(harness)[0].estado, 'aguardando_aceite');
+});
+
+test('respostas soltas: "paguei" com um nome de conta ou de gasto continua sendo gasto, e sozinho vale para o último aviso', async () => {
+  const bills = createHarness();
+
+  await split(bills);
+  await bills.say(carlos, 'paguei 50 de mercado');
+  assert.equal(receivedCharges(bills)[0].estado, 'aguardando_aceite');
+  assert.deepEqual(expensesOf(bills, carlos).filter(({ origem }) => origem !== 'cobranca').map(({ value }) => value), [50]);
+  assert.doesNotMatch(await bills.say(carlos, 'paguei a luz'), /informado/);
+  assert.equal(receivedCharges(bills)[0].estado, 'aguardando_aceite');
+
+  for (const text of ['paguei', 'já paguei', 'fiz o pix']) {
+    const harness = await twoNotices();
+
+    assert.match(await harness.say(carlos, text), /^Pagamento de R\$ 30,00 informado ✅ \*Cinema\* — para Bia\./, text);
+  }
+
+  const listed = await twoNotices();
+
+  await listed.say(carlos, 'cobranças');
+  assert.match(await listed.say(carlos, 'paguei'), /Encontrei mais de uma cobrança\. Qual delas\?/);
+});
+
+test('respostas soltas: quem cobrou responde "chegou", "recebi sim", "não chegou" ou "o Carlos pagou" ao aviso de pagamento', async () => {
+  const informed = async () => {
+    const harness = createHarness();
+
+    await split(harness);
+    await harness.say(carlos, 'paguei');
+    harness.takeSent();
+
+    return harness;
+  };
+
+  for (const text of ['chegou', 'recebi sim', 'o Carlos pagou', 'Carlos já pagou']) {
+    const harness = await informed();
+
+    assert.match(await harness.say(ana, text), /^Recebimento confirmado ✅ \*Almoço\* — de Carlos está quitada \(R\$ 75,00\)\.$/, text);
+    assert.equal(sentCharges(harness)[0].estado, 'paga', text);
+  }
+
+  const denied = await informed();
+
+  assert.match(await denied.say(ana, 'não chegou'), /ainda não chegou: \*Almoço\* — de Carlos/);
+  assert.equal(sentCharges(denied)[0].estado, 'aguardando_aceite');
+  assert.equal(denied.takeSent()[0].phone, carlos.phone);
+
+  // Sem pagamento avisado, "chegou" não é das cobranças, e "o Carlos pagou" pede a confirmação antes de quitar.
+  const quiet = createHarness();
+
+  await split(quiet);
+  assert.doesNotMatch(await quiet.say(ana, 'chegou'), /Recebimento|cobrança/i);
+  assert.doesNotMatch(await quiet.say(ana, 'não chegou'), /pagamento/i);
+  assert.match(await quiet.say(ana, 'o Carlos pagou'), /^Confirmar recebimento de R\$ 75,00 de Carlos\?/);
+  assert.equal(sentCharges(quiet)[0].estado, 'aguardando_aceite');
+  assert.match(await quiet.say(ana, 'sim'), /quitada/);
+  assert.doesNotMatch(await quiet.say(ana, 'a Bia pagou'), /Recebimento|Confirmar/);
+});
+
+test('respostas soltas: "contesto, era 50" contesta a cobrança e nunca vira gasto', async () => {
+  const harness = createHarness();
+
+  await split(harness);
+  assert.match(await harness.say(carlos, 'contesto, era 50'), /^Contestação enviada: \*Almoço\* — para Ana\./);
+  assert.equal(receivedCharges(harness)[0].contestacao.valorSugerido, 50);
+  assert.deepEqual(expensesOf(harness, carlos).filter(({ origem }) => origem !== 'cobranca'), []);
+  assert.match(harness.takeSent()[0].message, /Carlos contestou a cobrança Almoço \(R\$ 75,00\)\.\nSugestão: R\$ 50,00/);
+
+  // Com duas cobranças e sem aviso recente, pergunta qual: gasto é que não vira.
+  const two = await twoNotices();
+
+  await two.say(carlos, 'cobranças');
+  assert.match(await two.say(carlos, 'contesto, era 20'), /Qual delas\?[^]*Envie: contestar cobrança 1[^]*Envie: contestar cobrança 2/);
+  assert.deepEqual(expensesOf(two, carlos).filter(({ origem }) => origem !== 'cobranca'), []);
+});
+
+test('lembrete: "cobrar o Carlos de novo", "cobrar Carlos" e "lembrar Carlos" lembram a cobrança aberta', async () => {
+  for (const text of ['cobrar o Carlos de novo', 'cobrar Carlos', 'lembrar Carlos', 'lembrar o Carlos', 'cobrar novamente Carlos']) {
+    const harness = createHarness();
+
+    await split(harness);
+    assert.match(await harness.say(ana, text), /^Lembrete enviado ✅ \*Almoço\* — de Carlos/, text);
+
+    const notices = harness.takeSent();
+
+    assert.deepEqual(notices.map(({ phone }) => phone), [carlos.phone], text);
+    assert.match(notices[0].message, /^🔔 Lembrete de cobrança\nAlmoço/, text);
+  }
+});
+
+test('lembrete: sem cobrança aberta para a pessoa, as mesmas frases seguem para o resto do bot', async () => {
+  const harness = createHarness();
+
+  await split(harness);
+
+  // A Bia não deve nada: "cobrar Bia" começa uma cobrança nova e "lembrar Bia" não é das cobranças.
+  assert.match(await harness.say(ana, 'cobrar Bia'), /Quanto você quer cobrar de \*Bia\*\?/);
+  await harness.say(ana, 'cancelar');
+  assert.doesNotMatch(await harness.say(ana, 'lembrar Bia'), /Lembrete enviado|Não encontrei cobrança/);
+  assert.doesNotMatch(await harness.say(ana, 'lembrar de pagar a luz dia 10'), /Lembrete enviado|Não encontrei cobrança/);
+  assert.deepEqual(harness.takeSent(), []);
+  assert.match(await harness.say(ana, 'cobrar novamente Bia'), /Não encontrei cobrança em aberto com essa pessoa/);
 });

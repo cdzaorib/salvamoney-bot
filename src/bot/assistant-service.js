@@ -369,6 +369,13 @@ function createAssistantService({
       return null;
     }
 
+    // "Aceito" e "recuso" também respondem a uma cobrança ou a um convite de amigo. Só falam da IA para quem
+    // acabou de receber o aviso dela: sem o aviso, nenhum consentimento é gravado.
+    if (/^(?:sim[, ]+)?(?:eu )?aceito$|^(?:eu )?recuso$|^nao aceito$/.test(normalizedCommand(text)) &&
+      !(features.conversationalAi && consentService.hasPrompt(sessionTag(session)))) {
+      return null;
+    }
+
     const result = await consentService.process(session, text);
 
     if (!result) {
