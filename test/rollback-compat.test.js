@@ -23,7 +23,7 @@ test('rollback: cobrança criada no fluxo novo continua utilizável com as flags
   const [notice] = legacy.takeSent();
 
   assert.match(list, /R\$ 45,00/);
-  assert.match(accepted, /Você aceitou a cobrança de R\$ 45,00/);
+  assert.match(accepted, /Cobrança aceita ✅ Divisão — R\$ 45,00/);
   assert.equal(notice.phone, USERS.ana.phone, 'notificação usa o telefone do cadastro da tag');
 });
 

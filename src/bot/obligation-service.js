@@ -2,6 +2,7 @@
 
 const { detectarCategoria } = require('./categories');
 const { computeCycle, isoFrom, parseIso } = require('./card-cycle');
+const { byCreation, chargeTitle, chargesIn, numberOpen } = require('./charge-list');
 const {
   ESTADOS,
   FINAL_STATES,
@@ -42,17 +43,6 @@ function receivedPath(tag, id) {
 
 function chargeExpenseId(chargeId) {
   return `cob_${String(chargeId || '').replace(/[.#$[\]/]/g, '_')}`;
-}
-
-function sortByCreation(a, b) {
-  return String(a.createdAt || '').localeCompare(String(b.createdAt || '')) ||
-    String(a.id || '').localeCompare(String(b.id || ''));
-}
-
-function chargeTitle(charge) {
-  const suffix = Number(charge.parcelaTotal) > 1 ? ` (${charge.parcelaNum}/${charge.parcelaTotal})` : '';
-
-  return `${charge.descricao || 'Cobrança'}${suffix}`;
 }
 
 // ─── PARSER ───────────────────────────────────────────────
@@ -169,16 +159,17 @@ function parseObligationCommand(text) {
     return { action: 'keep', index: Number(match[1]) };
   }
 
-  match = command.match(/^aceitar\s+(?:a\s+)?cobranca\s+(\d{1,3})$/);
+  // "Aceitar 1" e "aceitar cobrança": sem o número, vale a cobrança que estiver esperando resposta.
+  match = command.match(/^aceitar(?:\s+(?:a\s+)?(cobranca))?(?:\s+(\d{1,3}))?$/);
 
-  if (match) {
-    return { action: 'accept', index: Number(match[1]) };
+  if (match && (match[1] || match[2])) {
+    return { action: 'accept', index: match[2] ? Number(match[2]) : null };
   }
 
-  match = command.match(/^recusar\s+(?:a\s+)?cobranca\s+(\d{1,3})\b/);
+  match = command.match(/^recusar(?:\s+(?:a\s+)?(cobranca))?(?:\s+(\d{1,3})\b|(?=$|\s+(?:motivo|porque|pois)\b))/);
 
-  if (match) {
-    return { action: 'refuse', index: Number(match[1]), reason: parseReason(original) };
+  if (match && (match[1] || match[2])) {
+    return { action: 'refuse', index: match[2] ? Number(match[2]) : null, reason: parseReason(original) };
   }
 
   match = command.match(/^contestar(?:\s+(?:a\s+)?cobranca\s+(\d{1,3}))?\b/);
@@ -194,10 +185,13 @@ function parseObligationCommand(text) {
     };
   }
 
-  match = command.match(/^cancelar\s+(?:a\s+)?cobranca\s+(\d{1,3})$/);
+  // Cancelar, apagar ou excluir a cobrança: pelo número, pelo nome dela ou pelo nome do amigo.
+  match = command.match(/^(?:cancelar|apagar|excluir|remover)\s+(?:a\s+)?cobranca(?:\s+(.+))?$/);
 
   if (match) {
-    return { action: 'cancel', index: Number(match[1]) };
+    const byNumber = /^\d{1,3}$/.test(match[1] || '');
+
+    return { about: byNumber ? '' : (match[1] || '').trim(), action: 'cancel', index: byNumber ? Number(match[1]) : null };
   }
 
   // Devedor informa pagamento (formas explícitas para não confundir com gastos).
@@ -211,8 +205,8 @@ function parseObligationCommand(text) {
     return { action: 'inform_payment', ...payment, raw: original };
   }
 
-  // Credor confirma recebimento.
-  const receipt = parsePaymentForms(command, {
+  // Credor confirma recebimento. "Recebi o pagamento da cobrança 1" é o mesmo que "recebi cobrança 1".
+  const receipt = parsePaymentForms(command.replace(/^((?:ja\s+)?recebi)\s+o\s+pagamento(?=$|\s)/, '$1').replace(/^((?:ja\s+)?recebi)\s+da\s+cobranca\b/, '$1 cobranca'), {
     friendVerbs: '(?:ja\\s+)?recebi',
     bareVerbs: '(?:ja\\s+)?recebi',
     connectors: '(?:do|da|de)',
@@ -255,11 +249,7 @@ function createObligationService({
   }
 
   async function readCharges(path) {
-    const snap = await get(ref(db, path));
-
-    return Object.entries(snap.val() || {})
-      .filter(([, charge]) => charge && typeof charge === 'object')
-      .map(([id, charge]) => ({ ...charge, id: charge.id || id }));
+    return chargesIn((await get(ref(db, path))).val());
   }
 
   async function listCharges(tag) {
@@ -269,8 +259,8 @@ function createObligationService({
     ]);
 
     return {
-      received: received.filter((charge) => charge.tagDestino === undefined || charge.tagDestino === tag).sort(sortByCreation),
-      sent: sent.filter((charge) => charge.tagOrigem === undefined || charge.tagOrigem === tag).sort(sortByCreation),
+      received: received.filter((charge) => charge.tagDestino === undefined || charge.tagDestino === tag).sort(byCreation),
+      sent: sent.filter((charge) => charge.tagOrigem === undefined || charge.tagOrigem === tag).sort(byCreation),
     };
   }
 
@@ -289,21 +279,7 @@ function createObligationService({
 
   // Lista numerada única: a pagar, a receber e aguardando fechamento.
   async function numberedOpen(tag) {
-    const { received, sent } = await listCharges(tag);
-    const day = today();
-    const entries = [
-      ...received.filter((charge) => isOpen(charge, day)).map((charge) => ({ charge, role: 'devedor' })),
-      ...sent.filter((charge) => isOpen(charge, day)).map((charge) => ({ charge, role: 'credor' })),
-    ];
-    const waiting = entries.filter(({ charge }) => estadoDe(charge, day) === ESTADOS.AGUARDANDO_FECHAMENTO);
-    const payable = entries.filter(({ charge }) => estadoDe(charge, day) !== ESTADOS.AGUARDANDO_FECHAMENTO);
-    const ordered = [
-      ...payable.filter((entry) => entry.role === 'devedor'),
-      ...payable.filter((entry) => entry.role === 'credor'),
-      ...waiting,
-    ];
-
-    return ordered.map((entry, index) => ({ ...entry, estado: estadoDe(entry.charge, day), index: index + 1 }));
+    return numberOpen(await listCharges(tag), today());
   }
 
   async function indexFor(tag, chargeId) {
@@ -582,12 +558,20 @@ function createObligationService({
       : { ...command, amount: command.index, ambiguousNumber: false, index: null };
   }
 
-  async function selectEntry(tag, command, role, filter = () => true) {
-    const entries = (await numberedOpen(tag)).filter((entry) => entry.role === role && filter(entry));
+  // "Cancelar cobrança do almoço" ou "da Bia": procura no nome da cobrança e no de quem está do outro lado.
+  function isAbout(text, { charge, role }, nicknames) {
+    const wanted = text.replace(/^(?:(?:d[oa]s?|de|com|para|pra|pro|[oa])\s+)+/, '');
 
-    if (command.index) {
-      const all = await numberedOpen(tag);
-      const selected = all.find((entry) => entry.index === command.index);
+    return normalizedCommand(`${chargeTitle(charge)} ${counterpartName(charge, role, nicknames)}`).includes(wanted);
+  }
+
+  // `commandFor` diz o comando de cada linha quando há mais de uma cobrança para escolher.
+  async function selectEntry(tag, command, role, filter = () => true, commandFor = null) {
+    const all = await numberedOpen(tag);
+    const entries = all.filter((entry) => entry.role === role && filter(entry));
+
+    if (command.index || command.chargeId) {
+      const selected = all.find((entry) => (command.chargeId ? entry.charge.id === command.chargeId : entry.index === command.index));
 
       if (!selected) {
         return { error: 'Não encontrei essa cobrança. Veja a lista: cobranças' };
@@ -620,6 +604,12 @@ function createObligationService({
       candidates = entries.filter(({ charge }) => (role === 'devedor' ? charge.tagOrigem : charge.tagDestino) === friend.tag);
     }
 
+    if (command.about) {
+      const names = await nicknameMap(tag);
+
+      candidates = candidates.filter((entry) => isAbout(command.about, entry, names));
+    }
+
     if (candidates.length === 1) {
       return { entry: candidates[0] };
     }
@@ -633,10 +623,9 @@ function createObligationService({
     return {
       error: [
         'Encontrei mais de uma cobrança. Qual delas?',
-        ...candidates.slice(0, 8).map((entry) => listLine(entry, nicknames)),
-        '',
-        'Responda usando o número. Ex.: cobrança 1',
-      ].join('\n').replace('Ex.: cobrança 1', role === 'devedor' ? 'Ex.: paguei cobrança 1' : 'Ex.: recebi cobrança 1'),
+        ...candidates.slice(0, 8).flatMap((entry) => [listLine(entry, nicknames), ...(commandFor ? [`   Envie: ${commandFor(entry.index)}`] : [])]),
+        ...(commandFor ? [] : ['', `Responda usando o número. Ex.: ${role === 'devedor' ? 'paguei' : 'recebi'} cobrança 1`]),
+      ].join('\n'),
     };
   }
 
@@ -741,9 +730,10 @@ function createObligationService({
     ].join('\n');
   }
 
-  async function withSelectedReceived(session, command, allowedStates, handler) {
+  async function withSelectedReceived(session, command, allowedStates, handler, verb) {
     const tag = sessionTag(session);
-    const selection = await selectEntry(tag, command, 'devedor', ({ estado }) => allowedStates.includes(estado));
+    const selection = await selectEntry(tag, command, 'devedor', ({ estado }) => allowedStates.includes(estado),
+      (index) => `${verb} cobrança ${index}`);
 
     if (selection.none) {
       return 'Não encontrei essa cobrança entre as que você deve. Veja: cobranças';
@@ -773,7 +763,7 @@ function createObligationService({
       ]);
 
       return `Cobrança aceita ✅ ${chargeTitle(charge)} — ${formatCents(saldoCents(charge))}.`;
-    });
+    }, 'aceitar');
   }
 
   async function refuseCharge(session, command) {
@@ -796,7 +786,7 @@ function createObligationService({
         ]);
 
         return `Cobrança recusada.${command.reason ? ' Motivo registrado.' : ''} Avisei quem enviou.`;
-      });
+      }, 'recusar');
   }
 
   async function contestCharge(session, command) {
@@ -829,7 +819,7 @@ function createObligationService({
         ]);
 
         return 'Contestação enviada. Nada muda até quem cobrou aprovar e reenviar.';
-      });
+      }, 'contestar');
   }
 
   async function setSilenced(session, command) {
@@ -990,9 +980,10 @@ function createObligationService({
     return 'Ok, marquei que o pagamento ainda não chegou. Avisei a pessoa.';
   }
 
-  async function withSelectedSent(session, command, allowedStates, handler) {
+  async function withSelectedSent(session, command, allowedStates, handler, verb) {
     const tag = sessionTag(session);
-    const selection = await selectEntry(tag, command, 'credor', ({ estado }) => allowedStates.includes(estado));
+    const selection = await selectEntry(tag, command, 'credor', ({ estado }) => allowedStates.includes(estado),
+      (index) => `${verb} ${index}`);
 
     if (selection.none) {
       return 'Não encontrei essa cobrança entre as que você enviou. Veja: cobranças';
@@ -1028,7 +1019,7 @@ function createObligationService({
           tipo: 'approve_suggestion',
         },
       };
-    });
+    }, 'aprovar sugestão');
   }
 
   async function resendWithValue(charge, cents) {
@@ -1079,13 +1070,26 @@ function createObligationService({
       await debtorNotice(charge, `Quem cobrou manteve o valor de ${formatCents(valorCobradoCents(charge))}.`);
 
       return 'Valor mantido e cobrança reenviada ✅';
-    });
+    }, 'manter cobrança');
   }
 
   async function cancelCharge(session, command) {
+    const tag = sessionTag(session);
+    const received = command.index
+      ? (await numberedOpen(tag)).find((entry) => entry.index === command.index && entry.role === 'devedor')
+      : null;
+
+    // Quem recebeu a cobrança não cancela: recusa ou pede outro valor.
+    if (received) {
+      return [
+        `Só ${counterpartName(received.charge, 'devedor', await nicknameMap(tag))} pode cancelar essa cobrança.`,
+        `Você pode recusar (recusar cobrança ${received.index}) ou pedir outro valor (contestar cobrança ${received.index} valor 50).`,
+      ].join('\n');
+    }
+
     return await withSelectedSent(session, command,
       [ESTADOS.AGUARDANDO_ACEITE, ESTADOS.ACEITA, ESTADOS.AGUARDANDO_FECHAMENTO, ESTADOS.DISPONIVEL, ESTADOS.CONTESTADA, ESTADOS.PARCIAL, ESTADOS.INFORMADO],
-      async (charge) => ({
+      async (charge) => (command.confirmed ? await executeCancel(charge) : {
         message: [
           `Cancelar a cobrança ${chargeTitle(charge)} (saldo ${formatCents(saldoCents(charge))})?`,
           'Pagamentos já confirmados continuam no histórico.',
@@ -1095,7 +1099,7 @@ function createObligationService({
           chargeId: charge.id,
           tipo: 'cancel_charge',
         },
-      }));
+      }), 'cancelar cobrança');
   }
 
   async function executeCancel(charge) {
@@ -1389,9 +1393,35 @@ function createObligationService({
       return null;
     }
 
+    await processClosingsFor(sessionTag(session), { notifyParties: false });
+
+    return await run(session, command, text);
+  }
+
+  // O fluxo antigo entrega aqui, pelo código, as cobranças que nasceram no fluxo novo.
+  // `action`: accept, refuse, cancel ou paid (quem deve informa o pagamento; quem cobrou confirma que recebeu).
+  async function actOn(session, chargeId, action) {
     const tag = sessionTag(session);
 
     await processClosingsFor(tag, { notifyParties: false });
+
+    const entry = (await numberedOpen(tag)).find(({ charge }) => charge.id === chargeId);
+
+    if (!entry) {
+      const charge = await findCharge(tag, chargeId);
+
+      return charge ? `Essa cobrança já está ${label(estadoDe(charge, today()))}.` : 'Essa cobrança não está mais disponível.';
+    }
+
+    const paid = entry.role === 'devedor' ? 'inform_payment' : 'confirm_receipt';
+
+    return await run(session, {
+      action: action === 'paid' ? paid : action, amount: null, chargeId, confirmed: true, index: null, name: null, reason: '',
+    }, '');
+  }
+
+  async function run(session, command, text) {
+    const tag = sessionTag(session);
 
     switch (command.action) {
       case 'list':
@@ -1443,6 +1473,7 @@ function createObligationService({
   }
 
   return {
+    actOn,
     addChargeCreation,
     buildCharge,
     closeCardCycle,

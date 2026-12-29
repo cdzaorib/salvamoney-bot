@@ -5,7 +5,10 @@ const { parseMoney } = require('../expense-parser');
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { detectarCategoria } = require('./categories');
+const { createNotifier } = require('./notifier');
+const { createObligationService } = require('./obligation-service');
 const { normalizeText } = require('./text-utils');
+const { createUserDataStore } = require('./user-data');
 
 const CHARGE_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 const MONEY_PATTERN_TEXT = '(?:R\\$\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:[,.]\\d{1,2})?';
@@ -560,10 +563,12 @@ function createChargeService({
   firebaseOps,
   now = () => new Date().toISOString(),
   notificationSender,
+  obligations: providedObligations = null,
   transactionStore: providedTransactionStore,
   idGenerator = () => `cob_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
 }) {
   const { get, push, ref, set, update } = firebaseOps;
+  let obligations = providedObligations;
   const transactionStore = providedTransactionStore || createTransactionStore({
     db,
     firebaseOps: { get, push, ref, set },
@@ -574,6 +579,33 @@ function createChargeService({
     const tag = normalizeAccessTag(session?.tag || session?.user);
 
     return Boolean(tag && session?.group === DEFAULT_GROUP && session?.user === tag);
+  }
+
+  // A cobrança do fluxo novo guarda o andamento em `estado`. Mudar só o `status` aqui deixaria a cobrança
+  // aberta nas listas com a resposta dizendo que deu certo: quem mexe nela é o serviço de lá.
+  function newFlow() {
+    obligations ||= createObligationService({
+      dateUtils,
+      db,
+      firebaseOps,
+      notify: createNotifier({ notificationSender }),
+      now: () => new Date(now()),
+      userData: createUserDataStore({ db, firebaseOps }),
+    });
+
+    return obligations;
+  }
+
+  async function handOver(session, charge, action) {
+    try {
+      const reply = await newFlow().actOn(session, charge.id, action);
+
+      return typeof reply === 'string' ? reply : reply?.message || null;
+    } catch (err) {
+      console.error('Erro ao atualizar cobrança:', errorSummary(err));
+
+      return 'Não consegui atualizar as duas cópias da cobrança. Tente novamente.';
+    }
   }
 
   async function getUserByTag(tag) {
@@ -957,6 +989,10 @@ function createChargeService({
       return 'Não encontrei cobranças pendentes para responder.';
     }
 
+    if (selected.estado) {
+      return await handOver(session, selected, status === 'aceita' ? 'accept' : 'refuse');
+    }
+
     try {
       await updateChargeStatusAndExpense(selected, status, {
         respondedAt: now(),
@@ -1001,6 +1037,10 @@ function createChargeService({
 
     if (!selected) {
       return 'Não encontrei cobranças pendentes para cancelar.';
+    }
+
+    if (selected.estado) {
+      return await handOver(session, selected, 'cancel');
     }
 
     try {
@@ -1062,6 +1102,10 @@ function createChargeService({
 
     if (!selected.charge) {
       return command.maybeMoney ? null : 'Não encontrei essa cobrança. Liste primeiro com: cobranças recebidas ou cobranças enviadas.';
+    }
+
+    if (selected.charge.estado) {
+      return await handOver(session, selected.charge, 'paid');
     }
 
     if (selected.charge.status !== 'aceita') {
