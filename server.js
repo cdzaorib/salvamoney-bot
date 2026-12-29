@@ -20,7 +20,8 @@ const { registerApiRoutes } = require('./src/platform/api-routes');
 const { createPool } = require('./src/postgres-db');
 const { createPostgresStore } = require('./src/db/postgres-store');
 const { createGroqClient } = require('./src/providers/groq');
-const { createSendMessage } = require('./src/providers/whatsapp');
+const { createWhatsAppChannel, keepRawBody } = require('./src/channels/whatsapp');
+const { createInboundHandler } = require('./src/channels/inbound');
 const { createBraveClient } = require('./src/research/brave-client');
 const { registerBankRoutes } = require('./src/bank-routes');
 const { registerRoutes } = require('./src/routes');
@@ -37,7 +38,7 @@ app.disable('x-powered-by');
 
 // O webhook recebe áudio e foto dentro do JSON e precisa de um limite alto. A API do aplicativo
 // tem o próprio limite, bem menor.
-const webhookJson = express.json({ limit: config.jsonLimit });
+const webhookJson = express.json({ limit: config.jsonLimit, verify: keepRawBody });
 
 app.use((req, res, next) => (req.path.startsWith('/api/v1/') ? next() : webhookJson(req, res, next)));
 
@@ -47,7 +48,9 @@ const db = pool ? createPostgresStore(pool) : createFirebaseDb(config.firebase);
 const firebaseOps = getFirebaseOps();
 const safeLog = createSafeLog(config.logSensitiveData);
 const sessionStore = createSessionStore(db);
-const sendMessage = createSendMessage(config, safeLog);
+// O WhatsApp, pelo provedor de WHATSAPP_PROVIDER: a Evolution (padrão) ou a API oficial da Meta.
+const whatsapp = createWhatsAppChannel({ config, safeLog });
+const sendMessage = whatsapp.sendMessage;
 const circuitBreaker = createCircuitBreaker({
   cooldownMs: config.ai.circuitCooldownMs,
   failureThreshold: config.ai.circuitFailureThreshold,
@@ -119,6 +122,9 @@ registerRoutes({
   webhookParser,
 });
 
+// Com a API oficial, as mensagens chegam por outro endereço, assinadas pela Meta.
+whatsapp.registerWebhook({ app, handleInbound: createInboundHandler({ botService, messageDedupe, safeLog, sendMessage }) });
+
 if (config.features.webPanel) {
   registerPanelRoutes({ app, panel: botService.panel });
 }
@@ -167,7 +173,7 @@ async function start() {
   }
 
   app.listen(config.port, () => {
-  console.log(`🚀 SalvaMoney v5.5 · porta ${config.port} · provider: evolution`);
+  console.log(`🚀 SalvaMoney v5.5 · porta ${config.port} · provider: ${whatsapp.name}`);
   console.log(`🌐 Site: ${config.siteUrl}`);
 
   if (config.groqApiKey) {

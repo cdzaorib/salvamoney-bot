@@ -123,6 +123,12 @@ function resolvePanelUrl(env = process.env) {
   return (String(env.PANEL_URL || '').trim() || (railway && `https://${railway}`)).replace(/\/+$/, '');
 }
 
+// O provedor de WhatsApp. Só "cloud" troca o canal; qualquer outro valor (ou nenhum) é a Evolution,
+// para que uma variável antiga com outro nome não impeça o bot de subir.
+function resolveWhatsAppProvider(env = process.env) {
+  return String(env.WHATSAPP_PROVIDER || '').trim().toLowerCase() === 'cloud' ? 'cloud' : 'evolution';
+}
+
 const config = {
   nodeEnv,
   jsonLimit: process.env.JSON_LIMIT || '25mb',
@@ -152,6 +158,18 @@ const config = {
   evolutionApiUrl: process.env.EVOLUTION_API_URL,
   evolutionApiKey: process.env.EVOLUTION_API_KEY,
   evolutionInstance: process.env.EVOLUTION_INSTANCE || 'salvamoney',
+  whatsapp: {
+    provider: resolveWhatsAppProvider(),
+    // API oficial do WhatsApp (Cloud API). Tudo vem do painel do app na Meta. Ver docs/canais-whatsapp.md.
+    cloud: {
+      accessToken: String(process.env.WHATSAPP_CLOUD_ACCESS_TOKEN || ''),
+      // A versão da Graph API mostrada no painel do app, como "v23.0". Sem padrão: não se adivinha.
+      apiVersion: String(process.env.WHATSAPP_CLOUD_API_VERSION || '').trim(),
+      appSecret: String(process.env.WHATSAPP_CLOUD_APP_SECRET || ''),
+      phoneNumberId: String(process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID || '').trim(),
+      verifyToken: String(process.env.WHATSAPP_CLOUD_VERIFY_TOKEN || ''),
+    },
+  },
   timeZone: process.env.TZ || 'America/Sao_Paulo',
   monthIndexMode: process.env.MONTH_INDEX_MODE === 'one' ? 'one' : 'zero',
   weeklyReportSchedulerEnabled: process.env.WEEKLY_REPORT_SCHEDULER_ENABLED !== 'false',
@@ -297,11 +315,16 @@ const config = {
 };
 
 function validateEnv() {
-  const requiredEnv = [
-    'EVOLUTION_API_URL',
-    'EVOLUTION_API_KEY',
-    'EVOLUTION_INSTANCE',
-  ];
+  const requiredEnv = config.whatsapp.provider === 'cloud'
+    ? ['WHATSAPP_CLOUD_ACCESS_TOKEN', 'WHATSAPP_CLOUD_API_VERSION', 'WHATSAPP_CLOUD_APP_SECRET', 'WHATSAPP_CLOUD_PHONE_NUMBER_ID', 'WHATSAPP_CLOUD_VERIFY_TOKEN']
+    : ['EVOLUTION_API_URL', 'EVOLUTION_API_KEY', 'EVOLUTION_INSTANCE'];
+
+  const provider = String(process.env.WHATSAPP_PROVIDER || '').trim().toLowerCase();
+
+  if (provider && !['cloud', 'evolution'].includes(provider)) {
+    console.warn('⚠️ WHATSAPP_PROVIDER tem um valor desconhecido. O bot segue com a Evolution. Valores aceitos: evolution, cloud.');
+  }
+
   if (!['firebase', 'postgres'].includes(config.storageBackend)) {
     console.error('❌ STORAGE_BACKEND deve ser firebase ou postgres.');
     process.exit(1);
@@ -312,6 +335,11 @@ function validateEnv() {
 
   if (missingEnv.length) {
     console.error(`❌ Variáveis ausentes: ${missingEnv.join(', ')}`);
+    process.exit(1);
+  }
+
+  if (config.whatsapp.provider === 'cloud' && !/^v\d{1,3}\.\d{1,2}$/.test(config.whatsapp.cloud.apiVersion)) {
+    console.error('❌ WHATSAPP_CLOUD_API_VERSION deve ter o formato v23.0 (a versão mostrada no painel do app na Meta).');
     process.exit(1);
   }
 
@@ -334,7 +362,7 @@ function validateEnv() {
     console.warn('⚠️ GROQ_API_KEY ausente. Áudio e imagem do WhatsApp ficam indisponíveis.');
   }
 
-  if (!config.webhookToken) {
+  if (!config.webhookToken && config.whatsapp.provider !== 'cloud') {
     console.warn(
       config.requireRouteTokens
         ? '⚠️ WEBHOOK_TOKEN ausente. O webhook recusará chamadas enquanto o token não for configurado.'
@@ -493,6 +521,7 @@ module.exports = {
   resolveGroqModel,
   resolveTextProvider,
   resolvePanelUrl,
+  resolveWhatsAppProvider,
   retiredModelWarnings,
   validateEnv,
 };

@@ -3,6 +3,7 @@
 const { errorSummary } = require('./error-summary');
 const { dashboardPage } = require('./dashboard-page');
 const { dashboardAuthorized, webhookAuthorized } = require('./security');
+const { createInboundHandler } = require('./channels/inbound');
 
 function registerRoutes({
   app,
@@ -26,9 +27,15 @@ function registerRoutes({
     isSupportedMessageEvent,
   } = webhookParser;
   const { logPhoneCandidates, logText, maskPhone } = safeLog;
+  const handleInbound = createInboundHandler({ botService, messageDedupe, safeLog, sendMessage });
 
   // ─── WEBHOOK ──────────────────────────────────────────────
   app.post('/webhook', async (req, res) => {
+    // Com a API oficial do WhatsApp como provedor, as mensagens chegam por /webhook/whatsapp.
+    if (config.whatsapp?.provider === 'cloud') {
+      return res.status(404).json({ ok: false, error: 'Este webhook está desligado.' });
+    }
+
     if (!webhookAuthorized(req, config.webhookToken, config.requireRouteTokens)) {
       console.warn('⚠️ Webhook recusado: token ausente ou inválido.');
       return res.status(401).json({ ok: false, error: 'Webhook não autorizado.' });
@@ -82,36 +89,7 @@ function registerRoutes({
         participant: maskPhone((body?.data || body)?.key?.participant),
       }).slice(0, 1500));
 
-      if (!phone) {
-        console.log('⚠️ Webhook sem phone.');
-        return;
-      }
-
-      if (!texto && !mediaInfo?.type) {
-        console.log('⚠️ Webhook sem texto/mídia.');
-        return;
-      }
-
-      if (messageDedupe.isDuplicateMessage(messageId)) {
-        console.log('ℹ️ Mensagem duplicada ignorada:', messageId);
-        return;
-      }
-
-      console.log(`📩 [${maskPhone(phone)}] ${texto ? safeText : `[${mediaInfo.type}]`}`);
-
-      // O número do próprio bot vai junto: é com ele que o convite para um amigo ganha o link certo.
-      const botPhone = webhookParser.getBotPhoneFromWebhook?.(body) || '';
-      const resposta = await botService.processarMensagem(phone, texto, mediaInfo, { ...(botPhone ? { botPhone } : {}), messageId });
-
-      console.log('🤖 Resposta gerada:', resposta ? logText(resposta, 500) : 'SEM RESPOSTA');
-
-      if (resposta) {
-        console.log('📤 Chamando sendMessage...');
-        await sendMessage(phone, resposta, messageId);
-        console.log('✅ sendMessage finalizado.');
-      } else {
-        console.log('⚠️ Não enviou porque resposta veio vazia.');
-      }
+      await handleInbound({ botPhone: webhookParser.getBotPhoneFromWebhook?.(body) || '', mediaInfo, messageId, phone, text: texto });
     } catch (err) {
       console.error('Erro no webhook:', errorSummary(err));
     }
