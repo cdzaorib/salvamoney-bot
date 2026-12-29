@@ -1887,7 +1887,9 @@ function createBotService({
       identity,
       // Os gastos de um mês, do jeito que o banco guarda. `date` é qualquer dia do mês pedido.
       listExpenses: async (session, date) => await getGastosMesComIds(session.group, session.user, date),
-      nameOf: nomeDeQuemFala,
+      // O nome para mostrar no aplicativo: o que a pessoa pediu para ser chamada, o da sessão ou o do cadastro.
+      nameOf: async (session) => await nomeDeQuemFala(session)
+        || firstName((await get(ref(db, `grupos/${session.group}/usuarios/${session.user}/nome`))).val() || ''),
     },
     processarMensagem,
   };

@@ -17,7 +17,8 @@ const { createFirebaseDb, getFirebaseOps } = require('./src/firebase-db');
 const { createMessageDedupe } = require('./src/message-dedupe');
 const { registerPanelRoutes } = require('./src/panel/panel-routes');
 const { registerApiRoutes } = require('./src/platform/api-routes');
-const { createPool, createPostgresDb } = require('./src/postgres-db');
+const { createPool } = require('./src/postgres-db');
+const { createPostgresStore } = require('./src/db/postgres-store');
 const { createGroqClient } = require('./src/providers/groq');
 const { createSendMessage } = require('./src/providers/whatsapp');
 const { createBraveClient } = require('./src/research/brave-client');
@@ -41,7 +42,8 @@ const webhookJson = express.json({ limit: config.jsonLimit });
 app.use((req, res, next) => (req.path.startsWith('/api/v1/') ? next() : webhookJson(req, res, next)));
 
 const pool = config.storageBackend === 'postgres' ? createPool(config.databaseUrl) : null;
-const db = pool ? createPostgresDb(pool) : createFirebaseDb(config.firebase);
+// No PostgreSQL, o formato dos dados (linha única ou um documento por conta) é o que o próprio banco disser.
+const db = pool ? createPostgresStore(pool) : createFirebaseDb(config.firebase);
 const firebaseOps = getFirebaseOps();
 const safeLog = createSafeLog(config.logSensitiveData);
 const sessionStore = createSessionStore(db);
@@ -159,6 +161,11 @@ process.on('SIGINT', shutdown);
 // ─── START ────────────────────────────────────────────────
 async function start() {
   await db.verifyImported?.();
+
+  if (db.layout) {
+    console.log(`🗄️ PostgreSQL no formato: ${await db.layout() === 'documents' ? 'documentos (uma linha por conta)' : 'linha única'}`);
+  }
+
   app.listen(config.port, () => {
   console.log(`🚀 SalvaMoney v5.5 · porta ${config.port} · provider: evolution`);
   console.log(`🌐 Site: ${config.siteUrl}`);

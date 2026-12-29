@@ -43,6 +43,11 @@ function replaceAt(root, path, value) {
   return Object.values(next).some((entry) => entry != null) ? next : null;
 }
 
+// A chave de um item novo: cresce com o tempo e não repete.
+function pushKey() {
+  return `p${Date.now().toString(36)}_${randomUUID()}`;
+}
+
 function snapshot(value) {
   return {
     val: () => value ?? null,
@@ -94,7 +99,7 @@ function createPostgresDb(pool) {
         }));
       },
       push(value) {
-        const ref = refAt([...path, `p${Date.now().toString(36)}_${randomUUID()}`]);
+        const ref = refAt([...path, pushKey()]);
         return value === undefined ? ref : ref.set(value).then(() => ref);
       },
       async remove() {
@@ -123,4 +128,4 @@ function createPostgresDb(pool) {
   };
 }
 
-module.exports = { createPool, createPostgresDb, toJson };
+module.exports = { child, createPool, createPostgresDb, pushKey, replaceAt, segments, snapshot, toJson };

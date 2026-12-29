@@ -5,6 +5,7 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 - O [guia do assistente financeiro](docs/assistente-financeiro.md) explica cada recurso, com os comandos e as regras de cálculo. Também traz a configuração do Qwen e a migração para PostgreSQL.
 - O [guia do banco](docs/pluggy-preview.md) explica como ligar o banco e como a conciliação funciona.
 - O [guia para colocar no ar](docs/colocar-no-ar.md) leva do backup até o primeiro teste no WhatsApp.
+- O [guia do banco de dados](docs/banco-de-dados.md) explica as migrações do PostgreSQL e o formato com uma linha por conta.
 
 ## Recursos
 

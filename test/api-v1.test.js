@@ -146,7 +146,7 @@ test('api: cada pessoa só enxerga a própria conta', async () => {
 });
 
 test('api: /me, aparelhos, atividade e sair', async () => {
-  await withApi(async ({ call, login }) => {
+  await withApi(async ({ call, login, sessions }) => {
     const first = await login(ana, 'iPhone da Ana');
     const second = await login(ana, 'Navegador');
     const me = (await call('/me', { token: first.token })).json;
@@ -157,6 +157,10 @@ test('api: /me, aparelhos, atividade e sair', async () => {
     assert.equal(me.user.name, 'Ana');
     assert.equal(me.features.appApi, true);
     assert.ok(!JSON.stringify(me).includes(ana.phone), 'o telefone completo não volta');
+
+    // Sessão antiga, sem o nome guardado: vale o nome do cadastro.
+    delete sessions[ana.phone].name;
+    assert.equal((await call('/me', { token: first.token })).json.user.name, 'Ana');
 
     const { devices } = (await call('/devices', { token: first.token })).json;
 
