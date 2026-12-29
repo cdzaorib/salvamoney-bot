@@ -18,6 +18,8 @@ const ONLY_GREETING = new RegExp(`^${HELLO}(?:${GAP}(?:${HELLO}|${SMALL_TALK}|${
 // "Eai mano, blz? gastei 30 no mercado": o jeito de chamar fica de fora e o pedido continua.
 const BUDDY = '(?:mano|mana|cara|galera|pessoal|chefe|parceir[oa]|par[çc]a|brother|bro|v[eé]i|mn)';
 const HEY = `(?:e a[íi]|eai|iai|salve|fala(?=${GAP}${BUDDY}))`;
+// "Tudo bem?" sozinho é um cumprimento. Sem a interrogação é um "ok", e fica como está.
+const HOW_ARE_YOU = new RegExp(`^${SMALL_TALK}(?:${GAP}(?:${SMALL_TALK}|${NAME}|${BUDDY}))*\\s*\\?[\\s,.!?;:]*$`, 'iu');
 const OPENING = new RegExp(`^(?:${HELLO}|${HEY}|${NAME}|${PLEASE})(?:${GAP}(?:${HELLO}|${SMALL_TALK}|${NAME}|${PLEASE}|${BUDDY}))*${GAP}(?=\\S)`, 'iu');
 // "e aí, beleza?" fica para a conversa com a IA, quando ela está ligada.
 const CASUAL_HELLO = new RegExp(`^(?:e a[ií]|eai|fala|salve|iai)(?:${GAP}(?:${SMALL_TALK}|${NAME}|galera|mano|meu amigo))*[\\s,.!?]*$`, 'iu');
@@ -28,7 +30,9 @@ const ENDING = new RegExp(`(?:[\\s,.!?]+(?:${PLEASE}|pf|obrigad[oa]|obg|valeu|vl
 const OI_COMPANY = /^oi\s+(?:fibra|celular|internet|m[óo]vel|controle|telefone|tv|r?\$?\s?\d)/i;
 
 function isGreeting(text) {
-  return ONLY_GREETING.test(String(text || '').trim());
+  const typed = String(text || '').trim();
+
+  return ONLY_GREETING.test(typed) || HOW_ARE_YOU.test(typed);
 }
 
 // Tira o cumprimento e o "por favor" em volta do pedido: "bom dia! gastei 30 no mercado".
@@ -176,10 +180,12 @@ const PHRASES = [
   ]],
   ['resumo do mês', [
     'como (?:estou|esta|foi|vai|anda|fui)(?: indo)?(?: o| meu| o meu)?(?: (?:n?ess|n?est)e| no)? mes',
-    `(?:como (?:estou|vou|ando)(?: indo| me saindo)?|(?:estou|fui|vou|ando)(?: indo)? (?:bem|mal))${MONTH}`,
+    `(?:como (?:estou|vou|ando)(?: indo| me saindo)?|(?:estou|fui|vou|ando) indo (?:bem|mal))${MONTH}`,
+    '(?:estou|fui|vou|ando) (?:bem|mal) (?:(?:n?ess|n?est)e mes|(?:do|por|no|todo|cada) mes|ate agora|(?:n?ess|n?est)a semana)',
     '(?:gastei|estou gastando|gasto) (?:mais|menos)(?: d?o? ?que)?(?: n?o)? (?:mes passado|ultimo mes|mes anterior)(?: ou menos)?',
     'qual(?: e| foi)?(?: a)? categoria (?:que )?(?:mais )?(?:gasto|gastei|pesa|pesou)(?: mais)?',
     `(?:um )?resumo(?: d[eo]s[st]e| do| meu)? mes`,
+    'o que (?:voce )?(?:acha|achou|esta achando|me diz) d[eo] meu mes|(?:como|o que)(?: voce)? (?:avalia|ve)(?: o)? meu mes',
     `(?:onde|no que|em que|com o que|para onde)(?: que)? (?:(?:foi|foi parar|vai|esta indo|esta)(?: todo)?(?: o)?(?: meu)? (?:dinheiro|salario)|(?:estou |ando )?(?:gastando|gasto|gastei)(?: mais| tanto| meu dinheiro)?|mais (?:gasto|gastei))${MONTH}`,
   ]],
   ['resumo da semana', ['(?:um )?resumo(?: d[ea]s[st]a| da| da minha) semana|(?:(?:meu |ver o )?(?:relatorio|resumo)) semanal']],
@@ -187,6 +193,7 @@ const PHRASES = [
   ['fechamento semanal', [
     '(?:(?:qual|como)(?: e| esta| anda| vai)? )?(?:a )?(?:minha )?(?:situacao|vida|saude) financeira',
     'como (?:esta|estao|vao|vai|anda|andam|estou)(?: de)?(?: as?| o)?(?: minhas?| meu)? (?:financas|contas|dinheiro|grana|bolso)',
+    '(?:estou|ando|vou) (?:bem|ok|tranquil[oa]|folgad[oa])(?: de| com| n[ao]s?)(?: as?| os?)?(?: minhas?| meus?)? (?:financas|contas|dinheiro|grana|bolso)',
     'o que (?:e que )?(?:preciso|tenho que|tenho para|devo|precisa)(?: d[ae] minha)? (?:ver|olhar|fazer|resolver|revisar|atencao)(?: (?:n?ess|n?est)a semana| hoje| agora)?',
   ]],
   ['quanto posso gastar?', [
@@ -409,6 +416,21 @@ const LAUGH = /^(?:(?:k{2,}|(?:ha|he|rs|hue){2,}h?|rs)[ !]*)+$/;
 const FINE = /^(?:ok|okay|blz|beleza|certo|entendi|combinado|ta bom|ta certo|esta bem|tudo bem|tudo certo|pode ser|fechou|joia|tranquilo|bom|bem)$/;
 
 const LEAVE = /^(?:(?:ah |entao )?(?:deix[ae]|esque(?:ce|ca|cer))(?: (?:isso|tudo|quieto|(?:pra|para) la))?)$/;
+// "Você é um robô?", "qual é o seu nome?": a resposta diz o que o bot é, sem se passar por gente.
+const WHO_ARE_YOU = new RegExp(`^(?:${[
+  '(?:voce|isso|aqui|tu) (?:e|eh|seria)(?: (?:um|uma|o|a))? (?:robo|bot|maquina|pessoa|humano|humana|gente|ia|inteligencia artificial|atendente|programa|chatbot)(?: de verdade| real| mesmo)?',
+  '(?:estou|eu estou) (?:falando|conversando) com(?: (?:um|uma))? (?:robo|bot|maquina|pessoa|humano|humana|gente|ia|inteligencia artificial|atendente)(?: de verdade| real| mesmo)?',
+  'e(?: (?:um|uma))? (?:robo|bot|maquina|pessoa|humano|ia|inteligencia artificial)(?: de verdade| mesmo)?',
+  '(?:tem|existe) (?:alguem|uma pessoa|gente|um humano|um atendente)(?: de verdade| real)?(?: ai| aqui| respondendo| do outro lado)*',
+  '(?:qual|como)(?: e)?(?: o)? (?:seu|teu) nome|como (?:voce|tu) (?:se chama|chama)|como (?:eu )?(?:te|lhe) chamo|como (?:devo|posso) te chamar',
+].join('|')})$`);
+const IM_FINE = /^(?:(?:estou|por aqui|aqui|comigo) )?(?:tudo |esta tudo )?(?:bem|bom|otimo|certo|tranquilo|joia|de boa|na paz|beleza|em paz)(?: (?:tambem|sim|gracas a deus|por aqui|demais))*(?: e (?:voce|tu|ai|contigo|com voce|por ai))?$/;
+const ASKS_BACK = / e (?:voce|tu|ai|contigo|com voce|por ai)$/;
+const MOOD_VERB = '(?:estou|ando|acordei|fiquei)';
+const MOOD_MUCH = '(?:(?:muito|bem|super|meio|bastante|tao|mega) )?';
+const MOOD_WHEN = '(?: (?:hoje|agora|demais|ultimamente|(?:n?ess|n?est)a semana|(?:n?ess|n?est)es dias))?';
+const GOOD_MOOD = new RegExp(`^${MOOD_VERB} ${MOOD_MUCH}(?:feliz|animad[oa]|content[ea]|bem|otim[oa]|de boa|tranquil[oa]|empolgad[oa]|orgulhos[oa]|aliviad[oa])${MOOD_WHEN}$`);
+const BAD_MOOD = new RegExp(`^${MOOD_VERB} ${MOOD_MUCH}(?:triste|cansad[oa]|mal|chatead[oa]|estressad[oa]|ansios[oa]|preocupad[oa]|desanimad[oa]|para baixo|exaust[oa]|frustrad[oa]|sem animo)${MOOD_WHEN}$`);
 
 // Não pede nada, então não precisa de conta nem de IA. O tom acompanha o da pessoa.
 function thanksReply(text, style) {
@@ -425,12 +447,27 @@ function thanksReply(text, style) {
 function smallTalkReply(text, style, { name = '' } = {}) {
   const command = normalizedCommand(text);
 
-  if (FINE.test(command)) {
-    return voice.fine(style);
-  }
-
   if (LEAVE.test(command)) {
     return 'Tudo bem! 👍 Para voltar atrás no que você acabou de anotar, envie *desfazer*.';
+  }
+
+  const plain = plainWords(text);
+
+  if (WHO_ARE_YOU.test(plain)) {
+    return voice.whoAmI(style);
+  }
+
+  if (GOOD_MOOD.test(plain) || BAD_MOOD.test(plain)) {
+    return voice.mood(style, { good: GOOD_MOOD.test(plain) });
+  }
+
+  // Um "tudo bem" seco é um ok. Com "também", "estou" ou "e você?", a pessoa está respondendo ao cumprimento.
+  if (IM_FINE.test(plain) && !FINE.test(command)) {
+    return voice.mood(style, { back: ASKS_BACK.test(plain), good: true });
+  }
+
+  if (FINE.test(command)) {
+    return voice.fine(style);
   }
 
   const { no, sure } = readAnswer(text);

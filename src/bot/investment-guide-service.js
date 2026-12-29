@@ -16,7 +16,7 @@ const DEFAULT_PERIODS = [12, 60, 120];
 const EXAMPLE_CENTS = 30000;
 const GUIDE = [
   /^(?:eu )?(?:quero|queria|gostaria de|posso|preciso|vou|pretendo|devo)(?: (?:comecar a|aprender a|saber (?:como|onde)))? investir(?: .{1,40})?$/,
-  /^(?:como|onde|em que|no que) (?:eu )?(?:(?:devo|posso|comeco|comecar|faco|consigo) )?(?:a |para |pra )?(?:investir|aplicar|deixar (?:meu|o) dinheiro)(?: .{1,60})?$/,
+  /^(?:como|onde|em que|no que) (?:eu )?(?:(?:devo|posso|comeco|comecar|faco|consigo) )?(?:a |para |pra )?(?:investir|invisto|aplicar|aplico|deixar (?:meu|o) dinheiro)(?: .{1,60})?$/,
   /^(?:me )?(?:ajud[ae]|ensin[ae]|explic[ae]|fal[ae]|orient[ae])(?: me)?(?: mais)?(?: a| com| sobre| de| como)? (?:investir|investimentos?)(?: .{1,40})?$/,
   /^(?:quais|qual)(?: sao)?(?: os| o)? (?:melhor(?:es)? )?investimentos?(?: .{1,40})?$/,
   /^(?:(?:meus )?investimentos?|comecar a investir|dicas? de investimentos?|vale a pena investir)$/,

@@ -111,6 +111,46 @@ function thanks(style) {
   });
 }
 
+// Diz o que o bot é: um programa. Nunca se apresenta como uma pessoa.
+function whoAmI(style) {
+  return byTone(style, {
+    formal: [
+      'Sou o SalvaMoney, um assistente de finanças que funciona aqui no WhatsApp. Sou um programa, não uma pessoa.',
+      'Entendo o que você escreve do seu jeito: pode me contar um gasto ou perguntar *quanto posso gastar?*',
+    ],
+    leve: [
+      'Sou o SalvaMoney, teu assistente de finanças aqui no WhatsApp. 🤖 Sou um programa, não uma pessoa, mas tô aqui pra ajudar de verdade.',
+      'Pode escrever do seu jeito: manda um gasto ou pergunta *quanto posso gastar?*',
+    ],
+    neutro: [
+      'Sou o SalvaMoney, seu assistente de finanças aqui no WhatsApp. 🤖 Sou um programa, não uma pessoa, mas estou aqui para ajudar de verdade.',
+      'Pode escrever do seu jeito: me conte um gasto ou pergunte *quanto posso gastar?*',
+    ],
+  }).join('\n');
+}
+
+// "Tô feliz", "tô cansado": uma frase de gente, sem transformar a conversa em outra coisa.
+function mood(style, { back = false, good = false } = {}) {
+  // "Bem, e você?": a pessoa perguntou de volta.
+  if (back) {
+    return byTone(style, {
+      formal: 'Tudo bem por aqui também, obrigado por perguntar. Se eu puder ajudar em algo, é só escrever.',
+      leve: 'Por aqui tudo certo também! 😄 Precisando de mim, é só chamar.',
+      neutro: 'Por aqui tudo ótimo também! 😊 Precisando de mim, é só chamar.',
+    });
+  }
+
+  return byTone(style, good ? {
+    formal: 'Que bom saber disso. Se eu puder ajudar em algo, é só escrever.',
+    leve: 'Aí sim! 😄 Fico feliz por você. Precisando de mim, é só chamar.',
+    neutro: 'Que bom! 😊 Fico feliz por você. Precisando de mim, é só chamar.',
+  } : {
+    formal: 'Sinto muito. Se tiver relação com dinheiro, conte para mim e vemos juntos. Um bom começo é *quanto posso gastar?*',
+    leve: 'Poxa, força aí. 😕 Se tiver a ver com grana, me conta que a gente olha junto. Um bom começo: *quanto posso gastar?*',
+    neutro: 'Poxa, sinto muito. 😕 Se tiver a ver com dinheiro, me conte que a gente olha junto. Um bom começo: *quanto posso gastar?*',
+  });
+}
+
 function laugh(style) {
   return said(style, {
     formal: 'Quando quiser, pergunte *quanto posso gastar?*',
@@ -355,6 +395,6 @@ function createVoice({ logger = console, now = () => new Date(), userData }) {
 }
 
 module.exports = {
-  START, createVoice, currentStyle, expenseSaved, fine, greeting, laugh, learn, parseStyleCommand, promptStyle, readStyle, thanks, toneFor, unknown,
-  withoutEmoji,
+  START, createVoice, currentStyle, expenseSaved, fine, greeting, laugh, learn, mood, parseStyleCommand, promptStyle, readStyle, thanks, toneFor, unknown,
+  whoAmI, withoutEmoji,
 };

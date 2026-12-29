@@ -22,6 +22,7 @@ const TOPICS = [
     },
     patterns: [
       `${AM} ${VERY}(?:sem (?:dinheiro|grana|um real|um tostao|um centavo)|lis[oa]|dur[oa]|quebrad[oa]|zerad[oa]|falid[oa]|apertad[oa]|no aperto|no sufoco|na pior)(?: (?:de dinheiro|de grana|financeiramente))?${WHEN}`,
+      `${AM} ${VERY}(?:mal|pessim[oa]|ruim) (?:de (?:dinheiro|grana|financas)|financeiramente|(?:d|n)as financas)${WHEN}`,
       `(?:nao tenho|fiquei sem)(?: mais)? (?:dinheiro|grana|um real|um tostao|um centavo)(?: nenhum| nenhuma| algum)?${WHEN}`,
       `(?:acabou|acabou se|foi embora)(?: todo| toda)? (?:o |a )?(?:meu|minha) (?:dinheiro|salario|grana)${WHEN}`,
       `(?:o |a )?(?:meu|minha) (?:dinheiro|salario|grana) (?:acabou|foi embora|evaporou|sumiu)${WHEN}`,
@@ -76,6 +77,38 @@ const TOPICS = [
         '2. Vá me contando os gastos, do seu jeito: _gastei 30 no mercado_',
         '3. Escolha quanto guardar por mês: *quanto devo guardar?*',
         'Com isso eu já mostro quanto dá para gastar e onde dá para cortar.',
+      ],
+    },
+  },
+  {
+    // Perdeu a renda: a conta pelo salário deixou de valer, então a resposta pede o que a pessoa tem hoje.
+    patterns: [
+      '(?:fui|acabei de ser|acabaram de me) (?:demitid[oa]|mandad[oa] embora|dispensad[oa]|desligad[oa]|demitir|mandar embora)(?: .{1,25})?',
+      'perdi (?:o |meu )?(?:emprego|trabalho|servico)(?: .{1,25})?',
+      `${AM} ${VERY}(?:desempregad[oa]|sem (?:emprego|trabalho|servico|renda|salario))(?: .{1,25})?`,
+      '(?:me )?(?:demitiram|mandaram embora)(?: .{1,25})?',
+    ],
+    reply: {
+      formal: [
+        'Sinto muito, é um momento difícil. Vamos por partes:',
+        '1. Informe quanto você tem hoje: _meu saldo é 2000_',
+        '2. Veja o que vence nos próximos dias: *contas a pagar*',
+        '3. Veja onde é possível cortar agora: *onde posso economizar?*',
+        'Quando a renda mudar, avise (_recebo 1500 todo dia 5_) e eu refaço as contas.',
+      ],
+      leve: [
+        'Poxa, sinto muito. 😔 Bora por partes, que dá pra atravessar isso:',
+        '1. Me fala quanto você tem hoje: _meu saldo é 2000_',
+        '2. Vê o que vence nos próximos dias: *contas a pagar*',
+        '3. Vê onde dá pra cortar agora: *onde posso economizar?*',
+        'Quando a renda mudar, me avisa (_recebo 1500 todo dia 5_) que eu refaço as contas.',
+      ],
+      neutro: [
+        'Poxa, sinto muito. 😔 Vamos por partes, que dá para atravessar isso:',
+        '1. Me diga quanto você tem hoje: _meu saldo é 2000_',
+        '2. Veja o que vence nos próximos dias: *contas a pagar*',
+        '3. Veja onde dá para cortar agora: *onde posso economizar?*',
+        'Quando a renda mudar, me avise (_recebo 1500 todo dia 5_) e eu refaço as contas.',
       ],
     },
   },

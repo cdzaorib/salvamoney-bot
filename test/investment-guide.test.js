@@ -145,6 +145,11 @@ test('com a reserva completa fala dos prazos, e de ações só para quem aceita 
 
   assert.match(bold, /Pelo seu perfil \*arrojado\*, uma parte maior do longo prazo pode ir para ETFs de ações e ações de várias empresas[^\n]*5 anos ou mais\.\n• Cripto, se você quiser, só uma parcela pequena/);
   [careful, balanced, bold].forEach((guide) => assert.match(guide, /não uma recomendação individual\.$/));
+
+  // Do jeito que se fala: "onde eu invisto", "onde aplico".
+  for (const text of ['onde eu invisto 500 reais?', 'onde aplico 2000 reais?', 'onde invisto meu dinheiro?']) {
+    assert.match(await harness({ ...READY, perfilRisco: 'conservador' }).say(ana, text), /Pelo seu perfil \*conservador\*, o caminho é a renda fixa/, text);
+  }
 });
 
 test('o perfil de investidor é perguntado em linguagem simples, e quem não sabe segue pelo mais cauteloso', async () => {

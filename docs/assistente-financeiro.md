@@ -227,6 +227,11 @@ Para ligar, use `FEATURE_WEB_PANEL=true`. No Railway, o endereço vem do domíni
 | `R$ 800` | Pergunta de que é o valor, porque pode ser gasto, dinheiro que entrou ou que foi guardado |
 | `seguro 12x 150` | Pergunta se R$ 150 é cada parcela ou o total. Com “12x de 150” ou “150 em 12x”, anota direto |
 | “tô gastando muito com delivery?” | Compara com os meses anteriores |
+| “tô sem grana” · “acabou meu dinheiro” | Acolhe e mostra quanto ainda dá para usar até o salário |
+| “tô preocupado com as contas” | Acolhe e mostra o fechamento da semana, para ver a situação como ela está |
+| “quero me organizar” · “me ajuda a organizar minhas finanças” | Começa o plano financeiro, perguntando só o que falta |
+| “tenho medo de investir” · “é seguro investir?” | Explica por onde se começa com segurança e aponta o perfil de investidor. É informação geral, não recomendação |
+| “preciso economizar” · “preciso gastar menos” | Diz quanto é bom guardar ou onde dá para cortar, com os gastos da própria pessoa |
 | “dá pra comprar um celular de 1500 em 10x?” | Simula a compra |
 | “teto de 400 com lazer” | Cria um aviso para esse limite |
 | `o que é CDB?` | Explica o termo em poucas linhas |
