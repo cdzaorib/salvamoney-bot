@@ -29,11 +29,11 @@ test('divisão: prévia completa e nada é gravado antes da confirmação', asyn
   const preview = await harness.say(USERS.ana, 'dividir 150 do almoço no pix com Carlos');
 
   assert.match(preview, /Almoço — total R\$ 150,00/);
-  assert.match(preview, /Participantes: você, Carlos/);
+  assert.match(preview, /Quem divide: você, Carlos/);
   assert.match(preview, /Você: R\$ 75,00 \(sua parte\)/);
   assert.match(preview, /Carlos: R\$ 75,00 a cobrar/);
   assert.match(preview, /Pagamento: Pix/);
-  assert.match(preview, /Seu lançamento líquido: R\$ 75,00/);
+  assert.match(preview, /O seu gasto fica em R\$ 75,00/);
   assert.deepEqual(sentCharges(harness), []);
   assert.deepEqual(allExpenses(harness, USERS.ana), []);
 });
@@ -232,13 +232,13 @@ test('divisão: débito e frase explícita com cartão pulam perguntas mas mant�
   const debit = await harness.say(USERS.ana, 'dividir 60 no débito com Carlos');
 
   assert.match(debit, /Pagamento: Débito/);
-  assert.match(debit, /Responda SIM/);
+  assert.match(debit, /Responda \*SIM\* para eu /);
   await harness.say(USERS.ana, 'cancelar');
 
   const card = await harness.say(USERS.ana, 'dividir 150 no Inter com Carlos');
 
   assert.match(card, /Cartão Inter · fecha ~20\/10\/2026 · vence 28\/10\/2026/);
-  assert.match(card, /Responda SIM/);
+  assert.match(card, /Responda \*SIM\* para eu /);
 });
 
 test('parcelamento: acerto por parcela gera cobranças ligadas aos ciclos das faturas', async () => {

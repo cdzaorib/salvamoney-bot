@@ -193,14 +193,14 @@ test('frases: "por 4" com dois amigos cobra um quarto de cada e o resto fica com
   const harness = createHarness();
   const preview = await harness.say(USERS.ana, 'dividir 200 por 4 com Carlos e Bia no pix');
 
-  assert.match(preview, /Participantes: você, Carlos, Bia, mais 1 pessoa/);
+  assert.match(preview, /Quem divide: você, Carlos, Bia, mais 1 pessoa/);
   assert.match(preview, /Você: R\$ 50,00 \(sua parte\)/);
   assert.match(preview, /Carlos: R\$ 50,00 a cobrar\n/);
   assert.match(preview, /Bia: R\$ 50,00 a cobrar\n/);
   assert.match(preview, /• Outra pessoa não está aqui: a parte dela \(R\$ 50,00\) fica com você/);
-  assert.match(preview, /Seu lançamento líquido: R\$ 100,00/);
+  assert.match(preview, /O seu gasto fica em R\$ 100,00/);
 
-  assert.match(await harness.say(USERS.ana, 'sim'), /Seu gasto líquido: R\$ 100,00 · A receber: R\$ 100,00/);
+  assert.match(await harness.say(USERS.ana, 'sim'), /O seu gasto ficou em R\$ 100,00, e você tem R\$ 100,00 a receber\./);
   assert.deepEqual(owedByFriend(harness), { 222222: 50, 333333: 50 });
   assert.equal(payerExpense(harness).value, 100);
   assert.equal(payerExpense(harness).valorBruto, 200);
@@ -216,7 +216,7 @@ test('frases: "e mais 2 pessoas" entra na conta e não vira o nome da compra', a
   assert.match(preview, /Você: R\$ 25,00 \(sua parte\)/);
   assert.match(preview, /Carlos: R\$ 25,00 a cobrar\n/);
   assert.match(preview, /• Outras 2 pessoas não estão aqui: a parte delas \(R\$ 50,00\) fica com você/);
-  assert.match(preview, /Seu lançamento líquido: R\$ 75,00/);
+  assert.match(preview, /O seu gasto fica em R\$ 75,00/);
 
   await harness.say(USERS.ana, 'sim');
   assert.deepEqual(owedByFriend(harness), { 222222: 25 });
@@ -371,7 +371,7 @@ test('frases: código de um amigo vale como o apelido, com prévia, SIM e divis�
 
     assert.match(preview, /Almoço — total R\$ 100,00/, text);
     assert.match(preview, /Carlos: R\$ 50,00 a cobrar\n/, text);
-    assert.match(preview, /Responda SIM para gravar ou CANCELAR\./, text);
+    assert.match(preview, /Está certo\? Responda \*SIM\* para eu \S[^\n]*, ou \*CANCELAR\*\.$/, text);
     assert.deepEqual(written(harness), [], text);
 
     await harness.say(USERS.ana, 'sim');

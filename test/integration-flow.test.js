@@ -135,7 +135,7 @@ test('integração: limite de custo atingido bloqueia a IA e preserva as funçõ
   assert.match(await harness.say(USERS.ana, 'faz aquela coisa lá'), /Não entendi/);
   assert.equal(calls, 0);
   assert.match(await harness.say(USERS.ana, 'gastei 10 no café'), /✅ (?:Anot|Pronto, anot)/);
-  assert.match(await harness.say(USERS.ana, 'dividir 40 no pix com Carlos'), /Responda SIM/);
+  assert.match(await harness.say(USERS.ana, 'dividir 40 no pix com Carlos'), /Responda \*SIM\* para eu registrar e avisar Carlos/);
 });
 
 test('feature flags: tudo desligado mantém o comportamento antigo (rollback)', async () => {

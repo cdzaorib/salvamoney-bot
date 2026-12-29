@@ -3,7 +3,7 @@
 const { addMonthsIso, computeCycle } = require('./card-cycle');
 const { detectarCategoria } = require('./categories');
 const { ESTADOS } = require('./charge-state');
-const { firstName, formatCents, formatDateBr, fromCents, normalizedCommand, plainValue } = require('./finance-utils');
+const { firstName, formatCents, formatDateBr, fromCents, joinNames, normalizedCommand, plainValue } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
 const { takeWhen } = require('./relative-date');
 const { parseSplitMessage, personReferences } = require('./split-parser');
@@ -242,7 +242,7 @@ function createSplitService({
       lines.push(
         `🧾 ${draft.description} — cobrança direta`,
         ...draft.participants.map((person) => `• ${person.apelido}: ${formatCents(person.cents)} a cobrar`),
-        'Sem lançamento de gasto para você (é só a cobrança).',
+        'Nada entra nos seus gastos: é só a cobrança.',
       );
     } else {
       const outsiders = draft.outsiders || 0;
@@ -256,8 +256,11 @@ function createSplitService({
 
       lines.push(
         `🧾 ${draft.description} — total ${formatCents(draft.totalCents)}${draft.date === today() ? '' : ` em ${formatDateBr(draft.date)}`}`,
-        `👥 Participantes: ${names.join(', ')}${draft.includePayer ? '' : ' (você só pagou)'}`,
-        `• Você: ${formatCents(ownCents)}${draft.includePayer ? ' (sua parte)' : ownCents > 0 ? ' (arredondamento)' : ''}`,
+        `👥 Quem divide: ${names.join(', ')}${draft.includePayer ? '' : ' (você só pagou)'}`,
+        // Quem só pagou e não ficou com nada da conta não precisa de uma linha com R$ 0,00.
+        ...(draft.includePayer || ownCents > 0
+          ? [`• Você: ${formatCents(ownCents)}${draft.includePayer ? ' (sua parte)' : ' (arredondamento)'}`]
+          : []),
         ...draft.participants.map((person) => `• ${person.apelido}: ${formatCents(person.cents)} a cobrar${person.mode === 'igual' ? '' : ` (${person.mode})`}`),
         ...(outsiders ? [outsidersLine(draft)] : []),
         `💳 Pagamento: ${paymentLabel(draft.payment, cycle)}`,
@@ -274,14 +277,20 @@ function createSplitService({
         });
       }
 
-      lines.push(`📌 Seu lançamento líquido: ${formatCents(draft.payerCents)}${installments > 1 ? ` (${installments}x no seu cartão)` : ''}`);
+      lines.push(draft.payerCents > 0
+        ? `📌 O seu gasto fica em ${formatCents(draft.payerCents)}${installments > 1 ? ` (${installments}x no seu cartão)` : ''}`
+        : '📌 Nada entra nos seus gastos: você recebe tudo de volta.');
 
       if (draft.payment.cardless) {
-        lines.push('Obs.: sem cartão cadastrado, a cobrança não acompanha fechamento. Cadastre com: adicionar cartão Nome fecha dia X vence dia Y');
+        lines.push('Obs.: sem cartão cadastrado, a cobrança não espera a fatura fechar. Para cadastrar: *adicionar cartão Nubank fecha dia 21 vence dia 28*');
       }
     }
 
-    lines.push('', 'Responda SIM para gravar ou CANCELAR.');
+    const friends = joinNames(draft.participants.map((person) => person.apelido));
+
+    lines.push('', draft.kind === 'charge'
+      ? `Está certo? Responda *SIM* para eu cobrar ${friends}, ou *CANCELAR*.`
+      : `Está certo? Responda *SIM* para eu registrar e avisar ${friends}, ou *CANCELAR*.`);
 
     return lines.join('\n');
   }
@@ -292,15 +301,15 @@ function createSplitService({
     const tag = sessionTag(session);
 
     if (no) {
-      return { clearPending: true, message: 'Divisão cancelada. Nada foi gravado.' };
+      return { clearPending: true, message: 'Tudo bem, cancelei. Nada foi registrado.' };
     }
 
     // "sim" numa etapa de escolha: pede a opção em vez de seguir outro fluxo.
     if (pending.step !== 'confirmar' && yes) {
       return {
         message: pending.step === 'parcelamento'
-          ? 'Responda 1 (por parcela) ou 2 (pelo total), ou CANCELAR.'
-          : 'Responda com o número da opção (ex.: 1 para Pix) ou CANCELAR.',
+          ? 'Me diga *1* (por parcela) ou *2* (pelo total). Para desistir: *CANCELAR*.'
+          : 'Me diga o número da opção, como *1* para Pix. Para desistir: *CANCELAR*.',
       };
     }
 
@@ -489,6 +498,9 @@ function createSplitService({
 
     await update(ref(db), multipath);
 
+    // Quem recebeu o aviso, para a resposta só dizer "já avisei" quando a mensagem saiu mesmo.
+    const told = [];
+
     for (const person of draft.participants) {
       const first = chargeIds.find((id) => id.startsWith(`${splitId}_${person.tag}_`));
       const charge = first ? {
@@ -509,22 +521,41 @@ function createSplitService({
         const cycle = card ? computeCycle(card, draft.date, 0) : null;
         const index = cycle ? null : await obligationService.indexFor(person.tag, first);
 
-        await obligationService.debtorNotice(charge, `🧾 ${creditor?.firstName || 'Um amigo'} registrou uma divisão com você.`, [
-          draft.totalCents !== null ? `Total da conta: ${formatCents(draft.totalCents)}` : '',
-          count > 1 && draft.installmentMode === 'parcela' ? `Parcelado em ${count}x (uma cobrança por fatura).` : '',
-          cycle ? `Aguardando o fechamento da fatura (~${formatDateBr(cycle.fechamento)}). Vencimento: ${formatDateBr(cycle.vencimento)}.` : '',
-          index ? `Para aceitar: aceitar cobrança ${index} · para recusar: recusar cobrança ${index} motivo ...` : '',
+        const who = `*${creditor?.firstName || 'Um amigo'}*`;
+        const sent = await obligationService.debtorNotice(charge, draft.kind === 'charge' ? `🧾 ${who} te enviou uma cobrança.` : `🧾 ${who} dividiu uma conta com você.`, [
+          draft.kind === 'split' && draft.totalCents !== null ? `A conta toda deu ${formatCents(draft.totalCents)}.` : '',
+          count > 1 && draft.installmentMode === 'parcela'
+            ? `Foi parcelado em ${count}x: ${cycle ? 'chega uma cobrança a cada fatura' : `são ${count} cobranças, uma de cada parcela`}.`
+            : '',
+          cycle ? `Foi no cartão: dá para pagar quando a fatura fechar, por volta de ${formatDateBr(cycle.fechamento)}. Vence em ${formatDateBr(cycle.vencimento)}.` : '',
+          index ? `Está certo? *aceitar cobrança ${index}*. Não reconhece? *recusar cobrança ${index}*.` : '',
         ]).catch(() => false);
+
+        if (sent) {
+          told.push(person.apelido);
+        }
       }
     }
 
-    return draft.kind === 'charge'
-      ? `Cobrança criada ✅ ${draft.participants.map((person) => `${person.apelido}: ${formatCents(person.cents)}`).join(' · ')}. Avisei por aqui.`
-      : [
-        `Divisão registrada ✅ ${draft.description} — ${formatCents(draft.totalCents)}`,
-        `Seu gasto líquido: ${formatCents(draft.payerCents)} · A receber: ${formatCents(draft.participants.reduce((sum, person) => sum + person.cents, 0))}`,
-        'Veja em: cobranças',
-      ].join('\n');
+    const untold = draft.participants.map((person) => person.apelido).filter((name) => !told.includes(name));
+    const notice = [
+      told.length ? `Já avisei ${joinNames(told)}.` : '',
+      untold.length ? `Não consegui avisar ${joinNames(untold)} por aqui: vale mandar uma mensagem.` : '',
+    ].filter(Boolean).join(' ');
+
+    if (draft.kind === 'charge') {
+      return `Cobrança criada ✅ ${draft.participants.map((person) => `${person.apelido}: ${formatCents(person.cents)}`).join(' · ')}. ${notice}\nPara acompanhar: *cobranças*`;
+    }
+
+    const toReceive = formatCents(draft.participants.reduce((sum, person) => sum + person.cents, 0));
+
+    return [
+      `Divisão registrada ✅ ${draft.description} — ${formatCents(draft.totalCents)}`,
+      draft.payerCents > 0
+        ? `O seu gasto ficou em ${formatCents(draft.payerCents)}, e você tem ${toReceive} a receber.`
+        : `Nada entrou nos seus gastos, e você tem ${toReceive} a receber.`,
+      `${notice} Para acompanhar: *cobranças*`,
+    ].join('\n');
   }
 
   return {

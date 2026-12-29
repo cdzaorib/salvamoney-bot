@@ -101,6 +101,11 @@ function limitLines(text, maxLines = 6, maxChars = 700) {
   return limited.length > maxChars ? `${limited.slice(0, maxChars - 1).trimEnd()}…` : limited;
 }
 
+// "Carlos", "Carlos e Bia", "Carlos, Bia e João".
+function joinNames(names) {
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}` : names[0] || '';
+}
+
 module.exports = {
   MONEY_TEXT,
   TELL_VERB,
@@ -111,6 +116,7 @@ module.exports = {
   formatPercent,
   formatShort,
   fromCents,
+  joinNames,
   limitLines,
   normalizedCommand,
   parseMoneyToken,

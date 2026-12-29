@@ -66,7 +66,7 @@ test('dividir e cobrar perguntam o que falta e terminam o pedido', async () => {
   const charge = chatWithFriends();
 
   assert.match(await charge.say('cobrar o Carlos'), /Quanto você quer cobrar de \*Carlos\*\?/);
-  assert.match(await charge.say('50'), /Carlos: R\$ 50,00 a cobrar[^]*Responda SIM/);
+  assert.match(await charge.say('50'), /Carlos: R\$ 50,00 a cobrar[^]*Responda \*SIM\* para eu cobrar Carlos/);
   assert.match(await charge.say('sim'), /Cobrança criada ✅ Carlos: R\$ 50,00/);
 });
 

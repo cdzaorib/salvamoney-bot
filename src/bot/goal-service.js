@@ -1,7 +1,7 @@
 'use strict';
 
 const { VALUE_SLOT } = require('./command-builder');
-const { formatDateBr, formatShort, normalizedCommand, toCents } = require('./finance-utils');
+const { formatDateBr, formatShort, joinNames, normalizedCommand, toCents } = require('./finance-utils');
 const { findFriendMentions } = require('./friend-matcher');
 const { RELATION, findGoals, goalProgress, parseAmountAnswer, parseGoalCommand } = require('./goals');
 const { listSavings, newSaving } = require('./month-goal');
@@ -22,10 +22,6 @@ const inviteText = ({ nome }) => `💞 Você tem um convite para *${nome}*. Resp
 const HOW_TO = 'Mande o nome e o valor. Exemplo: *criar meta viagem 5000 até dezembro*.';
 const NOT_ACTIVE = 'As metas em dupla ainda não estão ativas por aqui.';
 const NOT_FOUND = 'Não achei essa meta. Para ver todas: *minhas metas*.';
-
-function joinNames(names) {
-  return names.length > 1 ? `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}` : names[0] || '';
-}
 
 function bar(percent) {
   const filled = Math.min(Math.floor(percent / 10), 10);
