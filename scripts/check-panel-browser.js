@@ -45,6 +45,12 @@ async function main() {
       snapshot.semCategoria = [];
       return { mensagem: 'Categoria salva.', painel: snapshot };
     },
+    chat: async (session, phone, { mensagem, id }) => {
+      assert.equal(session.tag, 'ana-test');
+      assert.equal(phone, '555TEST');
+      assert.match(id, /^[0-9a-f-]{36}$/i);
+      return { resposta: mensagem === 'Quanto posso gastar?' ? 'Resposta sintética de teste.' : 'Mensagem sintética recebida.' };
+    },
     close: async () => { active = false; },
   } });
   const server = app.listen(0, '127.0.0.1');
@@ -75,6 +81,12 @@ async function main() {
       await page.getByLabel('Nº de parcelas').fill('3');
       await page.getByLabel('Total parcelado (R$)').fill('103.01');
       assert.match(await page.locator('.sim-results').innerText(), /34,34/);
+      await page.getByRole('button', { name: /Assistente/ }).click();
+      await page.getByRole('heading', { name: 'Como posso ajudar?' }).waitFor();
+      await page.getByRole('button', { name: 'Quanto posso gastar?' }).click();
+      await page.getByRole('button', { name: 'Enviar' }).click();
+      await page.getByText('Resposta sintética de teste.', { exact: true }).waitFor();
+      await page.waitForFunction(() => !document.querySelector('#refresh').disabled);
       await page.getByRole('button', { name: /Agentes/ }).first().click();
       await page.getByRole('button', { name: 'Analisar agora' }).first().click();
       await page.getByRole('heading', { name: 'Visão do orçamento' }).waitFor();

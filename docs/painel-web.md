@@ -76,3 +76,16 @@ produção, pagamento, autorização bancária de terceiros ou migração de
 provedores sem teste e aprovação. Antes de migrar para DeepSeek, verificar
 configuração de modelo, tabela de custo, consentimento, privacidade,
 qualidade PT-BR e orçamento.
+
+### Interface de chat preparada para o Fable
+
+O menu Assistente aparece somente se GET /api/painel devolver
+`capacidades.chat: true`, o que a rota deriva da presença de `panel.chat`.
+O frontend e a fronteira autenticada estão preparados. Falta o Fable fornecer
+`panel.chat(session, phone, { mensagem, id }) -> { resposta: string }` no
+objeto `botService.panel`. O handler deve vincular as operações à identidade
+já validada em session, usar o UUID recebido apenas como chave idempotente
+por conta e jamais confiar em telefone/tag vindo do cliente. Revalide a
+sessão e o proprietário no limite de cada operação. Não exponha o método
+até que o ciclo de confirmação e a continuidade com o WhatsApp estejam
+testados. A interface não persiste histórico por conta própria.

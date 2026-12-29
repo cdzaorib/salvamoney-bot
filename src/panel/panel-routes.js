@@ -48,7 +48,18 @@ function registerPanelRoutes({ app, logger = console, panel, agents = createPane
     }
   };
 
-  app.get('/api/painel', answer(async (session) => ({ painel: await panel.snapshot(session, session.phone) })));
+  app.get('/api/painel', answer(async (session) => ({
+    painel: await panel.snapshot(session, session.phone),
+    capacidades: { chat: typeof panel.chat === 'function' },
+  })));
+  // Adapter boundary for the bot team. Never fall through to an unbound phone-based processor.
+  app.post('/api/painel/chat', answer(async (session, { mensagem, id }) => {
+    if (typeof panel.chat !== 'function') return null;
+    if (typeof mensagem !== 'string' || !mensagem.trim() || mensagem.length > 2000
+      || typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return null;
+    const result = await panel.chat(session, session.phone, { mensagem: mensagem.trim(), id });
+    return typeof result?.resposta === 'string' && result.resposta.trim() ? { resposta: result.resposta } : null;
+  }));
   app.post('/api/painel/agentes', answer(async (session, { agente }) => {
     if (!AGENTS.includes(agente)) return null;
     return await agents.run(session, await panel.snapshot(session, session.phone), agente);

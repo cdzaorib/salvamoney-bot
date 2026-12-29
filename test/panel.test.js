@@ -373,3 +373,27 @@ test('lançamentos no painel preservam total do mês e não expõem identificado
   const other = await panel.snapshot(await open(bia), bia.phone);
   assert.equal(other.transacoes.total, 0);
 });
+
+test('chat web somente anunciado se houver adaptador seguro; payload não escolhe a identidade', async () => {
+  const message = { mensagem: 'Quanto posso gastar?', id: '3fc4a0d6-87b1-45d1-8653-f0d985ce1986', phone: bia.phone, tag: bia.tag };
+  await withServer({}, async ({ call }) => {
+    const response = await call('/api/painel');
+    assert.equal((await response.json()).capacidades.chat, false);
+    assert.equal((await call('/api/painel/chat', { body: message, method: 'POST' })).status, 400);
+  });
+  let calls = 0;
+  await withServer({ chat: async (session, phone, payload) => {
+    calls++;
+    assert.equal(session.tag, ana.tag);
+    assert.equal(phone, ana.phone);
+    assert.deepEqual(payload, { mensagem: message.mensagem, id: message.id });
+    return { resposta: 'Resposta de teste' };
+  } }, async ({ call }) => {
+    assert.equal((await (await call('/api/painel')).json()).capacidades.chat, true);
+    assert.equal((await call('/api/painel/chat', { body: message, method: 'POST', secret: '' })).status, 401);
+    assert.equal((await call('/api/painel/chat', { body: { ...message, id: 'bad' }, method: 'POST' })).status, 400);
+    assert.equal((await call('/api/painel/chat', { body: { ...message, mensagem: ' ' }, method: 'POST' })).status, 400);
+    assert.deepEqual(await (await call('/api/painel/chat', { body: message, method: 'POST' })).json(), { resposta: 'Resposta de teste' });
+    assert.equal(calls, 1);
+  });
+});

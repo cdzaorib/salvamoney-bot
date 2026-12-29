@@ -8,18 +8,19 @@
   const content = document.getElementById('conteudo');
   const toast = document.getElementById('toast');
   const exit = document.getElementById('sair');
-  const state = { mes: null, painel: null, partes: {}, view: 'overview', agents: {}, epoch: 0, token: '' };
+  const state = { mes: null, painel: null, partes: {}, view: 'overview', agents: {}, epoch: 0, token: '', chatAvailable: false, chat: [], chatBusy: false, chatDraft: '', chatError: '' };
   const nav = document.getElementById('navigation');
   const sidebarBottom = document.getElementById('sidebar-bottom');
   const actions = document.getElementById('topo-actions');
   const refresh = document.getElementById('refresh');
+  const chatNav = document.getElementById('chat-nav');
   const syncInfo = document.getElementById('sync-info');
   const reviewCount = document.getElementById('review-count');
   const userLabel = document.getElementById('user-label');
   const pageLabel = document.getElementById('page-label');
   const VIEWS = {
     overview: 'Visão geral', spending: 'Gastos', commitments: 'Compromissos', goals: 'Metas',
-    agents: 'Agentes', review: 'Revisar',
+    agents: 'Agentes', chat: 'Assistente', review: 'Revisar',
   };
   const AGENTS = [
     { id: 'orcamento', symbol: '↗', name: 'Orçamento', desc: 'Entenda quanto sobra e o que já está comprometido.' },
@@ -367,7 +368,7 @@
   }
 
   function go(view) {
-    if (!state.painel || !Object.hasOwn(VIEWS, view)) return;
+    if (!state.painel || !Object.hasOwn(VIEWS, view) || (view === 'chat' && !state.chatAvailable)) return;
     state.view = view;
     render(state.painel, true);
   }
@@ -501,6 +502,55 @@
     }));
   }
 
+  function chatView() {
+    const input = el('textarea', { rows: 3, maxLength: 2000, placeholder: 'Ex.: quanto gastei este mês?', 'aria-label': 'Mensagem ao SalvaMoney',
+      value: state.chatDraft, disabled: state.chatBusy, oninput: (event) => { state.chatDraft = event.target.value; } });
+    const log = el('div', { role: 'log', className: 'chat-log', 'aria-live': 'polite' },
+      ...state.chat.map(({ role, text }) => el('div', { className: 'chat-message chat-' + role },
+        el('p', { className: 'chat-role' }, role === 'user' ? 'Você' : 'SalvaMoney'),
+        el('p', {}, ...rich(text)))),
+      state.chatBusy ? el('p', { role: 'status', className: 'menor' }, 'SalvaMoney está respondendo…') : null);
+    if (!state.chat.length) {
+      log.append(el('div', { className: 'chat-empty' }, el('span', { className: 'agent-symbol', 'aria-hidden': 'true' }, '✳'),
+        el('h2', {}, 'Como posso ajudar?'),
+        el('div', { className: 'chat-prompts' }, ...['Quanto posso gastar?', 'Qual é minha situação financeira?', 'Quanto tenho em parcelas?'].map(text =>
+          el('button', { type: 'button', onclick: () => { input.value = state.chatDraft = text; input.focus(); } }, text)))));
+    }
+    return el('section', { className: 'chat-panel' }, log,
+      state.chatError ? el('p', { className: 'alerta', role: 'status' }, state.chatError) : null,
+      el('form', { className: 'chat-form', onsubmit: (event) => { event.preventDefault(); sendChat(input.value); } },
+        input, el('button', { type: 'submit', className: 'principal', disabled: state.chatBusy }, 'Enviar')),
+      el('p', { className: 'menor' }, 'Conversas exibidas nesta aba. Confirme ações financeiras antes de executá-las; o backend controla as permissões.'));
+  }
+
+  async function sendChat(value) {
+    const mensagem = String(value || '').trim();
+    if (!state.chatAvailable || state.chatBusy || !mensagem || mensagem.length > 2000 || !globalThis.crypto?.randomUUID) return;
+    const epoch = state.epoch;
+    state.chat.push({ role: 'user', text: mensagem });
+    state.chatDraft = '';
+    state.chatError = '';
+    state.chatBusy = true;
+    render(state.painel);
+    let replied = false;
+    try {
+      const response = await pedir('POST', { mensagem, id: crypto.randomUUID() }, '/api/painel/chat');
+      if (epoch !== state.epoch) return;
+      if (!response) return fechado('Este link não vale mais.');
+      state.chat.push({ role: 'assistant', text: response.resposta });
+      replied = true;
+    } catch {
+      if (epoch !== state.epoch) return;
+      state.chatError = 'Não foi possível confirmar a resposta. Se pediu um registro, atualize o painel e confira antes de reenviar.';
+    } finally {
+      if (epoch === state.epoch) {
+        state.chatBusy = false;
+        if (state.painel && state.view === 'chat') render(state.painel);
+        if (replied) await carregar();
+      }
+    }
+  }
+
   function render(painel, navigate = false) {
     const abertos = new Set([...content.querySelectorAll('details[open] summary')].map(({ textContent }) => textContent.replace(/ \(.*/, '')));
     const hora = new Date(painel.atualizadoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -511,6 +561,7 @@
     userLabel.textContent = painel.nome ? painel.nome + ' · Minha conta' : 'Minha conta';
     pageLabel.textContent = VIEWS[state.view];
     syncInfo.textContent = 'Atualizado às ' + hora;
+    chatNav.hidden = !state.chatAvailable;
     reviewCount.hidden = pending === 0;
     reviewCount.textContent = String(pending);
     nav.querySelectorAll('[data-view]').forEach((button) => {
@@ -529,6 +580,9 @@
         break;
       case 'goals':
         view = [pageHeading('Suas metas', 'Acompanhe o que já reservou e o que falta.'), metas(painel.metas)];
+        break;
+      case 'chat':
+        view = [pageHeading('Assistente', 'Converse com a mesma conta do SalvaMoney.'), chatView()];
         break;
       case 'agents':
         view = [pageHeading('Agentes financeiros', 'Análises dos dados atuais. A IA é usada apenas quando autorizada e disponível. Nenhum agente altera suas finanças.'), agentsView()];
@@ -585,6 +639,11 @@
     refresh.disabled = false;
     content.removeAttribute('aria-busy');
     state.agents = {};
+    state.chatAvailable = false;
+    state.chat = [];
+    state.chatBusy = false;
+    state.chatDraft = '';
+    state.chatError = '';
     state.painel = null;
     state.partes = {};
     state.mes = null;
@@ -685,6 +744,8 @@
         if (epoch !== state.epoch) return;
 
         if (data) {
+          state.chatAvailable = data.capacidades?.chat === true;
+          if (!state.chatAvailable && state.view === 'chat') state.view = 'overview';
           render(data.painel);
         } else {
           fechado('Este link não vale mais.');
@@ -747,6 +808,11 @@
     refresh.disabled = false;
     content.removeAttribute('aria-busy');
     state.agents = {};
+    state.chatAvailable = false;
+    state.chat = [];
+    state.chatBusy = false;
+    state.chatDraft = '';
+    state.chatError = '';
     state.partes = {};
     state.mes = null;
     state.view = 'overview';
