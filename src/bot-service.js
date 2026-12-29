@@ -5,6 +5,7 @@ const { createAiGateway } = require('./ai/ai-gateway');
 const { createAiProviderRouter } = require('./ai/ai-provider-router');
 const { createCircuitBreaker } = require('./ai/circuit-breaker');
 const { createConversationContext } = require('./ai/conversation-context');
+const { NOT_UNDERSTOOD } = require('./agent/signals');
 const { createCostTracker } = require('./ai/cost-tracker');
 const { createUsageLimits } = require('./ai/usage-limits');
 const { createDeepseekClient } = require('./ai/deepseek-client');
@@ -48,6 +49,7 @@ const { payrollReply } = require('./bot/payroll-service');
 const { formatPhone } = require('./bot/phone');
 const { createInstallmentProjection, isInstallmentProjectionCommand } = require('./bot/installment-projection');
 const { createSavingsGoalService } = require('./bot/savings-goal-service');
+const { createSerialQueue } = require('./bot/serial-queue');
 const { normalizeText } = require('./bot/text-utils');
 const { createWeeklyPlannerService } = require('./bot/weekly-planner-service');
 const { createUserDataStore, hasOpenQuestion } = require('./bot/user-data');
@@ -56,7 +58,7 @@ const { createWatchlistService } = require('./bot/watchlist-service');
 const { createWeeklyReportPreferencesService } = require('./bot/weekly-report-preferences-service');
 const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/weekly-report-service');
 const welcome = require('./bot/welcome');
-const { isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, pedidosJuntos, soundsLikeTalk } = require('./expense-parser');
+const { couldBeAnAnswer, isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, pedidosJuntos, soundsLikeTalk } = require('./expense-parser');
 const { createIdempotencyStore } = require('./services/idempotency-store');
 const { createTransactionStore } = require('./services/transaction-store');
 const {
@@ -113,6 +115,10 @@ const INSTALLMENT_HELP = 'Para anotar um parcelamento, me diga o valor total e e
 const MAX_EXPENSES_PER_MESSAGE = 15;
 const MAX_ROUNDS = 2;
 const MAX_REQUESTS_PER_MESSAGE = 5;
+// Avisos fixos de quando a conversa livre com a IA atingiu o teto de uso da pessoa.
+const PERSONAL_LIMIT = new Set(['limite_diario_usuario', 'limite_mensal_usuario']);
+const DAILY_LIMIT_NOTICE = 'Por hoje a conversa livre chegou ao limite de uso. Ela volta amanhã.\nOs comandos continuam funcionando normalmente, como *gastei 30 no mercado* e *quanto posso gastar?* Para ver todos: *ajuda*';
+const MONTHLY_LIMIT_NOTICE = 'A conversa livre chegou ao limite de uso deste mês. Ela volta no mês que vem.\nOs comandos continuam funcionando normalmente, como *gastei 30 no mercado* e *quanto posso gastar?* Para ver todos: *ajuda*';
 const DUPLICATE_MESSAGE_REPLY = '✅ Essa mensagem já foi registrada antes. Nada foi duplicado.';
 const NOTHING_TO_CANCEL = 'Não há nenhuma pergunta em aberto para cancelar.\nPara voltar atrás no que você acabou de anotar, envie *desfazer*.';
 const AI_DISABLED_MEDIA_MESSAGE = 'Você desativou a IA, e áudio/imagem precisam dela. Envie em texto (ex.: mercado 45,90) ou reative com: ativar IA';
@@ -548,6 +554,7 @@ function createBotService({
     db,
     expenseService,
     firebaseOps: { get, push, ref, remove, set, transaction, update },
+    getSession,
     idempotencyStore,
     loadFacts: copilot.moneyFacts,
     loadFreeBalance,
@@ -562,6 +569,8 @@ function createBotService({
     remember,
     // Comando montado pelo bot a partir do que a IA entendeu. Ele não volta para a IA.
     runCommand: async (session, command) => await processarMensagemInterna(session.phone, command, null, { understood: true }),
+    // O mesmo comando, pedido por uma ferramenta do agente: se o motor de regras não reconhecer, avisa em vez de responder "não entendi".
+    runForAgent: async (session, command) => await processarMensagemInterna(session.phone, command, null, { agentFallback: true, understood: true }),
     saveSession,
     suggestCommand: copilot.suggest,
     summaryHandler: (session) => monthlySummaryService.processarResumoMensal(session, 'resumo do mês'),
@@ -1164,6 +1173,90 @@ function createBotService({
   }
 
   // ─── MENSAGEM PRINCIPAL ───────────────────────────────────
+  const umaPorVez = createSerialQueue({ maxWaitMs: 90000 });
+
+  // A resposta de sempre para o que ninguém entendeu: repete a pergunta em aberto, explica o que
+  // faltou ou diz, em uma frase fixa, que não entendeu. É o que sobra quando a IA não está disponível.
+  async function respostaPadrao(phone, sessaoComPhone, typed, { fix } = {}) {
+    const style = currentStyle();
+
+    return await questions.repeat(phone, { onlyIfLast: true }) || await copilot.explainFix(sessaoComPhone, fix || typed) ||
+      await copilot.explainTopic(sessaoComPhone, typed) || smallTalkReply(typed, style, { name: await nomeDeQuemFala(sessaoComPhone) }) || unknown(style);
+  }
+
+  // Quando a IA fez a última pergunta da conversa. Fica só na memória do processo: se o servidor
+  // reiniciar, a resposta volta a ser lida como qualquer mensagem.
+  const perguntasDaIA = new Map();
+  const AI_QUESTION_TTL_MS = 15 * 60 * 1000;
+  const iaPerguntou = (phone) => now().getTime() - (perguntasDaIA.get(phone) || 0) <= AI_QUESTION_TTL_MS;
+
+  // O motor de regras não reconheceu o pedido: a IA conversa, usando as ferramentas do bot.
+  // Se ela não puder responder (fornecedor fora do ar, limite atingido), vale a resposta de sempre.
+  async function conversarComAgente(phone, texto, options) {
+    const sessao = sessionWithPhone(await getSession(phone), phone);
+    const typed = withoutCourtesy(saidAmounts(String(texto || '').trim()));
+    const pending = sessao?.pendingAction;
+    const openQuestion = pending?.pergunta && Date.parse(pending.expiresAt) > now().getTime() ? pending.pergunta : '';
+    let answer = null;
+
+    try {
+      answer = await assistantService.agent.reply({ openQuestion, phone, session: sessao, text: String(texto || '').trim() });
+    } catch (err) {
+      console.error('Erro na conversa com a IA:', errorSummary(err));
+    }
+
+    // Se a IA terminou com uma pergunta, a próxima mensagem curta da pessoa é a resposta a ela.
+    if (answer?.asks) {
+      perguntasDaIA.set(phone, now().getTime());
+    } else {
+      perguntasDaIA.delete(phone);
+    }
+
+    if (answer?.text) {
+      return answer.text;
+    }
+
+    // A pessoa conversou bastante hoje: melhor dizer isso do que responder "não entendi".
+    if (PERSONAL_LIMIT.has(answer?.reason)) {
+      return answer.reason === 'limite_diario_usuario' ? DAILY_LIMIT_NOTICE : MONTHLY_LIMIT_NOTICE;
+    }
+
+    return await respostaPadrao(phone, sessao, typed, { fix: options.fix });
+  }
+
+  // O motor de regras respondeu. Se for uma resposta curta, o modelo rápido diz o mesmo com
+  // naturalidade; se ele perder ou trocar qualquer número, vai o texto do motor. Listas, links,
+  // avisos de privacidade e perguntas que esperam uma resposta exata seguem sempre como estão.
+  async function dizerComNaturalidade(phone, texto, reply, { antes, mediaInfo }) {
+    const { agent } = assistantService;
+    const typed = String(texto || '').trim();
+
+    if (typeof reply !== 'string' || !reply || !typed || mediaInfo?.type || getContext()?.literal) {
+      return reply;
+    }
+
+    const sessao = sessionWithPhone(await getSession(phone), phone);
+    const tag = normalizeAccessTag(sessao?.tag || sessao?.user);
+    const asked = sessao?.pendingAction || sessao?.pendingDelete || sessao?.signupStep;
+    const opened = asked && JSON.stringify(sessao.pendingAction || null) !== JSON.stringify(antes || null);
+    let said = null;
+
+    // As análises (conselho, resumo do mês, relatório) já saem escritas pela IA a partir dos dados.
+    if (!asked && !opened && !getContext()?.reescrita) {
+      try {
+        said = await agent.narrate({ engineText: reply, session: sessao, text: typed });
+      } catch (err) {
+        console.error('Erro ao reescrever a resposta com a IA:', errorSummary(err));
+      }
+    }
+
+    // A conversa guardada acompanha também o que o motor de regras respondeu, para a IA entender um
+    // "e no mês passado?" depois.
+    await agent.remember(tag, typed, said || reply);
+
+    return said || reply;
+  }
+
   async function processarMensagem(phone, texto, mediaInfo = null, options = {}) {
     // Sem o número configurado, vale o que veio com a mensagem.
     if (!config.botPhone && options.botPhone) {
@@ -1178,7 +1271,24 @@ function createBotService({
       voice: options.nested ? currentStyle() : await voice.observe(tagAtual, texto),
     };
     const run = () => runWithContext(context, async () => {
-      const interna = await processarMensagemInterna(phone, texto, mediaInfo, options);
+      // Com o agente ligado para esta pessoa, o motor de regras avisa quando não reconhece o pedido
+      // em vez de responder com uma frase pronta, e quem conversa é a IA.
+      const comAgente = Boolean(context.agent && assistantService.agent);
+      const antes = comAgente ? sessaoAtual?.pendingAction : null;
+
+      // O contexto que vale daqui para dentro é a cópia desta mensagem.
+      Object.assign(getContext() || {}, { respondeIA: comAgente && iaPerguntou(phone) });
+
+      const doMotor = await processarMensagemInterna(phone, texto, mediaInfo, { ...options, agentFallback: comAgente });
+
+      // O motor de regras respondeu: a pergunta da IA ficou para trás.
+      if (doMotor !== NOT_UNDERSTOOD && !options.nested) {
+        perguntasDaIA.delete(phone);
+      }
+
+      const interna = doMotor === NOT_UNDERSTOOD
+        ? await conversarComAgente(phone, texto, options)
+        : comAgente ? await dizerComNaturalidade(phone, texto, doMotor, { antes, mediaInfo }) : doMotor;
       const { acolhida, anotados, avisou, relido } = getContext();
       // A frase de acolhida vem antes dos números, quando a pessoa desabafou em vez de pedir.
       const completa = acolhida && typeof interna === 'string' && interna && interna !== unknown(currentStyle()) ? `${acolhida}\n\n${interna}` : interna;
@@ -1212,12 +1322,15 @@ function createBotService({
     }
 
     const tag = normalizeAccessTag(sessaoAtual?.tag || sessaoAtual?.user);
-    const { duplicate, result } = await idempotencyStore.run({
+    const once = async () => await idempotencyStore.run({
       execute: run,
       key: `webhook:${options.messageId}`,
       scope: tag || `phone:${String(phone || '').replace(/\D/g, '')}`,
       tipo: 'mensagem',
     });
+    // A conversa com a IA leva alguns segundos. Duas mensagens seguidas da mesma pessoa são atendidas
+    // uma de cada vez, para a segunda já encontrar o que a primeira deixou (a pergunta, a conversa).
+    const { duplicate, result } = context.agent && !options.nested ? await umaPorVez(String(phone), once) : await once();
 
     return duplicate ? DUPLICATE_MESSAGE_REPLY : result;
   }
@@ -1237,7 +1350,7 @@ function createBotService({
       Object.assign(getContext() || {}, { parte: index + 1 });
 
       try {
-        respostas.push(`➡️ *${pedido}*\n${await processarMensagemInterna(phone, pedido, null, { ...options, isPart: true })}`);
+        respostas.push(`➡️ *${pedido}*\n${await processarMensagemInterna(phone, pedido, null, { ...options, agentFallback: false, isPart: true })}`);
       } catch (err) {
         console.error('Erro ao atender um dos pedidos da mensagem:', errorSummary(err));
         respostas.push(`➡️ *${pedido}*\nNão consegui agora. Tente mandar só esse de novo.`);
@@ -1263,8 +1376,11 @@ function createBotService({
     const about = features.cards ? readCardTalk(typed, todayIso()) : null;
     const asTyped = options.understood || (features.advisor && isPlanCommand(typed)) || (about?.asksDays && about.saysCard && about.name);
     const known = asTyped ? null : everydayCommand(typed);
+    // Com o agente ligado para esta pessoa, cumprimento, agradecimento, desabafo e conversa solta
+    // não têm resposta pronta: chegam ao fim do fluxo e a IA responde.
+    const comAgente = Boolean(getContext()?.agent);
     // Um desabafo ("tô sem grana") vira o pedido que ajuda, com uma frase de acolhida na frente.
-    const talk = asTyped || known || options.isPart || mediaInfo?.type ? null : moneyTalk(typed, { features, tone: currentStyle().tone });
+    const talk = comAgente || asTyped || known || options.isPart || mediaInfo?.type ? null : moneyTalk(typed, { features, tone: currentStyle().tone });
     const everyday = known || talk?.command || null;
 
     if (hasPendingDelete(sessao) && typed && !parseDeleteAnswer(typed, sessao.pendingDelete.candidates)) {
@@ -1279,9 +1395,17 @@ function createBotService({
     const comConta = hasValidAccessSession(sessao);
     const style = currentStyle();
 
-    // Um "oi" de quem já tem conta recebe um "oi" de volta, não um menu.
+    // Um "oi" de quem já tem conta recebe um "oi" de volta, não um menu. Com o agente, quem responde é a IA.
     if (comConta && isGreeting(typed) && !mediaInfo?.type) {
-      return greeting(style, { name: await nomeDeQuemFala(sessao), text: typed });
+      return options.agentFallback ? NOT_UNDERSTOOD : greeting(style, { name: await nomeDeQuemFala(sessao), text: typed });
+    }
+
+    // "Quem é você?" e "o que você faz?" também são conversa: com o agente, a IA responde, e mostra o
+    // menu se for o caso. Quem pede ajuda pelo nome continua recebendo o menu direto.
+    const asksAboutBot = asksWhoIAm(typed) || (known === 'ajuda' && !/\b(?:ajuda|help|menu|comandos?|socorro)\b/.test(plainWords(typed)));
+
+    if (comConta && options.agentFallback && asksAboutBot && !mediaInfo?.type) {
+      return NOT_UNDERSTOOD;
     }
 
     // ── AJUDA E DÚVIDAS (não dependem de conta) ──
@@ -1357,7 +1481,8 @@ function createBotService({
       Object.assign(getContext() || {}, { acolhida: talk.lead });
     }
 
-    const estilo = await voice.process(normalizeAccessTag(sessao.tag || sessao.user), msg);
+    // Com o agente, "fala mais formal" é uma preferência que a IA guarda. Só o "sem emoji" segue fixo.
+    const estilo = await voice.process(normalizeAccessTag(sessao.tag || sessao.user), msg, { onlyEmoji: comAgente });
 
     if (estilo) {
       return estilo;
@@ -1590,6 +1715,11 @@ function createBotService({
       return respostaApagar;
     }
 
+    // A IA acabou de fazer uma pergunta: "1500" ou "acho que uns 300" é a resposta a ela, não um gasto.
+    if (options.agentFallback && getContext()?.respondeIA && !openQuestion && couldBeAnAnswer(msg, todayIso())) {
+      return NOT_UNDERSTOOD;
+    }
+
     // ── PARCELAMENTO ──
     const duvida = options.understood ? null : await copilot.askUnclear(sessaoComPhone, msg);
 
@@ -1620,7 +1750,7 @@ function createBotService({
 
     if (gasto) {
       // Com a IA ligada, ela desempata a frase que só parece um gasto. Se nem assim ficar claro, o bot pergunta.
-      const outroPedido = options.understood || isClearExpense(msg, todayIso())
+      const outroPedido = comAgente || options.understood || isClearExpense(msg, todayIso())
         ? null
         : await assistantService.processFallback(phone, sessaoComPhone, msg, { unlessExpense: true });
 
@@ -1629,7 +1759,8 @@ function createBotService({
       }
 
       if (!options.understood && soundsLikeTalk(msg, todayIso())) {
-        return await copilot.confirmExpense(sessaoComPhone, gasto);
+        // Tem um valor, mas parece conversa: a IA decide se é um gasto e pergunta do jeito dela.
+        return options.agentFallback ? NOT_UNDERSTOOD : await copilot.confirmExpense(sessaoComPhone, gasto);
       }
 
       const category = await classificarCategoriaDoGastoParseado(sessaoComPhone, msg, gasto.desc);
@@ -1648,7 +1779,7 @@ function createBotService({
     }
 
     // "Cartão" ou "meu banco", sem dizer o que quer: mostra o que dá para pedir sobre o assunto.
-    const conversa = thanksReply(typed, style) || helpReply(`ajuda com ${typed}`, { hasAccount: true });
+    const conversa = (comAgente ? null : thanksReply(typed, style)) || helpReply(`ajuda com ${typed}`, { hasAccount: true });
 
     if (conversa) {
       return conversa;
@@ -1659,6 +1790,11 @@ function createBotService({
 
     if (perguntaDeNovo) {
       return perguntaDeNovo;
+    }
+
+    // Daqui para baixo ninguém reconheceu o pedido. Quem chamou pelo agente recebe o aviso e decide.
+    if (options.agentFallback) {
+      return NOT_UNDERSTOOD;
     }
 
     // ── IA CONVERSACIONAL (com consentimento) ──
@@ -1677,7 +1813,7 @@ function createBotService({
       return respostaIA;
     }
 
-    return await questions.repeat(phone, { onlyIfLast: true }) || await copilot.explainFix(sessaoComPhone, options.fix || typed) || await copilot.explainTopic(sessaoComPhone, typed) || smallTalkReply(typed, style, { name: await nomeDeQuemFala(sessao) }) || unknown(style);
+    return await respostaPadrao(phone, sessaoComPhone, typed, { fix: options.fix });
   }
 
   // Relatório automático: usa a personalidade e o consentimento de cada usuário.
@@ -1708,6 +1844,8 @@ function createBotService({
     gerarFechamentoSemanal,
     gerarRelatorioSemanal,
     getGastosMesComIds,
+    // A conversa guardada de cada pessoa (só existe com o agente ligado).
+    memory: assistantService.memory,
     obligationService: assistantService.obligationService,
     panel: copilot.panel,
     processarMensagem,

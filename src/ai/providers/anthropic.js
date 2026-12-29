@@ -28,7 +28,14 @@ function toAnthropicMessages(messages = [], { fallbackBlocks = true } = {}) {
 
   messages.forEach((message) => {
     if (message.role === 'system') {
-      system.push(String(message.content ?? ''));
+      const text = String(message.content ?? '');
+
+      if (text) {
+        // `cache` marca o fim da parte que não muda entre pedidos (ferramentas e instruções fixas):
+        // a Anthropic guarda esse começo e cobra bem menos por ele nos pedidos seguintes.
+        system.push({ type: 'text', text, ...(message.cache ? { cache_control: { type: 'ephemeral' } } : {}) });
+      }
+
       return;
     }
 
@@ -89,7 +96,8 @@ function toAnthropicMessages(messages = [], { fallbackBlocks = true } = {}) {
     out.shift();
   }
 
-  return { messages: out, system: system.filter(Boolean).join('\n\n') };
+  // Sem marca de cache, o texto segue junto, como sempre foi.
+  return { messages: out, system: system.some((block) => block.cache_control) ? system : system.map((block) => block.text).join('\n\n') };
 }
 
 function toAnthropicTools(tools = []) {
@@ -98,6 +106,23 @@ function toAnthropicTools(tools = []) {
     description: tool.description,
     input_schema: tool.parameters || { type: 'object', properties: {} },
   }));
+}
+
+// O que foi lido do cache custa cerca de um décimo e o que foi gravado nele custa um quarto a mais.
+// A conta vira "tokens de entrada equivalentes", para o controle de custos seguir com uma tarifa só.
+// Em modelos com leitura ainda mais barata, isso erra para cima, que é o lado seguro do teto.
+const CACHE_WRITE = 1.25;
+const CACHE_READ = 0.1;
+
+function billedUsage(usage = {}) {
+  const written = Number(usage?.cache_creation_input_tokens || 0);
+  const read = Number(usage?.cache_read_input_tokens || 0);
+
+  return {
+    ...(read ? { cachedTokens: read } : {}),
+    inputTokens: Number(usage?.input_tokens || 0) + Math.ceil(written * CACHE_WRITE) + Math.ceil(read * CACHE_READ),
+    outputTokens: Number(usage?.output_tokens || 0),
+  };
 }
 
 function fromAnthropicResponse(response = {}) {
@@ -126,10 +151,7 @@ function fromAnthropicResponse(response = {}) {
     stopReason,
     text,
     toolCalls,
-    usage: {
-      inputTokens: Number(response.usage?.input_tokens || 0),
-      outputTokens: Number(response.usage?.output_tokens || 0),
-    },
+    usage: billedUsage(response.usage),
   };
 }
 

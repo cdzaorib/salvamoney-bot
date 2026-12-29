@@ -349,10 +349,10 @@ function createVoice({ logger = console, now = () => new Date(), userData }) {
     }
   }
 
-  async function process(tag, text) {
+  async function process(tag, text, { onlyEmoji = false } = {}) {
     const command = parseStyleCommand(text);
 
-    if (!command) {
+    if (!command || (onlyEmoji && command.action !== 'emoji')) {
       return null;
     }
 

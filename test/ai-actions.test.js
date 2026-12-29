@@ -85,6 +85,17 @@ test('o que a pessoa não disse não entra no comando', () => {
   assert.equal(resolve({ intent: 'can_spend', valor: 300 }, 'e no mês que vem?', { said: 'cabe um tênis de 300?\ne no mês que vem?' }).command, 'posso gastar 300?');
 });
 
+test('o valor que a IA manda só vale se a pessoa escreveu esse número', () => {
+  // Ela disse 5 mil: 7000 é descartado, e a própria meta pergunta o valor.
+  assert.equal(resolve({ intent: 'create_goal', nome: 'viagem', valor: 7000 }, 'quero juntar 5 mil pra viagem').command, 'criar meta Viagem');
+  assert.equal(resolve({ intent: 'create_goal', nome: 'viagem', valor: 5000 }, 'quero juntar cinco mil pra viagem').command, 'criar meta Viagem 5000');
+  assert.equal(resolve({ intent: 'monthly_goal', valor: 800 }, 'quero guardar 500 por mês').command, 'quanto devo guardar?');
+  assert.equal(resolve({ intent: 'saved_money', valor: 250 }, 'guardei 200 hoje').template, `guardei ${VALUE_SLOT}`);
+  assert.equal(resolve({ intent: 'can_spend', valor: 900 }, 'cabe um tênis de 300?').command, 'quanto posso gastar?');
+  // Valor conferido por outro caminho (a calculadora do servidor) vale sem estar na frase.
+  assert.match(resolveAction({ intent: 'monthly_goal', valor: 450 }, { checkedValue: true, said: 'dez por cento do que eu ganho', text: 'dez por cento do que eu ganho', today: TODAY }).message, /guardar R\$ 450 por mês/);
+});
+
 test('a resposta da IA só pode citar números que existem', () => {
   const data = {
     assinaturas: { porMes: 90, quantidade: 3 }, ateOSalario: { livre: 620, porDia: 31 }, gastoMedio: { maiores: [{ categoria: 'Lazer', porMes: 380 }], porMes: 2400 },

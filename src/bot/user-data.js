@@ -79,6 +79,8 @@ function createUserDataStore({ db, firebaseOps }) {
     return {
       firstName: firstName(name) || 'Alguém',
       phone,
+      // As outras palavras do nome, sem "de", "da" e "dos": servem para não mandar o sobrenome à IA.
+      surnames: String(name || '').trim().split(/\s+/).slice(1).filter((word) => word.length >= 3 && !/^(?:das?|dos?|del?)$/i.test(word)),
       tag: cleanTag,
     };
   }

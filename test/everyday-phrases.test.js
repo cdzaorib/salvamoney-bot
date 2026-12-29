@@ -191,3 +191,13 @@ test('o glossário explica o termo e não atende o que é outra coisa', () => {
   // Taxa muda todo mês: as explicações não podem prometer rendimento.
   TERMS.forEach(({ lines, title: name }) => assert.doesNotMatch(lines.join(' '), /\b(?:rende|rendendo|garante) (?:uns |cerca de )?\d+(?:,\d+)?%(?! do CDI)/, name));
 });
+
+test('"o Carlos me deve algo?" mostra as cobranças; com valor, segue para a cobrança', () => {
+  for (const text of ['o Carlos me deve algo?', 'o Carlos e a Bia me devem alguma coisa?', 'quanto o Carlos me deve?', 'a Bia ainda me deve?', 'quem me deve']) {
+    assert.equal(everydayCommand(text), 'cobranças', text);
+  }
+
+  for (const text of ['Carlos me deve 150', 'Carlos me deve', 'Carlos me deve 50 do almoço']) {
+    assert.equal(everydayCommand(text), null, text);
+  }
+});

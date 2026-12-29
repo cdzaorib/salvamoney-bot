@@ -193,6 +193,35 @@ test('Anthropic: instruções de sistema, ferramentas e esforço vão nos campos
   assert.deepEqual(result.usage, { inputTokens: 400, outputTokens: 60 });
 });
 
+test('Anthropic: as instruções fixas vão marcadas para cache, e o que muda a cada pedido vem depois, sem marca', async () => {
+  const client = fakeAnthropic([{
+    content: [{ text: 'Oi.', type: 'text' }],
+    stop_reason: 'end_turn',
+    usage: { cache_creation_input_tokens: 2000, cache_read_input_tokens: 0, input_tokens: 150, output_tokens: 10 },
+  }, {
+    content: [{ text: 'Oi de novo.', type: 'text' }],
+    stop_reason: 'end_turn',
+    usage: { cache_creation_input_tokens: 0, cache_read_input_tokens: 2000, input_tokens: 150, output_tokens: 10 },
+  }]);
+  const provider = createAnthropicProvider({ client, sdk: Anthropic });
+  const messages = [
+    { cache: true, content: 'Instruções iguais para todo mundo.', role: 'system' },
+    { content: 'Hoje é sexta-feira.', role: 'system' },
+    { content: 'oi', role: 'user' },
+  ];
+  const first = await provider.chat({ messages, model: 'claude-haiku-5-5', tools: TOOLS });
+  const second = await provider.chat({ messages, model: 'claude-haiku-5-5', tools: TOOLS });
+
+  assert.deepEqual(client.calls[0].body.system, [
+    { cache_control: { type: 'ephemeral' }, text: 'Instruções iguais para todo mundo.', type: 'text' },
+    { text: 'Hoje é sexta-feira.', type: 'text' },
+  ]);
+  assert.deepEqual(client.calls[0].body.tools, client.calls[1].body.tools, 'as ferramentas vêm antes das instruções e não mudam entre pedidos');
+  // O controle de custos usa uma tarifa só: gravar no cache conta 1,25 e ler dele conta 0,1.
+  assert.deepEqual(first.usage, { inputTokens: 150 + 2500, outputTokens: 10 });
+  assert.deepEqual(second.usage, { cachedTokens: 2000, inputTokens: 150 + 200, outputTokens: 10 });
+});
+
 test('Anthropic: na volta, o que o modelo devolveu segue intacto e os resultados vão juntos em uma mensagem', async () => {
   const client = fakeAnthropic([{ content: [{ text: 'Foram R$ 120,00.', type: 'text' }], stop_reason: 'end_turn', usage: { input_tokens: 500, output_tokens: 20 } }]);
   const provider = createAnthropicProvider({ client, sdk: Anthropic });

@@ -1,6 +1,6 @@
 'use strict';
 
-const { hasAmount } = require('./amount-text');
+const { readText } = require('../agent/facts');
 const { isoFrom, parseIso } = require('./card-cycle');
 const { validCategories } = require('./categories');
 const {
@@ -205,12 +205,20 @@ function deadlineOf(prazo, text, today) {
   return iso && iso > today && Number(year) <= parseIso(today).year + MAX_YEARS ? iso : null;
 }
 
-// Só passa daqui o que o bot reconhece: valor citado pela pessoa, categoria que existe (ou que ela falou),
+// O valor que a IA mandou só vale se a pessoa escreveu esse mesmo número ("5 mil" e "cinco mil" contam
+// como 5000). `checkedValue` é para quem já conferiu a origem por outro caminho, como o resultado da
+// calculadora do servidor.
+function writtenValue(value, said) {
+  return readText(said).numbers.some((written) => Math.abs(written - value) < 0.005);
+}
+
+// Só passa daqui o que o bot reconhece: valor escrito pela pessoa, categoria que existe (ou que ela falou),
 // nome com as palavras dela e prazo no futuro.
-function checkedFields(action, { customCategories, said, text, today }) {
+function checkedFields(action, { checkedValue = false, customCategories, said, text, today }) {
   const isGoal = ['create_goal', 'saved_money'].includes(action.intent);
   const known = validCategories(customCategories).find((name) => normalizeText(name) === normalizeText(action.categoria || ''));
-  const valor = Number(action.valor) > 0 && action.valor <= MAX_VALUE && hasAmount(said) ? roundMoney(action.valor) : null;
+  const amount = Number(action.valor);
+  const valor = amount > 0 && amount <= MAX_VALUE && (checkedValue || writtenValue(amount, said)) ? roundMoney(amount) : null;
 
   return {
     assunto: HELP_TOPICS.includes(action.assunto) ? action.assunto : null,
@@ -247,12 +255,12 @@ function prepareRequest({ ask, prepare, question, withoutValue }, fields, contex
 // Transforma o que a IA entendeu em um comando do bot:
 // { command } responde agora, { command, message } espera o SIM, { template, message } espera o valor
 // e { message } mostra o que faltou.
-function resolveAction(action, { customCategories = {}, features = {}, said, text, today }) {
+function resolveAction(action, { checkedValue = false, customCategories = {}, features = {}, said, text, today }) {
   if (!ACTION_INTENTS.includes(action.intent) || !isAvailable(action.intent, features)) {
     return null;
   }
 
-  const fields = checkedFields(action, { customCategories, said, text, today });
+  const fields = checkedFields(action, { checkedValue, customCategories, said, text, today });
   const request = REQUESTS[action.intent];
 
   if (request) {

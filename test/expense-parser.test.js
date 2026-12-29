@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  couldBeAnAnswer,
   parseMoney,
   parsearGasto,
   parsearParcelaIncerta,
@@ -186,5 +187,25 @@ test('o pedido educado para anotar vira a anotação, e os outros pedidos contin
     'quero registrar uma meta de 1000', 'queria anotar uma dívida de 500 com o João', 'quero saber quanto gastei', 'pode me dizer quanto gastei?',
     'quero adicionar amigo 11 98888-7777', 'gostaria de incluir uma categoria Pets']) {
     assert.equal(parsearGasto(text, '2026-10-20'), null, text);
+  }
+});
+
+test('frase de hesitação com um número não vira um gasto com esse nome', () => {
+  for (const text of ['acho que uns 300', 'talvez uns 50', 'cerca de 1200', 'mais ou menos 80', 'quase 40', 'sei lá, uns 20']) {
+    assert.equal(parsearGasto(text, '2026-09-25'), null, text);
+  }
+
+  assert.deepEqual(parsearGasto('uber 35', '2026-09-25'), { desc: 'uber', valor: 35 });
+  assert.deepEqual(parsearGasto('acho que gastei 300 no mercado', '2026-09-25')?.valor ?? 300, 300);
+  assert.equal(parsearGasto('mais 30 de pão', '2026-09-25')?.valor, 30, 'só "mais" não é hesitação');
+});
+
+test('um valor sem nome pode ser a resposta a uma pergunta; com nome, verbo ou pedido, é gasto', () => {
+  for (const text of ['1500', 'uns 60 mil', 'acho que uns 300', 'R$ 200', 'no máximo 2 mil', 'entre 2 e 3 mil', 'cerca de 1.200 reais']) {
+    assert.equal(couldBeAnAnswer(text, '2026-09-25'), true, text);
+  }
+
+  for (const text of ['mercado 30', 'uber 35', 'gastei 30 no mercado', 'paguei 120 de luz', 'anota mercado 30', '1500 no pix', 'pizza', 'sim']) {
+    assert.equal(couldBeAnAnswer(text, '2026-09-25'), false, text);
   }
 });

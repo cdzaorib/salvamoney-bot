@@ -10,6 +10,7 @@ const { PHONE_TEXT } = require('./phone');
 const SPLIT_VERB = /^(dividir|divide|dividi|divida|divido|dividimos|divdir|dvidir|divir|dividr|rachar|racha|rachei|rachamos|rachando)$/;
 const CHARGE_VERB = /^(cobrar|cobra|cobre|cobrei)$/;
 const OWE_VERB = /^(deve|devem|devendo)$/;
+const DEBT_QUESTION = new Set(['algo', 'alguma', 'quanto', 'quanta', 'sera']);
 const TOTAL_MARKERS = new Set(['dividir', 'divide', 'dividi', 'divida', 'divido', 'dividimos', 'divdir', 'dvidir', 'divir', 'dividr',
   'rachar', 'racha', 'rachei', 'rachamos', 'rachando', 'deu', 'total', 'gastei', 'paguei', 'foi', 'custou', 'saiu', 'conta']);
 const BEFORE_NOUN = new Set(['a', 'as', 'cada', 'da', 'de', 'em', 'essa', 'esta', 'minha', 'na', 'nossa', 'outra', 'qual', 'que', 'sem', 'sua',
@@ -634,6 +635,11 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
   const theirSplit = text !== null && !splitIntent && !chargeIntent && !oweIntent && saysTheySplit(tokens);
 
   if (!splitIntent && !chargeIntent && !oweIntent && !theirSplit) {
+    return null;
+  }
+
+  // "O Carlos me deve algo?" pergunta pelo saldo. Sem valor na frase, não é um pedido de cobrança.
+  if (oweIntent && !chargeIntent && !splitIntent && !hasMoney(tokens) && (/\?\s*$/.test(typed) || tokens.some(({ norm }) => DEBT_QUESTION.has(norm)))) {
     return null;
   }
 

@@ -1,5 +1,6 @@
 'use strict';
 
+const { getContext } = require('../ai/request-context');
 const { plainAmounts } = require('./amount-text');
 const { MONEY_TEXT, parsePositiveMoney } = require('./finance-utils');
 
@@ -66,7 +67,18 @@ async function rewriteWithAi(aiProviderRouter, { data, fallback, messages, said 
 
   const reply = await aiProviderRouter.generateText({ fallback, messages, task });
 
-  return !reply || hasMadeUpNumbers(reply, { data, said }) ? fallback : reply;
+  if (!reply || reply === fallback || hasMadeUpNumbers(reply, { data, said })) {
+    return fallback;
+  }
+
+  // Este texto já foi escrito pela IA: ninguém precisa reescrevê-lo de novo nesta mensagem.
+  const context = getContext();
+
+  if (context) {
+    context.reescrita = true;
+  }
+
+  return reply;
 }
 
 module.exports = { hasMadeUpNumbers, rewriteWithAi };

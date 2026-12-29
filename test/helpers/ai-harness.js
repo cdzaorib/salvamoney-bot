@@ -29,7 +29,9 @@ function consentedSeed(seed = friendsSeed()) {
 }
 
 // Harness com gateway real (DeepSeek/GPT-OSS simulados) e controle de custos real.
-function createAiHarness({ deepseekChat, features = AI_FEATURES, groqChat, seed = consentedSeed(), ...options } = {}) {
+// `agent: false` é o modo de reversão (AI_AGENT=false): o classificador antigo, que estes testes cobrem.
+function createAiHarness({ agent = false, deepseekChat, features = AI_FEATURES, groqChat, seed = consentedSeed(), ...options } = {}) {
+  const config = { ...AI_CONFIG, ai: { ...AI_CONFIG.ai, agent } };
   const prompts = [];
   let harness;
   const deepseekClient = {
@@ -52,14 +54,14 @@ function createAiHarness({ deepseekChat, features = AI_FEATURES, groqChat, seed 
   };
   const aiGateway = createAiGateway({
     circuitBreaker: createCircuitBreaker(),
-    config: { ...AI_CONFIG, features },
+    config: { ...config, features },
     costTracker: lazyTracker,
     deepseekClient,
     groqClient,
     logger: { info() {}, warn() {} },
   });
 
-  harness = createHarness({ ...options, aiGateway, configOverrides: AI_CONFIG, costTracker: null, features, seed });
+  harness = createHarness({ ...options, aiGateway, configOverrides: config, costTracker: null, features, seed });
   harness.costTracker = createCostTracker({
     config: { ...AI_CONFIG, timeZone: 'America/Sao_Paulo' },
     db: {},

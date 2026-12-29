@@ -83,6 +83,9 @@ const KEEP = '(?:guardar|poupar|juntar)';
 const SPENDING = '(?:gastos?|despesas?|custos?)';
 const MONTH = '(?: (?:(?:n?ess|n?est)e mes|(?:do|por|no|todo|cada) mes|ate agora|hoje|agora|(?:n?ess|n?est)a semana))?';
 const TAIL = '(?: .{1,35})?';
+// "O Carlos me deve", "a Bia e o Carlos ainda me devem".
+const OWES_ME = '(?:(?:o|a) )?[a-z]{2,20}(?: e (?:(?:o|a) )?[a-z]{2,20}){0,3}(?: ainda)? (?:me deve|me devem|esta me devendo|estao me devendo)(?: ainda)?';
+const OWES_ME_ALONE = new RegExp(`^${OWES_ME}$`);
 const REPEATED = '(?:repetid[ao]s?|duplicad[ao]s?|em dobro|em duplicidade|duplicidade|duas vezes|2 ?x|2 vezes|de novo)';
 const BILL_VERB = '(?:vence|vencem|vencer|vencendo|vencid[ao]s?|vai vencer|vao vencer|falta pagar|faltam pagar|tenho (?:para|que|de) pagar|preciso pagar|devo pagar|para pagar|a pagar|em aberto|pendentes?|atrasad[ao]s?)';
 
@@ -217,7 +220,12 @@ const PHRASES = [
     'dividas?|(?:quais (?:sao )?)?(?:as )?minhas dividas|estou devendo(?: quanto| muito)?|tenho (?:alguma )?divida|ver dividas',
     'quanto (?:falta|preciso|resta)(?: para)? (?:quitar|pagar|acabar com|terminar de pagar)(?: o| as?)?(?: minhas?| meu| todas as)? ?(?:cartao|dividas?|emprestimo|financiamento|tudo)',
   ]],
-  ['cobranças', ['quem (?:me deve|esta me devendo)|quanto (?:me devem|tenho (?:para|a) receber)|(?:para )?quem (?:estou devendo|devo)']],
+  ['cobranças', [
+    'quem (?:me deve|esta me devendo)|quanto (?:me devem|tenho (?:para|a) receber)|(?:para )?quem (?:estou devendo|devo)',
+    // "O Carlos me deve algo?": a lista de cobranças responde, com o nome de cada pessoa.
+    `(?:sera que )?${OWES_ME}(?: algo| alguma coisa| algum dinheiro| alguma grana| quanto)`,
+    `(?:sera que|quanto(?: e que)?) ${OWES_ME}`,
+  ]],
   ['como investir', [
     'investir',
     '(?:onde|aonde)(?: e que)? (?:guardo|deixo|coloco|invisto|aplico|devo deixar|devo guardar|posso deixar|posso guardar|e melhor deixar|e melhor guardar|guardar|deixar|colocar)(?: o| a)?(?: meu| minha)? (?:reserva|dinheiro|grana|economias?)(?: de emergencia)?(?: para render(?: mais)?)?',
@@ -386,6 +394,11 @@ function everydayCommand(text) {
 
   if (topic) {
     return topic;
+  }
+
+  // Com a interrogação, "a Bia me deve?" é pergunta. Sem ela, é o começo de uma cobrança.
+  if (/\?\s*$/.test(typed) && OWES_ME_ALONE.test(plain)) {
+    return 'cobranças';
   }
 
   const [, aside] = plain.match(SET_ASIDE) || [];

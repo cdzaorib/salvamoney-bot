@@ -103,3 +103,16 @@ test('uma frase longa que só parece gasto é confirmada antes', async () => {
   await chat.say(ana, 'presente de aniversário da minha mãe 120');
   assert.deepEqual(expenses(chat).map(({ date, value }) => [date, value]), [['2026-12-21', 380], ['2026-12-22', 120]]);
 });
+
+test('"lembra do que eu falei?" é conversa; só vira lembrete quando fala de conta, de pagar ou de um dia', async () => {
+  const chat = start();
+
+  for (const text of ['lembra do que eu falei?', 'você lembra o que eu te pedi ontem?', 'lembra de mim?']) {
+    assert.doesNotMatch(await chat.say(ana, text), /lembrete|gasto fixo/i, text);
+  }
+
+  for (const text of ['me lembra de pagar a luz dia 10', 'lembra da luz', 'me lembra do boleto']) {
+    assert.match(await chat.say(ana, text), /^Ainda não mando lembrete no dia do vencimento\./, text);
+    await chat.say(ana, 'cancelar');
+  }
+});

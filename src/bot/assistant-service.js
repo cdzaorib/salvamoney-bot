@@ -1,5 +1,8 @@
 'use strict';
 
+const { createAgent } = require('../agent/agent');
+const { createMemory } = require('../agent/memory');
+const { createTools } = require('../agent/tools');
 const { getContext } = require('../ai/request-context');
 const { createMigrationService } = require('../services/migration-service');
 const { splitExpensesByPaymentStatus } = require('../services/transaction-store');
@@ -8,6 +11,7 @@ const { createBalanceReportService } = require('./balance-report-service');
 const { createCardService } = require('./card-service');
 const { createConsentService } = require('./consent-service');
 const { createConversationService } = require('./conversation-service');
+const { createFinanceData } = require('./finance-data');
 const { fromCents, normalizedCommand } = require('./finance-utils');
 const { goalGapCents } = require('./free-balance-service');
 const { createFriendService, readPhoneAnswer } = require('./friend-service');
@@ -16,7 +20,7 @@ const { monthGoal } = require('./month-goal');
 const { createNotifier } = require('./notifier');
 const { createObligationService } = require('./obligation-service');
 const { questionOf } = require('./open-question');
-const { createPersonalityService, economicoComment, frame } = require('./personality-service');
+const { DEFAULT_PERSONALITY, PERSONALITIES, containsForbiddenWord, createPersonalityService, economicoComment, frame } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
 const { createSplitService, splitIdOf } = require('./split-service');
 const { createUserDataStore, hasValidAccessSession, sessionTag } = require('./user-data');
@@ -42,6 +46,7 @@ function createAssistantService({
   db,
   expenseService,
   firebaseOps,
+  getSession = async () => null,
   idempotencyStore,
   loadFacts,
   loadFreeBalance = async () => null,
@@ -54,6 +59,8 @@ function createAssistantService({
   registrarGasto,
   remember = async () => {},
   runCommand,
+  // O mesmo que runCommand, mas avisa quando o motor de regras não reconheceu o pedido.
+  runForAgent = runCommand,
   saveSession,
   suggestCommand,
   summaryHandler,
@@ -65,9 +72,28 @@ function createAssistantService({
   const userData = createUserDataStore({ db, firebaseOps });
 
   const notify = createNotifier({ logger, notificationSender });
-  const consentService = createConsentService({ config, conversationContext, now, remember, userData });
+  const agentIsOn = Boolean(features.conversationalAi && aiGateway?.chat && config?.ai?.agent !== false);
+  // A conversa guardada de cada pessoa e o que ela pediu para lembrar. Só existe com o agente ligado.
+  const memory = agentIsOn ? createMemory({
+    aiGateway,
+    config,
+    listTags: async () => Object.keys((await firebaseOps.get(firebaseOps.ref(db, 'grupos/SALVAMONEY/usuarios'))).val() || {}),
+    logger,
+    now,
+    userData,
+  }) : null;
+  // Quem recusa ou desliga a IA não deixa conversa guardada para trás.
+  const everyContext = {
+    clear: async (tag) => {
+      conversationContext?.clear(tag);
+      await memory?.clearConversation(tag);
+    },
+  };
+  const consentService = createConsentService({ config, conversationContext: everyContext, now, remember, userData });
   const personalityService = createPersonalityService({ now, remember, userData });
-  const privacyDataService = createPrivacyDataService({ bankDeletion, conversationContext, db, firebaseOps, now, saveSession, userData });
+  const privacyDataService = createPrivacyDataService({
+    bankDeletion, clearMemory: async (tag) => await memory?.clearConversation(tag), conversationContext, db, firebaseOps, hasMemory: Boolean(memory), now, saveSession, userData,
+  });
   const friendService = createFriendService({
     botPhone: botPhone || (() => config?.botPhone), db, firebaseOps, notify, now, remember, todayIso: () => dateUtils.todayIso(now()), userData,
   });
@@ -126,6 +152,7 @@ function createAssistantService({
       knownTags: [tag, ...friends.map((friend) => friend.tag)],
       names: [me?.firstName !== 'Alguém' && me?.firstName, chosenName].filter(Boolean),
       nicknames: friends.map((friend) => friend.apelido),
+      surnames: me?.surnames || [],
     };
   }
 
@@ -152,6 +179,46 @@ function createAssistantService({
     transactionStore,
     userData,
   });
+  // O que a pessoa configurou sobre a conversa. Vai para o modelo como informação sobre ela, e não
+  // como frases prontas: quem escreve é o modelo.
+  async function conversationPreferences(session) {
+    const style = features.personalities ? await personalityService.getPersonality(session) : DEFAULT_PERSONALITY;
+
+    return [
+      ...(getContext()?.voice?.emoji === false ? ['Ela pediu respostas sem emojis.'] : []),
+      ...(style !== DEFAULT_PERSONALITY ? [`Ela escolheu este jeito de conversa: ${PERSONALITIES[style].descricao}. Sem insultar, humilhar ou julgar os gastos dela.`] : []),
+    ];
+  }
+
+  // A IA que conversa: escolhe as ferramentas abaixo e escreve a resposta. Cada ferramenta usa um
+  // serviço que já existe, sempre na conta de quem mandou a mensagem.
+  const agent = agentIsOn ? createAgent({
+    aiGateway,
+    config,
+    forbidden: containsForbiddenWord,
+    logger,
+    memory,
+    now,
+    preferences: conversationPreferences,
+    privacyTerms,
+    todayIso: () => dateUtils.todayIso(now()),
+    tools: createTools({
+      aggregates: conversationService.aggregates,
+      askExpense,
+      balanceReport: features.splits ? (session) => balanceService.report(session) : null,
+      categoryFor: expenseService?.categoryFor,
+      customCategories: async (session) => await expenseService?.getCategoriasPersonalizadas?.(session) || {},
+      features,
+      financeData: createFinanceData({ dateUtils, db, firebaseOps, now }),
+      getSession,
+      memory,
+      respond: (phone, session, result) => respond(phone, session, result),
+      runCommand: runForAgent,
+      splitStart: features.splits && features.friends ? (session, text) => splitService.start(session, text) : null,
+      suggestCommand,
+      todayIso: () => dateUtils.todayIso(now()),
+    }),
+  }) : null;
   const migrationService = createMigrationService({ db, firebaseOps, logger, now });
   const weeklyComposer = createWeeklyReportComposer({ balanceService, features, personalityService, weeklyReportService });
 
@@ -396,7 +463,9 @@ function createAssistantService({
         context.aiConsent = true;
       }
 
-      const resumed = await respond(phone, session, await conversationService.process(session, result.resumeText));
+      const resumed = agent
+        ? (await agent.reply({ phone, session, text: result.resumeText }))?.text
+        : await respond(phone, session, await conversationService.process(session, result.resumeText));
 
       // Sem resposta agora, a pessoa precisa saber que a pergunta não foi adiante.
       return `${result.message}\n\n${resumed || 'Não consegui responder à sua mensagem agora. Pode mandar de novo?'}`;
@@ -422,14 +491,31 @@ function createAssistantService({
       return pendingReply;
     }
 
+    // Avisos de privacidade e controles da memória vão sempre com o texto exato.
+    const literal = (reply) => {
+      Object.assign(getContext() || {}, { literal: true });
+
+      return reply;
+    };
     const consentReply = await processConsent(phone, session, text);
 
     if (consentReply) {
-      return consentReply;
+      return literal(consentReply);
+    }
+
+    const memoryReply = memory ? await memory.process(session, text) : null;
+
+    if (memoryReply) {
+      return literal(memoryReply);
+    }
+
+    const privacyReply = await privacyDataService.process(phone, session, text);
+
+    if (privacyReply !== null && privacyReply !== undefined) {
+      return literal(await respond(phone, session, privacyReply));
     }
 
     const handlers = [
-      () => privacyDataService.process(phone, session, text),
       () => (features.personalities ? personalityService.process(session, text) : null),
       () => (features.friends ? friendService.process(session, text) : null),
       () => (features.cards ? cardService.process(session, text) : null),
@@ -498,6 +584,8 @@ function createAssistantService({
 
         context.aiConsent = state === 'aceito';
         context.aiDisabled = state === 'recusado' || state === 'revogado';
+        // Com o aceite, quem conversa é o agente: o motor de regras para de responder conversa fiada.
+        context.agent = Boolean(agent && context.aiConsent);
         context.privacyTerms = () => privacyTerms(context.tag);
       } catch (_) {
         context.aiDisabled = true;
@@ -550,6 +638,7 @@ function createAssistantService({
 
   return {
     activeFriends: async (session) => (features.friends ? await friendService.activeFriends(sessionTag(session)) : []),
+    agent,
     anyEnabled,
     composeWeeklyReport: (session, text) => weeklyComposer.compose(session, text),
     consentService,
@@ -557,6 +646,7 @@ function createAssistantService({
     frameAlert,
     // Convites de amizade feitos para este número antes de a conta existir.
     invitesWaiting: async (session) => (features.friends ? await friendService.claimWaitingInvites(session) : ''),
+    memory,
     offerContact,
     obligationService,
     personalityService,

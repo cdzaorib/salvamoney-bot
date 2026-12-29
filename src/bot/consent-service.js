@@ -17,8 +17,45 @@ const COMMANDS = [
 const ACCEPT_PATTERN = /^(sim[, ]+)?(aceito|eu aceito|concordo|aceito os termos|aceitar ia)$/;
 const REFUSE_PATTERN = /^(nao aceito|não aceito|recuso|nao quero|não quero|nao concordo)$/;
 
+const PROVIDER_NAMES = {
+  anthropic: 'Anthropic',
+  compat: 'um servidor configurado pelo SalvaMoney',
+  deepseek: 'DeepSeek',
+  gemini: 'Google',
+  groq: 'Groq',
+  ollama: 'um servidor próprio do SalvaMoney',
+  openai: 'OpenAI',
+};
+
+function listOf(items) {
+  return items.length > 1 ? `${items.slice(0, -1).join(', ')} e ${items[items.length - 1]}` : items[0] || '';
+}
+
+// O aviso da IA que conversa: diz o que sai, o que não sai e para quem vai.
+// A versão do consentimento (config.js) muda junto com a lista de provedores.
+function agentNotice(providers = []) {
+  const names = providers.map((provider) => PROVIDER_NAMES[provider]).filter(Boolean);
+  const onlyOwn = providers.length > 0 && providers.every((provider) => provider === 'ollama');
+
+  return [
+    onlyOwn
+      ? '🔒 Para conversar com você, uso um modelo de IA em um servidor próprio do SalvaMoney.'
+      : `🔒 Para conversar com você, uso IA externa${names.length ? ` (${listOf(names)})` : ''}.`,
+    '*O que eu envio:* a sua mensagem, as últimas mensagens da nossa conversa e os dados necessários para responder: totais, categorias, datas, metas e os gastos que você anotou, com o nome que você deu.',
+    '*O que eu não envio:* seu nome, telefone, e-mail, CPF e o código da sua conta. Nomes de amigos são trocados por marcadores. O que veio do banco ou da fatura vai só com valor, data e categoria.',
+    ...(providers.includes('groq') ? ['Fotos e áudios que você mandar são lidos pela Groq.'] : []),
+    'Para dar contexto, guardo a conversa recente por um tempo. Para ver ou apagar: _minha memória_.',
+    'Responda *aceito* para ativar ou *não aceito* para seguir só com respostas locais.',
+    'Você pode desativar quando quiser: _desativar IA_.',
+  ].join('\n');
+}
+
 // O aviso diz quem recebe os dados. Ao mudar isso, mude também a versão em config.js.
-function consentNotice({ ollama = false, textProvider = 'groq' } = {}) {
+function consentNotice({ agent = false, ollama = false, providers = [], textProvider = 'groq' } = {}) {
+  if (agent) {
+    return agentNotice(providers);
+  }
+
   const external = textProvider === 'deepseek' ? 'DeepSeek e Groq' : 'modelo aberto Qwen, nos servidores da Groq';
 
   return [
@@ -103,7 +140,12 @@ function createConsentService({
   function requestConsent(session, pendingText = null) {
     markPrompt(sessionTag(session), pendingText);
 
-    return consentNotice({ ollama: Boolean(config?.ollama?.baseUrl), textProvider: config?.ai?.textProvider });
+    return consentNotice({
+      agent: config?.ai?.agent === true,
+      ollama: Boolean(config?.ollama?.baseUrl),
+      providers: config?.ai?.consentProviders,
+      textProvider: config?.ai?.textProvider,
+    });
   }
 
   async function setAiState(tag, estado) {
@@ -186,7 +228,7 @@ function createConsentService({
       }
 
       await setAiState(tag, 'recusado');
-      conversationContext?.clear(tag);
+      await conversationContext?.clear(tag);
 
       return {
         message: 'Tudo bem. Sigo só com respostas locais, sem IA externa. Se mudar de ideia: _ativar IA_.',
@@ -208,7 +250,7 @@ function createConsentService({
 
     if (matched.action === 'desativar_ia') {
       await setAiState(tag, 'revogado');
-      conversationContext?.clear(tag);
+      await conversationContext?.clear(tag);
       pendingPrompts.delete(tag);
 
       return {

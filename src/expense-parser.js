@@ -296,11 +296,21 @@ function parsearGasto(texto, hoje = '') {
   const found = [paid.rest, text].map((option) => amountAndName(option, Boolean(verb))).find((option) => option?.desc && option.valor > 0);
 
   // "Coloca 300 no nubank" leva o dinheiro de um lugar para outro.
-  if (!found || ANOTHER_AMOUNT.test(found.desc) || LIST_LEFTOVER.test(found.desc) || (isNote(verb) && isBankName(found.desc))) {
+  if (!found || isOnlyHedge(found.desc) || ANOTHER_AMOUNT.test(found.desc) || LIST_LEFTOVER.test(found.desc) || (isNote(verb) && isBankName(found.desc))) {
     return null;
   }
 
   return { ...found, ...(date && date !== hoje ? { data: date } : {}), ...(paid.conta ? { conta: paid.conta } : {}) };
+}
+
+// "Acho que uns 300" responde a uma pergunta: não é um gasto chamado "acho que uns".
+const HEDGE = /\b(?:acho|achei|creio|penso|talvez|aproximadamente|cerca|quase|sei la|mais ou menos|por volta)\b/;
+const ONLY_FILLER = /^(?:(?:acho|achei|creio|penso|talvez|tipo|uns|umas|cerca|quase|mais|menos|ou|de|que|por|volta|aproximadamente|sei|la|no|maximo|minimo|pelo|ate|so|eu|foi|deu|da|ser|deve)(?:\s+|$))+$/;
+
+function isOnlyHedge(desc) {
+  const plain = normalizeText(desc).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  return HEDGE.test(plain) && ONLY_FILLER.test(plain);
 }
 
 const MAX_CLEAR_WORDS = 5;
@@ -319,6 +329,22 @@ const TALK = /,|\b(?:sao|esta|estao|era|eram|agora|nao|mas|porque|que|se|eu|ele|
 
 function soundsLikeTalk(texto, hoje = '') {
   return !isClearExpense(texto, hoje) && TALK.test(normalizeText(readDate(texto, hoje).rest));
+}
+
+// Palavras que acompanham um valor dito como resposta: "acho que uns 300", "no máximo 2 mil", "entre 2 e 3 mil".
+const AROUND_A_VALUE = /\b(?:acho|achei|creio|penso|talvez|tipo|uns|umas|cerca|quase|mais|menos|ou|de|que|por|volta|aproximadamente|sei|la|no|na|maximo|minimo|pelo|ate|so|eu|foi|deu|da|dos|das|ser|deve|em|torno|media|faixa|entre|e|reais|real|contos?|pilas?|mil|k)\b/g;
+
+// Logo depois de uma pergunta, "1500", "uns 300" e "no máximo 2 mil" são só a resposta: um valor e
+// nada que dê nome a um gasto. "Mercado 30", "gastei 30" e "anota 30 de pão" continuam sendo gastos.
+function couldBeAnAnswer(texto, hoje = '') {
+  const said = readDate(texto, hoje).rest.replace(/[.!]+$/, '');
+  const { opened, verb } = readVerb(said);
+
+  if (verb || opened !== said || !/\d/.test(said)) {
+    return false;
+  }
+
+  return !normalizeText(said).replace(/r\$/g, ' ').replace(/\d[\d.,]*/g, ' ').replace(/[^a-z ]+/g, ' ').replace(AROUND_A_VALUE, ' ').trim();
 }
 
 const HALF_NOTE = /^(?:anot|registr)|\b(?:gasto|despesa|compra|gastei|paguei|comprei)\b/i;
@@ -538,5 +564,5 @@ module.exports = {
   parsearParcelamento,
   parsearVariosGastos,
   pedidosJuntos,
-  soundsLikeTalk,
+  couldBeAnAnswer, soundsLikeTalk,
 };

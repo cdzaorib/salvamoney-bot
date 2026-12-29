@@ -222,6 +222,7 @@ function readDebt(value, today) {
 // ─── LEMBRETES ────────────────────────────────────────────
 const REMIND = /^(?:(?:voce )?(?:pode |consegue )?(?:me )?lembr(?:a|e|ar)|(?:(?:cria|criar|crie|coloca|colocar|coloque|bota|botar|quero|faz|fazer) )?(?:um )?lembrete|me avis(?:a|e) (?:de pagar|do vencimento|para pagar|pra pagar|quando (?:a |o )?.{2,30} (?:vencer|for vencer)))\b(.*)$/;
 const REMIND_NOISE = /\b(?:de|do|da|para|pra|pagar|pagamento|vencimento|todo|todos|os|dia|mes|meses|cada|conta|boleto|que|vence|vencer|for|quando|o|a|no|na|reais|me|eu|tenho)\b/g;
+const REMIND_BILL = /\b(?:pagar|pagamento|contas?|boletos?|faturas?|vencimento|vence|vencer|parcelas?|mensalidades?)\b/;
 const REMIND_LINK = /^\s*(?:(?:d[eoa]s?|para|pra|que|pagar|(?:(?:eu )?(?:tenho|preciso) (?:que|de))) )+/i;
 
 // "Me lembra de pagar o boleto 300 dia 28". `said` é a frase sem o pedido; o resto serve para quando
@@ -239,10 +240,16 @@ function readReminder(value) {
   const withoutDay = rest.replace(/\bdia \d{1,2}\b/, ' ');
   const amount = withoutDay.match(new RegExp(MONEY_TEXT, 'i'))?.[0];
   const asked = command.match(/quando (?:a |o )?(.{2,30}?) (?:vencer|for vencer)/)?.[1];
+  const name = (asked || withoutDay.replace(amount || '', ' ')).replace(REMIND_NOISE, ' ').replace(/[,.:]/g, ' ').replace(/\s+/g, ' ').trim();
+
+  // "Lembra do que eu falei?" é conversa. Para ser um lembrete, a frase precisa falar de pagar, de uma conta ou de um dia.
+  if (/^(?:voce )?(?:pode |consegue )?(?:me )?lembr/.test(command) && !asked && !day && !amount && !REMIND_BILL.test(rest) && !isBillName(name)) {
+    return null;
+  }
 
   return {
     dia: day >= 1 && day <= 31 ? day : null,
-    nome: (asked || withoutDay.replace(amount || '', ' ')).replace(REMIND_NOISE, ' ').replace(/[,.:]/g, ' ').replace(/\s+/g, ' ').trim() || 'luz',
+    nome: name || 'luz',
     said: text.slice(text.length - rest.length).replace(REMIND_LINK, ''),
     valor: amount ? parsePositiveMoney(amount) : null,
   };

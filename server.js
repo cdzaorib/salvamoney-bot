@@ -113,6 +113,7 @@ if (config.features.webPanel) {
 }
 
 let bankTimer = null;
+let memoryTimer = null;
 
 if (config.features.bankLink) {
   registerBankRoutes({ app, bankLink: botService.bankLink, scriptUrl: config.pluggy.connectScriptUrl });
@@ -123,12 +124,18 @@ function retryBankDeletes() {
   botService.bankLink.retryDeletes().catch(() => console.error('[banco] falha ao repetir o encerramento de conexões.'));
 }
 
+// Conversas guardadas que passaram do prazo, também de quem não voltou a falar com o bot.
+function purgeMemory() {
+  botService.memory?.purgeExpired().catch(() => console.error('[memoria] falha ao apagar conversas vencidas.'));
+}
+
 // ─── GRACEFUL SHUTDOWN ────────────────────────────────────
 async function shutdown() {
   console.log('🛑 Encerrando...');
   weeklyReportScheduler.stop();
   proactiveScheduler.stop();
   clearInterval(bankTimer);
+  clearInterval(memoryTimer);
   await pool?.end();
   process.exit(0);
 }
@@ -158,6 +165,11 @@ async function start() {
   if (config.features.bankLink) {
     retryBankDeletes();
     bankTimer = setInterval(retryBankDeletes, 60 * 60 * 1000);
+  }
+
+  if (botService.memory) {
+    purgeMemory();
+    memoryTimer = setInterval(purgeMemory, 24 * 60 * 60 * 1000);
   }
 
   console.log(

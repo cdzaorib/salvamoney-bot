@@ -125,14 +125,19 @@ function sortedNicknames(nicknames = []) {
 
 // Todos os apelidos e o nome trocado de cada um. O número não depende do texto, então vale para a
 // conversa inteira: serve para repor os nomes na resposta e nos argumentos das ferramentas.
-function placeholdersFor({ nicknames = [] } = {}) {
-  return Object.fromEntries(sortedNicknames(nicknames).map((nickname, index) => [`PESSOA_${index + 1}`, nickname]));
+// O sobrenome da própria pessoa tem um marcador por palavra, para voltar igual ao que ela escreveu.
+function placeholdersFor({ nicknames = [], surnames = [] } = {}) {
+  return Object.fromEntries([
+    ...sortedNicknames(nicknames).map((nickname, index) => [`PESSOA_${index + 1}`, nickname]),
+    ...sortedNicknames(surnames).map((surname, index) => [`SOBRENOME_${index + 1}`, surname]),
+  ]);
 }
 
 function redactText(value, {
   knownTags = [],
   names = [],
   nicknames = [],
+  surnames = [],
 } = {}) {
   let text = String(value || '');
 
@@ -167,6 +172,16 @@ function redactText(value, {
       text = replaceFolded(text, name, '[usuario]');
     });
 
+  sortedNicknames(surnames).forEach((surname, index) => {
+    const placeholder = `SOBRENOME_${index + 1}`;
+    const replaced = replaceFolded(text, surname, placeholder);
+
+    if (replaced !== text) {
+      placeholders[placeholder] = surname;
+      text = replaced;
+    }
+  });
+
   return {
     placeholders,
     text,
@@ -175,10 +190,10 @@ function redactText(value, {
 
 // Devolve os nomes à resposta que volta da IA.
 function restorePlaceholders(text, placeholders) {
-  return Object.entries(placeholders).reduce(
-    (result, [placeholder, name]) => result.split(placeholder).join(name),
-    String(text || '')
-  );
+  // Do maior para o menor: "PESSOA_10" não pode ser lido como "PESSOA_1" seguido de um zero.
+  return Object.entries(placeholders || {})
+    .sort(([a], [b]) => b.length - a.length)
+    .reduce((result, [placeholder, name]) => result.split(placeholder).join(name), String(text || ''));
 }
 
 function redactPlainText(value, options = {}) {
@@ -262,13 +277,29 @@ function sanitizeMessages(messages = [], options = {}) {
 
 // Conversa com ferramentas: o texto de cada mensagem passa pela mesma limpeza. As chamadas que o
 // próprio modelo pediu e o conteúdo que ele devolveu voltam como vieram, porque saíram dele.
+// O resultado de uma ferramenta é JSON: sai sem as chaves proibidas, com os textos redigidos e
+// sem espaços à toa (cada espaço é cobrado).
+function sanitizeToolContent(content, options) {
+  try {
+    return JSON.stringify(sanitizeForExternal(JSON.parse(content), options));
+  } catch (_) {
+    return sanitizeMessageContent(content, options);
+  }
+}
+
 function sanitizeChatMessages(messages = [], options = {}) {
   return (Array.isArray(messages) ? messages : [])
     .filter((message) => message && typeof message === 'object')
     .map((message) => {
-      const content = typeof message.content === 'string'
-        ? sanitizeMessageContent(message.content, options)
-        : sanitizeMessageContent(JSON.stringify(message.content ?? ''), options);
+      // `cache: true` marca as instruções fixas do sistema: texto nosso, igual para todo mundo e sem
+      // dado de ninguém. Ele segue intacto; redigir ali trocaria palavras comuns que coincidem com
+      // um nome ("rosa", "sol") e faria o começo do pedido mudar de pessoa para pessoa.
+      if (message.role === 'system' && message.cache === true) {
+        return { cache: true, content: String(message.content || ''), role: 'system' };
+      }
+
+      const raw = typeof message.content === 'string' ? message.content : JSON.stringify(message.content ?? '');
+      const content = message.role === 'tool' ? sanitizeToolContent(raw, options) : sanitizeMessageContent(raw, options);
 
       if (message.role === 'tool') {
         return {
@@ -289,7 +320,7 @@ function sanitizeChatMessages(messages = [], options = {}) {
         };
       }
 
-      return { content, role: message.role === 'system' ? 'system' : 'user' };
+      return message.role === 'system' ? { content, role: 'system' } : { content, role: 'user' };
     });
 }
 
@@ -299,6 +330,7 @@ function findSensitiveData(text, {
   names = [],
   nicknames = [],
   phones = [],
+  surnames = [],
 } = {}) {
   const content = String(text || '');
   const folded = foldText(content);
@@ -323,7 +355,7 @@ function findSensitiveData(text, {
     }
   });
 
-  [...names, ...nicknames].filter((item) => String(item || '').trim().length >= 2).forEach((item) => {
+  [...names, ...nicknames, ...surnames].filter((item) => String(item || '').trim().length >= 2).forEach((item) => {
     const needle = foldText(item).trim();
 
     if (new RegExp(`(^|[^a-z0-9])${escapeRegExp(needle)}($|[^a-z0-9])`).test(folded)) {
@@ -342,6 +374,7 @@ module.exports = {
   foldText,
   redactPlainText,
   redactText,
+  replaceFolded,
   replaceFolded,
   restorePlaceholders,
   sanitizeForExternal,

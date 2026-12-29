@@ -62,9 +62,11 @@ function deletionPhrase(tag) {
 
 function createPrivacyDataService({
   bankDeletion = async () => ({}),
+  clearMemory = async () => {},
   conversationContext,
   db,
   firebaseOps,
+  hasMemory = false,
   now = () => new Date(),
   saveSession,
   userData,
@@ -97,7 +99,9 @@ function createPrivacyDataService({
       `Perfil financeiro: ${Object.keys(perfil).length ? 'preenchido' : 'vazio'} · Preferências: ${Object.keys(record.preferencias || {}).join(', ') || 'padrão'}`,
       `IA externa: ${privacidade.ia?.estado || 'não perguntado'} · Pesquisa externa: ${privacidade.pesquisaExterna?.ativo ? 'ativa' : 'desativada'}`,
       '',
-      'Conversas com a IA ficam só em memória por até 24h e não são gravadas.',
+      hasMemory
+        ? 'Conversa com a IA: guardo as mensagens recentes por um tempo e o que você pedir para lembrar. Para ver ou apagar: *minha memória*.'
+        : 'Conversas com a IA ficam só em memória por até 24h e não são gravadas.',
       'Comandos: exportar meus dados · apagar meus dados · desativar IA',
     ].join('\n');
   }
@@ -229,6 +233,7 @@ function createPrivacyDataService({
 
     if (command.action === 'clear_context') {
       conversationContext?.clear(sessionTag(session));
+      await clearMemory(sessionTag(session));
 
       return 'Contexto da conversa apagado ✅';
     }

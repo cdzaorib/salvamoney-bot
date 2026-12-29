@@ -89,8 +89,26 @@ function resolveTextProvider(env = process.env) {
   return String(env.AI_TEXT_PROVIDER || '').trim().toLowerCase() === 'deepseek' ? 'deepseek' : 'groq';
 }
 
-// Cada versão corresponde a um aviso de privacidade diferente: mudou quem recebe os dados, pede novo aceite.
+// O agente (a IA que conversa e chama ferramentas) vem ligado. AI_AGENT=false volta ao classificador antigo.
+function agentEnabled(env = process.env) {
+  return String(env.AI_AGENT || '').trim().toLowerCase() !== 'false';
+}
+
+// Quem recebe dados quando a pessoa conversa com a IA: os provedores das filas de modelos e a Groq,
+// que lê áudio e imagem. A lista entra no aviso de privacidade e na versão do consentimento.
+function consentProviders(env = process.env) {
+  const { parseChain } = require('./ai/model-chain');
+  const chosen = ['AI_MODELS', 'AI_MODELS_FAST', 'AI_MODELS_SMART'].flatMap((name) => parseChain(env[name]).entries.map(({ provider }) => provider));
+  const usual = env.OLLAMA_BASE_URL?.trim() ? ['ollama'] : [...(resolveTextProvider(env) === 'deepseek' ? ['deepseek'] : []), 'groq'];
+
+  return [...new Set([...(String(env.AI_MODELS || '').trim() ? [] : usual), ...chosen, ...(String(env.GROQ_API_KEY || '').trim() ? ['groq'] : [])])].sort();
+}
+
+// Cada versão corresponde a um aviso de privacidade diferente: mudou o que é enviado ou quem recebe,
+// pede novo aceite.
 function defaultConsentVersion(env = process.env) {
+  if (agentEnabled(env)) return `2026-12-agente-v1:${consentProviders(env).join('+')}`;
+
   if (env.OLLAMA_BASE_URL?.trim()) return '2026-12-ollama-v1';
 
   return resolveTextProvider(env) === 'deepseek' ? '2026-09-v1' : '2026-12-groq-v1';
@@ -203,6 +221,19 @@ const config = {
     contextMaxMessages: envNumber('AI_CONTEXT_MAX_MESSAGES', 6),
     contextTtlMs: envNumber('AI_CONTEXT_TTL_MS', 24 * 60 * 60 * 1000),
     consentVersion: process.env.AI_CONSENT_VERSION || defaultConsentVersion(),
+    consentProviders: consentProviders(),
+    // A IA que conversa: lê a mensagem, chama as ferramentas do bot e escreve a resposta.
+    agent: agentEnabled(),
+    // Respostas curtas do motor de regras passam pelo modelo rápido antes de ir para a pessoa.
+    narrate: String(process.env.AI_NARRATE || '').trim().toLowerCase() !== 'false',
+    // Tempo máximo de cada chamada ao modelo e da resposta inteira (várias chamadas e ferramentas).
+    chatDeadlineMs: envNumber('AI_CHAT_DEADLINE_MS', 15000),
+    agentDeadlineMs: envNumber('AI_AGENT_DEADLINE_MS', 45000),
+    // Conversa guardada por pessoa: quantas mensagens e por quantos dias.
+    memory: {
+      maxMessages: envNumber('AI_MEMORY_MAX_MESSAGES', 24),
+      retentionDays: envNumber('AI_MEMORY_RETENTION_DAYS', 30),
+    },
     // Fila de modelos por papel, na ordem de tentativa: "provedor:modelo@entrada/saida, ...".
     // Vazio: vale a fila de sempre (Groq ou DeepSeek, depois a reserva da Groq; ou só o Ollama).
     models: {
@@ -441,7 +472,9 @@ function modelChainWarnings(currentConfig = config) {
 module.exports = {
   FEATURE_FLAG_ENV,
   ON_BY_DEFAULT,
+  agentEnabled,
   config,
+  consentProviders,
   defaultConsentVersion,
   envFlag,
   featureWarnings,

@@ -156,3 +156,13 @@ test('split: cobrança direta por apelido; código de amigo vale como apelido e 
   assert.deepEqual(shares(parse('dividir 150 tag 222222')), { Carlos: 7500 });
   assert.match(parse('dividir 150 tag 123456').error, /^Para dividir, a pessoa precisa ser sua amiga aqui\./);
 });
+
+test('split: perguntar se o amigo deve algo não é pedir uma cobrança', () => {
+  for (const text of ['o Carlos me deve algo?', 'o Carlos e a Bia me devem alguma coisa', 'quanto o Carlos me deve?', 'a Bia me deve?', 'será que o Carlos me deve']) {
+    assert.equal(parse(text), null, text);
+  }
+
+  // Com o valor, ou dito como afirmação, continua sendo o começo de uma cobrança.
+  assert.deepEqual(shares(parse('Carlos me deve 150')), { Carlos: 15000 });
+  assert.match(parse('Carlos me deve').error, /^Quanto é a parte de \*Carlos\*\?/);
+});

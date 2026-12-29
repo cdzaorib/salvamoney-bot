@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { findSensitiveData, redactText, sanitizeForExternal } = require('../src/ai/privacy');
+const { findSensitiveData, placeholdersFor, redactText, restorePlaceholders, sanitizeChatMessages, sanitizeForExternal } = require('../src/ai/privacy');
 const { createConversationContext } = require('../src/ai/conversation-context');
 const { stripPhones } = require('../src/bot/privacy-data-service');
 const { ALL_FEATURES, USERS, createHarness } = require('./helpers/assistant-harness');
@@ -36,6 +36,45 @@ test('sanitização: objetos perdem identificadores e descrições pessoais', ()
     perguntaUsuario: 'minha tag é [tag]',
   });
   assert.deepEqual(findSensitiveData(JSON.stringify(sanitized), { knownTags: ['111111'], names: ['Ana', 'Júlia'], phones: ['5511911111111'] }), []);
+});
+
+test('sanitização: o sobrenome da própria pessoa sai com um marcador e volta igual na resposta', () => {
+  const privacy = { names: ['Ana'], nicknames: ['Carlos'], surnames: ['Souza', 'Lima'] };
+  const { placeholders, text } = redactText('Sou a Ana Souza Lima e o Carlos comprou lima no mercado.', privacy);
+
+  assert.equal(text, 'Sou a [usuario] SOBRENOME_1 SOBRENOME_2 e o PESSOA_1 comprou SOBRENOME_2 no mercado.');
+  assert.deepEqual(placeholders, { PESSOA_1: 'Carlos', SOBRENOME_1: 'Souza', SOBRENOME_2: 'Lima' });
+  assert.deepEqual(placeholdersFor(privacy), placeholders, 'os marcadores não dependem do texto');
+  assert.equal(restorePlaceholders('Oi, SOBRENOME_1 SOBRENOME_2. O PESSOA_1 levou SOBRENOME_2.', placeholders), 'Oi, Souza Lima. O Carlos levou Lima.');
+  assert.deepEqual(findSensitiveData('a Ana Souza', privacy), ['name']);
+  assert.deepEqual(findSensitiveData(text, privacy), []);
+});
+
+test('sanitização: com dez amigos ou mais, cada marcador volta para o nome certo', () => {
+  const nicknames = ['Ana', 'Bia', 'Caio', 'Davi', 'Enzo', 'Fabi', 'Gabi', 'Hugo', 'Igor', 'Júlia', 'Kátia'];
+  const placeholders = placeholdersFor({ nicknames });
+  const tenth = Object.keys(placeholders).find((key) => key === 'PESSOA_10');
+
+  assert.ok(tenth);
+  assert.equal(restorePlaceholders('PESSOA_10 e PESSOA_1 dividiram.', placeholders), `${placeholders.PESSOA_10} e ${placeholders.PESSOA_1} dividiram.`);
+});
+
+test('sanitização da conversa com ferramentas: instruções fixas intactas, resultado de ferramenta limpo e compacto', () => {
+  const privacy = { knownTags: ['111111'], names: ['Rosa'], nicknames: ['Carlos'] };
+  const fixed = 'Fale sobre a rosa dos ventos e a tag 111111 se for preciso.';
+  const sent = sanitizeChatMessages([
+    { cache: true, content: fixed, role: 'system' },
+    { content: 'A Rosa pediu respostas curtas.', role: 'system' },
+    { content: 'oi, sou a Rosa, meu email é rosa@exemplo.com', role: 'user' },
+    { content: '', role: 'assistant', toolCalls: [{ args: { amigo: 'PESSOA_1' }, id: 't1', name: 'saldo' }] },
+    { content: JSON.stringify({ apelido: 'Carlos', itens: [{ desc: 'presente da Rosa', valor: 30 }], telefone: '5511999999999', total: 30 }), name: 'saldo', role: 'tool', toolCallId: 't1' },
+  ], privacy);
+
+  assert.deepEqual(sent[0], { cache: true, content: fixed, role: 'system' }, 'o texto fixo é igual para todo mundo: não passa pela troca de nomes');
+  assert.deepEqual(sent[1], { content: 'A [usuario] pediu respostas curtas.', role: 'system' });
+  assert.equal(sent[2].content, 'oi, sou a [usuario], meu email é [email]');
+  assert.deepEqual(sent[3].toolCalls[0].args, { amigo: 'PESSOA_1' }, 'o que o próprio modelo pediu volta como ele escreveu, já com o marcador');
+  assert.equal(sent[4].content, '{"itens":[{"valor":30}],"total":30}', 'chaves que identificam alguém são descartadas');
 });
 
 test('contexto conversacional: curto (últimas mensagens) e expira em ~24h, só em memória', () => {

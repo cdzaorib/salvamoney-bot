@@ -1,5 +1,6 @@
 'use strict';
 
+const { getContext } = require('../ai/request-context');
 const { daysBetween } = require('../bank/classify');
 const { YEARLY, dateIn } = require('./annual-expense');
 const { monthsBetween, parseIso } = require('./card-cycle');
@@ -183,6 +184,11 @@ function createSuggestions({ canSpend, dateUtils, now = () => new Date() }) {
     const toSave = goal && `*criar meta ${goal} ${plainValue(valor || SAMPLE_PRICE)} até ${exampleMonth(today)}*.`;
 
     if (!valor) {
+      // Com a IA conversando, é ela que pergunta o preço, do jeito dela e sabendo do que se falou antes.
+      if (getContext()?.agent) {
+        return null;
+      }
+
       return nome ? {
         message: [
           `Quanto custa? Responda só o preço, como *${SAMPLE_PRICE}* ou *10x de 150*, e eu digo se cabe agora.`,
@@ -232,7 +238,7 @@ function createSuggestions({ canSpend, dateUtils, now = () => new Date() }) {
       ? readWish(travel ? `${TRIP[travel[1].toLowerCase()]} ${travel[2]}` : text.match(LIVE)[1], today)
       : null;
 
-    if (!wish?.nome) {
+    if (!wish?.nome || (!wish.valor && getContext()?.agent)) {
       return null;
     }
 
