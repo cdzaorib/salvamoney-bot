@@ -79,5 +79,7 @@ test('com a flag desligada nada muda', async () => {
   const chat = setup({ features: { ...ALL_FEATURES, personalization: false } });
 
   assert.doesNotMatch(await chat.say(ana, 'minhas dicas'), /Dicas para você/);
-  assert.doesNotMatch(await chat.say(ana, 'oi'), /Oi, /);
+  // O cumprimento usa o nome do cadastro; o apelido é que depende da personalização.
+  assert.doesNotMatch(await chat.say(ana, 'me chame de Aninha'), /Combinado, Aninha/);
+  assert.match(await chat.say(ana, 'oi'), /^Oi, Ana! 👋/);
 });

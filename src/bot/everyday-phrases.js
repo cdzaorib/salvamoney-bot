@@ -4,6 +4,7 @@ const { findBrand } = require('../bank/brands');
 const { MONEY_TEXT, normalizedCommand, parsePositiveMoney, plainValue } = require('./finance-utils');
 const { topicOf } = require('./help');
 const { readAnswer } = require('./open-question');
+const voice = require('./voice');
 
 const MAX_LENGTH = 140;
 
@@ -14,10 +15,15 @@ const SMALL_TALK = '(?:(?:tudo|td) (?:bem|bom|certo|joia|jóia|tranquilo)(?: (?:
 const NAME = '(?:salva ?money|bot|rob[ôo])';
 const PLEASE = '(?:por favor|por gentileza|pfv|pfvr)';
 const ONLY_GREETING = new RegExp(`^${HELLO}(?:${GAP}(?:${HELLO}|${SMALL_TALK}|${NAME}))*[\\s,.!?;:]*$`, 'iu');
-const OPENING = new RegExp(`^(?:${HELLO}|e a[íi]|${NAME}|${PLEASE})(?:${GAP}(?:${HELLO}|${SMALL_TALK}|${NAME}|${PLEASE}))*${GAP}(?=\\S)`, 'iu');
+// "Eai mano, blz? gastei 30 no mercado": o jeito de chamar fica de fora e o pedido continua.
+const BUDDY = '(?:mano|mana|cara|galera|pessoal|chefe|parceir[oa]|par[çc]a|brother|bro|v[eé]i|mn)';
+const HEY = `(?:e a[íi]|eai|iai|salve|fala(?=${GAP}${BUDDY}))`;
+const OPENING = new RegExp(`^(?:${HELLO}|${HEY}|${NAME}|${PLEASE})(?:${GAP}(?:${HELLO}|${SMALL_TALK}|${NAME}|${PLEASE}|${BUDDY}))*${GAP}(?=\\S)`, 'iu');
 // "e aí, beleza?" fica para a conversa com a IA, quando ela está ligada.
 const CASUAL_HELLO = new RegExp(`^(?:e a[ií]|eai|fala|salve|iai)(?:${GAP}(?:${SMALL_TALK}|${NAME}|galera|mano|meu amigo))*[\\s,.!?]*$`, 'iu');
-const ENDING = new RegExp(`[\\s,.!?]+(?:${PLEASE}|pf|obrigad[oa]|obg|valeu|vlw)[\\s.!]*$`, 'iu');
+// A risada e o emoji no fim da frase são da conversa, não do nome do gasto. "rs" fica: também é como se escreve "reais".
+const LAUGHING = '(?:k{2,}|(?:ha){2,}h?|(?:he){2,}h?|(?:hue){2,}|(?:\\p{Extended_Pictographic}[\\uFE0F\\u200D]*)+)';
+const ENDING = new RegExp(`(?:[\\s,.!?]+(?:${PLEASE}|pf|obrigad[oa]|obg|valeu|vlw|${LAUGHING}))+[\\s.!]*$`, 'iu');
 // "Oi" também é a operadora: "oi fibra 100" é uma conta.
 const OI_COMPANY = /^oi\s+(?:fibra|celular|internet|m[óo]vel|controle|telefone|tv|r?\$?\s?\d)/i;
 
@@ -402,23 +408,23 @@ const FINE = /^(?:ok|okay|blz|beleza|certo|entendi|combinado|ta bom|ta certo|est
 
 const LEAVE = /^(?:(?:ah |entao )?(?:deix[ae]|esque(?:ce|ca|cer))(?: (?:isso|tudo|quieto|(?:pra|para) la))?)$/;
 
-// Não pede nada, então não precisa de conta nem de IA.
-function thanksReply(text) {
+// Não pede nada, então não precisa de conta nem de IA. O tom acompanha o da pessoa.
+function thanksReply(text, style) {
   const command = normalizedCommand(text);
 
   if (THANKS.test(command)) {
-    return 'Por nada! 😊 Quando precisar, é só escrever.';
+    return voice.thanks(style);
   }
 
-  return LAUGH.test(command) ? '😄 Quando quiser, pergunte *quanto posso gastar?*' : null;
+  return LAUGH.test(command) ? voice.laugh(style) : null;
 }
 
 // Última tentativa antes do "não entendi". Um "sim" pode ser resposta à IA, então ela vem antes.
-function smallTalkReply(text) {
+function smallTalkReply(text, style, { name = '' } = {}) {
   const command = normalizedCommand(text);
 
   if (FINE.test(command)) {
-    return 'Combinado! 👍 Quando quiser, é só escrever.';
+    return voice.fine(style);
   }
 
   if (LEAVE.test(command)) {
@@ -431,7 +437,7 @@ function smallTalkReply(text) {
     return 'Não tenho nenhuma pergunta em aberto agora. Perguntas antigas perdem a validade depois de um tempo. Pode mandar o pedido de novo.';
   }
 
-  return CASUAL_HELLO.test(String(text || '').trim()) ? 'Oi! 👋 Me conte um gasto ou pergunte *quanto posso gastar?* Para ver tudo o que eu faço: *ajuda*.' : null;
+  return CASUAL_HELLO.test(String(text || '').trim()) ? voice.greeting(style, { name, text }) : null;
 }
 
 module.exports = { everydayCommand, isGreeting, plainWords, smallTalkReply, thanksReply, withoutCourtesy };

@@ -120,10 +120,11 @@ function createHarness({
   });
   let counter = 0;
 
-  async function say(user, text, { messageId } = {}) {
+  // `media` é o que o webhook entrega junto do texto: um áudio, uma foto ou um contato compartilhado.
+  async function say(user, text, { media = null, messageId } = {}) {
     counter += 1;
 
-    return await service.processarMensagem(user.phone, text, null, { messageId: messageId || `msg-${counter}` });
+    return await service.processarMensagem(user.phone, text, media, { messageId: messageId || `msg-${counter}` });
   }
 
   function takeSent() {

@@ -7,7 +7,7 @@ const { parseIncome } = require('./income-parser');
 const { takeDate } = require('./relative-date');
 const { normalizeText } = require('./text-utils');
 
-const FINANCIAL_PROFILE_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
+const FINANCIAL_PROFILE_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 const PROFILE_VIEW_COMMANDS = new Set([
   'meu perfil financeiro',
   'ver perfil financeiro',
@@ -211,28 +211,28 @@ function profilePath(session) {
   return `grupos/${DEFAULT_GROUP}/usuarios/${tag}/perfilFinanceiro`;
 }
 
+// A confirmação repete o que foi entendido, em uma frase, como uma pessoa faria.
 function updatedProfileMessage(fields) {
-  const lines = [
-    'Perfil atualizado ✅',
-  ];
+  const has = (field) => Object.hasOwn(fields, field);
+  const lines = [];
 
-  if (Object.hasOwn(fields, 'rendaMensal')) {
-    lines.push(`Renda mensal: ${formatMoney(fields.rendaMensal)}`);
+  if (has('rendaMensal') && has('diaRecebimento')) {
+    lines.push(`Você recebe *${formatMoney(fields.rendaMensal)}* por mês, todo dia ${fields.diaRecebimento}.`);
+  } else if (has('rendaMensal')) {
+    lines.push(`Sua renda é de *${formatMoney(fields.rendaMensal)}* por mês.`);
+  } else if (has('diaRecebimento')) {
+    lines.push(`Seu dinheiro cai todo dia ${fields.diaRecebimento}.`);
   }
 
-  if (Object.hasOwn(fields, 'diaRecebimento')) {
-    lines.push(`Dia de recebimento: ${fields.diaRecebimento}`);
+  if (has('vencimentoCartao')) {
+    lines.push(`Seu cartão vence todo dia ${fields.vencimentoCartao}.`);
   }
 
-  if (Object.hasOwn(fields, 'vencimentoCartao')) {
-    lines.push(`Vencimento do cartão: dia ${fields.vencimentoCartao}`);
+  if (has('orcamentoMensal')) {
+    lines.push(`Seu orçamento é de *${formatMoney(fields.orcamentoMensal)}* por mês.`);
   }
 
-  if (Object.hasOwn(fields, 'orcamentoMensal')) {
-    lines.push(`Orçamento mensal: ${formatMoney(fields.orcamentoMensal)}`);
-  }
-
-  return lines.join('\n');
+  return lines.length === 1 ? `Anotado ✅ ${lines[0]}` : ['Anotado ✅', ...lines].join('\n');
 }
 
 function profileMessage(profile) {

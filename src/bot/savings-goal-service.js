@@ -12,7 +12,7 @@ const { listSavings, monthGoal, savedTowardsGoal } = require('./month-goal');
 const { rewriteWithAi } = require('./reply-check');
 const { roundFriendly, savingsLadder, validRates } = require('./savings-ladder');
 
-const SAVINGS_GOAL_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
+const SAVINGS_GOAL_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 const MONEY_PATTERN_TEXT = '(?:R\\$\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:[,.]\\d{1,2})?';
 const MONEY_PATTERN = new RegExp(MONEY_PATTERN_TEXT, 'i');
 

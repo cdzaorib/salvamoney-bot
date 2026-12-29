@@ -131,6 +131,7 @@ function createCopilotService({
   const savings = createSavingsAdviceService({ destinations: [annual.deposit, goals.deposit], financeData, loadSituation, now });
   const savingSpots = createSavingsSpots({ financeData, loadSituation, subscriptions });
   const investments = createInvestmentGuideService({
+    advisorOn: features.advisor === true,
     canResearch: features.investmentResearch === true,
     currentSelic: createSelicClient({ fetchImpl, logger, now }),
     dateUtils,

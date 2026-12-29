@@ -92,14 +92,14 @@ test('gasto dito no meio da entrevista é anotado e não vira resposta', async (
   const spent = () => Object.values(harness.userValue(USERS.ana, 'gastos') || {}).flatMap((month) => Object.values(month)).map(({ value }) => value);
 
   await harness.say(USERS.ana, 'orientação financeira');
-  assert.match(await harness.say(USERS.ana, 'gastei 50 no mercado'), /mercado\* registrado/);
+  assert.match(await harness.say(USERS.ana, 'gastei 50 no mercado'), /✅ [^*\n]*\*mercado\*/);
   assert.match(await harness.say(USERS.ana, '4000'), /essencial/);
   assert.match(await harness.say(USERS.ana, 'comprei tv 1200 em 6x no cartão'), /6x de R\$ 200,00/);
   assert.deepEqual(spent(), [50, 200, 200, 200, 200, 200, 200]);
   assert.equal(harness.userValue(USERS.ana, 'perfilFinanceiro/despesasEssenciais'), undefined);
   assert.match(await harness.say(USERS.ana, 'uns 2 mil por mês'), /dívidas/);
   assert.equal(harness.userValue(USERS.ana, 'perfilFinanceiro/despesasEssenciais'), 2000);
-  assert.match(await harness.say(USERS.ana, 'ifood 45'), /ifood\* registrado/);
+  assert.match(await harness.say(USERS.ana, 'ifood 45'), /✅ [^*\n]*\*ifood\*/);
   assert.equal(harness.userValue(USERS.ana, 'perfilFinanceiro/dividas'), undefined);
   assert.match(await harness.say(USERS.ana, 'cartão'), /Quanto falta pagar/);
   assert.match(await harness.say(USERS.ana, 'nubank 1500'), /reserva/);

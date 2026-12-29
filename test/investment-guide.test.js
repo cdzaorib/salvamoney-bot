@@ -2,14 +2,15 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseGuideCommand } = require('../src/bot/investment-guide-service');
+const { parseGuideCommand, readRisk } = require('../src/bot/investment-guide-service');
 const { parseInvestmentSimulation, simulateInvestment } = require('../src/bot/investment-simulation');
 const { SELIC_URL, createSelicClient } = require('../src/research/selic-client');
 const { USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
 
 const { ana } = USERS;
 const NOW = new Date('2026-12-22T15:00:00.000Z');
-const READY = { despesasEssenciais: 2000, dividasInformadas: true, idadeConfirmada: 'maior', rendaMensal: 5000, reservaAtual: 12000 };
+const READY = { despesasEssenciais: 2000, dividasInformadas: true, idadeConfirmada: 'maior', perfilRisco: 'conservador', rendaMensal: 5000, reservaAtual: 12000 };
+const { perfilRisco: _risk, ...NO_RISK } = READY;
 const selicReply = (body, ok = true) => async () => ({ ok, text: async () => body });
 const SELIC_15 = selicReply('[{"data":"22/12/2026","valor":"15.00"}]');
 
@@ -87,19 +88,29 @@ test('sem o Banco Central, pede a taxa em vez de chutar', async () => {
 test('como investir pergunta só o que falta e fala do próximo passo', async () => {
   const { say, sessions, userValue } = harness({ despesasEssenciais: 2000, rendaMensal: 3000 });
 
-  assert.match(await say(ana, 'quero começar a investir'), /3 perguntas rápidas[\s\S]*dívida com juros/);
+  assert.match(await say(ana, 'quero começar a investir'), /até 4 perguntas rápidas[\s\S]*dívida com juros/);
   assert.match(await say(ana, 'não'), /Quanto você já tem guardado/);
   assert.match(await say(ana, 'uns 1500'), /18 anos ou mais/);
+  assert.match(await say(ana, 'sim'), /^Quando o dinheiro investido oscila, qual destes é mais o seu jeito\?\n\*1\.\* Prefiro render menos/);
 
-  const guide = await say(ana, 'sim');
+  const guide = await say(ana, '2');
 
   assert.match(guide, /a reserva de emergência/);
   assert.match(guide, /6 meses de reserva são R\$ 12\.000\. Você já tem R\$ 1\.500/);
   assert.match(guide, /Guardando R\$ 150 por mês, você chega lá em 5 anos e 10 meses/);
   assert.match(guide, /Tesouro Selic ou CDB/);
   assert.match(guide, /não uma recomendação individual/);
+  assert.match(guide, /\*Depois da reserva\*[\s\S]*Pelo seu perfil \*moderado\*, uma parte pequena do longo prazo pode ir para ETFs de ações/);
   assert.deepEqual({ ...userValue(ana, 'perfilFinanceiro') }, {
-    despesasEssenciais: 2000, dividasInformadas: true, idadeConfirmada: 'maior', rendaMensal: 3000, reservaAtual: 1500,
+    despesasEssenciais: 2000,
+    dividasInformadas: true,
+    idadeConfirmada: 'maior',
+    perfilInvestidorAtualizadoEm: NOW.toISOString(),
+    perfilRisco: 'moderado',
+    perfilRiscoPulado: false,
+    rendaMensal: 3000,
+    reservaAtual: 1500,
+    revisaoPendente: false,
   });
   assert.equal(sessions[ana.phone].pendingAction, undefined);
   assert.match(await say(ana, 'como investir'), /a reserva de emergência/, 'não pergunta de novo');
@@ -108,13 +119,13 @@ test('como investir pergunta só o que falta e fala do próximo passo', async ()
 test('dívida cara vem antes de investir', async () => {
   const { say } = harness({ idadeConfirmada: 'maior', rendaMensal: 3000, reservaAtual: 0 });
 
-  assert.match(await say(ana, 'como investir'), /Só uma pergunta antes/);
+  assert.match(await say(ana, 'como investir'), /São até 2 perguntas rápidas/);
   assert.match(await say(ana, 'sim'), /quanto falta pagar/);
 
   const guide = await say(ana, 'cartão 2000 juros 12% ao mês');
 
   assert.match(guide, /quitar a dívida \(cartão\)[\s\S]*R\$ 2\.000 a 12% ao mês[\s\S]*R\$ 12 por mês/);
-  assert.doesNotMatch(guide, /Tesouro|CDB/);
+  assert.doesNotMatch(guide, /Tesouro|CDB|perfil/, 'com dívida cara, o perfil de investidor nem é perguntado');
   assert.match(await say(ana, 'tenho 5000 para investir'), /Use R\$ 2\.000 para quitar essa dívida e deixe os outros R\$ 3\.000 como reserva/);
 });
 
@@ -122,8 +133,70 @@ test('com a reserva completa fala dos prazos, e de ações só para quem aceita 
   const careful = await harness({ ...READY, perfilRisco: 'conservador' }).say(ana, 'onde investir meu dinheiro?');
 
   assert.match(careful, /Sua base está pronta[\s\S]*Tesouro IPCA\+/);
-  assert.doesNotMatch(careful, /ações/);
-  assert.match(await harness({ ...READY, perfilRisco: 'arrojado' }).say(ana, 'me fala sobre investimentos'), /ETFs de ações/);
+  assert.doesNotMatch(careful, /ações|[Cc]ripto/);
+  assert.match(careful, /Pelo seu perfil \*conservador\*, o caminho é a renda fixa/);
+
+  const balanced = await harness({ ...READY, perfilRisco: 'moderado' }).say(ana, 'como investir');
+
+  assert.match(balanced, /Pelo seu perfil \*moderado\*, uma parte pequena do longo prazo pode ir para ETFs de ações/);
+  assert.doesNotMatch(balanced, /[Cc]ripto|várias empresas/);
+
+  const bold = await harness({ ...READY, perfilRisco: 'arrojado' }).say(ana, 'me fala sobre investimentos');
+
+  assert.match(bold, /Pelo seu perfil \*arrojado\*, uma parte maior do longo prazo pode ir para ETFs de ações e ações de várias empresas[^\n]*5 anos ou mais\.\n• Cripto, se você quiser, só uma parcela pequena/);
+  [careful, balanced, bold].forEach((guide) => assert.match(guide, /não uma recomendação individual\.$/));
+});
+
+test('o perfil de investidor é perguntado em linguagem simples, e quem não sabe segue pelo mais cauteloso', async () => {
+  const { say, sessions, userValue } = harness(NO_RISK);
+
+  assert.match(await say(ana, 'como investir'), /^Só uma pergunta antes, para falar do seu caso\.\n\nQuando o dinheiro investido oscila[\s\S]*Se não souber, responda \*não sei\*\.$/);
+  assert.match(await say(ana, 'talvez'), /^🤔 Não entendi\. Esta pergunta ficou em aberto:\n\nQuando o dinheiro investido oscila/);
+
+  const guide = await say(ana, 'não sei');
+
+  assert.match(guide, /Sua base está pronta[\s\S]*Como ainda não sei o seu perfil de investidor, fiquei no mais cauteloso\. Para me contar: \*sou conservador\*, \*sou moderado\* ou \*sou arrojado\*\./);
+  assert.doesNotMatch(guide, /ações|[Cc]ripto/);
+  assert.equal(userValue(ana, 'perfilFinanceiro/perfilRisco'), undefined);
+  assert.equal(sessions[ana.phone].pendingAction, undefined);
+  assert.match(await say(ana, 'como investir'), /^📈 \*Sua base está pronta/, 'não repete a pergunta a cada conversa');
+
+  for (const [answer, risk] of [['1', 'conservador'], ['moderada', 'moderado'], ['aguento quedas fortes', 'arrojado'], ['não quero perder dinheiro', 'conservador']]) {
+    const chat = harness(NO_RISK);
+
+    await chat.say(ana, 'onde investir?');
+    assert.match(await chat.say(ana, answer), new RegExp(`Pelo seu perfil \\*${risk}\\*`), answer);
+    assert.equal(chat.userValue(ana, 'perfilFinanceiro/perfilRisco'), risk, answer);
+  }
+});
+
+test('a pessoa conta, consulta e troca o perfil quando quiser, mesmo com a orientação financeira desligada', async () => {
+  for (const features of [{}, undefined]) {
+    const { say, userValue } = harness(NO_RISK, features ? { features } : {});
+
+    assert.match(await say(ana, 'qual é o meu perfil de investidor?'), /^Quando o dinheiro investido oscila/);
+    assert.match(await say(ana, '3'), /^Anotado ✅ Seu perfil de investidor é \*arrojado\*\.\nVocê aceita oscilações fortes\.[^\n]*\nPara ver o seu próximo passo: \*como investir\*$/);
+    assert.match(await say(ana, 'sou moderado'), /^Anotado ✅ Seu perfil de investidor é \*moderado\*\./);
+    assert.equal(userValue(ana, 'perfilFinanceiro/perfilRisco'), 'moderado');
+    assert.equal(userValue(ana, 'perfilFinanceiro/revisaoPendente'), false);
+    assert.match(await say(ana, 'que tipo de investidor eu sou?'), /^🪞 Seu perfil de investidor é \*moderado\*\.[\s\S]*Para mudar: \*sou conservador\* ou \*sou arrojado\*\./);
+    assert.match(await say(ana, 'meu perfil de risco é agressivo'), /é \*arrojado\*/);
+    assert.match(await say(ana, 'como investir'), /Pelo seu perfil \*arrojado\*/);
+  }
+
+  const unsure = harness(NO_RISK, { features: {} });
+
+  await unsure.say(ana, 'descobrir meu perfil de investidor');
+  assert.match(await unsure.say(ana, 'não sei'), /^Sem problema\. Na dúvida, o mais cauteloso é o conservador/);
+  assert.equal(unsure.userValue(ana, 'perfilFinanceiro/perfilRisco'), undefined);
+});
+
+test('o perfil é lido de número, nome ou do jeito de falar, e na dúvida vale o mais cauteloso', () => {
+  Object.entries({
+    1: 'conservador', 2: 'moderado', 3: 'arrojado', 'opção 2': 'moderado', Conservadora: 'conservador', 'sou mais moderada': 'moderado', agressivo: 'arrojado',
+    'entre conservador e moderado': 'conservador', 'prefiro segurança': 'conservador', 'tenho medo de perder': 'conservador', 'meio termo': 'moderado', 'gosto de risco': 'arrojado',
+  }).forEach(([text, risk]) => assert.equal(readRisk(text), risk, text));
+  ['sim', 'não', '4', 'mercado 30', 'gastei 30 no mercado', ''].forEach((text) => assert.equal(readRisk(text), null, text));
 });
 
 test('menor de idade recebe só educação financeira', async () => {
@@ -135,7 +208,7 @@ test('menor de idade recebe só educação financeira', async () => {
 });
 
 test('um gasto no meio da conversa continua sendo gasto', async () => {
-  const { say, userValue } = harness({ dividasInformadas: true, idadeConfirmada: 'maior' });
+  const { say, userValue } = harness({ dividasInformadas: true, idadeConfirmada: 'maior', perfilRisco: 'moderado' });
 
   assert.match(await say(ana, 'como investir'), /Quanto você já tem guardado/);
   await say(ana, 'gastei 30 no mercado');

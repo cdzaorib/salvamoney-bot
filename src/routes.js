@@ -99,7 +99,9 @@ function registerRoutes({
 
       console.log(`📩 [${maskPhone(phone)}] ${texto ? safeText : `[${mediaInfo.type}]`}`);
 
-      const resposta = await botService.processarMensagem(phone, texto, mediaInfo, { messageId });
+      // O número do próprio bot vai junto: é com ele que o convite para um amigo ganha o link certo.
+      const botPhone = webhookParser.getBotPhoneFromWebhook?.(body) || '';
+      const resposta = await botService.processarMensagem(phone, texto, mediaInfo, { ...(botPhone ? { botPhone } : {}), messageId });
 
       console.log('🤖 Resposta gerada:', resposta ? logText(resposta, 500) : 'SEM RESPOSTA');
 

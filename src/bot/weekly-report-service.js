@@ -8,7 +8,7 @@ const { monthGoal } = require('./month-goal');
 const { rewriteWithAi } = require('./reply-check');
 const { normalizeText } = require('./text-utils');
 
-const WEEKLY_REPORT_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
+const WEEKLY_REPORT_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 const WEEKLY_REPORT_COMMANDS = new Set([
   'relatorio da semana',
   'fechamento semanal',

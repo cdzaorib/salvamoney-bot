@@ -145,7 +145,7 @@ test('integração: o que já tinha resposta continua igual e o tema desconhecid
   // O glossário responde primeiro, curto.
   assert.match(await harness.say(USERS.ana, 'o que é CDB?'), /É um empréstimo que você faz ao banco/);
   assert.match(await harness.say(USERS.ana, 'meu perfil de investidor'), /Seu perfil financeiro:/);
-  assert.match(await harness.say(USERS.ana, 'mercado 45,90'), /registrado/);
+  assert.match(await harness.say(USERS.ana, 'mercado 45,90'), /✅ (?:Anot|Pronto, anot)/);
 
   const unknown = await harness.say(USERS.ana, 'o que é pix automático?');
 

@@ -10,7 +10,7 @@ const { createConsentService } = require('./consent-service');
 const { createConversationService } = require('./conversation-service');
 const { fromCents, normalizedCommand } = require('./finance-utils');
 const { goalGapCents } = require('./free-balance-service');
-const { createFriendService } = require('./friend-service');
+const { createFriendService, readPhoneAnswer } = require('./friend-service');
 const { createInvestmentResearchService } = require('./investment-research-service');
 const { monthGoal } = require('./month-goal');
 const { createNotifier } = require('./notifier');
@@ -33,6 +33,7 @@ function createAssistantService({
   aiGateway,
   askExpense,
   bankDeletion,
+  botPhone,
   braveClient,
   config,
   conversationContext,
@@ -67,7 +68,9 @@ function createAssistantService({
   const consentService = createConsentService({ config, conversationContext, now, remember, userData });
   const personalityService = createPersonalityService({ now, remember, userData });
   const privacyDataService = createPrivacyDataService({ bankDeletion, conversationContext, db, firebaseOps, now, saveSession, userData });
-  const friendService = createFriendService({ db, firebaseOps, notify, now, remember, userData });
+  const friendService = createFriendService({
+    botPhone: botPhone || (() => config?.botPhone), db, firebaseOps, notify, now, remember, todayIso: () => dateUtils.todayIso(now()), userData,
+  });
   const obligationService = createObligationService({ dateUtils, db, firebaseOps, friendService, notify, now, userData });
   const cardService = createCardService({
     dateUtils,
@@ -307,6 +310,27 @@ function createAssistantService({
       return await respond(phone, cleanSession, await advisorService.planOrAsk(cleanSession));
     }
 
+    // "Adicionar amigo", sem o número: a resposta seguinte é o WhatsApp da pessoa.
+    if (pending.tipo === 'friend_number') {
+      const number = readPhoneAnswer(text);
+
+      if (!number && !no) {
+        return null;
+      }
+
+      await clearPending(phone, session);
+
+      if (!number) {
+        return 'Tudo bem, deixei para depois. Quando quiser: *adicionar amigo* e o WhatsApp da pessoa.';
+      }
+
+      const message = await once(session, `pending:${pending.id}`, 'convite', () => friendService.inviteByPhone(session, number));
+
+      await markFinal(session);
+
+      return message;
+    }
+
     if (!yes && !no) {
       return null;
     }
@@ -328,6 +352,8 @@ function createAssistantService({
 
     if (pending.tipo === 'friend_remove') {
       message = await once(session, `pending:${pending.id}`, 'amizade', () => friendService.confirmRemoval(session, pending.friendTag));
+    } else if (pending.tipo === 'friend_invite') {
+      message = await once(session, `pending:${pending.id}`, 'convite', () => friendService.inviteByPhone(session, pending.numero));
     } else if (['inform_payment', 'confirm_receipt', 'approve_suggestion', 'cancel_charge'].includes(pending.tipo)) {
       message = await once(session, `pending:${pending.id}`, pending.tipo, () => obligationService.executePending(session, pending));
     }
@@ -418,6 +444,30 @@ function createAssistantService({
     return null;
   }
 
+  // Um contato compartilhado na conversa vira um convite de amizade, depois do "sim".
+  async function offerContact(phone, session, contacts) {
+    if (!features.friends) {
+      return 'Recebi o contato, mas a parte de amigos está desligada por aqui.';
+    }
+
+    const offer = friendService.offerContact(session, contacts);
+    const pending = session?.pendingAction;
+    const justAsked = pending?.tipo === 'friend_number' && new Date(pending.expiresAt).getTime() > now().getTime();
+
+    // A pessoa acabou de pedir para adicionar alguém: o contato já é a resposta, sem perguntar de novo.
+    if (justAsked && offer?.pendingAction?.numero) {
+      await clearPending(phone, session);
+
+      const message = await once(session, `pending:${pending.id}`, 'convite', () => friendService.inviteByPhone(session, offer.pendingAction.numero));
+
+      await markFinal(session);
+
+      return message;
+    }
+
+    return await respond(phone, session, offer);
+  }
+
   async function processFallback(phone, session, text, options) {
     if (!features.conversationalAi || !hasValidAccessSession(session)) {
       return null;
@@ -498,6 +548,9 @@ function createAssistantService({
     consentService,
     expenseComment,
     frameAlert,
+    // Convites de amizade feitos para este número antes de a conta existir.
+    invitesWaiting: async (session) => (features.friends ? await friendService.claimWaitingInvites(session) : ''),
+    offerContact,
     obligationService,
     personalityService,
     process,

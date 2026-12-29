@@ -155,7 +155,7 @@ test('"pago", "assinei" e "já pago" não entram no nome do gasto', async () => 
   const chat = chatWith();
 
   for (const text of ['pago 50 no almoço', 'assinei netflix 55,90', 'aluguel 1200 já pago']) {
-    assert.match(await chat.say(ana, text), /registrado!/, text);
+    assert.match(await chat.say(ana, text), /✅ (?:Anot|Pronto, anot)/, text);
   }
 
   assert.deepEqual(expenses(chat).map(({ desc, value }) => [desc, value]), [['almoço', 50], ['netflix', 55.9], ['aluguel', 1200]]);

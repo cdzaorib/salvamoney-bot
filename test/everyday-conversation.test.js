@@ -43,11 +43,11 @@ test('gasto pela metade vira uma pergunta curta', async () => {
   const chat = harness({ fixos: { f1: { cat: 'Moradia', desc: 'Luz', dia: 10, value: 120 } } });
 
   assert.match(await chat.say(ana, 'gastei 50'), /R\$ 50,00 com o quê\?/);
-  assert.match(await chat.say(ana, 'no mercado'), /mercado\* registrado/);
+  assert.match(await chat.say(ana, 'no mercado'), /✅ [^*\n]*\*mercado\*/);
   assert.match(await chat.say(ana, 'ontem paguei a internet'), /Quanto foi \*internet\*\?/);
   assert.match(await chat.say(ana, '99,90'), /R\$ 99,90[^]*21\/12\/2026/);
   assert.match(await chat.say(ana, 'paguei a luz'), /Se foi R\$ 120,00, como no gasto fixo, responda \*sim\*/);
-  assert.match(await chat.say(ana, 'sim'), /luz\* registrado[^]*R\$ 120,00/);
+  assert.match(await chat.say(ana, 'sim'), /✅ [^*\n]*\*luz\*[^]*R\$ 120,00/);
   assert.match(await chat.say(ana, 'comprei pão'), /Quanto foi \*pão\*/);
   assert.match(await chat.say(ana, 'não'), /não anotei nada/);
   assert.match(await chat.say(ana, 'gastei 80'), /com o quê/);
@@ -135,7 +135,7 @@ test('contar o salário nunca vira gasto e já traz a sugestão de quanto guarda
   const chat = harness();
   const reply = await chat.say(ana, 'agora tô ganhando 10 mil');
 
-  assert.match(reply, /Renda mensal: R\$ 10\.000,00/);
+  assert.match(reply, /^Anotado ✅ Sua renda é de \*R\$ 10\.000,00\* por mês\./);
   assert.match(reply, /guardar R\$ 1\.000 é \*bom\*[^]*R\$ 2\.000 é \*muito bom\*[^]*R\$ 3\.000 é \*excelente\*/);
   assert.equal(expenses(chat).length, 0);
   assert.equal(chat.userValue(ana, 'perfilFinanceiro').rendaMensal, 10000);
@@ -164,7 +164,7 @@ test('quando o bot pergunta quanto a pessoa ganha, a resposta pode ser só o val
   await chat.say(ana, 'mudar meu salário');
   await chat.say(ana, 'gastei 50 no mercado');
   assert.equal(expenses(chat).length, 1, 'mudar de assunto não vira a resposta');
-  assert.match(await chat.say(ana, 'mudar o dia do pagamento para 10'), /Dia de recebimento: 10/);
+  assert.match(await chat.say(ana, 'mudar o dia do pagamento para 10'), /^Anotado ✅ Seu dinheiro cai todo dia 10\./);
   assert.equal(chat.userValue(ana, 'perfilFinanceiro/diaRecebimento'), 10);
 });
 

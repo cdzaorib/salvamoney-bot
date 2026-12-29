@@ -110,7 +110,7 @@ test('faixas para outra renda só mudam o perfil depois do SIM', async () => {
 
   assert.match(await chat.say(ana, 'quem ganha 3000 deve guardar quanto?'), /Com R\$ 3\.000 por mês[^]*Essa é a sua renda\?/);
   assert.equal(chat.userValue(ana, 'perfilFinanceiro/rendaMensal'), 4000);
-  assert.match(await chat.say(ana, 'sim'), /Renda mensal: R\$ 3\.000,00/);
+  assert.match(await chat.say(ana, 'sim'), /Sua renda é de \*R\$ 3\.000,00\* por mês\./);
   assert.equal(chat.userValue(ana, 'perfilFinanceiro/rendaMensal'), 3000);
 });
 
@@ -267,13 +267,13 @@ test('frase curta com valor só vira gasto quando é gasto', async () => {
 
   const budget = chatWith();
 
-  assert.match(await budget.say(ana, 'meu orçamento é 2000'), /Orçamento mensal: R\$ 2\.000,00/);
+  assert.match(await budget.say(ana, 'meu orçamento é 2000'), /Seu orçamento é de \*R\$ 2\.000,00\* por mês\./);
   assert.equal(september(budget).length, 4);
 
   for (const text of ['reserva do hotel 300', 'bolsa 200', 'pintura do teto 350', 'presente 100', 'gorjeta 10']) {
     const chat = chatWith();
 
-    assert.match(await chat.say(ana, text), /registrado!/, text);
+    assert.match(await chat.say(ana, text), /✅ (?:Anot|Pronto, anot)/, text);
     assert.equal(september(chat).length, 5, text);
   }
 });

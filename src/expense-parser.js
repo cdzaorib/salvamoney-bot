@@ -52,10 +52,19 @@ const NOT_A_NOTE = `\\s+(?:a[ií]\\s+)?(?:(?:${MONEY})\\s+(?:reais\\s+)?(?:n[oa]
 const SPENT = new RegExp(`^(?:(?:gastei|gasto|gastamos|paguei|pago|pagamos|quitei|quitamos|assinei|assinamos|comprei|compramos|parcelei|parcelamos|lancei)\\b(?:\\s+a[ií](?=\\s))?(?:\\s+parcelad[oa]\\b)?` +
   `|(?:passei|torrei|deixei|dei|mandei|desembolsei)(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?${PLACE}\\s)` +
   `|reservei(?=\\s+(?:${MONEY})\\s+(?:reais\\s+)?n[oa]\\s)` +
+  // "Tive uma despesa de 30 com mercado" e "fiz um gasto de 30 no mercado".
+  `|(?:tive|tivemos|fiz|fizemos)\\s+(?:uma?|mais\\s+uma?|outr[oa])\\s+(?:gasto|despesa)(?:\\s+(?:de|com)(?=\\s+(?:uns\\s+)?(?:R\\$\\s*)?\\d))?(?=\\s)` +
   `|(?:foi|foram|deu|custou|ficou|saiu)(?:\\s+por)?(?=\\s+(?:uns\\s+)?(?:${MONEY})\\s+(?:reais\\s+)?(?:[oa]s?|n[oa]s?|de)\\s)` +
   `|(?:(?:esqueci de|faltou)\\s+(?:anotar|lan[cç]ar|registrar|colocar|marcar)|${NOTE}(?!${NOT_A_NOTE}))(?:\\s+a[ií](?=[\\s:,]))?[:,]?` +
   '(?:\\s+(?:que\\s+)?(?:eu\\s+)?(?:gastei|paguei|comprei)(?=\\s)|\\s+(?:(?:uma?|[oa]|mais uma?|meu|minha|nov[oa])\\s+)?(?:gasto|despesa|compra)(?=[\\s:,]|$)(?:\\s+parcelad[oa]\\b)?[:,]?(?:\\s+(?:com|n[oa]|d[eoa]|em)(?=\\s))?)?(?=\\s|$))\\s*', 'i');
 const NOTES = new RegExp(`^${NOTE}`, 'i');
+// "Gostaria de registrar uma despesa de 30 no mercado" e "pode anotar 30 de mercado pra mim?": o pedido educado some e fica a anotação.
+const ASKING = new RegExp('^(?:(?:eu|voc[eê]|vc)\\s+)?(?:(?:gostaria|precis(?:o|ava)|queria|quero)(?:\\s+de)?(?:\\s+que\\s+(?:voc[eê]|vc))?' +
+  '|(?:pode(?:ria)?|consegue|d[aá]\\s+(?:pra|para)|tem\\s+como)(?:\\s+(?:voc[eê]|vc))?|me\\s+ajud[ae](?:\\s+a)?|por\\s+(?:favor|gentileza),?)' +
+  `\\s+(?:me\\s+)?(?=${NOTE})`, 'i');
+// Um pedido assim costuma vir com interrogação e "por gentileza" no fim.
+const ASKED_END = /[\s,]*(?:,?\s*(?:por favor|por gentileza|pf+v?r?|(?:pra|para) mim))*[\s?!.]*$/i;
+const withoutAsking = (text) => (ASKING.test(text) ? text.replace(ASKING, '').replace(ASKED_END, '') : text);
 const isNote = (verb) => NOTES.test(verb) || /^bota\b/i.test(verb);
 // "Cadastrar boleto 300" e "adicionar luz 120": a conta entra na lista das que faltam pagar.
 const ADDS = /^(?:adicion|inclu|inserir|insira|cadastr)\S*(?:\s+a[ií])?\s*$/i;
@@ -224,7 +233,7 @@ const USED_CARD = [
 
 // O verbo do começo da frase e o resto dela. "Anota aí 20 de uber, por favor" fica só com "20 de uber".
 function readVerb(text) {
-  const opened = USED_CARD.reduce((said, [pattern, meaning]) => said.replace(pattern, meaning), String(text || '').trim().replace(OPENING, ''));
+  const opened = USED_CARD.reduce((said, [pattern, meaning]) => said.replace(pattern, meaning), withoutAsking(String(text || '').trim().replace(OPENING, '')));
   const [verb = ''] = opened.match(SPENT) || [];
   const said = opened.slice(verb.length);
 

@@ -127,6 +127,6 @@ test('weekly report preference commands require a valid access session', async (
     user: 'carlos',
   }, 'ativar relatório semanal');
 
-  assert.equal(response, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.equal(response, 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.');
   assert.deepEqual(firebase.updates, []);
 });

@@ -19,16 +19,24 @@ const FEATURE_FLAG_ENV = {
   bankLink: 'FEATURE_BANK_SYNC',
 };
 
-// Em produção (e sempre que NODE_ENV não for "development") cada flag exige
-// ativação explícita com o valor "true". Qualquer outro valor desliga a flag.
-function envFlag(name, env = process.env, currentNodeEnv = nodeEnv) {
+// O que funciona sozinho já vem ligado: amigos, divisões, cartões e o que personaliza a conversa.
+// O que depende de um serviço de fora (IA, pesquisa, painel, banco) ou manda mensagem por conta
+// própria continua pedindo "true".
+const ON_BY_DEFAULT = new Set(['personalities', 'friends', 'splits', 'cards', 'advisor', 'sharedGoals', 'insights', 'education', 'personalization']);
+const OFF_WORDS = new Set(['false', '0', 'off', 'no', 'nao', 'não', 'desligado', 'desligada']);
+
+// Sem a variável, vale o padrão do recurso (em desenvolvimento, tudo ligado). Um recurso que já vem
+// ligado só desliga com "false"; um que vem desligado só liga com "true".
+function envFlag(name, env = process.env, currentNodeEnv = nodeEnv, onByDefault = false) {
   const raw = env[name];
 
   if (raw === undefined || raw === null || String(raw).trim() === '') {
-    return currentNodeEnv === 'development';
+    return onByDefault || currentNodeEnv === 'development';
   }
 
-  return String(raw).trim().toLowerCase() === 'true';
+  const value = String(raw).trim().toLowerCase();
+
+  return onByDefault ? !OFF_WORDS.has(value) : value === 'true';
 }
 
 function envNumber(name, fallback, env = process.env) {
@@ -52,7 +60,7 @@ function envOptionalNumber(name, env = process.env) {
 
 function resolveFeatureFlags(env = process.env, currentNodeEnv = nodeEnv) {
   return Object.fromEntries(
-    Object.entries(FEATURE_FLAG_ENV).map(([key, envName]) => [key, envFlag(envName, env, currentNodeEnv)])
+    Object.entries(FEATURE_FLAG_ENV).map(([key, envName]) => [key, envFlag(envName, env, currentNodeEnv, ON_BY_DEFAULT.has(key))])
   );
 }
 
@@ -102,6 +110,8 @@ const config = {
   webhookToken: String(process.env.WEBHOOK_TOKEN || ''),
   dashboardToken: String(process.env.DASHBOARD_TOKEN || ''),
   panelUrl: resolvePanelUrl(),
+  // O número de WhatsApp do próprio bot, só com dígitos. Vazio: o bot aprende com a primeira mensagem recebida.
+  botPhone: String(process.env.BOT_WHATSAPP_NUMBER || '').replace(/\D/g, ''),
   logSensitiveData: process.env.LOG_SENSITIVE_DATA === 'true',
   groqApiKey: process.env.GROQ_API_KEY,
   groqChatUrl: 'https://api.groq.com/openai/v1/chat/completions',
@@ -336,6 +346,7 @@ function featureWarnings(currentConfig = config) {
 
 module.exports = {
   FEATURE_FLAG_ENV,
+  ON_BY_DEFAULT,
   config,
   defaultConsentVersion,
   envFlag,

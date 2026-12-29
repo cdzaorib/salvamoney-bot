@@ -138,7 +138,7 @@ test('weekly planner requires a valid six digit tag session', async () => {
     user: 'carlos',
   }, 'plano da semana');
 
-  assert.equal(response, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.equal(response, 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.');
   assertNoFirebaseWrites(firebase);
 });
 

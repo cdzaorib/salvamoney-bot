@@ -7,7 +7,7 @@ const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service'
 const { detectarCategoria } = require('./categories');
 const { normalizeText } = require('./text-utils');
 
-const CHARGE_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
+const CHARGE_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 const MONEY_PATTERN_TEXT = '(?:R\\$\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:[,.]\\d{1,2})?';
 const MONEY_PATTERN = new RegExp(MONEY_PATTERN_TEXT, 'i');
 const MONEY_PATTERN_GLOBAL = new RegExp(MONEY_PATTERN_TEXT, 'gi');
@@ -229,7 +229,7 @@ function parseChargeCreateCommand(text) {
   if (!tagDestino) {
     return {
       action: 'create',
-      error: 'Informe a tag de 6 dígitos da pessoa. Exemplo: cobrar 80 de 123456',
+      error: 'Para cobrar, eu preciso do código de 6 dígitos da pessoa. Exemplo: *cobrar 80 de 123456*. Ela vê o código dela enviando *meu código*.',
     };
   }
 
@@ -261,7 +261,7 @@ function parseChargeCreateCommand(text) {
     return {
       action: 'create',
       error: percent.found
-        ? 'Informe o valor total para calcular a cobrança. Exemplo: gastei 100, ela paga 50%, tag 123456'
+        ? 'Informe o valor total para calcular a cobrança. Exemplo: gastei 100, ela paga 50%, código 123456'
         : 'Informe um valor positivo para a cobrança. Exemplo: cobrar 80 de 123456',
     };
   }
@@ -811,11 +811,11 @@ function createChargeService({
     const tagDestino = normalizeAccessTag(parsedCharge.tagDestino);
 
     if (!tagDestino) {
-      return 'Informe uma tag válida de 6 dígitos.';
+      return 'Esse código não é válido. Diga o nome do amigo: *cobrar 80 do Carlos*';
     }
 
     if (tagDestino === tagOrigem) {
-      return 'Você não pode cobrar sua própria tag.';
+      return 'Esse código é o seu. 🙂 Não dá para cobrar de você mesmo.';
     }
 
     const [originProfile, destinationProfile] = await Promise.all([
@@ -824,7 +824,7 @@ function createChargeService({
     ]);
 
     if (!destinationProfile) {
-      return 'Não encontrei essa tag. Confira a tag de 6 dígitos da pessoa.';
+      return 'Não encontrei ninguém com esse código. Para cobrar de um amigo, use o nome: *cobrar 80 do Carlos*';
     }
 
     const timestamp = now();

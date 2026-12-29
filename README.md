@@ -22,22 +22,24 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 
 - Quanto é bom, muito bom e excelente guardar, conforme a renda e o que cabe nos gastos
 - Metas com nome, para uma pessoa ou para o casal
-- Conversa sobre investimentos, com simulação pela Selic do Banco Central
+- Conversa sobre investimentos, com simulação pela Selic do Banco Central e sugestões conforme o perfil de cada pessoa: conservador, moderado ou arrojado
 - Plano financeiro e pesquisa de investimentos com fontes
 
 **Com outras pessoas**
 
-- Amigos por tag e apelido, divisões de contas e cobranças com confirmação
+- Amigos adicionados pelo número de WhatsApp, divisões de contas e cobranças com confirmação
 - Vários cartões com ciclo estimado de fatura e parcelamentos
 - Lembretes de fechamento e vencimento
 
 **Do jeito de cada um**
 
+- Conta ligada ao número de WhatsApp: sem senha, sem código, e com um convite para criar a conta logo na primeira mensagem
+- Tom de conversa que acompanha o jeito de a pessoa escrever, do mais solto ao mais formal, com ou sem emoji
 - Frases livres, ajuda por assunto e explicação de termos, como CDB e reserva de emergência
 - Assistente com IA (Qwen, modelo aberto, na Groq), com consentimento individual, e seis personalidades de conversa
 - Painel no navegador, com link pessoal enviado pelo WhatsApp
 
-O que a pessoa pede sobre os próprios dados funciona sem ligar nada. IA, painel, amigos e avisos para outras pessoas têm uma feature flag própria (veja [Feature flags e rollback](#feature-flags-e-rollback)).
+O que a pessoa pede sobre os próprios dados funciona sem ligar nada, e amigos, divisões e cartões já vêm ligados. IA, painel, banco, pesquisa e lembretes automáticos só ligam com a feature flag de cada um (veja [Feature flags e rollback](#-feature-flags-e-rollback)).
 
 ## 🚀 Deploy no Railway (grátis)
 
@@ -63,7 +65,8 @@ Variáveis novas para produção (detalhes no `.env.example`):
 - Pesquisa: `BRAVE_API_KEY`
 - Custos: `AI_MONTHLY_BUDGET_BRL` e divisão por categoria, `ADMIN_PHONE`, `USD_BRL_RATE` e as tarifas `*_PRICE_*` (obrigatórias para qualquer chamada externa, inclusive áudio e imagem)
 - Modelos Groq: `GROQ_TEXT_MODEL=qwen/qwen3.8-27b` para conversar, `GROQ_MODEL=openai/gpt-oss-20b` para achar a categoria de um gasto e `GROQ_VISION_MODEL=qwen/qwen3.8-27b` para fotos. Os antigos `llama-3.1-8b-instant` e `llama-4-scout` [foram desligados](https://console.groq.com/docs/deprecations); quem ainda tem esses nomes nas variáveis usa os novos, com um aviso no log
-- Flags: `FEATURE_*` (cada uma com `true` explícito)
+- Flags: `FEATURE_*`. Amigos, divisões, cartões e o que personaliza a conversa já vêm ligados; IA, pesquisa, lembretes automáticos, painel e banco só ligam com `true` ([tabela](#-feature-flags-e-rollback))
+- Convite de amigos: `BOT_WHATSAPP_NUMBER`, só quando o bot não descobre o próprio número sozinho
 - Timeouts/schedulers: `AI_*_MS`, `GROQ_TEXT_TIMEOUT_MS`, `BRAVE_TIMEOUT_MS`, `PROACTIVE_*`
 
 O envio automático do fechamento semanal fica ativo por padrão, mas só alcança quem pediu pelo WhatsApp com `ativar fechamento semanal`. Para desativar a rotina no processo, configure:
@@ -88,7 +91,8 @@ No painel da Evolution API:
 
 | Mensagem | O que faz |
 |---|---|
-| `criar conta João` · `entrar 123456` | Cria a conta ou vincula o número a uma tag |
+| `oi` · `criar conta` · `entrar` · `sair da conta` | A conta é o próprio número de WhatsApp: sem senha nem código. Quem ainda não tem recebe a pergunta "quer criar a sua?" |
+| `como você fala comigo?` · `fala mais formal` · `sem emoji` | O bot acompanha o jeito de a pessoa escrever, e ela pode fixar o tom |
 | `recebo 3000 todo dia 5` | Guarda a renda e diz quanto é bom, muito bom e excelente guardar |
 | `gastei 50 almoço` · `35 uber` · `mercado 120,50` | Registra o gasto na categoria certa |
 | `comprei um tênis de 300 em 3x` | Lança as três parcelas, uma em cada mês |
@@ -100,6 +104,7 @@ No painel da Evolution API:
 | `conectar banco` · `saldo bancário` · `extrato bancário` | Liga o banco por um link seguro e mostra as contas |
 | `conciliar banco` · `revisar duplicadas` | Lê o banco e pergunta sobre o que parece repetido |
 | `quanto devo guardar?` · `guardei 300` · `como investir` | Metas de economia e investimentos |
+| `qual é o meu perfil de investidor?` · `sou moderado` | As sugestões de investimento seguem o perfil: conservador, moderado ou arrojado |
 | `mover uber para Trabalho` | Corrige a categoria e pergunta se vale para as próximas compras |
 | `aluguel 1200 todo dia 10` · `contas a pagar` | Contas de todo mês e o que falta pagar. Sem o dia ou o valor, o bot pergunta |
 | `boleto 300 dia 28` | Separa o dinheiro de uma conta que se paga uma vez só, até o pagamento |
@@ -185,16 +190,22 @@ O contexto da conversa fica **só em memória**: últimas 6 mensagens ou ~24 h. 
 
 ## 👥 Amigos
 
-A tag de 6 dígitos continua sendo o identificador interno; o apelido é uma camada local de cada usuário.
+Cada pessoa é encontrada pelo número de WhatsApp dela, completo e com DDD. Só o final do número não serve: dois números podem terminar igual, e o convite iria para a pessoa errada. O código de 6 dígitos continua sendo o identificador interno e ainda é aceito no lugar do número.
 
 | Mensagem | O que faz |
 |---|---|
-| `adicionar amigo 123456` | Envia convite (o outro lado recebe só primeiro nome e tag) |
-| `aceitar amigo 123456` · `recusar amigo 123456` | Responde ao convite |
-| `apelido Carlos` · `apelido 123456 Carlos trabalho` | Define o apelido local (único; nomes repetidos pedem outro, nunca "Carlos 2") |
-| `renomear Carlos para Carlão` | Troca o apelido |
+| `adicionar amigo 11 98888-7777` | Envia o convite. O outro lado vê só o primeiro nome e o final do número |
+| `adicionar amigo`, sem o número | O bot pergunta o WhatsApp da pessoa. A resposta seguinte, só com o número ou com o contato compartilhado, já envia o convite |
+| compartilhar o contato da pessoa na conversa | O bot pergunta se é para adicionar e só envia o convite depois do `sim` |
+| `aceitar amigo` · `recusar amigo` | Responde ao convite. Só `aceitar` ou `recusar` também vale quando há um convite esperando. Com mais de um, o bot pergunta qual: `aceitar amigo 7777` |
+| `cancelar convite` | Desfaz um convite que ainda não foi respondido |
+| `renomear Carlos para Carlão` | Troca o nome pelo qual você chama o amigo |
 | `meus amigos` | Lista amigos e convites |
 | `remover amigo Carlos` | Pede confirmação; bloqueia novas operações, mantém histórico e pendências |
+
+Depois do aceite, cada lado já chama o outro pelo primeiro nome, sem passo a mais. Só quando o nome já existe na lista o bot pede outro (`apelido Carlos trabalho`), e nunca inventa um "Carlos 2".
+
+Se o número ainda não tem conta, o bot não manda mensagem para ele. O convite fica guardado por 30 dias, sem o número (só um código embaralhado dele), e aparece para a pessoa quando ela criar a conta. Quem convidou recebe um texto pronto para encaminhar, com o link da conversa com o bot. Há um limite de 15 convites por dia.
 
 Amigos só são reconhecidos perto de verbos financeiros (dividir, cobrar, dever, pagar, receber): "almocei com Carlos" não gera cobrança. Amigos veem apenas as operações em que participam; carteira compartilhada é outra permissão (não ativada).
 
@@ -276,28 +287,28 @@ Pesquisa: exige idade, perfil de risco, objetivo, prazo, liquidez, reserva e dí
 
 ## 🚩 Feature flags e rollback
 
-| Variável | Subsistema |
-|---|---|
-| `FEATURE_CONVERSATIONAL_AI` | IA conversacional (Qwen na Groq + consentimento) |
-| `FEATURE_PERSONALITIES` | Personalidades |
-| `FEATURE_FRIENDS` | Amigos |
-| `FEATURE_SPLITS` | Divisões e cobranças (requer amigos) |
-| `FEATURE_CARDS` | Cartões e faturas |
-| `FEATURE_FINANCIAL_ADVISOR` | Consultoria financeira |
-| `FEATURE_INVESTMENT_RESEARCH` | Pesquisa de investimentos |
-| `FEATURE_PROACTIVE_MESSAGES` | Lembretes automáticos (requer divisões) |
-| `FEATURE_SHARED_GOALS` | Convites e avisos de metas em dupla |
-| `FEATURE_WEB_PANEL` | Painel no navegador, com link pessoal enviado pelo WhatsApp |
-| `FEATURE_SPENDING_INSIGHTS` | Raio-x: gastos por tipo e por lugar |
-| `FEATURE_FINANCIAL_EDUCATION` | Aulas, temas e dica do dia |
-| `FEATURE_PERSONALIZATION` | Nome, nível, foco e dicas de cada pessoa |
-| `FEATURE_BANK_SYNC` | Link para cada pessoa conectar o próprio banco |
+| Variável | Subsistema | Sem a variável |
+|---|---|---|
+| `FEATURE_FRIENDS` | Amigos | ligado |
+| `FEATURE_SPLITS` | Divisões e cobranças (requer amigos) | ligado |
+| `FEATURE_CARDS` | Cartões e faturas | ligado |
+| `FEATURE_PERSONALITIES` | Personalidades | ligado |
+| `FEATURE_FINANCIAL_ADVISOR` | Consultoria financeira | ligado |
+| `FEATURE_SHARED_GOALS` | Convites e avisos de metas em dupla | ligado |
+| `FEATURE_SPENDING_INSIGHTS` | Raio-x: gastos por tipo e por lugar | ligado |
+| `FEATURE_FINANCIAL_EDUCATION` | Aulas, temas e dica do dia | ligado |
+| `FEATURE_PERSONALIZATION` | Nome, nível, foco e dicas de cada pessoa | ligado |
+| `FEATURE_CONVERSATIONAL_AI` | IA conversacional (Qwen na Groq + consentimento) | desligado |
+| `FEATURE_INVESTMENT_RESEARCH` | Pesquisa de investimentos | desligado |
+| `FEATURE_PROACTIVE_MESSAGES` | Lembretes automáticos (requer divisões) | desligado |
+| `FEATURE_WEB_PANEL` | Painel no navegador, com link pessoal enviado pelo WhatsApp | desligado |
+| `FEATURE_BANK_SYNC` | Link para cada pessoa conectar o próprio banco | desligado |
 
-Em produção cada flag só liga com o valor `true`. Em `NODE_ENV=development`, flags sem valor ficam ligadas.
+O que funciona sozinho já vem ligado e só desliga com o valor `false`. O que depende de uma chave de fora ou manda mensagem por conta própria só liga com o valor `true`. Em `NODE_ENV=development`, flags sem valor ficam todas ligadas.
 
 Gastos, conciliação, revisão, fechamento, economia, investimentos, assinaturas e metas individuais não têm flag: respondem só a quem pediu e só com os dados da própria pessoa. O que roda sozinho depende de um pedido no WhatsApp (`ativar fechamento semanal`, `ativar conciliação`).
 
-**Rollback:** defina a flag do subsistema com problema como `false` no Railway e reinicie o serviço. Os dados gravados continuam no Firebase (as mudanças são aditivas) e voltam a ser usados quando a flag for religada. Com todas as flags desligadas ficam só os comandos sobre os próprios dados; cobranças criadas no fluxo novo continuam aparecendo e respondendo pelos comandos antigos (`cobranças recebidas`, `aceitar cobrança 1`). Para parar só o consumo de IA sem desligar recursos, reduza `AI_MONTHLY_BUDGET_BRL` ou remova `BRAVE_API_KEY`.
+**Rollback:** defina a flag do subsistema com problema como `false` no Railway e reinicie o serviço. Os dados gravados continuam no Firebase (as mudanças são aditivas) e voltam a ser usados quando a flag for religada. Com todas as flags em `false` ficam só os comandos sobre os próprios dados; cobranças criadas no fluxo novo continuam aparecendo e respondendo pelos comandos antigos (`cobranças recebidas`, `aceitar cobrança 1`). Para parar só o consumo de IA sem desligar recursos, reduza `AI_MONTHLY_BUDGET_BRL` ou remova `BRAVE_API_KEY`.
 
 ## 🗃️ Dados e migração
 

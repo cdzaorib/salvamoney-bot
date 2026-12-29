@@ -155,7 +155,7 @@ test('a pergunta aberta ao gravar um gasto da IA não some com o SIM', async () 
   assert.match(await chat.say(ana, 'meu saldo é 3000'), /R\$ 2\.700 livres/);
   chat.clock.now = new Date(chat.clock.now.getTime() + 60000);
   assert.match(await chat.say(ana, 'lá se foram os 1200 do aluguel para a conta do dono'), /Registrar este gasto\? Aluguel/);
-  assert.match(await chat.say(ana, 'sim'), /registrado[^]*Esse pagamento já tinha saído dos \*R\$ 3\.000\*/);
+  assert.match(await chat.say(ana, 'sim'), /✅ (?:Anot|Pronto, anot)[^]*Esse pagamento já tinha saído dos \*R\$ 3\.000\*/);
   assert.match(await chat.say(ana, 'sim'), /não descontei de novo[^]*R\$ 2\.700 livres/);
   assert.equal(chat.left(), 0);
 });
@@ -179,14 +179,14 @@ test('uma frase longa que só parece gasto é decidida pela IA antes de gravar',
   for (const replies of [[{ intent: 'register_expense', valor: 45 }], [{ intent: 'smalltalk', resposta: 'Que delícia!' }], []]) {
     const lunch = chatWith(replies);
 
-    assert.match(await lunch.say(ana, 'almoço com a equipe do trabalho 45'), /registrado![^]*R\$ 45,00/);
+    assert.match(await lunch.say(ana, 'almoço com a equipe do trabalho 45'), /✅ (?:Anot|Pronto, anot)[^]*R\$ 45,00/);
     assert.equal(september(lunch).length, 3);
   }
 
   // Um gasto claro nem passa pela IA.
   const clear = chatWith([]);
 
-  assert.match(await clear.say(ana, 'gastei 45 no almoço com a equipe do trabalho'), /registrado!/);
+  assert.match(await clear.say(ana, 'gastei 45 no almoço com a equipe do trabalho'), /✅ (?:Anot|Pronto, anot)/);
   assert.equal(clear.prompts.length, 0);
 });
 

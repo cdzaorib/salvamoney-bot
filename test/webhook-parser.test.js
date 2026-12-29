@@ -128,3 +128,44 @@ test('Evolution group phone uses key.participant for the sender candidate', () =
   assert.equal(evolution.getPhoneCandidatesFromWebhook(payload).keyParticipant, '5511977777777');
   assert.equal(evolution.getPhoneFromWebhook(payload), '5511977777777');
 });
+
+test('quando o WhatsApp manda um identificador interno, vale o número que vem junto', () => {
+  const lid = (key, data = {}) => ({ data: { key: { id: 'A1', remoteJid: '123456789012345@lid', ...key }, message: { conversation: 'oi' }, ...data } });
+
+  assert.equal(evolution.getPhoneFromWebhook(lid({ remoteJidAlt: '5511987654321@s.whatsapp.net' })), '5511987654321');
+  assert.equal(evolution.getPhoneFromWebhook(lid({ senderPn: '5511987654321@s.whatsapp.net' })), '5511987654321');
+  assert.equal(evolution.getPhoneFromWebhook(lid({}, { senderPn: '5511987654321@s.whatsapp.net' })), '5511987654321');
+  // Sem o número, sobra o identificador: a conversa continua, com a conta ligada a ele.
+  assert.equal(evolution.getPhoneFromWebhook(lid({})), '123456789012345');
+  assert.equal(evolution.getPhoneFromWebhook(lid({ remoteJidAlt: '999@lid' })), '123456789012345');
+});
+
+test('o número do próprio bot vem da instância que recebeu a mensagem', () => {
+  const from = (sender, remoteJid = '5511987654321@s.whatsapp.net') => ({ data: { key: { id: 'A1', remoteJid }, message: { conversation: 'oi' } }, event: 'messages.upsert', sender });
+
+  assert.equal(evolution.getBotPhoneFromWebhook(from('5511900001234@s.whatsapp.net')), '5511900001234');
+  assert.equal(evolution.getBotPhoneFromWebhook(from('5511900001234:12@s.whatsapp.net')), '5511900001234');
+  assert.equal(evolution.getPhoneFromWebhook(from('5511900001234@s.whatsapp.net')), '5511987654321', 'quem escreveu continua sendo a pessoa');
+  // Nada de adivinhar: sem o número, igual ao de quem escreveu ou fora do formato, fica vazio.
+  assert.equal(evolution.getBotPhoneFromWebhook(from(undefined)), '');
+  assert.equal(evolution.getBotPhoneFromWebhook(from('5511987654321@s.whatsapp.net')), '');
+  assert.equal(evolution.getBotPhoneFromWebhook(from('123456789@lid')), '');
+  assert.equal(evolution.getBotPhoneFromWebhook({ key: { remoteJid: '5511987654321@s.whatsapp.net' }, sender: '5511900001234@s.whatsapp.net' }), '');
+});
+
+test('um contato compartilhado chega com o nome e o número de WhatsApp do cartão', () => {
+  const vcard = (lines) => ['BEGIN:VCARD', 'VERSION:3.0', ...lines, 'END:VCARD'].join('\n');
+  const one = { data: { key: { id: 'A1', remoteJid: '5511987654321@s.whatsapp.net' }, message: {
+    contactMessage: { displayName: 'Carlos Lima', vcard: vcard(['FN:Carlos Lima', 'TEL;type=CELL;type=VOICE;waid=5511922222222:+55 11 92222-2222']) },
+  } } };
+
+  assert.deepEqual(evolution.getMediaInfo(one), { base64: null, contacts: [{ name: 'Carlos Lima', phone: '5511922222222' }], mediaUrl: null, mimeType: null, type: 'contact' });
+
+  const many = { data: { message: { contactsArrayMessage: { contacts: [
+    { displayName: 'Bia', vcard: vcard(['item1.TEL:+55 (11) 93333-3333']) },
+    { displayName: 'Sem número', vcard: vcard(['FN:Sem número']) },
+  ] } } } };
+
+  assert.deepEqual(evolution.getMediaInfo(many).contacts, [{ name: 'Bia', phone: '5511933333333' }]);
+  assert.equal(evolution.getMediaInfo({ data: { message: { contactMessage: { displayName: 'Vazio', vcard: '' } } } }).type, null);
+});

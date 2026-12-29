@@ -79,7 +79,7 @@ test('a pergunta do fechamento vale por dois dias e não atrapalha outras mensag
 
   await say(ana, 'fechamento semanal');
   clock.now = new Date('2026-12-21T15:00:00.000Z');
-  assert.match(await say(ana, 'gastei 12 no café'), /registrado/);
+  assert.match(await say(ana, 'gastei 12 no café'), /✅ (?:Anot|Pronto, anot)/);
   assert.match(await say(ana, 'não'), /Quando quiser, envie \*revisar\*/);
   assert.equal(sessions[ana.phone].pendingAction, undefined);
 

@@ -42,7 +42,7 @@ function seedWithHistory() {
 
 async function registerMonth(harness, user) {
   for (const text of ['ifood 42,90', 'ifood 38', '99 food 35', 'mercado 120', 'assaí 310,50', 'almoço 32', 'uber 25', '99 18', 'netflix 44,90', 'academia smart fit 119,90']) {
-    assert.match(await harness.say(user, text), /registrado/);
+    assert.match(await harness.say(user, text), /✅ (?:Anot|Pronto, anot)/);
   }
 }
 

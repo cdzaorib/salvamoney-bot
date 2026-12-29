@@ -81,7 +81,7 @@ test('resposta que não serve repete a pergunta, e cancelar encerra', async () =
   assert.match(await chat.say(ana, 'xpto blablabla'), /Qual você quer como meta\?/);
   assert.match(await chat.say(ana, 'cancelar'), /Tudo bem/);
   assert.match(await chat.say(ana, 'sim'), /Não tenho nenhuma pergunta em aberto/);
-  assert.match(await chat.say(ana, 'xpto blablabla'), /Não entendi\. Tente:/);
+  assert.match(await chat.say(ana, 'xpto blablabla'), /^🤔 Não entendi essa\. Pode dizer de outro jeito\?/);
 });
 
 test('um sim depois de outro assunto confirma a pergunta antes de lançar', async () => {

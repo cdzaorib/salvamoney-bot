@@ -11,7 +11,7 @@ const DEFAULT_WEEKLY_REPORT_PREFERENCE = {
   minuto: 0,
   timezone: 'America/Sao_Paulo',
 };
-const WEEKLY_REPORT_PREFERENCE_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
+const WEEKLY_REPORT_PREFERENCE_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 const ACTIVATE_COMMANDS = new Set([
   'ativar relatorio semanal',
   'receber relatorio semanal',

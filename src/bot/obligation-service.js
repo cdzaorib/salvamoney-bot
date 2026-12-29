@@ -284,7 +284,7 @@ function createObligationService({
     const tag = role === 'devedor' ? charge.tagOrigem : charge.tagDestino;
     const name = role === 'devedor' ? charge.nomeOrigem : charge.nomeDestino;
 
-    return nicknames.get(tag) || firstName(name) || `tag ${tag}`;
+    return nicknames.get(tag) || firstName(name) || 'alguém';
   }
 
   // Lista numerada única: a pagar, a receber e aguardando fechamento.

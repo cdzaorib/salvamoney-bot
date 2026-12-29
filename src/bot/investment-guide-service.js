@@ -27,20 +27,67 @@ const MONTHLY = new RegExp(`(${MONEY_TEXT})(?: reais)? (?:por|ao|todo|cada) mes`
 const RESERVE = /^(?:minha reserva(?: de emergencia)?|meu fundo de emergencia)$/;
 const SELIC_TODAY = /^taxa selic hoje$/;
 
+// O perfil de investidor, do mais cauteloso para o que aceita mais oscilação.
+const RISKS = ['conservador', 'moderado', 'arrojado'];
+const RISK_TEXT = '(conservador[a]?|moderad[oa]|arrojad[oa]|agressiv[oa])';
+const RISK_SET = new RegExp(`^(?:(?:eu )?sou(?: um| uma)?(?: investidor| investidora)?(?: (?:mais|bem|meio))?|(?:o )?meu perfil(?: de (?:risco|investidor|investimento))?(?: e)?) ${RISK_TEXT}$`);
+const RISK_KIND = '(?: de (?:investidor|investimento|risco))';
+const RISK_VIEW = new RegExp(`^(?:(?:qual|como)(?: e)? (?:o )?meu perfil${RISK_KIND}|meu perfil${RISK_KIND}` +
+  `|(?:quero |queria |como )?(?:descobrir|saber|definir|escolher|mudar|trocar)(?: (?:o )?meu| o)? perfil${RISK_KIND}` +
+  `|nao sei (?:qual (?:e )?)?(?:o )?meu perfil${RISK_KIND}?|que tipo de investidor (?:eu )?sou|teste de perfil${RISK_KIND}?)$`);
+const RISK_QUESTION = [
+  'Quando o dinheiro investido oscila, qual destes é mais o seu jeito?',
+  '*1.* Prefiro render menos e não ver o valor cair (conservador)',
+  '*2.* Aceito alguma oscilação para render mais em alguns anos (moderado)',
+  '*3.* Aguento quedas fortes, pensando em muitos anos (arrojado)',
+  'Responda *1*, *2* ou *3*. Se não souber, responda *não sei*.',
+].join('\n');
+const RISK_MEANS = {
+  arrojado: 'Você aceita oscilações fortes. Com a reserva pronta, uma parte maior do dinheiro de longo prazo pode ir para a bolsa.',
+  conservador: 'Você prefere segurança: renda fixa de baixo risco, sabendo quanto rende e sem ver o valor cair.',
+  moderado: 'Você aceita alguma oscilação: a maior parte fica em renda fixa, e uma parte pequena do dinheiro de longo prazo pode ir para a bolsa.',
+};
+const RISK_NAMES = { arrojado: /\b(?:arrojad[oa]s?|agressiv[oa]s?)\b/, conservador: /\bconservador(?:a|es|as)?\b/, moderado: /\bmoderad[oa]s?\b/ };
+const RISK_HINTS = [
+  [/\b(?:seguranca|segur[oa]|nao (?:quero|gosto de|posso|aguento|consigo) (?:perder|ver cair|arriscar|risco)|medo|sem risco|(?:pouco|baixo|menos|nenhum) risco)\b/, 'conservador'],
+  [/\b(?:meio[- ]termo|equilibr\w+|um pouco de risco|algum risco|alguma oscilacao|mais ou menos)\b/, 'moderado'],
+  [/\b(?:(?:alto|muito|mais) risco|gosto de risco|aguento|quedas fortes)\b/, 'arrojado'],
+];
+
 const QUESTIONS = {
   dividas: 'Você tem dívida com juros, como cartão atrasado, cheque especial ou empréstimo? Responda *não* ou, por exemplo, *cartão 2000*.',
   idade: 'Você tem 18 anos ou mais? Responda *sim* ou *não*.',
+  perfilRisco: RISK_QUESTION,
   reservaAtual: 'Quanto você já tem guardado hoje? Responda um valor ou *nada*.',
 };
 
-function missingFields(profile, skipped = []) {
+// "2", "moderado", "sou mais conservadora" ou "não quero perder dinheiro". Entre dois perfis, vale o mais cauteloso.
+function readRisk(text) {
+  const command = normalizedCommand(text);
+  const [, number] = command.match(/^(?:(?:a |o )?(?:opcao|numero|alternativa) )?([123])$/) || [];
+
+  if (number) {
+    return RISKS[Number(number) - 1];
+  }
+
+  const named = RISKS.filter((risk) => RISK_NAMES[risk].test(command));
+
+  return named[0] || (RISK_HINTS.find(([pattern]) => pattern.test(command)) || [])[1] || null;
+}
+
+// O perfil só muda a conversa de quem já pode investir: sem dívida cara e maior de idade.
+function missingFields(profile, skipped = [], { expensiveDebts = [] } = {}) {
+  const ageOpen = !profile.idadeConfirmada && !skipped.includes('idade');
   const known = {
     dividas: profile.dividasInformadas === true || Object.keys(profile.dividas || {}).length > 0,
     idade: Boolean(profile.idadeConfirmada),
+    // Quem respondeu "não sei" uma vez não ouve a mesma pergunta toda vez que fala de investir.
+    perfilRisco: RISKS.includes(profile.perfilRisco) || profile.perfilRiscoPulado === true || expensiveDebts.length > 0 ||
+      !(profile.idadeConfirmada === 'maior' || ageOpen),
     reservaAtual: Number.isFinite(Number(profile.reservaAtual ?? NaN)),
   };
 
-  return ['dividas', 'reservaAtual', 'idade'].filter((field) => !known[field] && !skipped.includes(field));
+  return ['dividas', 'reservaAtual', 'idade', 'perfilRisco'].filter((field) => !known[field] && !skipped.includes(field));
 }
 
 function durationText(months) {
@@ -78,7 +125,7 @@ function debtLines([debt], { lumpCents, essentialsCents }) {
   ];
 }
 
-function reserveLines({ adult, essentialsCents, lumpCents, monthlyCents, months, reserveCents, targetCents }) {
+function reserveLines({ adult, essentialsCents, lumpCents, monthlyCents, months, reserveCents, risk, targetCents }) {
   const missing = targetCents - reserveCents;
   const time = monthlyCents ? Math.ceil(missing / monthlyCents) : 0;
 
@@ -100,7 +147,7 @@ function reserveLines({ adult, essentialsCents, lumpCents, monthlyCents, months,
       '*Evite para esse dinheiro:* ações e cripto. O valor pode estar em baixa justo no dia em que você precisar.',
       '',
       '*Depois da reserva*, escolha pelo prazo:',
-      ...termLines().slice(1),
+      ...termLines(risk).slice(1),
     ] : ['Deixe em um lugar que rende todo dia, tem risco baixo e permite sacar na hora.']),
   ];
 }
@@ -136,14 +183,23 @@ function reserveMessage({ goalCents, habit, incomeCents, profile }) {
   ].filter(Boolean).join('\n');
 }
 
+// O que muda de um perfil para o outro. Bolsa e cripto só entram no dinheiro que fica 5 anos ou mais.
+const RISK_LINES = {
+  arrojado: [
+    '• Pelo seu perfil *arrojado*, uma parte maior do longo prazo pode ir para ETFs de ações e ações de várias empresas. O valor oscila bastante, então só o que você não vai precisar por 5 anos ou mais.',
+    '• Cripto, se você quiser, só uma parcela pequena: dá para perder boa parte dela.',
+  ],
+  conservador: ['• Pelo seu perfil *conservador*, o caminho é a renda fixa: você sabe quanto rende e o valor não fica balançando.'],
+  desconhecido: ['• Como ainda não sei o seu perfil de investidor, fiquei no mais cauteloso. Para me contar: *sou conservador*, *sou moderado* ou *sou arrojado*.'],
+  moderado: ['• Pelo seu perfil *moderado*, uma parte pequena do longo prazo pode ir para ETFs de ações. O valor oscila bastante, então só o que você não vai precisar por 5 anos ou mais.'],
+};
+
 function termLines(risk) {
   return [
     '• Até 1 ano: Tesouro Selic ou CDB com resgate no mesmo dia.',
     '• De 1 a 5 anos: CDB, LCI ou LCA que vençam na data do plano. LCI e LCA não pagam imposto de renda hoje.',
     '• Mais de 5 anos: Tesouro IPCA+, que acompanha a inflação se você ficar até o vencimento.',
-    ...(['arrojado', 'moderado'].includes(risk)
-      ? ['• Pelo seu perfil, uma parte do longo prazo pode ir para ETFs de ações. O valor oscila bastante, então só o que você não vai precisar tão cedo.']
-      : []),
+    ...(RISK_LINES[risk] || RISK_LINES.desconhecido),
   ];
 }
 
@@ -179,7 +235,38 @@ function parseGuideCommand(text) {
 }
 
 // Conversa sobre investir: descobre em que etapa a pessoa está e fala do próximo passo dela.
-function createInvestmentGuideService({ canResearch = false, currentSelic, dateUtils, financeData, loadSituation, now = () => new Date() }) {
+function createInvestmentGuideService({
+  advisorOn = false, canResearch = false, currentSelic, dateUtils, financeData, loadSituation, now = () => new Date(),
+}) {
+  async function saveRisk(session, risk) {
+    await financeData.note(sessionTag(session), {
+      'perfilFinanceiro/perfilInvestidorAtualizadoEm': now().toISOString(),
+      'perfilFinanceiro/perfilRisco': risk,
+      'perfilFinanceiro/perfilRiscoPulado': false,
+      'perfilFinanceiro/revisaoPendente': false,
+    });
+  }
+
+  function riskSaved(risk) {
+    return [`Anotado ✅ Seu perfil de investidor é *${risk}*.`, RISK_MEANS[risk], 'Para ver o seu próximo passo: *como investir*'].join('\n');
+  }
+
+  // "Qual é o meu perfil?": mostra o que a pessoa já contou ou ajuda a descobrir.
+  async function riskView(session) {
+    const { profile } = await loadSituation(sessionTag(session));
+    const risk = RISKS.includes(profile.perfilRisco) ? profile.perfilRisco : '';
+
+    if (!risk) {
+      return { message: RISK_QUESTION, pending: { acao: 'investir', campo: 'perfilRisco', opcoes: {}, pulados: [], soPerfil: true } };
+    }
+
+    return [
+      `🪞 Seu perfil de investidor é *${risk}*.`,
+      RISK_MEANS[risk],
+      `Para mudar: ${RISKS.filter((other) => other !== risk).map((other) => `*sou ${other}*`).join(' ou ')}. Para ver o seu próximo passo: *como investir*`,
+    ].join('\n');
+  }
+
   function guide(situation, { lumpCents, monthlyCents }) {
     const { expensiveDebts, goalCents, habit, incomeCents, profile } = situation;
 
@@ -197,7 +284,7 @@ function createInvestmentGuideService({ canResearch = false, currentSelic, dateU
       monthlyCents: monthlyCents || goalCents || firstLevel?.cents || 0,
       months,
       reserveCents: toCents(profile.reservaAtual),
-      risk: profile.perfilRisco,
+      risk: RISKS.includes(profile.perfilRisco) ? profile.perfilRisco : '',
       targetCents: essentialsCents * months,
     };
     const hasReserve = plan.targetCents > 0 && plan.reserveCents >= plan.targetCents;
@@ -218,14 +305,16 @@ function createInvestmentGuideService({ canResearch = false, currentSelic, dateU
   // Pergunta só o que falta saber, uma coisa por vez, e lembra das respostas.
   async function askOrGuide(session, options, { greet = false, skipped = [] } = {}) {
     const situation = await loadSituation(sessionTag(session));
-    const [field, ...rest] = missingFields(situation.profile, skipped);
+    const [field, ...rest] = missingFields(situation.profile, skipped, situation);
 
     if (!field) {
       return { clear: true, message: guide(situation, options) };
     }
 
     const count = rest.length + 1;
-    const intro = count === 1 ? 'Só uma pergunta antes, para falar do seu caso.' : `Boa! São ${count} perguntas rápidas para eu falar do seu caso.`;
+    // A pergunta do perfil some se aparecer uma dívida cara ou se a pessoa for menor de idade.
+    const upTo = rest.includes('perfilRisco') ? 'até ' : '';
+    const intro = count === 1 ? 'Só uma pergunta antes, para falar do seu caso.' : `Boa! São ${upTo}${count} perguntas rápidas para eu falar do seu caso.`;
 
     return {
       message: [...(greet ? [intro, ''] : []), QUESTIONS[field]].join('\n'),
@@ -239,11 +328,29 @@ function createInvestmentGuideService({ canResearch = false, currentSelic, dateU
     const command = normalizedCommand(text);
 
     if (later || /^(?:pular|nao sei|(?:prefiro nao|nao quero) (?:dizer|falar|responder))$/.test(command)) {
-      return await askOrGuide(session, options, { skipped: [...skipped, field] });
+      if (field === 'perfilRisco') {
+        await financeData.note(sessionTag(session), { 'perfilFinanceiro/perfilRiscoPulado': true });
+      }
+
+      return pending.soPerfil
+        ? { clear: true, message: 'Sem problema. Na dúvida, o mais cauteloso é o conservador, e é assim que eu sigo com você por enquanto. Quando quiser escolher: *sou moderado*, por exemplo.' }
+        : await askOrGuide(session, options, { skipped: [...skipped, field] });
     }
 
     if (leave) {
       return { clear: true, message: 'Tudo bem. Quando quiser, envie *como investir*.' };
+    }
+
+    if (field === 'perfilRisco') {
+      const risk = readRisk(text);
+
+      if (!risk) {
+        return null;
+      }
+
+      await saveRisk(session, risk);
+
+      return pending.soPerfil ? { clear: true, message: riskSaved(risk) } : await askOrGuide(session, options, { skipped });
     }
 
     if (field === 'dividas' && sure) {
@@ -347,6 +454,21 @@ function createInvestmentGuideService({ canResearch = false, currentSelic, dateU
       return await simulate(simulation);
     }
 
+    const [, said] = plain.match(RISK_SET) || [];
+
+    if (said) {
+      const risk = readRisk(said);
+
+      await saveRisk(session, risk);
+
+      return riskSaved(risk);
+    }
+
+    // Com a orientação financeira ligada, "meu perfil de investidor" mostra o perfil financeiro inteiro.
+    if (RISK_VIEW.test(plain) && !(advisorOn && plain === 'meu perfil de investidor')) {
+      return await riskView(session);
+    }
+
     const command = parseGuideCommand(text);
 
     if (!command) {
@@ -361,4 +483,4 @@ function createInvestmentGuideService({ canResearch = false, currentSelic, dateU
   return { process, reply };
 }
 
-module.exports = { createInvestmentGuideService, parseGuideCommand };
+module.exports = { createInvestmentGuideService, parseGuideCommand, readRisk };

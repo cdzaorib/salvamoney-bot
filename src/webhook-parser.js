@@ -64,12 +64,26 @@ function createWebhookParser() {
       .replace(/\D/g, '');
   }
 
+  // O WhatsApp às vezes manda um identificador interno (@lid) no lugar do número. Quando o número
+  // vem junto, é ele que vale: a conta de cada pessoa é o número dela.
+  function senderJid(key, data) {
+    const jid = String(key?.remoteJid || '');
+
+    if (!jid.endsWith('@lid')) {
+      return jid;
+    }
+
+    return [key?.remoteJidAlt, key?.senderPn, data?.senderPn, key?.participantPn]
+      .map((alt) => String(alt || ''))
+      .find((alt) => alt.endsWith('@s.whatsapp.net')) || jid;
+  }
+
   function getPhoneCandidatesFromWebhook(body) {
     const data = body?.data || body;
     const key = data?.key || body?.key || {};
 
     return {
-      keyRemoteJid: cleanPhoneNumber(key?.remoteJid),
+      keyRemoteJid: cleanPhoneNumber(senderJid(key, data)),
       keyParticipant: cleanPhoneNumber(key?.participant),
       dataRemoteJid: cleanPhoneNumber(data?.remoteJid),
       dataSender: cleanPhoneNumber(data?.sender),
@@ -97,6 +111,14 @@ function createWebhookParser() {
     );
   }
 
+  // O número do próprio bot: a Evolution informa, em `sender`, a conta que recebeu a mensagem.
+  function getBotPhoneFromWebhook(body) {
+    const own = String(body?.data ? body?.sender || '' : '');
+    const phone = own.endsWith('@s.whatsapp.net') ? cleanPhoneNumber(own.split(':')[0]) : '';
+
+    return phone && phone !== getPhoneFromWebhook(body) ? phone : '';
+  }
+
   function isFromMeWebhook(body) {
     return Boolean(body?.fromMe || (body?.data || body)?.key?.fromMe);
   }
@@ -112,9 +134,27 @@ function createWebhookParser() {
     return body?.messageId || body?.id || body?.data?.key?.id || body?.key?.id;
   }
 
+  // Um contato compartilhado na conversa: o nome e o número de WhatsApp que vêm no cartão.
+  function sharedContacts(message) {
+    const cards = [message?.contactMessage, ...(message?.contactsArrayMessage?.contacts || [])].filter(Boolean);
+
+    return cards.map((card) => {
+      const vcard = String(card.vcard || '');
+      const number = vcard.match(/waid=(\d{8,15})/i)?.[1] || cleanPhoneNumber(vcard.match(/^(?:item\d+\.)?TEL[^:\n]*:(.+)$/im)?.[1]);
+
+      return { name: String(card.displayName || '').trim().slice(0, 60), phone: number };
+    }).filter(({ phone }) => phone.length >= 8 && phone.length <= 15).slice(0, 5);
+  }
+
   function getMediaInfo(body) {
     const data = body?.data || body;
     const msg = getEvolutionMsg(body);
+    const contacts = sharedContacts(msg);
+
+    if (contacts.length) {
+      return { type: 'contact', base64: null, contacts, mediaUrl: null, mimeType: null };
+    }
+
     const invoice = invoiceDocument(msg);
     if (invoice) {
       return {
@@ -200,6 +240,7 @@ function createWebhookParser() {
 
   return {
     normalizeEvent,
+    getBotPhoneFromWebhook,
     getEvent,
     getMediaInfo,
     getMessageId,

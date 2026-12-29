@@ -553,7 +553,7 @@ function createAdvisorService({
       return `Reserva anotada ✅ ${formatMoney(update.fields.reservaAtual)} guardados. Para ver o plano: *orientação financeira*`;
     }
 
-    return 'Perfil atualizado ✅ Para ver o plano: orientação financeira';
+    return 'Anotado ✅ Para ver o seu plano: *orientação financeira*';
   }
 
   // Monta o plano ou pergunta apenas o próximo dado necessário.

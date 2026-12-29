@@ -31,7 +31,7 @@ const { parseDeleteAnswer } = require('./bot/delete-answer');
 const { everydayCommand, isGreeting, plainWords, smallTalkReply, thanksReply, withoutCourtesy } = require('./bot/everyday-phrases');
 const { createExpenseService } = require('./bot/expense-service');
 const { createExpenseQueryService } = require('./bot/expense-query-service');
-const { formatDateBr, formatMoney } = require('./bot/finance-utils');
+const { firstName, formatDateBr, formatMoney } = require('./bot/finance-utils');
 const { createFinancialAdvisorService } = require('./bot/financial-advisor-service');
 const { createFinancialProfileService } = require('./bot/financial-profile-service');
 const { createFixedExpenseService } = require('./bot/fixed-expense-service');
@@ -43,14 +43,17 @@ const { createMonthlySummaryService, isMonthlySummaryCommand } = require('./bot/
 const { createLastMessage } = require('./bot/last-message');
 const { createOpenQuestion, isShortAnswer } = require('./bot/open-question');
 const { payrollReply } = require('./bot/payroll-service');
+const { formatPhone } = require('./bot/phone');
 const { createInstallmentProjection, isInstallmentProjectionCommand } = require('./bot/installment-projection');
 const { createSavingsGoalService } = require('./bot/savings-goal-service');
 const { normalizeText } = require('./bot/text-utils');
 const { createWeeklyPlannerService } = require('./bot/weekly-planner-service');
-const { hasOpenQuestion } = require('./bot/user-data');
+const { createUserDataStore, hasOpenQuestion } = require('./bot/user-data');
+const { createVoice, currentStyle, greeting, unknown, promptStyle: voicePrompt } = require('./bot/voice');
 const { createWatchlistService } = require('./bot/watchlist-service');
 const { createWeeklyReportPreferencesService } = require('./bot/weekly-report-preferences-service');
 const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/weekly-report-service');
+const welcome = require('./bot/welcome');
 const { isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, pedidosJuntos, soundsLikeTalk } = require('./expense-parser');
 const { createIdempotencyStore } = require('./services/idempotency-store');
 const { createTransactionStore } = require('./services/transaction-store');
@@ -62,10 +65,12 @@ const {
   normalizeAccessTag,
 } = require('./services/user-service');
 
+const SIGNUP_OFFER = 'signup_offer';
 const SIGNUP_ASK_NAME = 'signup_ask_name';
 const SIGNUP_ASK_EMAIL = 'signup_ask_email';
 const SIGNUP_CONFIRM = 'signup_confirm';
 const SIGNUP_STEPS = new Set([
+  SIGNUP_OFFER,
   SIGNUP_ASK_NAME,
   SIGNUP_ASK_EMAIL,
   SIGNUP_CONFIRM,
@@ -83,6 +88,11 @@ const ACCOUNT_LOGOUT_COMMANDS = new Set([
   'sair da conta',
 ]);
 const MY_TAG_COMMANDS = new Set([
+  'codigo de acesso',
+  'meu codigo',
+  'meu codigo de acesso',
+  'qual e o meu codigo',
+  'qual meu codigo',
   'minha tag',
   'mostrar minha tag',
   'qual e a minha tag',
@@ -95,7 +105,8 @@ const MY_PROFILE_COMMANDS = new Set([
 ]);
 const SITE_COMMAND = /^(?:(?:abrir |ver )?(?:o )?site|link do site)$/;
 const FIND_TAG_COMMAND_PATTERN = /^(buscar|procurar|encontrar) tag(?: (.+))?$/;
-const TAG_ACCOUNT_REQUIRED_MESSAGE = 'Para usar o SalvaMoney, crie sua conta pelo WhatsApp usando: criar conta SeuNome ou entre com sua tag: entrar 123456.';
+// Só atende o primeiro pedido de antes da conta se ele ainda for recente.
+const FIRST_REQUEST_TTL_MS = 60 * 60 * 1000;
 const INSTALLMENT_HELP = 'Para anotar um parcelamento, me diga o valor total e em quantas vezes. Exemplo: *comprei TV 1200 em 12x*.';
 const MAX_EXPENSES_PER_MESSAGE = 15;
 const MAX_ROUNDS = 2;
@@ -193,6 +204,8 @@ function clearSignupFields(sessao) {
   delete cleaned.signupStep;
   delete cleaned.pendingName;
   delete cleaned.pendingEmail;
+  delete cleaned.primeiroPedido;
+  delete cleaned.primeiroPedidoEm;
 
   return Object.keys(cleaned).length > 0 ? cleaned : null;
 }
@@ -228,58 +241,22 @@ function signupConfirmMessage(name, email) {
   ].join('\n');
 }
 
-function existingAccountMessage(user) {
-  return [
-    'Você já possui uma conta no SalvaMoney.',
-    '',
-    `Nome: ${user.name || '-'}`,
-    `Sua tag de acesso é: ${user.tag || user.shareTag || '-'}`,
-  ].join('\n');
-}
-
-function welcomeSignupMessage(user, fallbackName, siteFollowsBot) {
-  const name = user.name || fallbackName;
-
-  return [
-    `Conta criada, ${name}!`,
-    '',
-    `Sua tag de acesso é: ${user.tag || user.shareTag}`,
-    '',
-    siteFollowsBot ? 'Use essa tag para entrar no site e no WhatsApp.' : 'Guarde essa tag: ela identifica a sua conta.',
-    '',
-    'Para começar, me conte quanto você ganha: *recebo 3000 todo dia 5*.',
-    'Com isso eu digo quanto é bom guardar e quanto ainda dá para gastar.',
-  ].join('\n');
-}
-
-function missingUserAccountMessage() {
-  return [
-    'Você ainda não criou sua conta no SalvaMoney.',
-    '',
-    'Para criar, envie:',
-    'criar conta',
-  ].join('\n');
-}
-
-function myTagMessage(user) {
-  return [
-    `Sua tag de acesso é: ${user.tag || user.shareTag}`,
-  ].join('\n');
-}
-
-function myProfileMessage(user) {
+function myProfileMessage(user, { siteFollowsBot }) {
   return [
     'Seu perfil no SalvaMoney:',
     '',
     `Nome: ${user.name || '-'}`,
-    `E-mail: ${user.email || '-'}`,
-    `Tag: ${user.tag || user.shareTag || '-'}`,
+    `WhatsApp: ${formatPhone(user.phone) || '-'}`,
+    ...(user.email ? [`E-mail: ${user.email}`] : []),
+    ...(siteFollowsBot ? [`Código para o site: ${user.tag || user.shareTag || '-'}`] : []),
+    '',
+    'Sua conta é este número de WhatsApp.',
   ].join('\n');
 }
 
 function missingSearchTagMessage() {
   return [
-    'Envie a tag que deseja buscar.',
+    'Envie o código que deseja buscar.',
     '',
     'Exemplo:',
     'buscar tag 123456',
@@ -291,13 +268,13 @@ function foundShareTagMessage(user, shareTag) {
     'Encontrei:',
     '',
     `Nome: ${user.name || '-'}`,
-    `Tag: ${user.tag || user.shareTag || shareTag}`,
+    `Código: ${user.tag || user.shareTag || shareTag}`,
   ].join('\n');
 }
 
 function notFoundShareTagMessage() {
   return [
-    'Não encontrei ninguém com essa tag.',
+    'Não encontrei ninguém com esse código.',
     '',
     'Confira se digitou corretamente.',
   ].join('\n');
@@ -324,6 +301,8 @@ function createBotService({
   userService: providedUserService,
 }) {
   const SITE_URL = config.siteUrl;
+  // O número de WhatsApp do próprio bot: vem da configuração ou da primeira mensagem recebida.
+  let ownPhone = String(config.botPhone || '').replace(/\D/g, '');
   const TIME_ZONE = config.timeZone;
   const features = config.features || {};
   const panelIsOn = Boolean(features.webPanel && config.panelUrl);
@@ -515,6 +494,7 @@ function createBotService({
     userService,
   });
   const questions = createOpenQuestion({ getSession, now, saveSession });
+  const voice = createVoice({ logger, now, userData: createUserDataStore({ db, firebaseOps: { get, ref, update } }) });
   const lastMessage = createLastMessage({ isLastQuestion: questions.isLast, now });
   const copilot = createCopilotService({
     dateUtils,
@@ -554,6 +534,7 @@ function createBotService({
     aiGateway,
     askExpense: copilot.askExpense,
     bankDeletion: copilot.bankDeletion,
+    botPhone: () => ownPhone,
     braveClient,
     config,
     conversationContext,
@@ -569,7 +550,8 @@ function createBotService({
     notificationSender: notifyPerson,
     now,
     personalName: copilot.personalName,
-    personalStyle: copilot.personalStyle,
+    // A IA recebe o tom da conversa (formal, leve, sem emoji) junto do que a pessoa já contou de si.
+    personalStyle: async (tag) => [voicePrompt(currentStyle()), await copilot.personalStyle(tag)].filter(Boolean).join(' '),
     questions,
     registrarGasto: registrarGastoComAlertas,
     remember,
@@ -608,8 +590,9 @@ function createBotService({
     }
   }
 
+  // As confirmações de gasto e de parcelamento começam assim. Uma pergunta ("qual foi o valor?"), não.
   function shouldCheckAlerts(response) {
-    return typeof response === 'string' && /\b(registrado|parcelado)\b/i.test(response);
+    return typeof response === 'string' && /^(?:✅|💳)/u.test(response);
   }
 
   async function appendAlertMessages(response, session) {
@@ -777,17 +760,11 @@ function createBotService({
     await saveSession(phone, clearSignupFields(sessao));
   }
 
+  // Quem saiu de propósito só volta quando pedir: a entrada automática respeita isso.
   async function logoutAccountSession(phone, sessao) {
-    await saveSession(phone, clearAccountSessionFields(sessao));
+    await saveSession(phone, { ...(clearAccountSessionFields(sessao) || {}), saiu: true });
 
-    return [
-      'Você saiu da sua conta atual.',
-      '',
-      'Seu cadastro, sua tag e seus gastos foram preservados.',
-      '',
-      'Para entrar novamente, envie:',
-      'entrar 123456',
-    ].join('\n');
+    return welcome.loggedOut();
   }
 
   async function savePendingDeleteSession(phone, sessao, pendingDelete) {
@@ -859,7 +836,7 @@ function createBotService({
     return resposta;
   }
 
-  async function processarConsultaUsuario(phone, msg) {
+  async function processarConsultaUsuario(phone, msg, sessao) {
     const findTagCommand = parseFindTagCommand(msg);
 
     if (!isMyTagCommand(msg) && !isMyProfileCommand(msg) && !findTagCommand) {
@@ -878,27 +855,106 @@ function createBotService({
         : notFoundShareTagMessage();
     }
 
+    const existingUser = sessao?.saiu ? null : await userService.getUserByPhone(phone);
+
+    // Sem conta, ou fora dela, quem responde é a recepção.
+    if (!existingUser) {
+      return null;
+    }
+
+    const user = hasValidAccessSession(sessao) ? existingUser : (await entrarNaConta(phone, existingUser)).user;
+
+    return isMyTagCommand(msg)
+      ? welcome.accessCode({ code: user.tag || user.shareTag, siteFollowsBot })
+      : myProfileMessage({ ...user, phone: user.phone || phone }, { siteFollowsBot });
+  }
+
+  const tagOf = (user) => user.tag || user.shareTag;
+
+  // Entra na conta do número. Cadastro antigo, ainda sem código interno, ganha o seu aqui.
+  async function entrarNaConta(phone, existingUser) {
+    const user = normalizeAccessTag(tagOf(existingUser))
+      ? existingUser
+      : await userService.getOrCreateUserByPhone(phone, { email: existingUser.email, name: existingUser.name });
+
+    return { session: await accountService.saveAccessSession(phone, user), user };
+  }
+
+  // A conta é o próprio número: quem já tem conta entra sem digitar nada.
+  async function entrarSozinho(phone, sessao) {
+    if (hasValidAccessSession(sessao) || sessao?.saiu) {
+      return sessao;
+    }
+
+    try {
+      const existingUser = await userService.getUserByPhone(phone);
+
+      if (!existingUser) {
+        return sessao;
+      }
+
+      return (await entrarNaConta(phone, existingUser)).session;
+    } catch (err) {
+      console.error('Erro ao entrar na conta pelo número:', errorSummary(err));
+
+      return sessao;
+    }
+  }
+
+  // "Entrar", sem código: a conta é a deste número.
+  async function processarEntrada(phone, msg, sessao) {
+    if (!welcome.wantsLogin(msg)) {
+      return null;
+    }
+
+    if (hasValidAccessSession(sessao)) {
+      return `Você já está na sua conta${sessao.name ? `, ${firstName(sessao.name)}` : ''}. 🙂 É só me chamar por aqui.`;
+    }
+
     const existingUser = await userService.getUserByPhone(phone);
 
     if (!existingUser) {
-      return missingUserAccountMessage();
+      await saveSignupSession(phone, sessao, { signupStep: SIGNUP_OFFER });
+
+      return welcome.noAccountHere();
     }
 
-    const user = await userService.getOrCreateUserByPhone(phone, {
-      email: existingUser.email,
-      name: existingUser.name,
-    });
+    const { user } = await entrarNaConta(phone, existingUser);
 
-    await accountService.saveAccessSession(phone, user);
-
-    return isMyTagCommand(msg)
-      ? myTagMessage(user)
-      : myProfileMessage(user);
+    return welcome.backIn({ name: firstName(user.name) });
   }
 
-  async function createAccountAndSession(phone, sessao, name) {
+  // O que a pessoa pediu antes de ter conta: atende agora, se foi há pouco e se for um registro.
+  async function atenderPrimeiroPedido(phone, sessao, options) {
+    const { primeiroPedido, primeiroPedidoEm } = sessao || {};
+
+    if (!primeiroPedido || !(now().getTime() - Date.parse(primeiroPedidoEm) < FIRST_REQUEST_TTL_MS)) {
+      return '';
+    }
+
+    if (!hasValidAccessSession(await getSession(phone))) {
+      return '';
+    }
+
+    const hadSaved = Boolean(getContext()?.anotados);
+
+    try {
+      const reply = await processarMensagemInterna(phone, primeiroPedido, null, { ...options, isPart: true });
+
+      // Só mostra se virou um registro. Uma pergunta antiga ou um "não entendi" não entram na boas-vindas.
+      return !hadSaved && getContext()?.anotados && reply
+        ? `E sobre o que você me mandou antes (_${primeiroPedido}_):\n\n${reply}`
+        : '';
+    } catch (err) {
+      console.error('Erro ao atender o primeiro pedido depois do cadastro:', errorSummary(err));
+
+      return '';
+    }
+  }
+
+  async function createAccountAndSession(phone, sessao, name, options = {}) {
     const user = await userService.getOrCreateUserByPhone(phone, { name });
-    const tag = user.tag || user.shareTag;
+    const tag = tagOf(user);
 
     await saveSession(phone, {
       group: DEFAULT_GROUP,
@@ -908,25 +964,39 @@ function createBotService({
       updatedAt: todayIso(),
     });
 
-    return welcomeSignupMessage(user, name, siteFollowsBot);
+    const newSession = { group: DEFAULT_GROUP, name: user.name || name, phone, tag, user: tag };
+    const invites = await assistantService.invitesWaiting(newSession).catch((err) => {
+      console.error('Erro ao buscar convites de amizade de antes do cadastro:', errorSummary(err));
+
+      return '';
+    });
+
+    return [
+      welcome.created({
+        code: tag, friends: Boolean(features.friends), name: firstName(user.name || name), showCode: siteFollowsBot, tone: currentStyle().tone,
+      }),
+      invites,
+      await atenderPrimeiroPedido(phone, sessao, options),
+    ].filter(Boolean).join('\n\n');
   }
 
-  async function startSignup(phone, sessao, name = '') {
+  async function startSignup(phone, sessao, name = '', options = {}) {
+    if (hasValidAccessSession(sessao)) {
+      return welcome.alreadyHasAccount({ code: sessao.tag || sessao.user, name: firstName(sessao.name), showCode: siteFollowsBot });
+    }
+
     const existingUser = await userService.getUserByPhone(phone);
 
     if (existingUser) {
-      const user = await userService.getOrCreateUserByPhone(phone, {
-        email: existingUser.email,
-        name: existingUser.name,
-      });
+      const { user } = await entrarNaConta(phone, existingUser);
 
-      await accountService.saveAccessSession(phone, user);
-
-      return existingAccountMessage(user);
+      return welcome.alreadyHasAccount({ code: tagOf(user), name: firstName(user.name), showCode: siteFollowsBot });
     }
 
-    if (name) {
-      return await createAccountAndSession(phone, sessao, name);
+    const validName = welcome.readName(name);
+
+    if (validName) {
+      return await createAccountAndSession(phone, sessao, validName, options);
     }
 
     await saveSignupSession(phone, sessao, {
@@ -935,38 +1005,56 @@ function createBotService({
       pendingEmail: null,
     });
 
-    return [
-      'Vamos criar sua conta no SalvaMoney.',
-      'Qual é o seu nome?',
-    ].join('\n');
+    return welcome.askName({ tone: currentStyle().tone });
   }
 
-  async function processarCadastro(phone, msg, sessao) {
+  async function processarCadastro(phone, msg, sessao, options = {}) {
     const signupActive = isSignupActive(sessao);
     const signupStart = parseSignupStartCommand(msg);
+    const hasAccount = hasValidAccessSession(sessao);
 
-    if (!signupActive && signupStart) {
-      return await startSignup(phone, sessao, signupStart.name);
+    // "Criar conta" vale a qualquer momento, inclusive no meio da conversa de boas-vindas.
+    if (signupStart || (!hasAccount && welcome.wantsSignup(msg))) {
+      return await startSignup(phone, sessao, signupStart?.name || '', options);
     }
 
     if (!signupActive) {
       return null;
     }
 
+    const tone = currentStyle().tone;
+
+    if (sessao.signupStep === SIGNUP_OFFER) {
+      const { no, yes } = welcome.readOffer(msg);
+
+      if (yes) {
+        return await startSignup(phone, sessao, '', options);
+      }
+
+      if (no) {
+        await clearSignupSession(phone, sessao);
+
+        return welcome.declined({ tone });
+      }
+
+      // Outro assunto: a recepção responde e lembra da conta.
+      return null;
+    }
+
     if (isSignupCancelCommand(msg)) {
       await clearSignupSession(phone, sessao);
 
-      return 'Cadastro cancelado. Quando quiser, envie "criar conta" novamente.';
+      return 'Tudo bem, deixei o cadastro para depois. Quando quiser, é só enviar *criar conta*.';
     }
 
     if (sessao.signupStep === SIGNUP_ASK_NAME) {
-      const name = msg.trim();
+      const name = welcome.readName(msg);
 
       if (!name) {
-        return 'Qual é o seu nome?';
+        return welcome.readOffer(msg).yes ? welcome.askName({ tone }) : welcome.askNameAgain();
       }
 
-      return await createAccountAndSession(phone, sessao, name);
+      return await createAccountAndSession(phone, sessao, name, options);
     }
 
     if (sessao.signupStep === SIGNUP_ASK_EMAIL) {
@@ -997,7 +1085,7 @@ function createBotService({
 
         return [
           'Tudo bem. Vamos começar de novo.',
-          'Qual é o seu nome?',
+          'Como posso te chamar?',
         ].join('\n');
       }
 
@@ -1014,12 +1102,46 @@ function createBotService({
         email: sessao.pendingEmail,
       });
 
-      await clearSignupSession(phone, sessao);
+      await accountService.saveAccessSession(phone, user);
 
-      return welcomeSignupMessage(user, sessao.pendingName, siteFollowsBot);
+      return welcome.created({
+        code: tagOf(user), friends: Boolean(features.friends), name: firstName(user.name || sessao.pendingName), showCode: siteFollowsBot, tone,
+      });
     }
 
     return null;
+  }
+
+  // Quem escreve sem conta: apresenta o bot e convida a criar. Da segunda vez em diante, só lembra.
+  async function recepcionar(phone, sessao, typed, { asked = false } = {}) {
+    const tone = currentStyle().tone;
+
+    if (sessao?.saiu) {
+      return welcome.stillOut({ tone });
+    }
+
+    // A conta existe, mas a entrada não ficou guardada: melhor pedir de novo do que criar outra.
+    if (await userService.getUserByPhone(phone)) {
+      return welcome.ACCOUNT_REQUIRED_MESSAGE;
+    }
+
+    const request = welcome.firstRequest(typed);
+    const alreadyOffered = Boolean(sessao?.conviteFeito);
+
+    await saveSignupSession(phone, sessao, {
+      conviteFeito: true,
+      signupStep: SIGNUP_OFFER,
+      ...(request ? { primeiroPedido: request, primeiroPedidoEm: now().toISOString() } : {}),
+    });
+
+    if (!alreadyOffered) {
+      return welcome.offer({ friends: Boolean(features.friends), hasRequest: Boolean(request), tone });
+    }
+
+    // Quem pergunta o que o bot faz recebe a resposta, não só o lembrete da conta.
+    return asked
+      ? welcome.about({ friends: Boolean(features.friends), tone })
+      : welcome.nudge({ greeting: isGreeting(typed), hasRequest: Boolean(request), tone });
   }
 
   // Uma falha aqui não pode custar a resposta que a pessoa já tem.
@@ -1031,16 +1153,38 @@ function createBotService({
     }
   }
 
+  // Como chamar a pessoa: o nome que ela pediu ou o primeiro nome do cadastro.
+  async function nomeDeQuemFala(sessao) {
+    return await copilot.personalName(normalizeAccessTag(sessao?.tag || sessao?.user)) || firstName(sessao?.name);
+  }
+
   // ─── MENSAGEM PRINCIPAL ───────────────────────────────────
   async function processarMensagem(phone, texto, mediaInfo = null, options = {}) {
-    const sessaoAtual = await getSession(phone);
-    const context = await assistantService.requestContext(sessaoAtual, options);
+    // Sem o número configurado, vale o que veio com a mensagem.
+    if (!config.botPhone && options.botPhone) {
+      ownPhone = String(options.botPhone).replace(/\D/g, '');
+    }
+
+    const sessaoAtual = await entrarSozinho(phone, await getSession(phone));
+    const tagAtual = hasValidAccessSession(sessaoAtual) ? normalizeAccessTag(sessaoAtual.tag || sessaoAtual.user) : '';
+    const context = {
+      ...await assistantService.requestContext(sessaoAtual, options),
+      // O tom acompanha o jeito de a pessoa escrever. O áudio transcrito chega por dentro, já contado.
+      voice: options.nested ? currentStyle() : await voice.observe(tagAtual, texto),
+    };
     const run = () => runWithContext(context, async () => {
-      const resposta = await processarMensagemInterna(phone, texto, mediaInfo, options);
+      const interna = await processarMensagemInterna(phone, texto, mediaInfo, options);
+      // O jeito de falar pode ter mudado nesta mesma mensagem: "pode usar emoji" já responde com emoji.
+      const resposta = voice.finish(interna, tagAtual ? await voice.stateOf(tagAtual) : context.voice);
       const { anotados, avisou, relido } = getContext();
 
       if (avisou && !anotados) {
         await remember(sessaoAtual, [], { isNew: true });
+      }
+
+      // A próxima confirmação de gasto sai com outras palavras, como numa conversa.
+      if (anotados && !options.nested && typeof interna === 'string' && interna.startsWith('✅')) {
+        voice.nextTurn(tagAtual);
       }
 
       if (texto) {
@@ -1122,25 +1266,29 @@ function createBotService({
     const openQuestion = hasOpenQuestion(sessao, now());
     let msg = everyday && !openQuestion ? everyday : typed;
 
+    const comConta = hasValidAccessSession(sessao);
+    const style = currentStyle();
+
+    // Um "oi" de quem já tem conta recebe um "oi" de volta, não um menu.
+    if (comConta && isGreeting(typed) && !mediaInfo?.type) {
+      return greeting(style, { name: await nomeDeQuemFala(sessao), text: typed });
+    }
+
     // ── AJUDA E DÚVIDAS (não dependem de conta) ──
+    // Sem conta, o "oi" e o "ajuda" são atendidos pela recepção, que apresenta o bot e convida a criar a conta.
     const respostaAjuda = glossaryReply(plainWords(typed), { alone: !openQuestion }) ||
-      helpReply(msg, {
-        hasAccount: hasValidAccessSession(sessao),
-        name: hasValidAccessSession(sessao) && isGreeting(typed) ? await copilot.personalName(normalizeAccessTag(sessao.tag || sessao.user)) : '',
-      });
+      (comConta || !welcome.isMainHelp(msg) ? helpReply(msg, { hasAccount: comConta }) : null);
 
     if (respostaAjuda) {
       return respostaAjuda;
     }
 
     if (SITE_COMMAND.test(normalizedQuestionCommand(msg))) {
-      if (!panelIsOn || !hasValidAccessSession(sessao)) {
-        return siteLines || (panelIsOn
-          ? TAG_ACCOUNT_REQUIRED_MESSAGE
-          : 'Ainda não tenho uma página para abrir no navegador. Por aqui, envie *resumo* para ver os gastos do mês.');
+      if (comConta && panelIsOn) {
+        msg = 'painel';
+      } else if (comConta || siteLines) {
+        return siteLines || 'Ainda não tenho uma página para abrir no navegador. Por aqui, envie *resumo* para ver os gastos do mês.';
       }
-
-      msg = 'painel';
     }
 
     const msgMin = msg.toLowerCase();
@@ -1158,19 +1306,19 @@ function createBotService({
       return respostaPendingDelete;
     }
 
-    const respostaConsultaUsuario = await processarConsultaUsuario(phone, msg);
+    const respostaConsultaUsuario = await processarConsultaUsuario(phone, msg, sessao);
 
     if (respostaConsultaUsuario) {
       return respostaConsultaUsuario;
     }
 
-    const respostaCadastro = await processarCadastro(phone, msg, sessao);
+    const respostaCadastro = await processarCadastro(phone, msg, sessao, options);
 
     if (respostaCadastro) {
       return respostaCadastro;
     }
 
-    const respostaConta = await accountService.processarComandoConta({
+    const respostaConta = await processarEntrada(phone, msg, sessao) || await accountService.processarComandoConta({
       phone,
       sessao,
       texto: msg,
@@ -1178,6 +1326,22 @@ function createBotService({
 
     if (respostaConta) {
       return respostaConta;
+    }
+
+    // ── SEM CONTA: a recepção cuida de tudo daqui em diante ──
+    if (!comConta) {
+      // "Como funciona?" continua sendo uma pergunta, mesmo com o convite em aberto.
+      return thanksReply(typed, style) || await recepcionar(phone, sessao, typed, { asked: welcome.isMainHelp(everyday || msg) && !isGreeting(typed) });
+    }
+
+    if (mediaInfo?.type === 'contact') {
+      return await assistantService.offerContact(phone, sessionWithPhone(sessao, phone), mediaInfo.contacts);
+    }
+
+    const estilo = await voice.process(normalizeAccessTag(sessao.tag || sessao.user), msg);
+
+    if (estilo) {
+      return estilo;
     }
 
     // "Na verdade é 350" muda a última frase, quando ela ainda não foi anotada.
@@ -1216,87 +1380,12 @@ function createBotService({
     const watchlist = await watchlistService.process(sessao, msg);
     if (watchlist) return watchlist;
     if (isInstallmentProjectionCommand(msg)) {
-      if (!hasValidAccessSession(sessao)) {
-        return 'Entre com sua tag de 6 dígitos usando: entrar 123456';
-      }
       try {
         return await projectInstallments(sessao);
       } catch (err) {
         console.error('Erro ao consultar agenda de parcelas:', errorSummary(err));
         return 'Não consegui carregar suas parcelas agora. Tente novamente em instantes.';
       }
-    }
-
-    // ── SEM SESSÃO VÁLIDA ──
-    if (!hasValidAccessSession(sessao)) {
-      const respostaPreferenciaRelatorioSemanal =
-        await weeklyReportPreferencesService.processarPreferenciaRelatorioSemanal(sessao, msg);
-
-      if (respostaPreferenciaRelatorioSemanal) {
-        return respostaPreferenciaRelatorioSemanal;
-      }
-
-      const respostaCobranca = await chargeService.processarCobranca(sessao, msg);
-
-      if (respostaCobranca) {
-        return respostaCobranca;
-      }
-
-      const respostaAlerta = await alertService.processarComandoAlerta(sessao, msg);
-
-      if (respostaAlerta) {
-        return respostaAlerta;
-      }
-
-      const respostaConsultaGastos = await expenseQueryService.processarConsultaGastos(sessao, msg);
-
-      if (respostaConsultaGastos) {
-        return respostaConsultaGastos;
-      }
-
-      const respostaResumoMensal = await monthlySummaryService.processarResumoMensal(sessao, msg);
-
-      if (respostaResumoMensal) {
-        return respostaResumoMensal;
-      }
-
-      const respostaPerfilFinanceiro = await financialProfileService.processarPerfilFinanceiro(sessao, msg);
-
-      if (respostaPerfilFinanceiro) {
-        return respostaPerfilFinanceiro;
-      }
-
-      const respostaMetaEconomia = await savingsGoalService.processarMetaEconomia(sessao, msg);
-
-      if (respostaMetaEconomia) {
-        return respostaMetaEconomia;
-      }
-
-      const respostaPlanoSemanal = await weeklyPlannerService.processarPlanoSemanal(sessao, msg);
-
-      if (respostaPlanoSemanal) {
-        return respostaPlanoSemanal;
-      }
-
-      const respostaRelatorioSemanal = await weeklyReportService.processarRelatorioSemanal(sessao, msg);
-
-      if (respostaRelatorioSemanal) {
-        return respostaRelatorioSemanal;
-      }
-
-      const respostaAdvisorFinanceiro = await financialAdvisorService.processarAdvisorFinanceiro(sessao, msg);
-
-      if (respostaAdvisorFinanceiro) {
-        return respostaAdvisorFinanceiro;
-      }
-
-      const respostaIntencaoRoteada = mediaInfo ? null : await processarIntencaoRoteada(sessao, msg);
-
-      if (respostaIntencaoRoteada) {
-        return respostaIntencaoRoteada;
-      }
-
-      return thanksReply(typed) || [TAG_ACCOUNT_REQUIRED_MESSAGE, siteLines].filter(Boolean).join('\n\n');
     }
 
     const sessaoComPhone = sessionWithPhone(sessao, phone);
@@ -1534,7 +1623,7 @@ function createBotService({
     }
 
     // "Cartão" ou "meu banco", sem dizer o que quer: mostra o que dá para pedir sobre o assunto.
-    const conversa = thanksReply(typed) || helpReply(`ajuda com ${typed}`);
+    const conversa = thanksReply(typed, style) || helpReply(`ajuda com ${typed}`, { hasAccount: true });
 
     if (conversa) {
       return conversa;
@@ -1563,12 +1652,7 @@ function createBotService({
       return respostaIA;
     }
 
-    return await questions.repeat(phone, { onlyIfLast: true }) || await copilot.explainFix(sessaoComPhone, options.fix || typed) || await copilot.explainTopic(sessaoComPhone, typed) || smallTalkReply(typed) || `🤔 Não entendi. Tente:
-_gastei 50 almoço_
-_35 uber_
-_apagar último_
-
-Ou *ajuda* para ver os comandos.`;
+    return await questions.repeat(phone, { onlyIfLast: true }) || await copilot.explainFix(sessaoComPhone, options.fix || typed) || await copilot.explainTopic(sessaoComPhone, typed) || smallTalkReply(typed, style, { name: await nomeDeQuemFala(sessao) }) || unknown(style);
   }
 
   // Relatório automático: usa a personalidade e o consentimento de cada usuário.

@@ -108,10 +108,10 @@ test('a conta paga antes de olhar o saldo não é descontada de novo', async () 
   const chat = conversation({ fixos: { a: RENT, b: { ...RENT, desc: 'Luz', dia: 15, value: 150 } } });
 
   await chat.say('meu saldo é 3000');
-  assert.match(await chat.say('paguei aluguel 900'), /registrado[^]*Esse pagamento já tinha saído dos \*R\$ 3\.000\* que você me contou hoje\? Responda \*SIM\* ou \*NÃO\*\.$/);
+  assert.match(await chat.say('paguei aluguel 900'), /✅ (?:Anot|Pronto, anot)[^]*Esse pagamento já tinha saído dos \*R\$ 3\.000\* que você me contou hoje\? Responda \*SIM\* ou \*NÃO\*\.$/);
   assert.match(await chat.say('sim'), /não descontei de novo\.\n💰 Você ainda tem \*R\$ 2\.850 livres\*/);
   await chat.say('paguei a luz');
-  assert.match(await chat.say('sim'), /luz\* registrado[^]*Esse pagamento já tinha saído/, 'só pergunta do que ainda não foi respondido');
+  assert.match(await chat.say('sim'), /✅ [^*\n]*\*luz\*[^]*Esse pagamento já tinha saído/, 'só pergunta do que ainda não foi respondido');
   assert.match(await chat.say('não'), /já descontei\.\n💰 Você ainda tem \*R\$ 2\.850 livres\*/);
   assert.doesNotMatch(await chat.say('gastei 50 no mercado'), /já tinha saído/, 'uma compra é de agora');
   assert.match(await chat.say('quanto posso gastar?'), /R\$ 2\.800 livres/);

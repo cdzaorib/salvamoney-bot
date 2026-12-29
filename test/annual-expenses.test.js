@@ -104,7 +104,7 @@ test('o pagamento usa a reserva, marca o próximo ano e volta atrás se for apag
 
   const paid = await say('1900');
 
-  assert.match(paid, /registrado![\s\S]+Transporte[\s\S]+\*IPVA\* deste ano: pago ✅ Usei R\$ 300/);
+  assert.match(paid, /✅ (?:Anot|Pronto, anot)[\s\S]+Transporte[\s\S]+\*IPVA\* deste ano: pago ✅ Usei R\$ 300/);
   assert.match(paid, /O próximo é em 10\/01\/2028\. Para não apertar, guarde \*R\$ 147 por mês\*/);
   assert.match(await say('paguei o ipva'), /já está anotado/);
   assert.equal(filled(userValue(ana, 'economias')).reduce((total, { valor }) => total + valor, 0), 0);

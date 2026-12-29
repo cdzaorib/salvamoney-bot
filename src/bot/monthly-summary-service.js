@@ -7,7 +7,7 @@ const { rewriteWithAi } = require('./reply-check');
 const { sameStretch } = require('./spending-habit');
 const { normalizeText } = require('./text-utils');
 
-const MONTHLY_SUMMARY_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
+const MONTHLY_SUMMARY_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 const MONTHLY_SUMMARY_COMMANDS = new Set([
   'resumo do mes',
   'resumo mensal',

@@ -71,6 +71,7 @@ function createWebhookHarness({
 } = {}) {
   const app = createFakeApp();
   const processed = [];
+  const received = [];
   const sent = [];
 
   registerRoutes({
@@ -80,8 +81,9 @@ function createWebhookHarness({
       dateParts: () => ({ month: '05' }),
       getGastosMesComIds: async () => [],
       MESES: [],
-      processarMensagem: async (phone, text, mediaInfo) => {
+      processarMensagem: async (phone, text, mediaInfo, options) => {
         processed.push({ phone, text, mediaInfo });
+        received.push(options);
         return 'resposta';
       },
     },
@@ -114,6 +116,7 @@ function createWebhookHarness({
     app,
     handler: app.handler('POST', '/webhook'),
     processed,
+    received,
     sent,
   };
 }
@@ -275,4 +278,13 @@ test('production dashboard API accepts the configured token and refuses a wrong 
 
   assert.equal(accepted.body.ok, true);
   assert.equal(refused.statusCode, 401);
+});
+
+test('o webhook entrega ao bot o número da instância, para o convite de amigos levar o link certo', async () => {
+  const { handler, received } = createWebhookHarness();
+
+  await handler({ body: { ...evolutionTextPayload(), sender: '5511900001234@s.whatsapp.net' }, get: () => '', query: {} }, createResponse());
+  await handler({ body: evolutionTextPayload('MESSAGES_UPSERT'), get: () => '', query: {} }, createResponse());
+
+  assert.deepEqual(received, [{ botPhone: '5511900001234', messageId: 'id-messages.upsert' }, { messageId: 'id-MESSAGES_UPSERT' }]);
 });

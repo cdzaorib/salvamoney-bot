@@ -163,3 +163,28 @@ test('o que a pessoa não gastou, ou só quer mudar, não vira gasto', () => {
     assert.deepEqual(parsearGasto(text), { desc, valor }, text);
   }
 });
+
+test('o pedido educado para anotar vira a anotação, e os outros pedidos continuam de fora', () => {
+  for (const text of [
+    'Gostaria de registrar uma despesa de 30 reais no mercado',
+    'gostaria de registrar uma despesa de 30 reais no mercado, por gentileza',
+    'quero registrar um gasto de 30 no mercado',
+    'me ajuda a anotar um gasto de 30 no mercado',
+    'poderia anotar 30 reais de mercado?',
+    'pode anotar 30 de mercado pra mim?',
+    'você pode lançar 30 de mercado, por favor?',
+    'tive uma despesa de 30 com mercado',
+    'fiz um gasto de 30 no mercado',
+  ]) {
+    assert.deepEqual(parsearGasto(text, '2026-10-20'), { desc: 'mercado', valor: 30 }, text);
+  }
+
+  assert.deepEqual(parsearGasto('preciso anotar que gastei 20 no uber'), { desc: 'uber', valor: 20 });
+  assert.deepEqual(parsearGasto('por favor, anote 12 de café'), { desc: 'café', valor: 12 });
+
+  for (const text of ['quero adicionar um cartão Nubank', 'gostaria de cadastrar minha renda 3000', 'quero colocar 300 na poupança', 'pode marcar dentista dia 5?',
+    'quero registrar uma meta de 1000', 'queria anotar uma dívida de 500 com o João', 'quero saber quanto gastei', 'pode me dizer quanto gastei?',
+    'quero adicionar amigo 11 98888-7777', 'gostaria de incluir uma categoria Pets']) {
+    assert.equal(parsearGasto(text, '2026-10-20'), null, text);
+  }
+});

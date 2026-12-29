@@ -8,7 +8,7 @@ const { rewriteWithAi } = require('./reply-check');
 const { sameStretch } = require('./spending-habit');
 const { normalizeText } = require('./text-utils');
 
-const FINANCIAL_ADVISOR_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
+const FINANCIAL_ADVISOR_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 
 function normalizedCommand(value) {
   return normalizeText(value).trim().replace(/[?!.]+$/g, '').replace(/\s+/g, ' ');

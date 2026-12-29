@@ -88,12 +88,15 @@ test('sem histórico, responde com o que sabe e pede quanto a pessoa costuma gas
   assert.match(await say(carlos, 'simular compra 600 em 2x'), /Depende dos seus gastos/, 'os dados da Ana não entram na conta do Carlos');
 });
 
-test('pede a renda ou o formato correto e bloqueia consulta sem sessão', async () => {
+test('pede a renda ou o formato correto e bloqueia a consulta de quem saiu da conta', async () => {
   const { say, sessions } = createHarness({ now });
 
   assert.match(await say(ana, 'simular compra 0,02 em 3x'), /pelo menos R\$ 0,01/);
   assert.match(await say(ana, 'simular compra 50 em 99x'), /1 a 72 parcelas/);
   assert.match(await say(ana, 'simular compra 600 em 2x gastos 0'), /Cadastre sua renda líquida/);
+  // Perder a sessão não tira ninguém da conta (ela é o número). Sair, sim.
   delete sessions[ana.phone];
-  assert.doesNotMatch(await say(ana, 'simular compra 600 em 2x gastos 0'), /Cadastre sua renda|parcela/);
+  assert.match(await say(ana, 'simular compra 600 em 2x gastos 0'), /Cadastre sua renda líquida/);
+  await say(ana, 'sair da conta');
+  assert.equal(await say(ana, 'simular compra 600 em 2x gastos 0'), 'Você saiu da sua conta. Para voltar, é só mandar *entrar* 🙂');
 });

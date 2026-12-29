@@ -104,7 +104,22 @@ test('cumprimento e "por favor" não atrapalham o pedido', () => {
     Olá: 'Olá',
     'e aí, beleza?': 'e aí, beleza?',
     'valeu!': 'valeu!',
+    // O jeito de chamar, a risada e o emoji são da conversa, não do pedido.
+    'eai mano blz? gastei 30 no mercado kkk': 'gastei 30 no mercado',
+    'fala mano, uber 25': 'uber 25',
+    'salve! quanto posso gastar?': 'quanto posso gastar?',
+    'gastei 30 no mercado 😂': 'gastei 30 no mercado',
+    'ifood 40 😅😅': 'ifood 40',
+    'uber 25 kkkkk valeu': 'uber 25',
+    'mercado 30 hahaha': 'mercado 30',
+    // "rs" também é como se escreve "reais", e "fala" pode ser o pedido.
+    'paguei 50 rs': 'paguei 50 rs',
+    'fala mais formal': 'fala mais formal',
+    'fala com o Carlos': 'fala com o Carlos',
+    'eai mano blz?': 'eai mano blz?',
+    kkk: 'kkk',
   }).forEach(([text, rest]) => assert.equal(withoutCourtesy(text), rest, text));
+  assert.match(smallTalkReply('eai mano blz?', { tone: 'leve' }, { name: 'Ana' }), /^E aí, Ana! 👋 Tudo certo por aqui, e contigo\?/);
   assert.match(thanksReply('muito obrigada!'), /Por nada/);
   assert.equal(thanksReply('gastei 30 no top'), null);
   assert.match(smallTalkReply('e aí, beleza?'), /Oi!/);
@@ -118,17 +133,21 @@ test('a ajuda responde um assunto por vez e só mostra o que está ligado', () =
   const all = createHelp({ features: { cards: true, friends: true, sharedGoals: true, splits: true, webPanel: true }, seeMore: () => `🌐 Site:\n${siteUrl}` });
   const none = createHelp({});
 
-  assert.match(all('oi'), /criar conta Carlos/);
+  assert.match(all('oi'), /envie \*criar conta\*\. Leva uns segundos e não tem senha/);
+  assert.doesNotMatch(all('oi'), /tag|123456/);
   assert.match(all('oi', { hasAccount: true }), /Oi! 👋/);
   assert.doesNotMatch(all('ajuda', { hasAccount: true }), /criar conta/);
   TOPICS.forEach(({ name }) => {
     assert.match(all(`ajuda ${name}`), /^\S+ \*.+\*\n\n• /, name);
     assert.match(all('ajuda'), new RegExp(name));
   });
-  assert.match(all('ajuda com metas'), /convidar 123456 para a meta viagem/);
+  assert.match(all('ajuda com metas'), /convidar Carlos para a meta viagem/);
   assert.doesNotMatch(none('ajuda com metas'), /convidar/);
   assert.match(all('ajuda amigos'), /dividir 150 com Carlos/);
   assert.doesNotMatch(none('ajuda amigos'), /dividir 150/);
+  // "Conta", no singular, é a conta da pessoa. "Contas" são as contas a pagar.
+  ['ajuda conta', 'ajuda com minha conta', 'ajuda com a conta', 'ajuda login'].forEach((text) => assert.match(all(text), /^👤 \*Sua conta\*/, text));
+  ['ajuda contas', 'ajuda com as contas', 'ajuda conta fixa', 'ajuda contas a pagar', 'ajuda boletos'].forEach((text) => assert.match(all(text), /^🧾 \*Contas e assinaturas\*/, text));
   assert.equal(all('me ajude a economizar'), null);
   assert.equal(all('gastei 30 no mercado'), null);
 

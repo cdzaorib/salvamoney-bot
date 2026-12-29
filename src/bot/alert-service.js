@@ -7,7 +7,7 @@ const { detectarCategoria, validCategories } = require('./categories');
 const { normalizeText } = require('./text-utils');
 
 const MONTH_WORDS = /^(?:mes|meses|total|tudo|geral|(?:os |todos os )?(?:meus )?gastos?|orcamento|mensal)\b/;
-const ALERT_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
+const ALERT_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 const MONEY_PATTERN = /(?:R\$\s*)?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:[,.]\d{1,2})?/i;
 
 const CATEGORY_ALIASES = [{

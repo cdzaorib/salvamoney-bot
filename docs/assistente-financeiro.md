@@ -124,6 +124,7 @@ Nada é apagado sem resposta. Duas corridas iguais no mesmo dia são comuns e n�
 | `guardei 300` ou `guardei 300 na reserva` | Registra o valor guardado. Não é gasto |
 | `quanto já guardei?` · `desfazer guardado` | Mostra o total ou tira o último registro |
 | `como investir` | Pergunta só o que falta saber e explica o próximo passo |
+| `qual é o meu perfil de investidor?` · `sou moderado` | Descobre, mostra ou troca o perfil: conservador, moderado ou arrojado |
 | `simular investimento 500 por mês por 12 meses` | Rendimento e imposto. Aceita `a 10% ao ano`, `a 1% ao mês` e `a 110% do CDI` |
 
 **As faixas sobem com a renda.** São de 3%, 5% e 10% para quem recebe até R$ 1.500 e chegam a 15%, 25% e 40% a partir de R$ 20.000. Com R$ 10.000, por exemplo, são R$ 1.000, R$ 2.000 e R$ 3.000. Entre um ponto e outro a porcentagem muda aos poucos. Com `definir faixas de economia`, valem as da pessoa.
@@ -131,6 +132,8 @@ Nada é apagado sem resposta. Duas corridas iguais no mesmo dia são comuns e n�
 **O que cabe vem dos gastos reais.** O bot usa a média de até três meses fechados, sem contar o mês em que a pessoa começou a anotar pela metade, e soma as contas fixas que não foram anotadas. Quem tem pouca folga recebe um valor menor para começar.
 
 **A ordem dos investimentos é fixa:** quitar dívida cara, montar a reserva de emergência e só então escolher pelo prazo. O bot fala de tipos de produto e não de um título específico. Quem tem menos de 18 anos recebe só educação financeira.
+
+**As sugestões seguem o perfil da pessoa.** O bot pergunta, em linguagem simples, como ela reage quando o dinheiro oscila: prefere não ver o valor cair (conservador), aceita alguma oscilação (moderado) ou aguenta quedas fortes (arrojado). O conservador fica na renda fixa. O moderado pode levar uma parte pequena do dinheiro de longo prazo para ETFs de ações. O arrojado, uma parte maior, e cripto só em parcela pequena. Bolsa e cripto valem só para o que fica 5 anos ou mais, e nunca antes de a dívida cara estar quitada e a reserva pronta. Quem responde `não sei` segue pelo mais cauteloso e não ouve a pergunta de novo. Vale sempre o aviso: é informação geral, não uma recomendação individual.
 
 **A taxa não é inventada.** A simulação consulta a meta da Selic na [série 432 do Banco Central](https://dadosabertos.bcb.gov.br/dataset/432-taxa-de-juros---meta-selic-definida-pelo-copom). Se a consulta falhar, o bot pede a taxa. O imposto segue a tabela da renda fixa da [Lei 11.033/2004](https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2004/lei/l11033.htm), pelo tempo de cada depósito.
 
@@ -177,7 +180,7 @@ Nada é apagado sem resposta. Duas corridas iguais no mesmo dia são comuns e n�
 | Mensagem | O que acontece |
 | --- | --- |
 | `criar meta viagem 5000 até dezembro com Bia` | Cria a meta, diz quanto dá por mês e convida a pessoa |
-| `convidar 123456 para a meta viagem` | Convida pela tag, ou pelo apelido de quem já é amigo |
+| `convidar Carlos para a meta viagem` | Convida pelo nome de um amigo ou pelo número de WhatsApp da pessoa |
 | `aceitar meta viagem` · `recusar meta viagem` | Responde ao convite |
 | `guardei 200 para a viagem` · `tirei 50 da viagem` | Anota no que a própria pessoa guardou |
 | `minhas metas` · `meta viagem` | Mostra o progresso, quanto falta e quanto dá por mês para cada um |

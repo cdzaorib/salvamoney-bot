@@ -37,5 +37,5 @@ test('com os dados no Firebase, as respostas continuam levando ao site', async (
   const answers = await replies({ storageBackend: 'firebase', webPanel: false });
 
   assert.match(answers[2], /^🌐 Site:\nhttps:\/\/site\.example\/$/);
-  assert.match(answers[3], /🌐 Ver no site:\nhttps:\/\/site\.example\/\n\nSe foi errado/);
+  assert.match(answers[3], /🌐 Ver no site:\nhttps:\/\/site\.example\/\n\nSe eu errei alguma coisa/);
 });

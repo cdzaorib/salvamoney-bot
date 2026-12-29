@@ -99,7 +99,7 @@ test('consentimento: IA desativada não impede registrar, consultar ou apagar ga
   const harness = createHarness({ aiGateway: { complete: async () => ({ ok: false, reason: 'erro' }) }, features: AI_FEATURES });
 
   await harness.say(USERS.ana, 'desativar IA');
-  assert.match(await harness.say(USERS.ana, 'gastei 40 no mercado'), /registrado/);
+  assert.match(await harness.say(USERS.ana, 'gastei 40 no mercado'), /✅ (?:Anot|Pronto, anot)/);
   assert.match(await harness.say(USERS.ana, 'hoje'), /R\$ 40,00/);
   assert.match(await harness.say(USERS.ana, 'apagar último'), /Apaguei/);
 });

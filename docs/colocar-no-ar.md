@@ -95,30 +95,42 @@ Confira também se a instância está conectada. Depois de muito tempo parada, p
 
 ## 5. Teste
 
-Abra `https://SEU-DOMINIO/health`. A resposta certa começa com `{"ok":true`. Depois, mande pelo WhatsApp:
+Abra `https://SEU-DOMINIO/health`. A resposta certa começa com `{"ok":true`. Depois, mande pelo WhatsApp, de um número que ainda não tem conta:
 
-1. `ajuda`
+1. `oi`. O bot pergunta se você quer criar a conta. Responda `sim` e diga o seu nome: a conta fica ligada ao seu número, sem senha nem código
 2. `recebo 3000 todo dia 5` e `meu saldo é 1000`, com os seus números
 3. `gastei 50 almoço` e, em seguida, `desfazer`
 4. `quanto posso gastar?` e `fechamento semanal`
 5. a foto de um comprovante e um áudio curto
+6. `sair da conta` e depois `entrar`, para ver que a conta volta sozinha
 
-## 6. Ligue os recursos, um por vez
+## 6. O que já vem ligado
 
-Os recursos abaixo começam desligados. Crie a variável com o valor `true`, clique em **Deploy** e mande a mensagem de teste. Para desligar, troque por `false`: os dados continuam guardados.
+Estes recursos funcionam sem nenhuma variável. Mande a mensagem de teste para conferir. Para desligar um deles, crie a variável com o valor `false` e clique em **Deploy**: os dados continuam guardados.
 
 | Variável | Mensagem de teste |
 | --- | --- |
+| `FEATURE_FRIENDS` e `FEATURE_SPLITS` | `adicionar amigo 11 98888-7777`, com o WhatsApp de alguém que também tem conta. Depois que a pessoa responde `aceitar amigo`: `dividir 80 mercado com Carlos` |
 | `FEATURE_CARDS` | `adicionar cartão Nubank fecha dia 3 vence dia 10` |
-| `FEATURE_WEB_PANEL` | `painel` |
 | `FEATURE_FINANCIAL_ADVISOR` | `orientação financeira` |
 | `FEATURE_SPENDING_INSIGHTS` | `quanto gastei com comida esse mês?` e `raio-x` |
 | `FEATURE_FINANCIAL_EDUCATION` | `temas` e `próxima aula` |
 | `FEATURE_PERSONALIZATION` | `me chame de` com o seu nome e `minhas dicas` |
-| `FEATURE_BANK_SYNC` | `conectar banco`. Precisa das chaves do Pluggy, no passo 3 |
-| `FEATURE_SHARED_GOALS` | `criar meta viagem 3000` e `convidar 123456 para a meta viagem`, com a tag da outra pessoa |
+| `FEATURE_SHARED_GOALS` | `criar meta viagem 3000` e `convidar Carlos para a meta viagem`, com o nome de um amigo seu |
 | `FEATURE_PERSONALITIES` | `personalidades` |
-| `FEATURE_FRIENDS` e `FEATURE_SPLITS` | `adicionar amigo 123456` e, depois do aceite, `dividir 80 mercado com Carlos` |
+
+Sem variável nenhuma também funcionam: `como investir` (o bot pergunta o seu perfil de investidor e adapta as sugestões), `qual é o meu perfil de investidor?`, `como você fala comigo?`, `fala mais formal` e `sem emoji`.
+
+O convite para um amigo que ainda não tem conta leva um link para a conversa com o bot. O bot descobre o próprio número na primeira mensagem que recebe. Se o link não aparecer, crie a variável `BOT_WHATSAPP_NUMBER` com o número do bot, só com dígitos (55, DDD e número).
+
+## 7. Ligue os outros recursos, um por vez
+
+Estes começam desligados, porque dependem de uma chave de fora ou mandam mensagem por conta própria. Crie a variável com o valor `true`, clique em **Deploy** e mande a mensagem de teste. Para desligar, troque por `false`.
+
+| Variável | Mensagem de teste |
+| --- | --- |
+| `FEATURE_WEB_PANEL` | `painel` |
+| `FEATURE_BANK_SYNC` | `conectar banco`. Precisa das chaves do Pluggy, no passo 3 |
 | `FEATURE_PROACTIVE_MESSAGES` | Não tem mensagem: envia os lembretes das cobranças entre amigos |
 | `FEATURE_CONVERSATIONAL_AI` | `por onde eu começo a organizar minha vida?`. O bot pede o seu `aceito` antes de usar a IA |
 | `FEATURE_INVESTMENT_RESEARCH` | `pesquisar investimentos`. Precisa de `BRAVE_API_KEY` e do [preço da busca](https://api-dashboard.search.brave.com/documentation/pricing) em `BRAVE_PRICE_USD_PER_1000_REQUESTS` |

@@ -2,6 +2,7 @@
 
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { firstName } = require('./finance-utils');
+const { phoneVariants } = require('./phone');
 
 function userPath(tag) {
   return `grupos/${DEFAULT_GROUP}/usuarios/${normalizeAccessTag(tag)}`;
@@ -82,8 +83,26 @@ function createUserDataStore({ db, firebaseOps }) {
     };
   }
 
+  // A conta ligada a um número de WhatsApp, em qualquer forma que ele tenha sido digitado.
+  // `variants` volta mesmo sem conta, para quem quiser guardar um convite para depois.
+  async function getContactByPhone(typed, { ownerPhone = '' } = {}) {
+    const { error, variants = [] } = phoneVariants(typed, { ownerPhone });
+
+    for (const phone of variants) {
+      const user = await read(`users/${phone}`);
+      const tag = normalizeAccessTag(user?.tag || user?.shareTag);
+
+      if (tag) {
+        return { contact: await getContact(tag), variants };
+      }
+    }
+
+    return { contact: null, error, variants };
+  }
+
   return {
     getContact,
+    getContactByPhone,
     getUserRecord,
     read,
     readChild,

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { FEATURE_FLAG_ENV, featureWarnings, resolveFeatureFlags } = require('../src/config');
+const { FEATURE_FLAG_ENV, ON_BY_DEFAULT, featureWarnings, resolveFeatureFlags } = require('../src/config');
 const { consentedSeed, createAiHarness } = require('./helpers/ai-harness');
 const { USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
 
@@ -50,7 +50,7 @@ test('integração: IA conversacional com DeepSeek simulada registra gasto só a
 
   assert.match(preview, /Registrar este gasto\? boliche galera — R\$ 55,00 \(Lazer\) em 24\/09\/2026/);
   assert.equal(Object.keys(harness.userValue(USERS.ana, 'gastos') || {}).length, 0);
-  assert.match(await harness.say(USERS.ana, 'sim'), /registrado/);
+  assert.match(await harness.say(USERS.ana, 'sim'), /✅ (?:Anot|Pronto, anot)/);
 
   const ledger = harness.firebase.getValue('sistema/custosIA/2026-09');
 
@@ -89,7 +89,7 @@ test('integração: timeout da IA cai no fallback e, se tudo falhar, a resposta 
   const failing = createAiHarness({ deepseekChat: () => new Promise(() => {}) });
 
   assert.match(await failing.say(USERS.ana, 'faz aquela coisa lá'), /Não entendi/);
-  assert.match(await failing.say(USERS.ana, 'gastei 18 no pão de queijo'), /registrado/);
+  assert.match(await failing.say(USERS.ana, 'gastei 18 no pão de queijo'), /✅ (?:Anot|Pronto, anot)/);
 });
 
 test('integração: prompt enviado à IA não contém nome, telefone, tag nem apelidos', async () => {
@@ -134,17 +134,17 @@ test('integração: limite de custo atingido bloqueia a IA e preserva as funçõ
 
   assert.match(await harness.say(USERS.ana, 'faz aquela coisa lá'), /Não entendi/);
   assert.equal(calls, 0);
-  assert.match(await harness.say(USERS.ana, 'gastei 10 no café'), /registrado/);
+  assert.match(await harness.say(USERS.ana, 'gastei 10 no café'), /✅ (?:Anot|Pronto, anot)/);
   assert.match(await harness.say(USERS.ana, 'dividir 40 no pix com Carlos'), /Responda SIM/);
 });
 
 test('feature flags: tudo desligado mantém o comportamento antigo (rollback)', async () => {
   const harness = createHarness({ features: {} });
 
-  assert.match(await harness.say(USERS.ana, 'dividir 150 com Carlos'), /tag de 6 dígitos/);
+  assert.match(await harness.say(USERS.ana, 'dividir 150 com Carlos'), /código de 6 dígitos da pessoa/);
   assert.doesNotMatch(await harness.say(USERS.ana, 'personalidades'), /Sincerão/);
   assert.doesNotMatch(await harness.say(USERS.ana, 'ajuda'), /Amigos:|Divisões/);
-  assert.match(await harness.say(USERS.ana, 'gastei 20 no uber'), /registrado/);
+  assert.match(await harness.say(USERS.ana, 'gastei 20 no uber'), /✅ (?:Anot|Pronto, anot)/);
 });
 
 test('feature flags: cada subsistema liga e desliga de forma independente', async () => {
@@ -160,13 +160,29 @@ test('feature flags: cada subsistema liga e desliga de forma independente', asyn
   assert.doesNotMatch(await onlyPersonalities.say(USERS.ana, 'meus cartões'), /Nubank/);
 });
 
-test('config: em produção as flags exigem "true" explícito; em desenvolvimento ficam ligadas por padrão', () => {
-  const allTrue = Object.fromEntries(Object.values(FEATURE_FLAG_ENV).map((name) => [name, 'true']));
+test('config: o que funciona sozinho já vem ligado em produção; o que depende de fora exige "true"', () => {
+  const all = (value) => Object.fromEntries(Object.values(FEATURE_FLAG_ENV).map((name) => [name, value]));
+  const production = resolveFeatureFlags({}, 'production');
+  const on = Object.keys(production).filter((key) => production[key]).sort();
 
-  assert.deepEqual(Object.values(resolveFeatureFlags({}, 'production')), Array(14).fill(false));
-  assert.deepEqual(Object.values(resolveFeatureFlags({ FEATURE_SPLITS: '1' }, 'production')), Array(14).fill(false));
-  assert.deepEqual(Object.values(resolveFeatureFlags(allTrue, 'production')), Array(14).fill(true));
-  assert.equal(resolveFeatureFlags({}, 'development').splits, true);
+  assert.deepEqual(on, ['advisor', 'cards', 'education', 'friends', 'insights', 'personalities', 'personalization', 'sharedGoals', 'splits']);
+  assert.deepEqual(on, [...ON_BY_DEFAULT].sort());
+  // IA, pesquisa na internet, mensagens automáticas, painel e banco dependem de chaves e de uma decisão de quem publica.
+  assert.deepEqual(
+    ['bankLink', 'conversationalAi', 'investmentResearch', 'proactive', 'webPanel'].map((key) => production[key]),
+    Array(5).fill(false)
+  );
+  assert.deepEqual(Object.values(resolveFeatureFlags(all('true'), 'production')), Array(14).fill(true));
+  assert.deepEqual(Object.values(resolveFeatureFlags(all('false'), 'production')), Array(14).fill(false), 'qualquer recurso pode ser desligado');
+  assert.deepEqual(Object.values(resolveFeatureFlags(all(' FALSE '), 'production')), Array(14).fill(false));
+
+  // Um valor estranho não liga o que vem desligado nem desliga o que vem ligado.
+  const odd = resolveFeatureFlags(all('1'), 'production');
+
+  assert.deepEqual([odd.conversationalAi, odd.webPanel, odd.bankLink, odd.proactive, odd.investmentResearch], Array(5).fill(false));
+  assert.deepEqual([odd.splits, odd.friends, odd.cards], [true, true, true]);
+  assert.equal(resolveFeatureFlags({ FEATURE_SPLITS: '0' }, 'production').splits, false);
+  assert.equal(resolveFeatureFlags({}, 'development').conversationalAi, true, 'em desenvolvimento tudo fica ligado');
   assert.equal(resolveFeatureFlags({ FEATURE_SPLITS: 'false' }, 'development').splits, false);
   assert.equal(Object.keys(FEATURE_FLAG_ENV).length, 14);
 });

@@ -103,7 +103,7 @@ test('deixar para depois segue a fila e pode ser retomado', async () => {
   assert.match(await say(ana, '3'), /deixei para depois\.\n\n.*2 de 2/s);
   assert.match(await say(ana, '9'), /número de 1 a 3/);
   // Outra mensagem no meio da revisão continua funcionando.
-  assert.match(await say(ana, 'uber 12,50'), /uber\* registrado/);
+  assert.match(await say(ana, 'uber 12,50'), /✅ [^*\n]*\*uber\*/);
   assert.match(await say(ana, '1'), /1 caso ficou para depois/);
   assert.equal(ids().length, 4);
   assert.equal(sessions[ana.phone].pendingAction, undefined);
@@ -138,9 +138,9 @@ test('pagamento de fatura digitado não soma de novo quando as compras já estã
   assert.match(await say(ana, 'paguei 1200 fatura nubank'), /Não somei nos gastos/);
   assert.deepEqual(ids(), ['a']);
   assert.equal(Object.values(userValue(ana, 'pagamentosFatura'))[0].valor, 1200);
-  assert.match(await say(ana, 'contar fatura como gasto'), /fatura nubank\* registrado/);
+  assert.match(await say(ana, 'contar fatura como gasto'), /✅ [^*\n]*\*fatura nubank\*/);
   assert.equal(ids().length, 2);
-  assert.match(await say(ana, 'paguei 900 fatura nubank'), /registrado/);
+  assert.match(await say(ana, 'paguei 900 fatura nubank'), /✅ (?:Anot|Pronto, anot)/);
   assert.match(await say(ana, 'não contar fatura como gasto'), /só as compras contam/);
   assert.match(await say(ana, 'paguei 800 fatura nubank'), /Não somei/);
 });
@@ -150,9 +150,9 @@ test('sem compras do cartão o bot pergunta uma vez e lembra a resposta', async 
 
   assert.match(await first.say(ana, 'paguei 1200 fatura do cartão'), /Você já anota aqui as compras desse cartão\?/);
   assert.deepEqual(first.ids(), []);
-  assert.match(await first.say(ana, '2'), /próximas faturas como gasto.*registrado/s);
+  assert.match(await first.say(ana, '2'), /próximas faturas como gasto.*✅ (?:Anot|Pronto, anot)/s);
   assert.equal(first.ids().length, 1);
-  assert.match(await first.say(ana, 'paguei 500 fatura do cartão'), /registrado/);
+  assert.match(await first.say(ana, 'paguei 500 fatura do cartão'), /✅ (?:Anot|Pronto, anot)/);
 
   const second = setup({});
 
@@ -165,7 +165,7 @@ test('sem compras do cartão o bot pergunta uma vez e lembra a resposta', async 
 test('conta de telefone com a palavra fatura continua sendo gasto', async () => {
   const { ids, say } = setup({ ...expense('a', 'Livraria', 60, '2026-12-10', { conta: 'cartao' }) });
 
-  assert.match(await say(ana, 'paguei 99 fatura claro'), /registrado/);
+  assert.match(await say(ana, 'paguei 99 fatura claro'), /✅ (?:Anot|Pronto, anot)/);
   assert.equal(ids().length, 2);
 });
 

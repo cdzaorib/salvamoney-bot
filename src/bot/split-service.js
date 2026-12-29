@@ -3,10 +3,10 @@
 const { addMonthsIso, computeCycle } = require('./card-cycle');
 const { detectarCategoria } = require('./categories');
 const { ESTADOS } = require('./charge-state');
-const { formatCents, formatDateBr, fromCents, normalizedCommand } = require('./finance-utils');
+const { firstName, formatCents, formatDateBr, fromCents, normalizedCommand, plainValue } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
 const { takeWhen } = require('./relative-date');
-const { parseSplitMessage } = require('./split-parser');
+const { parseSplitMessage, personReferences } = require('./split-parser');
 const { sessionTag, userPath } = require('./user-data');
 
 const ALREADY_SPLIT = /\b(?:dividi|dividimos|rachei|rachamos|cobrei|paguei|pagamos|gastei|gastamos|comprei|foi|deu)\b/i;
@@ -27,6 +27,13 @@ function splitAcrossInstallments(cents, count) {
 // O id da ação pendente também identifica a divisão gravada.
 function splitIdOf({ id }) {
   return String(id || '').replace(/[.#$[\]/]/g, '_');
+}
+
+// Quem dividiu a conta mas não está no app não recebe cobrança: a parte dessas pessoas fica com quem pagou.
+function outsidersLine({ outsiders, outsidersCents }) {
+  const who = outsiders === 1 ? 'Outra pessoa não está aqui: a parte dela' : `Outras ${outsiders} pessoas não estão aqui: a parte delas`;
+
+  return `• ${who} (${formatCents(outsidersCents)}) fica com você`;
 }
 
 function paymentLabel(payment, cycle) {
@@ -68,16 +75,49 @@ function createSplitService({
     return features.cards && cardService ? await cardService.listCards(tag) : [];
   }
 
+  // De quem é cada WhatsApp escrito na frase, para o número valer como o apelido do amigo.
+  async function phoneOwners(session, text) {
+    const owners = {};
+
+    for (const { phone } of personReferences(text)) {
+      if (phone) {
+        owners[phone] = (await userData.getContactByPhone(phone, { ownerPhone: session.phone })).contact?.tag || null;
+      }
+    }
+
+    return owners;
+  }
+
+  // Quem está falando não pagou a conta. Quem pagou é que registra, para a cobrança não sair ao contrário.
+  async function askPayerToRegister(session, { apelido, description, others, shareCents, totalCents }) {
+    const me = await userData.getContact(sessionTag(session));
+    const name = me?.firstName && me.firstName !== 'Alguém' ? me.firstName : firstName(session.name);
+    const what = description ? description.toLowerCase() : '';
+    const command = `*dividir ${totalCents ? plainValue(fromCents(totalCents)) : '100'}${what ? ` de ${what}` : ''} com ${[name, ...others].join(' e ')}*`;
+    const expense = `*gastei ${shareCents ? plainValue(fromCents(shareCents)) : '50'} ${what ? `com ${what}` : 'no almoço'}*`;
+
+    return [
+      'Quem pagou a conta é quem registra a divisão.',
+      !name ? `Peça para ${apelido} registrar a divisão por aqui.`
+        : totalCents ? `Peça para ${apelido} enviar: ${command}` : `Peça para ${apelido} enviar o valor e com quem dividiu. Exemplo: ${command}`,
+      `Para anotar só a sua parte como gasto: ${expense}`,
+    ].join('\n');
+  }
+
   async function start(session, text) {
     const tag = sessionTag(session);
     const friends = await friendService.activeFriends(tag);
     const cards = await cardsFor(tag);
     // "Dia 10" diz quando foi: não é o nome da compra nem a parte do amigo.
     const when = takeWhen(text, today());
-    const parsed = parseSplitMessage(when.rest, { cards, friends });
+    const parsed = parseSplitMessage(when.rest, { cards, friends, phoneOwners: await phoneOwners(session, when.rest) });
 
     if (!parsed) {
       return null;
+    }
+
+    if (parsed.paidBy) {
+      return await askPayerToRegister(session, parsed.paidBy);
     }
 
     // "Dividi dia 28", dito no dia 25, é do mês passado. "Dividir dia 28" ainda não tem data: fica hoje.
@@ -106,6 +146,13 @@ function createSplitService({
       draft.payment = { cardId: null, cardName: null, tipo: null };
       draft.installments = null;
       draft.installmentMode = 'unica';
+    }
+
+    // Cada parcela vira uma cobrança, e nenhuma pode sair zerada.
+    const small = draft.installments ? draft.participants.find((person) => person.cents < draft.installments) : null;
+
+    if (small) {
+      return `O valor é pequeno demais para ${draft.installments} parcelas: a parte de ${small.apelido} (${formatCents(small.cents)}) daria menos de R$ 0,01 por parcela. Envie de novo sem parcelar ou com menos parcelas.`;
     }
 
     return await nextStep(session, draft);
@@ -192,13 +239,21 @@ function createSplitService({
         'Sem lançamento de gasto para você (é só a cobrança).',
       );
     } else {
-      const names = [draft.includePayer ? 'você' : null, ...draft.participants.map((person) => person.apelido)].filter(Boolean);
+      const outsiders = draft.outsiders || 0;
+      // O lançamento de quem pagou soma a parte dele e a de quem não está no app; aqui as duas aparecem separadas.
+      const ownCents = draft.payerCents - (draft.outsidersCents || 0);
+      const names = [
+        draft.includePayer ? 'você' : null,
+        ...draft.participants.map((person) => person.apelido),
+        outsiders ? `mais ${outsiders} ${outsiders === 1 ? 'pessoa' : 'pessoas'}` : null,
+      ].filter(Boolean);
 
       lines.push(
         `🧾 ${draft.description} — total ${formatCents(draft.totalCents)}${draft.date === today() ? '' : ` em ${formatDateBr(draft.date)}`}`,
         `👥 Participantes: ${names.join(', ')}${draft.includePayer ? '' : ' (você só pagou)'}`,
-        `• Você: ${formatCents(draft.payerCents)}${draft.includePayer ? ' (sua parte)' : draft.payerCents > 0 ? ' (arredondamento)' : ''}`,
+        `• Você: ${formatCents(ownCents)}${draft.includePayer ? ' (sua parte)' : ownCents > 0 ? ' (arredondamento)' : ''}`,
         ...draft.participants.map((person) => `• ${person.apelido}: ${formatCents(person.cents)} a cobrar${person.mode === 'igual' ? '' : ` (${person.mode})`}`),
+        ...(outsiders ? [outsidersLine(draft)] : []),
         `💳 Pagamento: ${paymentLabel(draft.payment, cycle)}`,
       );
 

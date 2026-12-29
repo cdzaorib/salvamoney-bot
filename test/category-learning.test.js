@@ -68,8 +68,8 @@ test('mover uma compra cria a categoria, muda só ela e oferece a regra', async 
   assert.match(await say(ana, 'sim'), /As próximas compras em \*Uber\* vão para \*Trabalho\*/);
   assert.deepEqual(ruleOf(userValue), ['Uber: Trabalho']);
   assert.equal(userValue(ana, 'gastos/2026_11/a/cat'), 'Transporte');
-  assert.match(await say(ana, 'gastei 18 no uber'), /Categoria: Trabalho/);
-  assert.match(await say(ana, 'gastei 9 no uber eats'), /Categoria: (?!Trabalho)/, 'outra marca não herda a regra');
+  assert.match(await say(ana, 'gastei 18 no uber'), /\(Trabalho\)/);
+  assert.match(await say(ana, 'gastei 9 no uber eats'), /\((?!Trabalho\))[^)]+\)/, 'outra marca não herda a regra');
 });
 
 test('a regra fica só no perfil de quem corrigiu', async () => {
@@ -77,7 +77,7 @@ test('a regra fica só no perfil de quem corrigiu', async () => {
 
   await say(ana, 'mover uber para lazer');
   await say(ana, '1');
-  assert.match(await say(bia, 'gastei 18 no uber'), /Categoria: Transporte/);
+  assert.match(await say(bia, 'gastei 18 no uber'), /\(Transporte\)/);
   assert.equal(userValue(bia, 'regrasEstabelecimento'), undefined);
 });
 
@@ -93,21 +93,21 @@ test('a resposta pode mudar também as outras do mês, ou nenhuma', async () => 
   await one.say(ana, 'mover uber para lazer');
   assert.match(await one.say(ana, 'não'), /mudei só esta/);
   assert.deepEqual(ruleOf(one.userValue), []);
-  assert.match(await one.say(ana, 'gastei 18 no uber'), /Categoria: Transporte/);
+  assert.match(await one.say(ana, 'gastei 18 no uber'), /\(Transporte\)/);
 });
 
 test('uma mensagem no meio da pergunta segue o caminho normal', async () => {
   const { say, sessions } = harness(RIDES);
 
   await say(ana, 'mover uber para lazer');
-  assert.match(await say(ana, 'gastei 30 no mercado'), /registrado/);
+  assert.match(await say(ana, 'gastei 30 no mercado'), /✅ (?:Anot|Pronto, anot)/);
   assert.equal(sessions[ana.phone].pendingAction.passo, 'regra', 'a pergunta continua em aberto');
 });
 
 test('"isso é lazer" vale para o gasto que acabou de ser anotado', async () => {
   const { clock, say, userValue } = harness();
 
-  assert.match(await say(ana, 'gastei 50 na zoolandia'), /Categoria: Outros\nPara mudar, responda assim: _isso é lazer_/);
+  assert.match(await say(ana, 'gastei 50 na zoolandia'), /\(Outros\)\nNão achei uma categoria melhor\. Para mudar, responda assim: _isso é lazer_/);
   assert.match(await say(ana, 'isso é lazer'), /agora está em \*Lazer\*[\s\S]*SIM ou NÃO/);
   assert.equal(Object.values(userValue(ana, 'gastos/2026_11'))[0].cat, 'Lazer');
   await say(ana, 'não');
@@ -174,7 +174,7 @@ test('"sempre" guarda a regra na hora', async () => {
   assert.match(await say(ana, 'sim'), /Mudei mais 3 compras/);
   assert.equal(userValue(ana, 'gastos/2026_11/a/cat'), 'Lazer');
   assert.match(await say(ana, 'spotify é sempre educação'), /Quando aparecer \*Spotify\*, coloco em \*Educação\*/);
-  assert.match(await say(ana, 'gastei 22 no spotify'), /Categoria: Educação/);
+  assert.match(await say(ana, 'gastei 22 no spotify'), /\(Educação\)/);
 });
 
 test('ver, trocar e apagar regras, inclusive ao apagar a categoria', async () => {
@@ -193,7 +193,7 @@ test('ver, trocar e apagar regras, inclusive ao apagar a categoria', async () =>
   await say(ana, 'uber é sempre lazer');
   await say(ana, 'não');
   assert.match(await say(ana, 'esquecer regra 1'), /Regra apagada/);
-  assert.match(await say(ana, 'gastei 18 no uber'), /Categoria: Transporte/);
+  assert.match(await say(ana, 'gastei 18 no uber'), /\(Transporte\)/);
 });
 
 test('organizar categorias resolve um lugar por vez e aprende', async () => {

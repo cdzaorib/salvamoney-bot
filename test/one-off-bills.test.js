@@ -48,7 +48,7 @@ test('a conta que ainda vai vencer fica separada até ser paga, sem virar gasto'
   assert.match(await chat.say('contas a pagar'), /28\/12 · Boleto · R\$ 300,00/);
   assert.match(await chat.say('fechamento semanal'), /R\$ 1\.700 livres/);
 
-  assert.match(await chat.say('paguei boleto 300'), /\*boleto\* registrado[^]*📌 \*Boleto\* saiu das contas a pagar\./);
+  assert.match(await chat.say('paguei boleto 300'), /✅ [^*\n]*\*boleto\*[^]*📌 \*Boleto\* saiu das contas a pagar\./);
   assert.equal(await chat.free(), 1700, 'pagar não desconta de novo');
   assert.doesNotMatch(await chat.say('contas a pagar'), /Boleto/);
 
@@ -70,11 +70,11 @@ test('o NÃO não guarda nada, e as outras respostas mudam o que será feito', a
   assert.match(await chat.say('só desta vez'), /Separei \*R\$ 120\* para \*Luz\*, até 28\/12/);
   assert.deepEqual([chat.bills(), chat.fixed().length], [[['Luz', 120, '2026-12-28']], 1]);
 
-  assert.match(await chat.talk('internet 99 dia 27', 'já paguei'), /\*internet\* registrado/);
+  assert.match(await chat.talk('internet 99 dia 27', 'já paguei'), /✅ [^*\n]*\*internet\*/);
   assert.deepEqual([chat.fixed().length, chat.expenses()], [1, [['internet', 99, '2026-12-20']]]);
 
   assert.match(await chat.talk('dentista 200 dia 27', 'dia 29'), /Separei \*R\$ 200\* para \*Dentista\*, até 29\/12/, 'um dia no lugar do SIM corrige o dia');
-  assert.match(await chat.talk('tenho uma multa de 90 dia 26', 'já paguei'), /\*multa\* registrado/);
+  assert.match(await chat.talk('tenho uma multa de 90 dia 26', 'já paguei'), /✅ [^*\n]*\*multa\*/);
 });
 
 test('sem o dia ou sem o valor, pergunta só o que falta', async () => {
@@ -97,7 +97,7 @@ test('sem o dia ou sem o valor, pergunta só o que falta', async () => {
   assert.match(await chat.say('tenho um boleto dia 28'), /De quanto é \*Boleto\*, para 28\/12\? Responda só o valor/);
   assert.match(await chat.say('300'), /Separei \*R\$ 300\* para \*Boleto\*, até 28\/12/);
   assert.match(await chat.talk('tenho que pagar 80 de multa', 'não sei'), /Pode ser aproximado/);
-  assert.match(await chat.say('50 no mercado'), /\*mercado\* registrado/, 'outro assunto não vira a resposta');
+  assert.match(await chat.say('50 no mercado'), /✅ [^*\n]*\*mercado\*/, 'outro assunto não vira a resposta');
   assert.deepEqual(chat.bills(), [['Boleto', 300, '2026-12-28']]);
 });
 
@@ -105,7 +105,7 @@ test('o que vence hoje ou já venceu pode estar pago: pergunta antes', async () 
   const chat = conversation();
 
   assert.match(await chat.say('boleto 300 vence hoje'), /é para hoje: já pagou\?\nResponda \*SIM\* para eu anotar o gasto de hoje, ou \*NÃO\* para eu separar/);
-  assert.match(await chat.say('sim'), /\*boleto\* registrado/);
+  assert.match(await chat.say('sim'), /✅ [^*\n]*\*boleto\*/);
   assert.deepEqual([chat.bills(), chat.expenses()], [[], [['boleto', 300, '2026-12-20']]]);
 
   for (const answer of ['não', 'nn', 'ainda não', 'ainda não paguei']) {
@@ -155,7 +155,7 @@ test('"dentista 200 sexta" pode ser a que passou ou a que vem: o bot pergunta', 
 test('a conta que chegou pode ser paga na hora ou ficar para depois', async () => {
   const chat = conversation();
 
-  assert.match(await chat.talk('chegou um boleto de 300', 'sim'), /\*boleto\* registrado/);
+  assert.match(await chat.talk('chegou um boleto de 300', 'sim'), /✅ [^*\n]*\*boleto\*/);
   assert.match(await chat.talk('chegou uma multa de 90', 'dia 28'), /Separei \*R\$ 90\* para \*Multa\*, até 28\/12/);
   assert.match(await chat.talk('a conta de luz veio 120', 'dia 28', 'só desta vez'), /Separei \*R\$ 120\* para \*Luz\*/);
   assert.deepEqual([chat.bills().length, chat.expenses().length], [2, 1]);
@@ -255,7 +255,7 @@ test('"paguei o dentista" sugere o valor guardado, e outro valor também paga a 
 
   await chat.say('conta a pagar boleto 300 dia 28');
   assert.doesNotMatch(await chat.say('uber 30'), /saiu das contas/);
-  assert.match(await chat.say('dentista 200'), /\*dentista\* registrado/);
+  assert.match(await chat.say('dentista 200'), /✅ [^*\n]*\*dentista\*/);
   assert.match(await chat.say('contas a pagar'), /Boleto · R\$ 300,00/, 'outro gasto não paga o boleto');
 });
 

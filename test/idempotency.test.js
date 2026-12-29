@@ -17,9 +17,9 @@ test('idempotência: retry do webhook com o mesmo messageId não duplica o gasto
   const retry = await harness.say(USERS.ana, 'gastei 30 no mercado', { messageId: 'wamid-1' });
   const other = await harness.say(USERS.ana, 'gastei 30 no mercado', { messageId: 'wamid-2' });
 
-  assert.match(first, /registrado/);
+  assert.match(first, /✅ (?:Anot|Pronto, anot)/);
   assert.match(retry, /já foi registrada/);
-  assert.match(other, /registrado/);
+  assert.match(other, /✅ (?:Anot|Pronto, anot)/);
   assert.equal(expenses(harness, USERS.ana).length, 2);
 });
 

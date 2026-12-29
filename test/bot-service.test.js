@@ -484,9 +484,12 @@ function createService({
   const firebase = createFakeFirebase(seed);
   const resolvedUserService = userService || (useRealUserService ? createRealUserService(firebase, randomInt) : undefined);
   const savedSessions = [];
+  // Como o armazenamento de verdade: o que foi salvo é o que a próxima leitura devolve.
+  let currentSession = session;
   const sessionStore = {
-    getSession: async () => session,
+    getSession: async () => currentSession,
     saveSession: async (phone, data) => {
+      currentSession = data;
       savedSessions.push({ phone, data });
     },
   };
@@ -637,40 +640,96 @@ const MINHA_TAG_PHRASES = [
   'minha tag?',
 ];
 
-test('oi returns help without external services', async () => {
-  const { service } = createService();
+test('oi from a number without an account offers to create one, without external services', async () => {
+  const { savedSessions, service } = createService();
   const resposta = await service.processarMensagem('5511999999999', 'oi');
 
-  assert.match(resposta, /Olá, eu sou o SalvaMoney/);
-  assert.match(resposta, /\*criar conta Carlos\*/);
-  assert.doesNotMatch(resposta, /Você ainda não vinculou uma conta/);
+  assert.match(resposta, /^Oi! Tudo bem\? 😊 Eu sou o SalvaMoney, seu assistente de finanças/);
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
+  assert.match(resposta, /Responda \*sim\* que a gente já começa/);
+  assert.doesNotMatch(resposta, /tag|entrar 123456|criar conta Carlos/i);
+  assert.equal(savedSessions.at(-1).data.signupStep, 'signup_offer');
 });
 
-test('criar codigo without name returns tag-only instructions', async () => {
+test('the account offer is made once: the next messages get a short reminder, and sim starts the signup', async () => {
+  const { service } = createService({ userService: createSignupUserService() });
+
+  await service.processarMensagem('5511999999999', 'oi');
+
+  const again = await service.processarMensagem('5511999999999', 'quanto posso gastar?');
+
+  assert.equal(again, 'Para eu te ajudar, só falta criar a sua conta. Crio agora? Responda *sim* 🙂');
+  assert.equal(await service.processarMensagem('5511999999999', 'sim'), 'Boa! 🙌 Como posso te chamar?');
+  assert.match(await service.processarMensagem('5511999999999', 'me chamo anna'), /^Prontinho, Anna! 🎉 Sua conta está criada e ligada a este WhatsApp\./);
+  assert.match(await service.processarMensagem('5511999999999', 'oi'), /^Oi, Anna! 👋/);
+});
+
+test('asking how it works after the offer gets an explanation, and a new hello gets a hello back', async () => {
+  const { service } = createService({ configOverrides: { features: { friends: true } }, userService: createSignupUserService() });
+
+  await service.processarMensagem('5511999999999', 'oi');
+
+  for (const text of ['como funciona?', 'o que você faz?', 'ajuda', 'e aí mano, como isso funciona?']) {
+    const reply = await service.processarMensagem('5511999999999', text);
+
+    assert.match(reply, /^É simples: você me conta o que gastou, do seu jeito, e eu anoto\. 😉\n/, text);
+    assert.match(reply, /adicionar amigos que também têm conta/, text);
+    assert.match(reply, /só falta criar a sua conta, que fica ligada a este número\. Crio agora\? Responda \*sim\* 🙂$/, text);
+  }
+
+  assert.equal(await service.processarMensagem('5511999999999', 'oi'), 'Oi! 😊 Para eu te ajudar, só falta criar a sua conta. Crio agora? Responda *sim* 🙂');
+  // A pergunta não atrapalha o cadastro: o "sim" continua valendo.
+  assert.equal(await service.processarMensagem('5511999999999', 'sim'), 'Boa! 🙌 Como posso te chamar?');
+});
+
+test('saying no to the account offer is respected and the offer comes back only when asked', async () => {
+  const { service } = createService({ userService: createSignupUserService() });
+
+  await service.processarMensagem('5511999999999', 'oi');
+
+  assert.equal(await service.processarMensagem('5511999999999', 'agora não'), 'Sem problema! 😉 Quando quiser, é só mandar *criar conta*.');
+  assert.equal(await service.processarMensagem('5511999999999', 'criar conta'), 'Boa! 🙌 Como posso te chamar?');
+});
+
+test('a request sent before the account exists is answered right after the signup', async () => {
+  const { firebase, service } = createService({ useRealUserService: true });
+  const offer = await service.processarMensagem('5511999999999', 'gastei 30 no mercado');
+
+  assert.match(offer, /Assim que ela existir, eu já cuido do que você me mandou\./);
+  await service.processarMensagem('5511999999999', 'sim');
+
+  const created = await service.processarMensagem('5511999999999', 'Anna');
+
+  assert.match(created, /^Prontinho, Anna!/);
+  assert.match(created, /E sobre o que você me mandou antes \(_gastei 30 no mercado_\):\n\n✅ Anotei: \*mercado\* — R\$ 30,00 \(Alimentação\)/);
+  assert.equal(Object.values(firebase.getValue(`grupos/SALVAMONEY/usuarios/482913/gastos/${currentMonthKey()}`)).length, 1);
+});
+
+test('criar codigo without name explains that the account is the WhatsApp number', async () => {
   const { service } = createService();
   const resposta = await service.processarMensagem('5511999999999', 'criar codigo');
 
-  assert.equal(resposta, 'Agora o SalvaMoney usa apenas sua tag de 6 dígitos. Use: criar conta SeuNome ou entrar 123456.');
+  assert.equal(resposta, 'Aqui a sua conta é o seu número de WhatsApp, sem código nem senha. Envie *entrar* para acessar ou *criar conta* para começar.');
 });
 
-test('entrar with legacy name and group returns tag-only instructions', async () => {
+test('entrar with legacy name and group explains that the account is the WhatsApp number', async () => {
   const { savedSessions, service } = createService({
     seed: expenseSeed(),
   });
   const resposta = await service.processarMensagem('5511999999999', 'entrar Ana SALVAMONEY');
 
-  assert.equal(resposta, 'Agora o SalvaMoney usa apenas sua tag de 6 dígitos. Use: criar conta SeuNome ou entrar 123456.');
+  assert.equal(resposta, 'Aqui a sua conta é o seu número de WhatsApp, sem código nem senha. Envie *entrar* para acessar ou *criar conta* para começar.');
   assert.deepEqual(savedSessions, []);
 });
 
-test('trocar conta returns tag-only instructions', async () => {
+test('trocar conta explains that the account is the WhatsApp number', async () => {
   const { savedSessions, service } = createService({
     seed: expenseSeed(),
     session: { group: 'SALVAMONEY', user: 'Carlos' },
   });
   const resposta = await service.processarMensagem('5511999999999', 'trocar conta Ana SALVAMONEY');
 
-  assert.equal(resposta, 'Agora o SalvaMoney usa apenas sua tag de 6 dígitos. Use: criar conta SeuNome ou entrar 123456.');
+  assert.equal(resposta, 'Aqui a sua conta é o seu número de WhatsApp, sem código nem senha. Envie *entrar* para acessar ou *criar conta* para começar.');
   assert.deepEqual(savedSessions, []);
 });
 
@@ -705,7 +764,8 @@ test('entrar 123456 links the phone to the access tag', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'entrar 482913');
 
-  assert.match(resposta, /Pronto/);
+  // A conta deste número entra sozinha; o código de antes só confirma.
+  assert.equal(resposta, 'Você já está na sua conta, Anna. 🙂 É só me chamar por aqui.');
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
     data: {
@@ -725,7 +785,7 @@ test('entrar blocks a phone that does not own the access tag', async () => {
   });
   const resposta = await service.processarMensagem('5511777777777', 'entrar 482913');
 
-  assert.equal(resposta, 'Essa tag pertence a outro WhatsApp. Use o WhatsApp original ou crie uma nova conta.');
+  assert.equal(resposta, 'Esse código é de uma conta ligada a outro número de WhatsApp, e cada conta vale para um número só. Para usar este número, envie *entrar* (se já tem conta nele) ou *criar conta*.');
   assert.deepEqual(savedSessions, []);
 });
 
@@ -747,7 +807,7 @@ test('entrar blocks a tag without an owner phone', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'entrar 482913');
 
-  assert.equal(resposta, 'Não consegui confirmar o WhatsApp desta tag. Crie uma nova conta ou fale com o suporte.');
+  assert.equal(resposta, 'Não consegui confirmar de qual WhatsApp é essa conta. Para usar este número, envie *criar conta*.');
   assert.deepEqual(savedSessions, []);
 });
 
@@ -774,7 +834,7 @@ test('entrar accepts the owner phone from the shareTags index for a legacy profi
   });
   const resposta = await service.processarMensagem('5511999999999', 'entrar 482913');
 
-  assert.match(resposta, /Pronto/);
+  assert.equal(resposta, 'Que bom ter você de volta, Carlos! ✅ Pode me contar um gasto ou perguntar o que quiser.');
   assert.equal(savedSessions[0].phone, '5511999999999');
   assert.equal(savedSessions[0].data.user, '482913');
 });
@@ -783,7 +843,7 @@ test('entrar with missing tag asks to create an account', async () => {
   const { savedSessions, service } = createService();
   const resposta = await service.processarMensagem('5511999999999', 'entrar 999999');
 
-  assert.equal(resposta, 'Tag não encontrada. Crie sua conta pelo WhatsApp usando: criar conta SeuNome');
+  assert.equal(resposta, 'Não encontrei conta com esse código. Aqui no WhatsApp você nem precisa dele: envie *entrar* para acessar a conta deste número ou *criar conta* para começar.');
   assert.deepEqual(savedSessions, []);
 });
 
@@ -798,10 +858,9 @@ test('criar conta preserves existing financial children on the SALVAMONEY tag no
 
   const resposta = await service.processarMensagem('5511999999999', 'criar conta Carlos');
 
-  assert.match(resposta, /Você já possui uma conta/);
+  assert.match(resposta, /^Você já tem conta por aqui, Carlos\. 🙂 Ela está ligada a este WhatsApp/);
   assertProtectedFinancialData(firebase);
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/createdAt'), '2026-01-01T00:00:00.000Z');
-  assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/updatedAt'), '2026-05-25T12:00:00.000Z');
   assert.equal(firebase.sets.some((write) => write.path === 'grupos/SALVAMONEY/usuarios/482913'), false);
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
@@ -823,7 +882,7 @@ test('entrar 482913 only saves the session and preserves existing financial chil
 
   const resposta = await service.processarMensagem('5511999999999', 'entrar 482913');
 
-  assert.match(resposta, /Pronto/);
+  assert.equal(resposta, 'Você já está na sua conta, Carlos. 🙂 É só me chamar por aqui.');
   assertProtectedFinancialData(firebase);
   assert.deepEqual(firebase.updates, []);
   assert.deepEqual(firebase.sets, []);
@@ -844,10 +903,7 @@ test('criar conta starts the WhatsApp signup flow', async () => {
   const { savedSessions, service } = createService({ userService });
   const resposta = await service.processarMensagem('5511999999999', 'criar conta');
 
-  assert.equal(resposta, [
-    'Vamos criar sua conta no SalvaMoney.',
-    'Qual é o seu nome?',
-  ].join('\n'));
+  assert.equal(resposta, 'Boa! 🙌 Como posso te chamar?');
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
     data: {
@@ -867,14 +923,12 @@ test('signup flow creates the user after receiving the name', async () => {
   const resposta = await service.processarMensagem('5511999999999', 'Anna');
 
   assert.equal(resposta, [
-    'Conta criada, Anna!',
+    'Prontinho, Anna! 🎉 Sua conta está criada e ligada a este WhatsApp.',
+    'Não tem senha nem código para decorar: é só me chamar por aqui.',
+    'Para entrar no site, use o código *482913*.',
     '',
-    'Sua tag de acesso é: 482913',
-    '',
-    'Use essa tag para entrar no site e no WhatsApp.',
-    '',
-    'Para começar, me conte quanto você ganha: *recebo 3000 todo dia 5*.',
-    'Com isso eu digo quanto é bom guardar e quanto ainda dá para gastar.',
+    'Para começar bem, me conte quanto você ganha e em que dia cai: _recebo 3000 todo dia 5_',
+    'Com isso eu digo quanto dá para gastar e quanto é bom guardar.',
   ].join('\n'));
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
@@ -950,26 +1004,31 @@ test('signup flow creates the user when confirmation is accepted', async () => {
   const resposta = await service.processarMensagem('5511999999999', '1');
 
   assert.equal(resposta, [
-    'Conta criada, Anna!',
+    'Prontinho, Anna! 🎉 Sua conta está criada e ligada a este WhatsApp.',
+    'Não tem senha nem código para decorar: é só me chamar por aqui.',
+    'Para entrar no site, use o código *482913*.',
     '',
-    'Sua tag de acesso é: 482913',
-    '',
-    'Use essa tag para entrar no site e no WhatsApp.',
-    '',
-    'Para começar, me conte quanto você ganha: *recebo 3000 todo dia 5*.',
-    'Com isso eu digo quanto é bom guardar e quanto ainda dá para gastar.',
+    'Para começar bem, me conte quanto você ganha e em que dia cai: _recebo 3000 todo dia 5_',
+    'Com isso eu digo quanto dá para gastar e quanto é bom guardar.',
   ].join('\n'));
-  assert.deepEqual(userService.calls, [{
+  assert.deepEqual(userService.calls.at(-1), {
     method: 'getOrCreateUserByPhone',
     phone: '5511999999999',
     data: {
       name: 'Anna',
       email: 'anna@email.com',
     },
-  }]);
+  });
+  // A conta nasce já aberta neste número: a pessoa não precisa "entrar" depois de criar.
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
-    data: null,
+    data: {
+      group: 'SALVAMONEY',
+      user: '482913',
+      name: 'Anna',
+      tag: '482913',
+      updatedAt: todayIso(),
+    },
   }]);
 });
 
@@ -987,7 +1046,7 @@ test('signup cancellation clears only temporary signup fields', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'cancelar');
 
-  assert.equal(resposta, 'Cadastro cancelado. Quando quiser, envie "criar conta" novamente.');
+  assert.equal(resposta, 'Tudo bem, deixei o cadastro para depois. Quando quiser, é só enviar *criar conta*.');
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
     data: {
@@ -1043,19 +1102,23 @@ test('sair da conta logs out from the current session and preserves persisted re
   const resposta = await service.processarMensagem('5511999999999', 'sair da conta');
 
   assert.equal(resposta, [
-    'Você saiu da sua conta atual.',
+    'Você saiu da sua conta.',
+    'Seu cadastro e seus gastos continuam guardados.',
     '',
-    'Seu cadastro, sua tag e seus gastos foram preservados.',
-    '',
-    'Para entrar novamente, envie:',
-    'entrar 123456',
+    'Para voltar, é só enviar *entrar*.',
   ].join('\n'));
+  // A marca de saída impede que o número entre sozinho na mensagem seguinte.
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
     data: {
       lastSeen: '2026-05-25',
+      saiu: true,
     },
   }]);
+  assert.equal(await service.processarMensagem('5511999999999', 'gastei 20 no uber'), 'Você saiu da sua conta. Para voltar, é só mandar *entrar* 🙂');
+  assert.equal(await service.processarMensagem('5511999999999', 'entrar'), 'Que bom ter você de volta, Anna! ✅ Pode me contar um gasto ou perguntar o que quiser.');
+  assert.equal(savedSessions.at(-1).data.user, '482913');
+  assert.equal(savedSessions.at(-1).data.saiu, undefined);
   assert.deepEqual(firebase.removals, []);
   assert.deepEqual(firebase.getValue('users/5511999999999'), {
     phone: '5511999999999',
@@ -1087,7 +1150,7 @@ test('signup correction restarts from the name step', async () => {
 
   assert.equal(resposta, [
     'Tudo bem. Vamos começar de novo.',
-    'Qual é o seu nome?',
+    'Como posso te chamar?',
   ].join('\n'));
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
@@ -1111,9 +1174,10 @@ test('criar conta for an existing user does not create a new shareTag', async ()
   const { savedSessions, service } = createService({ userService });
   const resposta = await service.processarMensagem('5511999999999', 'criar conta');
 
-  assert.match(resposta, /Você já possui uma conta no SalvaMoney/);
-  assert.match(resposta, /Nome: Anna/);
-  assert.match(resposta, /Sua tag de acesso é: 482913/);
+  assert.equal(resposta, [
+    'Você já tem conta por aqui, Anna. 🙂 Ela está ligada a este WhatsApp, então é só usar.',
+    'Para entrar no site, use o código *482913*.',
+  ].join('\n'));
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
     data: {
@@ -1142,7 +1206,7 @@ test('minha tag returns the existing public shareTag', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'minha tag');
 
-  assert.equal(resposta, 'Sua tag de acesso é: 482913');
+  assert.equal(resposta, 'Seu código de acesso é: 482913\nEle serve para entrar no site. Aqui no WhatsApp, a sua conta é este número.');
   assert.equal(firebase.pushes.length, 0);
 });
 
@@ -1155,10 +1219,9 @@ test('minha tag updates an old session to SALVAMONEY tag without overwriting fin
 
   const resposta = await service.processarMensagem('5511999999999', 'minha tag');
 
-  assert.equal(resposta, 'Sua tag de acesso é: 482913');
+  assert.equal(resposta, 'Seu código de acesso é: 482913\nEle serve para entrar no site. Aqui no WhatsApp, a sua conta é este número.');
   assertProtectedFinancialData(firebase);
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/createdAt'), '2026-01-01T00:00:00.000Z');
-  assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/updatedAt'), '2026-05-25T12:00:00.000Z');
   assert.equal(firebase.sets.some((write) => write.path === 'grupos/SALVAMONEY/usuarios/482913'), false);
   assert.deepEqual(savedSessions, [{
     phone: '5511999999999',
@@ -1190,12 +1253,13 @@ test('natural minha tag phrases return users phone shareTag and never session us
   for (const phrase of MINHA_TAG_PHRASES) {
     const resposta = await service.processarMensagem('5511999999999', phrase);
 
-    assert.equal(resposta, 'Sua tag de acesso é: 482913', phrase);
+    assert.equal(resposta, 'Seu código de acesso é: 482913\nEle serve para entrar no site. Aqui no WhatsApp, a sua conta é este número.', phrase);
     assert.doesNotMatch(resposta, /carlos/i, phrase);
   }
 
   assert.equal(firebase.pushes.length, 0);
-  assert.equal(userService.calls.filter((call) => call.method === 'getUserByPhone').length, MINHA_TAG_PHRASES.length);
+  // Uma leitura a mais: a da primeira mensagem, que entra sozinha na conta do número.
+  assert.equal(userService.calls.filter((call) => call.method === 'getUserByPhone').length, MINHA_TAG_PHRASES.length + 1);
 });
 
 test('minha tag without user asks to create an account', async () => {
@@ -1206,18 +1270,12 @@ test('minha tag without user asks to create an account', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'minha tag');
 
-  assert.equal(resposta, [
-    'Você ainda não criou sua conta no SalvaMoney.',
-    '',
-    'Para criar, envie:',
-    'criar conta',
-  ].join('\n'));
-  assert.deepEqual(userService.calls, [{
-    method: 'getUserByPhone',
-    phone: '5511999999999',
-  }]);
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
+  assert.equal(userService.calls.every((call) => call.method === 'getUserByPhone'), true);
   assert.equal(firebase.pushes.length, 0);
-  assert.deepEqual(savedSessions, []);
+  assert.equal(savedSessions.length, 1);
+  assert.equal(savedSessions[0].data.signupStep, 'signup_offer');
+  assert.equal(savedSessions[0].data.user, undefined);
 });
 
 test('natural minha tag phrase without user asks to create an account', async () => {
@@ -1229,19 +1287,12 @@ test('natural minha tag phrase without user asks to create an account', async ()
   });
   const resposta = await service.processarMensagem('5511999999999', 'qual minha tag');
 
-  assert.equal(resposta, [
-    'Você ainda não criou sua conta no SalvaMoney.',
-    '',
-    'Para criar, envie:',
-    'criar conta',
-  ].join('\n'));
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assert.doesNotMatch(resposta, /carlos/i);
-  assert.deepEqual(userService.calls, [{
-    method: 'getUserByPhone',
-    phone: '5511999999999',
-  }]);
+  assert.equal(userService.calls.every((call) => call.method === 'getUserByPhone'), true);
   assert.equal(firebase.pushes.length, 0);
-  assert.deepEqual(savedSessions, []);
+  assert.equal(savedSessions.length, 1);
+  assert.equal(savedSessions[0].data.signupStep, 'signup_offer');
 });
 
 test('meu perfil returns the existing user profile', async () => {
@@ -1264,19 +1315,16 @@ test('meu perfil returns the existing user profile', async () => {
     'Seu perfil no SalvaMoney:',
     '',
     'Nome: Anna',
+    'WhatsApp: (11) 99999-9999',
     'E-mail: anna@email.com',
-    'Tag: 482913',
+    'Código para o site: 482913',
+    '',
+    'Sua conta é este número de WhatsApp.',
   ].join('\n'));
+  // Só lê: quem já está na conta não é regravado a cada consulta.
   assert.deepEqual(userService.calls, [{
     method: 'getUserByPhone',
     phone: '5511999999999',
-  }, {
-    method: 'getOrCreateUserByPhone',
-    phone: '5511999999999',
-    data: {
-      email: 'anna@email.com',
-      name: 'Anna',
-    },
   }]);
   assert.equal(firebase.pushes.length, 0);
 });
@@ -1289,18 +1337,12 @@ test('meu perfil without user asks to create an account', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'meu perfil');
 
-  assert.equal(resposta, [
-    'Você ainda não criou sua conta no SalvaMoney.',
-    '',
-    'Para criar, envie:',
-    'criar conta',
-  ].join('\n'));
-  assert.deepEqual(userService.calls, [{
-    method: 'getUserByPhone',
-    phone: '5511999999999',
-  }]);
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
+  assert.equal(userService.calls.every((call) => call.method === 'getUserByPhone'), true);
   assert.equal(firebase.pushes.length, 0);
-  assert.deepEqual(savedSessions, []);
+  assert.equal(savedSessions.length, 1);
+  assert.equal(savedSessions[0].data.signupStep, 'signup_offer');
+  assert.equal(savedSessions[0].data.user, undefined);
 });
 
 test('profile lookup commands do not register expenses', async () => {
@@ -1344,7 +1386,7 @@ test('buscar tag returns a public user match without exposing phone or email', a
     'Encontrei:',
     '',
     'Nome: Anna',
-    'Tag: 482913',
+    'Código: 482913',
   ].join('\n'));
   assert.deepEqual(userService.calls, [{
     method: 'getUserByShareTag',
@@ -1365,7 +1407,7 @@ test('buscar tag returns not found when shareTag does not exist', async () => {
   const resposta = await service.processarMensagem('5511888888888', 'buscar tag 999999');
 
   assert.equal(resposta, [
-    'Não encontrei ninguém com essa tag.',
+    'Não encontrei ninguém com esse código.',
     '',
     'Confira se digitou corretamente.',
   ].join('\n'));
@@ -1386,7 +1428,7 @@ test('buscar tag without shareTag asks for the tag', async () => {
   const resposta = await service.processarMensagem('5511888888888', 'buscar tag');
 
   assert.equal(resposta, [
-    'Envie a tag que deseja buscar.',
+    'Envie o código que deseja buscar.',
     '',
     'Exemplo:',
     'buscar tag 123456',
@@ -1456,7 +1498,8 @@ test('signup flow keeps normal expense parsing inactive while waiting for user d
   });
   const resposta = await service.processarMensagem('5511999999999', '35 uber');
 
-  assert.match(resposta, /Conta criada, 35 uber!/);
+  // "35 uber" não é nome de ninguém: o cadastro pergunta de novo e nada vira gasto.
+  assert.match(resposta, /^Não peguei o seu nome\./);
   assert.equal(firebase.pushes.length, 0);
 });
 
@@ -1468,7 +1511,7 @@ test('normal text expense still works when signup is not active', async () => {
   const resposta = await service.processarMensagem('5511999999999', '35 uber');
 
   assert.match(resposta, /uber/);
-  assert.match(resposta, /registrado/);
+  assert.match(resposta, /✅ (?:Anot|Pronto, anot)/);
   assert.equal(firebase.pushes.length, 1);
   assert.match(firebase.pushes[0].path, /grupos\/SALVAMONEY\/usuarios\/482913\/gastos\//);
   assert.equal(firebase.pushes[0].value.origem, 'texto');
@@ -1505,7 +1548,7 @@ test('normal text expense still works when signup is not active', async () => {
     });
     const resposta = await service.processarMensagem('5511999999999', message);
 
-    assert.match(resposta, /registrado/);
+    assert.match(resposta, /✅ (?:Anot|Pronto, anot)/);
     assert.equal(firebase.pushes.length, 1);
     assert.equal(firebase.pushes[0].value.desc, desc);
     assert.equal(firebase.pushes[0].value.cat, category);
@@ -1528,7 +1571,7 @@ test('AI category fallback classifies parsed expenses before using Outros', asyn
   });
   const resposta = await service.processarMensagem('5511999999999', 'paguei mentoria tecnica 55');
 
-  assert.match(resposta, /registrado/);
+  assert.match(resposta, /✅ (?:Anot|Pronto, anot)/);
   assert.equal(firebase.pushes.length, 1);
   assert.equal(firebase.pushes[0].value.desc, 'mentoria tecnica');
   assert.equal(firebase.pushes[0].value.cat, 'Educação');
@@ -1552,7 +1595,7 @@ test('user can add a custom category and use it in future expenses', async () =>
     palavras: ['pets', 'racao', 'veterinario', 'petshop'],
     createdAt: firebase.getValue('grupos/SALVAMONEY/usuarios/482913/categorias/pets/createdAt'),
   });
-  assert.match(resposta, /registrado/);
+  assert.match(resposta, /✅ (?:Anot|Pronto, anot)/);
   assert.equal(firebase.pushes[0].value.desc, 'ração');
   assert.equal(firebase.pushes[0].value.cat, 'Pets');
 });
@@ -1570,8 +1613,7 @@ test('recebo 3000 por mes saves monthly income in the financial profile', async 
   const resposta = await service.processarMensagem('5511999999999', 'recebo 3000 por mês');
 
   assert.ok(resposta.startsWith([
-    'Perfil atualizado ✅',
-    'Renda mensal: R$ 3.000,00',
+    'Anotado ✅ Sua renda é de *R$ 3.000,00* por mês.',
     '',
     '💰 Com R$ 3.000 por mês:',
   ].join('\n')));
@@ -1590,10 +1632,7 @@ test('recebo dia 5 saves the receiving day without requiring income', async () =
   });
   const resposta = await service.processarMensagem('5511999999999', 'recebo dia 5');
 
-  assert.equal(resposta, [
-    'Perfil atualizado ✅',
-    'Dia de recebimento: 5',
-  ].join('\n'));
+  assert.equal(resposta, 'Anotado ✅ Seu dinheiro cai todo dia 5.');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro/diaRecebimento'), 5);
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro/rendaMensal'), undefined);
 });
@@ -1605,10 +1644,7 @@ test('cartao vence todo dia 12 saves the card due day', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'meu cartão vence dia 12');
 
-  assert.equal(resposta, [
-    'Perfil atualizado ✅',
-    'Vencimento do cartão: dia 12',
-  ].join('\n'));
+  assert.equal(resposta, 'Anotado ✅ Seu cartão vence todo dia 12.');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro/vencimentoCartao'), 12);
 });
 
@@ -1619,10 +1655,7 @@ test('definir orcamento 2000 saves the monthly budget', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'definir orçamento 2000');
 
-  assert.equal(resposta, [
-    'Perfil atualizado ✅',
-    'Orçamento mensal: R$ 2.000,00',
-  ].join('\n'));
+  assert.equal(resposta, 'Anotado ✅ Seu orçamento é de *R$ 2.000,00* por mês.');
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/perfilFinanceiro/orcamentoMensal'), 2000);
   assert.equal(firebase.pushes.length, 0);
 });
@@ -1667,11 +1700,7 @@ test('financial profile update does not overwrite existing financial children', 
   });
   const resposta = await service.processarMensagem('5511999999999', 'recebo 3000 todo dia 5');
 
-  assert.ok(resposta.startsWith([
-    'Perfil atualizado ✅',
-    'Renda mensal: R$ 3.000,00',
-    'Dia de recebimento: 5',
-  ].join('\n')));
+  assert.ok(resposta.startsWith('Anotado ✅ Você recebe *R$ 3.000,00* por mês, todo dia 5.\n'));
   assertProtectedFinancialData(firebase);
   assert.equal(firebase.sets.some((write) => write.path === 'grupos/SALVAMONEY/usuarios/482913'), false);
   assert.deepEqual(changedPaths(firebase), [
@@ -1686,7 +1715,7 @@ test('financial profile command without a valid tag session asks to enter', asyn
   });
   const resposta = await service.processarMensagem('5511999999999', 'recebo 3000 por mês');
 
-  assert.equal(resposta, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assert.equal(firebase.pushes.length, 0);
   assert.deepEqual(firebase.updates, []);
 });
@@ -1698,7 +1727,7 @@ test('monthly summary command without a valid tag session asks to enter', async 
   });
   const resposta = await service.processarMensagem('5511999999999', 'resumo mensal');
 
-  assert.equal(resposta, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assert.equal(firebase.pushes.length, 0);
   assert.deepEqual(firebase.sets, []);
   assert.deepEqual(firebase.updates, []);
@@ -2116,7 +2145,7 @@ test('financial advisor without a valid tag session asks to enter', async () => 
   });
   const resposta = await service.processarMensagem('5511999999999', 'onde posso economizar?');
 
-  assert.equal(resposta, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assertNoFirebaseWrites(firebase);
 });
 
@@ -2329,7 +2358,7 @@ test('financial advisor does not capture normal expense commands', async () => {
   const resposta = await service.processarMensagem('5511999999999', 'gastei 20 no mercado');
 
   assert.equal(called, false);
-  assert.match(resposta, /registrado/i);
+  assert.match(resposta, /✅ (?:Anot|Pronto, anot)/i);
   assert.equal(firebase.pushes.length, 1);
 });
 
@@ -2513,7 +2542,7 @@ test('intent router does not steal normal expense commands', async () => {
   const resposta = await service.processarMensagem('5511999999999', 'gastei 20 no mercado');
 
   assert.equal(called, false);
-  assert.match(resposta, /registrado/i);
+  assert.match(resposta, /✅ (?:Anot|Pronto, anot)/i);
   assert.equal(firebase.pushes.length, 1);
 });
 
@@ -2598,7 +2627,7 @@ test('savings goal without a valid tag session asks to enter', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'minha meta');
 
-  assert.equal(resposta, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assertNoFirebaseWrites(firebase);
 });
 
@@ -2805,7 +2834,7 @@ test('weekly planner without a valid tag session asks to enter', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'plano da semana');
 
-  assert.equal(resposta, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assertNoFirebaseWrites(firebase);
 });
 
@@ -2856,7 +2885,7 @@ test('weekly report without a valid tag session asks to enter', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'relatório da semana');
 
-  assert.equal(resposta, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assertNoFirebaseWrites(firebase);
 });
 
@@ -2906,7 +2935,7 @@ test('weekly report automatic preference requires a valid tag session', async ()
   });
   const resposta = await service.processarMensagem('5511999999999', 'ativar relatório semanal');
 
-  assert.equal(resposta, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assertNoFirebaseWrites(firebase);
 });
 
@@ -2948,7 +2977,7 @@ test('expense query without a valid tag session asks to enter', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'quanto gastei com mercado esse mês?');
 
-  assert.equal(resposta, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assertNoFirebaseWrites(firebase);
 });
 
@@ -2979,7 +3008,7 @@ test('expense query for mercado in current month sums matching food category exp
   const resposta = await service.processarMensagem('5511999999999', 'quanto gastei com mercado esse mês?');
 
   assert.match(resposta, /Você gastou R\$ 200,50 com mercado\/alimentação neste mês\./);
-  assert.match(resposta, /Registros encontrados: 2/);
+  assert.match(resposta, /\n\nForam 2 gastos:\n1\. /);
   assert.match(resposta, /1\. Mercado Guanabara - R\$ 120,00 - \d{2}\/\d{2}/);
   assert.match(resposta, /2\. Delivery - R\$ 80,50 - \d{2}\/\d{2}/);
   assert.doesNotMatch(resposta, /Uber/);
@@ -3020,7 +3049,7 @@ test('expense query for transport in previous month reads only previous month ex
   const resposta = await service.processarMensagem('5511999999999', 'quanto gastei com transporte mês passado?');
 
   assert.match(resposta, /Você gastou R\$ 75,00 com Transporte no mês passado\./);
-  assert.match(resposta, /Registros encontrados: 2/);
+  assert.match(resposta, /\n\nForam 2 gastos:\n1\. /);
   assert.match(resposta, /Uber/);
   assert.match(resposta, /Ônibus/);
   assert.doesNotMatch(resposta, /Uber atual/);
@@ -3054,7 +3083,7 @@ test('expense query for today filters by current date', async () => {
   const resposta = await service.processarMensagem('5511999999999', 'quanto gastei hoje?');
 
   assert.match(resposta, /Você gastou R\$ 50,00 hoje\./);
-  assert.match(resposta, /Registros encontrados: 2/);
+  assert.match(resposta, /\n\nForam 2 gastos:\n1\. /);
   assert.doesNotMatch(resposta, /Cinema ontem/);
   assertNoFirebaseWrites(firebase);
 });
@@ -3214,7 +3243,7 @@ test('alert command without a valid tag session asks to enter', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'alerta de 300 para alimentação');
 
-  assert.equal(resposta, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assertNoFirebaseWrites(firebase);
 });
 
@@ -3380,7 +3409,7 @@ test('inactive category alert does not fire after a new expense', async () => {
   const resposta = await service.processarMensagem('5511999999999', 'mercado 20');
 
   assert.match(resposta, /mercado/);
-  assert.match(resposta, /registrado/);
+  assert.match(resposta, /✅ (?:Anot|Pronto, anot)/);
   assert.doesNotMatch(resposta, /Alerta financeiro/);
   assert.equal(firebase.pushes.length, 1);
   assert.match(firebase.pushes[0].path, /grupos\/SALVAMONEY\/usuarios\/482913\/gastos\//);
@@ -3413,7 +3442,7 @@ test('category alert fires after a new expense pushes the category over the limi
   const resposta = await service.processarMensagem('5511999999999', 'mercado 20');
 
   assert.match(resposta, /mercado/);
-  assert.match(resposta, /registrado/);
+  assert.match(resposta, /✅ (?:Anot|Pronto, anot)/);
   assert.match(resposta, /Alerta financeiro ⚠️/);
   assert.match(resposta, /Você passou de R\$ 100,00 em Alimentação neste mês\./);
   assert.match(resposta, /Total atual: R\$ 110,00\./);
@@ -3450,7 +3479,7 @@ test('monthly alert fires after a new expense pushes the month over the limit', 
   const resposta = await service.processarMensagem('5511999999999', 'uber 20');
 
   assert.match(resposta, /uber/);
-  assert.match(resposta, /registrado/);
+  assert.match(resposta, /✅ (?:Anot|Pronto, anot)/);
   assert.match(resposta, /Seus gastos do mês passaram de R\$ 100,00\./);
   assert.match(resposta, /Total atual: R\$ 110,00\./);
   assert.equal(firebase.getValue('grupos/SALVAMONEY/usuarios/482913/alertas/mensal/ultimoDisparoMes'), currentMonthKey());
@@ -3535,7 +3564,7 @@ test('charge command without a valid tag session asks to enter', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'cobrar 80 de 123456');
 
-  assert.equal(resposta, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assertNoFirebaseWrites(firebase);
 });
 
@@ -3546,7 +3575,7 @@ test('syncing charges without a valid tag session asks to enter', async () => {
   });
   const resposta = await service.processarMensagem('5511888888888', 'sincronizar cobranças');
 
-  assert.equal(resposta, 'Entre com sua tag de 6 dígitos usando: entrar 123456');
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assertNoFirebaseWrites(firebase);
 });
 
@@ -4020,7 +4049,7 @@ test('charge creation rejects an unknown destination tag', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'cobrar 80 de 999999');
 
-  assert.equal(resposta, 'Não encontrei essa tag. Confira a tag de 6 dígitos da pessoa.');
+  assert.equal(resposta, 'Não encontrei ninguém com esse código. Para cobrar de um amigo, use o nome: *cobrar 80 do Carlos*');
   assertNoFirebaseWrites(firebase);
 });
 
@@ -4031,7 +4060,7 @@ test('charge creation rejects charging the own tag', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'cobrar 80 de 482913');
 
-  assert.equal(resposta, 'Você não pode cobrar sua própria tag.');
+  assert.equal(resposta, 'Esse código é o seu. 🙂 Não dá para cobrar de você mesmo.');
   assertNoFirebaseWrites(firebase);
 });
 
@@ -4755,8 +4784,8 @@ test('normal text expense asks to link an account after sair da conta', async ()
   const logout = await service.processarMensagem('5511999999999', 'sair da conta');
   const resposta = await service.processarMensagem('5511999999999', '35 uber');
 
-  assert.match(logout, /Você saiu da sua conta atual/);
-  assert.match(resposta, /crie sua conta pelo WhatsApp/);
+  assert.match(logout, /^Você saiu da sua conta\./);
+  assert.equal(resposta, 'Você saiu da sua conta. Para voltar, é só mandar *entrar* 🙂');
   assert.equal(firebase.pushes.length, 0);
 });
 
@@ -4794,10 +4823,9 @@ test('resumo summarizes the current month session expenses', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'resumo');
 
-  assert.match(resposta, /Resumo de/);
-  assert.match(resposta, /Gastos pagos: R\$ 55,00/);
-  assert.match(resposta, /Cobranças pendentes: R\$ 0,00/);
-  assert.match(resposta, /Total comprometido: R\$ 55,00/);
+  assert.match(resposta, /^📊 \*Resumo de \p{L}+\*\n\n💸 \*Gastos pagos: R\$ 55,00\*\n\n📂/u);
+  // Sem cobrança pendente, essas linhas não dizem nada. E o código interno da conta não aparece.
+  assert.doesNotMatch(resposta, /Cobranças pendentes|Total comprometido|482913|Grupo:/);
   assert.doesNotMatch(resposta, /novo caminho/);
 });
 
@@ -5026,7 +5054,7 @@ test('fixed expense commands require a linked session', async () => {
   });
   const resposta = await service.processarMensagem('5511999999999', 'fixo aluguel 1800 dia 10');
 
-  assert.match(resposta, /crie sua conta pelo WhatsApp/);
+  assert.match(resposta, /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
   assert.deepEqual(firebase.pushes, []);
 });
 
@@ -5734,7 +5762,7 @@ test('audio transcription reuses the current text expense flow', async () => {
   });
 
   assert.match(resposta, /uber/);
-  assert.match(resposta, /registrado/);
+  assert.match(resposta, /✅ (?:Anot|Pronto, anot)/);
   assert.equal(firebase.pushes.length, 1);
   assert.equal(firebase.pushes[0].value.origem, 'texto');
 });
@@ -5760,7 +5788,7 @@ test('image analysis registers the extracted expense through the current image f
   });
 
   assert.match(resposta, /mercado/);
-  assert.match(resposta, /registrado/);
+  assert.match(resposta, /✅ (?:Anot|Pronto, anot)/);
   assert.equal(firebase.pushes.length, 1);
   assert.equal(firebase.pushes[0].value.origem, 'imagem');
 });
@@ -5785,7 +5813,7 @@ test('AI action can register an expense when the simple parser has no expense', 
   const resposta = await service.processarMensagem('5511999999999', 'lá se foram 80 do curso');
 
   assert.match(resposta, /curso/);
-  assert.match(resposta, /registrado/);
+  assert.match(resposta, /✅ (?:Anot|Pronto, anot)/);
   assert.equal(firebase.pushes.length, 1);
   assert.equal(firebase.pushes[0].value.origem, 'ia');
 });
@@ -5828,7 +5856,7 @@ test('agenda de parcelas soma centavos por mês e só os registros do titular', 
 
 test('agenda de parcelas exige sessão e avisa sobre falha sem inventar saldo', async () => {
   const noSession = createService();
-  assert.match(await noSession.service.processarMensagem('5511999999999', 'parcelas futuras'), /Entre com sua tag/);
+  assert.match(await noSession.service.processarMensagem('5511999999999', 'parcelas futuras'), /Parece que você ainda não tem conta por aqui\. Quer criar a sua\?/);
 
   const failure = createService({
     session: { group: 'SALVAMONEY', user: '482913' },

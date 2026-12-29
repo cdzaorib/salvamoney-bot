@@ -15,6 +15,7 @@ const { MESES } = require('./date-utils');
 const { MONEY_TEXT, formatDateBr } = require('./finance-utils');
 const { takeDate } = require('./relative-date');
 const { normalizeText } = require('./text-utils');
+const { currentStyle, expenseSaved } = require('./voice');
 
 const JUST_SAVED_MS = 3 * 24 * 60 * 60 * 1000;
 const MEANS_LATEST = /\b(?:ultim[oa]|desfaz(?:er)?|cancelar|errado|duplicado|repetido|duas vezes|ja tinha)\b/;
@@ -442,13 +443,15 @@ function createExpenseService({
       .slice(0, 5)
       .map((expense, index) => `  ${index + 1}. ${expense.desc || 'Cobrança'} — ${formatMoney(expense.value)}`)
       .join('\n');
+    // Sem cobrança pendente, o total do mês é só o que foi gasto: as outras duas linhas não dizem nada.
     const lines = [
       `📊 *Resumo de ${month}*`,
-      `👤 ${session.user} | Grupo: ${session.group}`,
       '',
       `💸 *Gastos pagos: ${formatMoney(paidTotal)}*`,
-      `⏳ *Cobranças pendentes: ${formatMoney(pendingTotal)}*`,
-      `📌 *Total comprometido: ${formatMoney(totalCommitted)}*`,
+      ...(pendingTotal > 0 ? [
+        `⏳ *Cobranças pendentes: ${formatMoney(pendingTotal)}*`,
+        `📌 *Total comprometido: ${formatMoney(totalCommitted)}*`,
+      ] : []),
     ];
 
     if (categories) {
@@ -466,10 +469,18 @@ function createExpenseService({
     lines.push(
       ...(seeMore ? ['', seeMore] : []),
       '',
-      'Para apagar: _apagar último_ ou _apagar [valor]_'
+      `Para apagar: _apagar último_${deleteExample(paidExpenses[0])}`
     );
 
     return lines.join('\n');
+  }
+
+  // O exemplo de como apagar usa um gasto da própria pessoa, não um modelo com colchetes.
+  function deleteExample(expense, { byName = false } = {}) {
+    const amount = Number(expense?.value) > 0 ? String(formatMoney(expense.value)).replace('R$ ', '').replace(/,00$/, '') : '';
+    const name = byName ? String(expense?.desc || '').trim().split(/\s+/)[0] : '';
+
+    return [amount ? ` ou _apagar ${amount}_` : '', name && amount ? ` ou _apagar ${name}_` : ''].join('').replace(/ ou (_apagar [^_]+_) ou /, ', $1 ou ');
   }
 
   async function montarListaGastos(session) {
@@ -484,16 +495,16 @@ function createExpenseService({
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
       .slice(0, 10)
       .map((expense, index) =>
-        `${index + 1}. ${expense.date || todayIso()} · ${expense.desc || 'Gasto'} · ${formatMoney(expense.value)} · ${expense.cat || 'Outros'}`
+        `${index + 1}. ${formatDateBr(expense.date || todayIso()).slice(0, 5)} · ${expense.desc || 'Gasto'} · ${formatMoney(expense.value)} · ${expense.cat || 'Outros'}`
       );
+    const [latest] = [...items].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 
     return [
       `🧾 *Últimos gastos de ${month}*`,
-      `👤 ${session.user} | Grupo: ${session.group}`,
       '',
       ...lines,
       '',
-      'Para apagar um deles: _apagar último_, _apagar [valor]_ ou _apagar [descricao]_.',
+      `Para apagar um deles: _apagar último_${deleteExample(latest, { byName: true })}`,
     ].join('\n');
   }
 
@@ -624,11 +635,15 @@ A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCas
       await onSaved(session, `gastos/${monthKey(date)}/${saved.key}`);
     }
 
-    return `✅ *${description}* registrado!
-💸 Valor: ${formatMoney(value)}${isToday ? '' : `\n📅 Data: ${formatDateBr(day)}`}${expense.conta === 'cartao' ? `\n💳 No cartão${expense.cartaoNome ? ` ${expense.cartaoNome}` : ''}` : ''}
-📂 Categoria: ${category}${category === 'Outros' ? '\nPara mudar, responda assim: _isso é lazer_' : ''}${moreLines}
-
-Se foi errado: _apagar último_`;
+    return expenseSaved(currentStyle(), {
+      card: expense.cartaoNome,
+      category,
+      date: isToday ? '' : day,
+      desc: description,
+      extra: seeMore,
+      isCard: expense.conta === 'cartao',
+      value,
+    });
   }
 
   // Guarda os gastos antes de apagar, para "desfazer" trazer de volta.

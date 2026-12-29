@@ -53,7 +53,7 @@ test('uma lista com o dia por vir não é anotada no mês passado', async () => 
 test('no começo do mês, uma compra do fim do mês passado é anotada na hora', async () => {
   const chat = start({}, new Date('2026-12-02T14:30:00Z'));
 
-  assert.match(await chat.say(ana, 'mercado 50 dia 30'), /registrado[^]*30\/11\/2026/);
+  assert.match(await chat.say(ana, 'mercado 50 dia 30'), /✅ (?:Anot|Pronto, anot)[^]*30\/11\/2026/);
   assert.match(await chat.say(ana, 'uber 20, padaria 15 dia 29'), /Anotei 2 gastos[^]*29\/11/);
   assert.match(await chat.say(ana, 'aluguel 900 dia 30'), /é para 30\/12\. Ainda não é gasto/, 'uma conta de todo mês ainda vai vencer');
   assert.equal(expenses(chat).length, 3);
@@ -99,7 +99,7 @@ test('uma frase longa que só parece gasto é confirmada antes', async () => {
   assert.match(await chat.say(ana, 'não'), /não anotei nada/);
   assert.equal(expenses(chat).length, 0);
   await chat.say(ana, 'o conserto que eu fiz no carro ontem, 380');
-  assert.match(await chat.say(ana, 'sim'), /registrado/);
+  assert.match(await chat.say(ana, 'sim'), /✅ (?:Anot|Pronto, anot)/);
   await chat.say(ana, 'presente de aniversário da minha mãe 120');
   assert.deepEqual(expenses(chat).map(({ date, value }) => [date, value]), [['2026-12-21', 380], ['2026-12-22', 120]]);
 });

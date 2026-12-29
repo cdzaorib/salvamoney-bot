@@ -111,7 +111,7 @@ test('"vou pagar a fatura dia 28" pergunta o valor, e só o número completa', a
   assert.match(await chat.say('1200'), /Fatura do Nubank: \*R\$ 1\.200\*, para pagar em 28\/10/);
   assert.deepEqual(Object.values(chat.read('cartoes')).filter(Boolean).map(({ apelido, diaVencimento }) => [apelido, diaVencimento]), [['Nubank', 28]]);
   await chat.say('vou pagar a fatura dia 28');
-  assert.match(await chat.say('mercado 50'), /\*mercado\* registrado/, 'outro assunto não vira o valor da fatura');
+  assert.match(await chat.say('mercado 50'), /✅ [^*\n]*\*mercado\*/, 'outro assunto não vira o valor da fatura');
   assert.deepEqual(chat.spent(), [50]);
 });
 
@@ -175,7 +175,7 @@ test('pagar o cartão pelo nome do banco é pagar a fatura; "no" banco pode ser 
   await chat.say('paguei 90 no nubank');
   await chat.say('gastei 90 no mercado no cartão');
   assert.deepEqual(chat.spent(), [90]);
-  assert.match(await chat.say('paguei o mercado 200'), /registrado/);
+  assert.match(await chat.say('paguei o mercado 200'), /✅ (?:Anot|Pronto, anot)/);
 });
 
 test('sem o saldo, o salário só perde o que ainda não foi anotado', async () => {

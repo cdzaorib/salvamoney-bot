@@ -106,6 +106,17 @@ test('o casal cria, aceita, escolhe o que mostrar e acompanha junto', async () =
   assert.doesNotMatch(seenByAna, /Últimos valores/);
 });
 
+test('convite para uma meta que ainda não existe diz qual faltou e como criar', async () => {
+  const chat = talk();
+
+  assert.equal(await chat.say(ana, 'convidar Bia para a meta viagem'),
+    'Você ainda não tem a meta *Viagem*. Crie primeiro: *criar meta viagem 5000 até dezembro*. Depois é só repetir o convite.');
+  assert.deepEqual(chat.takeSent(), []);
+  assert.equal(await chat.say(ana, 'sair da meta viagem'), 'Não achei essa meta. Para ver todas: *minhas metas*.');
+  await chat.say(ana, 'criar meta viagem 5000');
+  assert.match(await chat.say(ana, 'convidar Bia para a meta viagem'), /^Convite enviado para Beatriz ✅/);
+});
+
 test('avisa os dois quando a meta é batida, mesmo mostrando só o total', async () => {
   const chat = talk();
 
@@ -235,7 +246,7 @@ test('compara a meta com a renda e não mistura com a meta do mês', async () =>
   assert.match(await chat.say(ana, 'criar meta carro 30000 até dezembro de 2027'), /63% da sua renda\. É bastante/);
   assert.match(await chat.say(ana, 'mudar meta viagem'), /Para quanto/);
   assert.match(await chat.say(ana, 'mudar minha meta para 600'), /Guardar \*R\$ 600 por mês\*/);
-  assert.match(await chat.say(ana, 'meta de gastos 2000'), /Orçamento mensal: R\$ 2\.000,00/);
+  assert.match(await chat.say(ana, 'meta de gastos 2000'), /Seu orçamento é de \*R\$ 2\.000,00\* por mês\./);
   assert.match(await chat.say(ana, 'meta viagem'), /de R\$ 5\.000/);
 });
 

@@ -5,6 +5,7 @@ const { formatDateBr, formatShort, normalizedCommand, toCents } = require('./fin
 const { findFriendMentions } = require('./friend-matcher');
 const { RELATION, findGoals, goalProgress, parseAmountAnswer, parseGoalCommand } = require('./goals');
 const { listSavings, newSaving } = require('./month-goal');
+const { phoneEnding } = require('./phone');
 const { about } = require('./savings-spots');
 const { cleanLabel, normalizeText } = require('./text-utils');
 const { sessionTag, userPath } = require('./user-data');
@@ -140,11 +141,17 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
     return { error: found.length ? `Qual delas? ${joinNames(found.map(({ nome }) => `*${nome}*`))}. Mande o nome completo.` : NOT_FOUND };
   }
 
-  async function person(tag, text) {
-    const [otherTag] = String(text).match(/\b\d{6}\b/) || [];
+  // Um amigo pelo nome, o WhatsApp da pessoa ou, como antes, o código de 6 dígitos.
+  async function person(session, text) {
+    const tag = sessionTag(session);
+    const [otherTag] = String(text).match(/^\s*\d{6}\s*$/) || [];
 
     if (otherTag) {
-      return otherTag === tag ? null : await userData.getContact(otherTag);
+      return otherTag.trim() === tag ? null : await userData.getContact(otherTag.trim());
+    }
+
+    if (/\d{4}/.test(String(text)) && !/\p{L}/u.test(String(text))) {
+      return (await userData.getContactByPhone(text, { ownerPhone: session.phone })).contact;
     }
 
     const friends = Object.entries((await financeData.read(tag, 'amigos')) || {})
@@ -155,7 +162,10 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
   }
 
   function unknownPerson(goal) {
-    return `Para convidar, preciso da tag de 6 dígitos da pessoa: *convidar 123456 para a meta ${goal.nome}*. Ela aparece quando a pessoa envia *minha tag*.`;
+    return [
+      'Não achei essa pessoa. Ela precisa ter conta no SalvaMoney.',
+      `Use o nome de um amigo seu ou o WhatsApp dela, com DDD: *convidar 11 98888-7777 para a meta ${goal.nome}*`,
+    ].join('\n');
   }
 
   async function notifyOthers(goal, tag, message) {
@@ -186,7 +196,7 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
       return { message: `${NOT_ACTIVE} Sua meta continua valendo só para você.` };
     }
 
-    const contact = await person(tag, text);
+    const contact = await person(session, text);
 
     if (!contact || contact.tag === tag) {
       return { message: unknownPerson(goal) };
@@ -219,7 +229,7 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
     });
 
     const sent = await notify(contact.phone, [
-      `💞 ${me?.firstName || 'Alguém'} (tag ${tag}) convidou você para juntar *${formatShort(goal.alvoCents)}* para *${goal.nome}*${goal.prazo ? ` até ${formatDateBr(goal.prazo)}` : ''}.`,
+      `💞 ${me?.firstName || 'Alguém'}${me?.phone ? ` (WhatsApp com final ${phoneEnding(me.phone)})` : ''} convidou você para juntar *${formatShort(goal.alvoCents)}* para *${goal.nome}*${goal.prazo ? ` até ${formatDateBr(goal.prazo)}` : ''}.`,
       'Cada um guarda na própria conta e mantém o próprio orçamento. Vocês só acompanham juntos o progresso.',
       '',
       `Responda *aceitar meta ${goal.nome}* ou *recusar meta ${goal.nome}*.`,
@@ -294,7 +304,7 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
           paceLine(goal),
           await fitLine(tag, goal),
           `Quando guardar, me avise: *guardei 100 para ${nome}*.`,
-          ...(!other && canShare ? [`Para juntar com alguém: *convidar 123456 para a meta ${nome}*.`] : []),
+          ...(!other && canShare ? [`Para juntar com alguém: *convidar Carlos para a meta ${nome}* (o nome de um amigo seu ou o WhatsApp da pessoa).`] : []),
         ].filter(Boolean).join('\n'),
         invitation?.message,
       ].filter(Boolean).join('\n\n'),
@@ -573,7 +583,10 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
     const { error, goal } = pick(await active(sessionTag(session)), command.goal);
 
     if (error) {
-      return error;
+      // Convite para uma meta que ainda não existe: diz qual faltou e como criar, em vez de só "não achei".
+      return error === NOT_FOUND && command.goal && command.action === 'invite'
+        ? `Você ainda não tem a meta *${cleanLabel(command.goal)}*. Crie primeiro: *criar meta ${String(command.goal).toLowerCase()} 5000 até dezembro*. Depois é só repetir o convite.`
+        : error;
     }
 
     const actions = {

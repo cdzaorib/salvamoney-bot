@@ -4,7 +4,7 @@ const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { normalizeText } = require('./text-utils');
 
-const EXPENSE_QUERY_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
+const EXPENSE_QUERY_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 
 const CATEGORY_ALIASES = [{
   category: 'Alimentação',
@@ -306,12 +306,17 @@ function querySuccessMessage({ expenses, filterLabel, periodLabel, total }) {
     .sort((a, b) => Number(b.value || 0) - Number(a.value || 0))
     .slice(0, 5);
 
+  const head = `Você gastou ${formatMoney(total)}${target} ${periodLabel}.`;
+
+  // Um gasto só cabe na mesma frase. Com vários, a lista mostra os maiores.
+  if (expenses.length === 1) {
+    return `${head} Foi um gasto só: ${biggest[0].desc || 'Gasto'}${/^(?:hoje|ontem)$/.test(periodLabel) ? '' : `, em ${formatExpenseDate(biggest[0].date)}`}.`;
+  }
+
   return [
-    `Você gastou ${formatMoney(total)}${target} ${periodLabel}.`,
+    head,
     '',
-    `Registros encontrados: ${expenses.length}`,
-    '',
-    'Maiores gastos:',
+    expenses.length > biggest.length ? `Foram ${expenses.length} gastos. Os maiores:` : `Foram ${expenses.length} gastos:`,
     ...biggest.map(expenseLine),
   ].join('\n');
 }

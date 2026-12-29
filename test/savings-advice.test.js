@@ -66,7 +66,7 @@ test('contar o salário traz as três faixas e o que cabe no mês da pessoa', as
   const { say, sessions, userValue } = harness({ gastos: HISTORY });
   const reply = await say(ana, 'recebo 10 mil todo dia 5');
 
-  assert.match(reply, /Renda mensal: R\$ 10\.000,00/);
+  assert.match(reply, /^Anotado ✅ Você recebe \*R\$ 10\.000,00\* por mês, todo dia 5\./);
   assert.match(reply, /guardar R\$ 1\.000 é \*bom\*\n.*R\$ 2\.000 é \*muito bom\*\n.*R\$ 3\.000 é \*excelente\*/);
   assert.match(reply, /Nos últimos 3 meses você gastou uns R\$ 6\.500 por mês, então sobram uns R\$ 3\.500\. O \*excelente\* já cabe/);
   assert.match(await say(ana, 'muito bom'), /Meta definida ✅ Guardar \*R\$ 2\.000 por mês\*\. Em um ano, são R\$ 24\.000/);
@@ -91,7 +91,7 @@ test('dívida cara aparece antes da meta, e a renda variável usa o mínimo', as
   const { say } = harness({ perfilFinanceiro: { dividas: { d: { jurosMensal: 12, saldo: 2000, tipo: 'cartao' } }, rendaMedia: 5000, rendaMinima: 3000, tipoRenda: 'variavel' } });
 
   assert.match(await say(ana, 'quanto devo guardar?'), /Com R\$ 3\.000 por mês[\s\S]*dívida com juros altos \(cartão, R\$ 2\.000\)/);
-  assert.match(await say(ana, 'renda variável média 6000 mínimo 4000'), /Perfil atualizado ✅[\s\S]*Com R\$ 4\.000 por mês/);
+  assert.match(await say(ana, 'renda variável média 6000 mínimo 4000'), /^Anotado ✅ Para ver o seu plano: \*orientação financeira\*[\s\S]*Com R\$ 4\.000 por mês/);
 });
 
 test('o valor pode ser outro, e a meta vale também nos meses seguintes', async () => {

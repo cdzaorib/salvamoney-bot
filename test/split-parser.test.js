@@ -146,11 +146,13 @@ test('split: valores acima do total são recusados', () => {
   assert.match(parse('dividir 100 com Carlos e Ana, Carlos 80 e Ana 50').error, /mais que o total/);
 });
 
-test('split: cobrança direta por apelido e mensagens com tag seguem o fluxo antigo', () => {
+test('split: cobrança direta por apelido; código de amigo vale como apelido e o de quem não é amigo não grava', () => {
   const charge = parse('cobrar 80 do Carlos pelo almoço');
 
   assert.equal(charge.draft.kind, 'charge');
   assert.equal(charge.draft.totalCents, null);
   assert.deepEqual(shares(charge), { Carlos: 8000 });
-  assert.equal(parse('dividir 150 tag 123456'), null);
+  // Com as divisões ligadas, o código de 6 dígitos não segue mais para o fluxo antigo de cobrança.
+  assert.deepEqual(shares(parse('dividir 150 tag 222222')), { Carlos: 7500 });
+  assert.match(parse('dividir 150 tag 123456').error, /^Para dividir, a pessoa precisa ser sua amiga aqui\./);
 });

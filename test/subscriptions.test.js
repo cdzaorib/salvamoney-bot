@@ -126,7 +126,7 @@ test('o fechamento avisa do aumento e para de repetir depois de uma semana', asy
 test('quem anota a cobrança fica sabendo do aumento na hora', async () => {
   const { say } = harness(NETFLIX.slice(0, 2), { now: new Date('2026-12-10T15:00:00.000Z') });
 
-  assert.match(await say(ana, 'netflix 59,90'), /registrado![\s\S]+🔺 \*Netflix\* subiu de R\$ 55,90 para R\$ 59,90/);
+  assert.match(await say(ana, 'netflix 59,90'), /✅ (?:Anot|Pronto, anot)[\s\S]+🔺 \*Netflix\* subiu de R\$ 55,90 para R\$ 59,90/);
   assert.doesNotMatch(await say(ana, 'gastei 12 no café'), /🔺/);
 });
 

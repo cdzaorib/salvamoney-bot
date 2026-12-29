@@ -289,8 +289,8 @@ function createEducationService({
         : 'Registre aqui: *dívida cartão 2000 juros 12% ao mês* e peça *orientação financeira*');
     }
 
-    if (id === 'perfil-de-investidor' && features.advisor) {
-      hints.push('Para registrar o seu: *sou conservador* (ou moderado / arrojado)');
+    if (id === 'perfil-de-investidor') {
+      hints.push('Para registrar o seu: *sou conservador* (ou moderado / arrojado). Para descobrir: *qual é o meu perfil de investidor?*');
     }
 
     if (id === 'cartao-de-credito' && features.cards && !personal) {

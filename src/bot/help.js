@@ -3,7 +3,7 @@
 const { normalizedCommand } = require('./finance-utils');
 
 // Cada assunto da ajuda: como a pessoa costuma chamar, o que ela pergunta e os comandos.
-// `[funcao, ...]` só aparece com a função ligada.
+// `[funcao, ...]` só aparece com a função ligada; `['!funcao', ...]`, só com ela desligada.
 const TOPICS = [
   {
     ask: '(?!.*categoria)(?:registr|anot|lanc|adicion|coloc|cadastr|marc|apag|exclu|remov|delet|corrig|corrij|mud|edit)\\w* (?:.{1,20} )?(?:gastos?|compras?|valor(?:es)?|lancamentos?)',
@@ -57,7 +57,8 @@ const TOPICS = [
       'quanto eu devo?',
     ],
     name: 'contas',
-    names: 'contas?(?: fixas?)?|fixos?|gastos fixos|boletos?|assinaturas?|mensalidades?|despesas anuais|dividas?',
+    // "Contas", no plural, são as contas a pagar. "Conta", no singular, é a conta da pessoa aqui.
+    names: 'contas|contas? fixas?|contas? a pagar|fixos?|gastos fixos|boletos?|assinaturas?|mensalidades?|despesas anuais|dividas?',
     title: '🧾 *Contas e assinaturas*',
   },
   {
@@ -84,7 +85,7 @@ const TOPICS = [
       'minha reserva de emergência',
       'criar meta viagem 5000 até dezembro',
       'minhas metas',
-      ['sharedGoals', 'convidar 123456 para a meta viagem'],
+      ['sharedGoals', 'convidar Carlos para a meta viagem'],
       'simular economia gastos 2000',
       'definir faixas de economia 10 17 33',
     ],
@@ -97,6 +98,7 @@ const TOPICS = [
       'como investir',
       'tenho 1000 para investir',
       'simular investimento 500 por mês por 12 meses',
+      'qual é o meu perfil de investidor? · sou conservador · sou moderado · sou arrojado',
       'o que é CDB? · taxa selic hoje',
       ['education', 'temas · próxima aula · dica do dia · por que investir?'],
       'acompanhar PETR4 · minha lista de ações',
@@ -139,18 +141,20 @@ const TOPICS = [
     title: '🗂️ *Categorias*',
   },
   {
-    ask: '(?:(?:divid|rach|cobr)\\w* .*|(?:adicion|cham|convid)\\w* (?:.{1,10} )?(?:amig\\w*|alguem|pessoas?))',
+    // "Como adiciono um amigo?" não entra aqui: quem responde é a conversa de amigos, que já pergunta o número.
+    ask: '(?:divid|rach|cobr)\\w* .*',
     lines: [
       ['splits', 'dividir 150 com Carlos'],
       ['splits', 'a conta deu 300 e Carlos deve metade'],
       ['splits', 'cobranças · balanço'],
       ['splits', 'paguei cobrança 1 · recebi cobrança 2'],
-      ['splits', 'cobrar novamente Carlos'],
-      'cobrar 80 da tag 123456 pelo almoço',
+      ['splits', 'cobrar 80 do Carlos pelo almoço · cobrar novamente Carlos'],
+      ['!splits', 'cobrar 80 do código 123456 pelo almoço'],
       'cobranças recebidas',
       'aceitar cobrança 1 · recebi cobrança 1',
-      ['friends', 'adicionar amigo 123456 · aceitar amigo 123456'],
-      ['friends', 'apelido Carlos · meus amigos'],
+      ['friends', 'adicionar amigo 11 98888-7777 (o WhatsApp da pessoa, com DDD)'],
+      ['friends', 'aceitar amigo · recusar amigo · meus amigos'],
+      ['friends', 'renomear Carlos para Carlos trabalho · remover amigo Carlos'],
     ],
     name: 'amigos',
     names: 'amig[oa]s?|dividir|divis(?:ao|oes)|cobrancas?|cobrar',
@@ -173,8 +177,9 @@ const TOPICS = [
   {
     ask: '(?:(?:cri|faz|faco|abr|entr|sai|troc|apag|exclu)\\w* (?:.{1,10} )?conta|(?:apag|exclu|export)\\w* (?:.{1,10} )?dados)',
     lines: [
-      'criar conta Carlos',
-      'minha tag · entrar 123456 · sair da conta',
+      'criar conta · entrar · sair da conta',
+      'meu perfil · meu código (para entrar no site)',
+      'como você fala comigo? · fala mais formal · fala como amigo · sem emoji',
       'meu perfil financeiro',
       ['webPanel', 'painel (abre no navegador)'],
       ['personalization', 'minhas dicas · minhas preferências'],
@@ -184,7 +189,7 @@ const TOPICS = [
       ['conversationalAi', 'ativar IA · desativar IA'],
     ],
     name: 'conta',
-    names: 'perfil|cadastro|tag|ia|inteligencia artificial|privacidade|meus dados|personalidades?|painel|(?:minha )?conta do salvamoney|criar conta|entrar',
+    names: '(?:minha )?conta(?: do salvamoney)?|perfil|cadastro|tag|codigo|login|ia|inteligencia artificial|privacidade|meus dados|personalidades?|painel|criar conta|entrar|tom|jeito de falar',
     title: '👤 *Sua conta*',
   },
 ];
@@ -218,7 +223,15 @@ function topicOf(question) {
   return topic ? `ajuda ${topic.name}` : null;
 }
 
-const enabled = (line, active) => (Array.isArray(line) ? (active[line[0]] ? [line[1]] : []) : [line]);
+function enabled(line, active) {
+  if (!Array.isArray(line)) {
+    return [line];
+  }
+
+  const [flag, text] = line;
+
+  return (flag.startsWith('!') ? !active[flag.slice(1)] : active[flag]) ? [text] : [];
+}
 
 function topicText({ lines, title }, active) {
   return [
@@ -236,12 +249,13 @@ const EXAMPLES = [
 
 function mainText({ greeting, hasAccount, name, seeMore }) {
   return [
-    greeting && hasAccount ? `Oi${name ? `, ${name}` : ''}! 👋 O que você quer ver?` : 'Olá, eu sou o SalvaMoney 💰',
-    ...(greeting && hasAccount ? [] : ['Anoto seus gastos, mostro quanto ainda dá para gastar e ajudo você a guardar e investir.']),
+    // Quem já tem conta não precisa de apresentação: recebe direto o que dá para pedir.
+    greeting && hasAccount ? `Oi${name ? `, ${name}` : ''}! 👋 O que você quer ver?` : hasAccount ? 'Claro! 💰 Eu anoto seus gastos, mostro quanto ainda dá para gastar e ajudo você a guardar e investir.' : 'Olá, eu sou o SalvaMoney 💰',
+    ...(hasAccount ? [] : ['Anoto seus gastos, mostro quanto ainda dá para gastar e ajudo você a guardar e investir.']),
     '',
     ...(hasAccount ? [] : [
-      'Para começar, crie sua conta: *criar conta Carlos*',
-      'Já tem uma? Entre com a sua tag: *entrar 123456*',
+      'Para começar, envie *criar conta*. Leva uns segundos e não tem senha: ela fica ligada a este WhatsApp.',
+      'Já tem conta neste número? Envie *entrar*.',
       '',
       'Depois é só escrever do seu jeito:',
     ]),

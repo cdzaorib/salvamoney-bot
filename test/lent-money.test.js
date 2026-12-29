@@ -41,7 +41,7 @@ test('dinheiro emprestado que entrou é para devolver; o do banco é dívida', a
 
   assert.match(await chat.say('peguei 50 emprestado com o João'), /vai devolver, então não conta como renda[^]*\*devo 50 para João dia 28\*/);
   assert.match(await chat.say('peguei 5000 emprestado no banco'), /é uma dívida[^]*\*dívida empréstimo 5000/);
-  assert.match(await chat.say('João me deve 50'), /não consigo cobrar[^]*\*adicionar amigo 123456\*/);
+  assert.match(await chat.say('João me deve 50'), /não consigo cobrar[^]*\*adicionar amigo\* e o WhatsApp da pessoa, com DDD/);
   assert.deepEqual(chat.spent(), []);
 });
 
@@ -51,8 +51,8 @@ test('com o amigo cadastrado, dá para cobrar; e um pagamento a ele sem cobranç
   assert.match(await chat.say('emprestei 50 pro Carlos'), /Para cobrar por aqui: \*cobrar 50 de Carlos\*/);
   await chat.say('não');
   assert.match(await chat.say('recebi 50 de Carlos'), /Para esses R\$ 50 contarem/);
-  assert.match(await chat.say('paguei 80 pro Carlos'), /\*Carlos\* registrado!/);
-  assert.match(await chat.say('fiz um pix de 30 pra Bia'), /\*Bia\* registrado!/);
+  assert.match(await chat.say('paguei 80 pro Carlos'), /✅ [^*\n]*\*Carlos\*/);
+  assert.match(await chat.say('fiz um pix de 30 pra Bia'), /✅ [^*\n]*\*Bia\*/);
   assert.deepEqual(chat.spent(), ['Carlos 80 Outros', 'Bia 30 Outros']);
 
   await chat.talk('cobrar 50 de Carlos', 'sim');

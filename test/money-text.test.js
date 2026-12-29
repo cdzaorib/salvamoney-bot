@@ -112,7 +112,7 @@ test('um valor sozinho é perguntado, e a resposta diz se foi gasto, renda ou ec
 test('um número sozinho responde a pergunta que está aberta', async () => {
   const chat = chatWith();
 
-  assert.match(await chat.talk('gastei no mercado', '80'), /\*mercado\* registrado![^]*R\$ 80,00/);
+  assert.match(await chat.talk('gastei no mercado', '80'), /✅ [^*\n]*\*mercado\*[^]*R\$ 80,00/);
   assert.match(await chat.say('5'), /^(?!.*de quê)/);
   assert.deepEqual(chat.spent(), ['mercado 80 Alimentação']);
 });

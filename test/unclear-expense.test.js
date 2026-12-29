@@ -74,7 +74,7 @@ test('valor em outra moeda nunca é anotado como se fosse real', async () => {
   }
 
   assert.deepEqual(chat.spent(), []);
-  assert.match(await chat.talk('ontem steam 20 dólares', 'deu 110 reais'), /\*steam\* registrado![^]*R\$ 110,00[^]*19\/10\/2026/);
+  assert.match(await chat.talk('ontem steam 20 dólares', 'deu 110 reais'), /✅ [^*\n]*\*steam\*[^]*R\$ 110,00[^]*19\/10\/2026/);
   assert.deepEqual(chat.spent(), ['steam 110 Lazer']);
 
   for (const text of ['recebi 500 dólares', 'guardei 100 dólares', 'meu salário é 3000 dólares', 'limite mercado 100 euros', 'gastei 50 dólares']) {
@@ -101,7 +101,7 @@ test('dois pedidos na mesma mensagem são atendidos, um de cada vez', async () =
   const chat = chatWith({ saldoInformado: { data: '2026-10-19', em: '2026-10-19T11:00:00.000Z', valor: 3000 } });
   const reply = await chat.say('guardei 100 e gastei 50 no mercado');
 
-  assert.match(reply, /^➡️ \*gastei 50 no mercado\*\n✅ \*mercado\* registrado![^]*\n\n➡️ \*guardei 100\*\nAnotado ✅ Você guardou \*R\$ 100\*/);
+  assert.match(reply, /^➡️ \*gastei 50 no mercado\*\n✅ [^*\n]*\*mercado\*[^]*\n\n➡️ \*guardei 100\*\nAnotado ✅ Você guardou \*R\$ 100\*/);
   assert.deepEqual(chat.spent(), ['mercado 50 Alimentação']);
   assert.deepEqual(chat.list('economias').map(({ valor }) => valor), [100]);
   assert.equal(await chat.free(), '2.850');
