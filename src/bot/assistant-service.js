@@ -27,6 +27,21 @@ const { createWeeklyReportComposer } = require('./weekly-report-composer');
 const PENDING_TTL_MS = 15 * 60 * 1000;
 const YES = /^(sim|s|confirmar|confirmo|ok|pode|pode sim|isso|certo|claro|yes|pode gravar|pode salvar)$/;
 const NO = /^(nao|n|cancelar|cancela|desistir|deixa|deixa pra la)$/;
+// Soam como "sim" sem confirmar nada. Com uma pergunta em aberto, o bot pede a resposta
+// certa em vez de responder "Fechado!", que pareceria uma confirmação.
+const SOUNDS_LIKE_YES = /^(beleza|blz|show|show de bola|top|joia|maravilha|massa|tranquilo|fechado|fechou|combinado|perfeito|otimo|pode ser|ta bom|ta otimo|esta bom|bora|vamos|manda|manda ver|pode mandar|uhum|aham|positivo|legal)$/;
+const YES_NO_PENDING = new Set([
+  'ai_expense',
+  'approve_suggestion',
+  'bank_connect',
+  'bank_disconnect',
+  'cancel_charge',
+  'confirm_receipt',
+  'friend_remove',
+  'inform_payment',
+]);
+// Depois desse tempo, uma pergunta vencida já não é o assunto da conversa.
+const EXPIRED_HINT_MS = 60 * 60 * 1000;
 const DUPLICATE_MESSAGE = 'Essa ação já foi registrada ✅ Nada foi duplicado.';
 
 // Orquestra os recursos novos. Cada subsistema respeita a própria feature flag
@@ -366,6 +381,40 @@ function createAssistantService({
     return message;
   }
 
+  // A pessoa respondeu "beleza" (ou parecido) a uma pergunta que esperava outra resposta.
+  function pendingHint(session, text) {
+    const pending = session?.pendingAction;
+
+    if (!pending?.tipo) {
+      return null;
+    }
+
+    const command = normalizedCommand(text).replace(/[,!.?;]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+    if (!SOUNDS_LIKE_YES.test(command)) {
+      return null;
+    }
+
+    if (pending.tipo === 'data_deletion') {
+      // Qualquer resposta diferente da frase de confirmação cancela o pedido.
+      return 'Não apaguei nada: o pedido para apagar seus dados foi cancelado. Se ainda quiser, envie _apagar meus dados_.';
+    }
+
+    const expiresAt = new Date(pending.expiresAt || 0).getTime();
+
+    if (!expiresAt || expiresAt < now().getTime()) {
+      return expiresAt && now().getTime() - expiresAt < EXPIRED_HINT_MS
+        ? 'Aquela pergunta já expirou e nada foi feito. Se ainda quiser, é só pedir de novo.'
+        : null;
+    }
+
+    if (YES_NO_PENDING.has(pending.tipo) || (pending.tipo === 'split' && pending.step === 'confirmar')) {
+      return 'Só para eu não errar: responda *sim* para confirmar ou *não* para cancelar. Por enquanto, nada foi feito.';
+    }
+
+    return 'Ainda preciso da sua resposta para a pergunta acima 👆 Para deixar para lá, envie _cancelar_.';
+  }
+
   // "recebi 800" sem cobrança de amigo em aberto é tratado como entrada de dinheiro.
   async function processObligation(session, text) {
     const result = features.splits && features.friends ? await obligationService.process(session, text) : null;
@@ -425,6 +474,12 @@ function createAssistantService({
 
     if (pendingReply) {
       return pendingReply;
+    }
+
+    const hint = pendingHint(session, text);
+
+    if (hint) {
+      return hint;
     }
 
     const consentReply = await processConsent(phone, session, text);

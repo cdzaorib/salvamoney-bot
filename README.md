@@ -347,7 +347,7 @@ Flag `FEATURE_PERSONALIZATION`. Cada pessoa ajusta como quer ser atendida; nada 
 | `meu foco é sair das dívidas` · `meu foco` · `remover foco` | Focos: sair das dívidas, juntar para um objetivo, montar a reserva, começar a investir, controlar os gastos. Muda a ordem das dicas |
 | `ifood é lazer` · `sempre que aparecer petz use Pets` | Ensina uma categoria: corrige os gastos do mês e vale para os próximos, inclusive os que vêm do banco |
 | `mudar categoria do último gasto para Lazer` · `isso é transporte` | Corrige só o último gasto digitado |
-| `minhas regras` · `esquecer regra ifood` | Lista e desfaz o que foi ensinado |
+| `minhas regras` · `esquecer regra ifood` | Lista o que foi ensinado; esquecer uma regra também devolve à categoria anterior os gastos que ela mudou |
 | `minhas preferências` | Tudo em um lugar: nome, nível, foco, personalidade, regras, lembretes e bancos |
 | `obrigado` · `valeu` | Resposta curta, sem cair em "não entendi" |
 

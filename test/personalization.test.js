@@ -11,7 +11,7 @@ const {
   resolveFocus,
   termMatches,
 } = require('../src/bot/personalization-service');
-const { ALL_FEATURES, USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
+const { ALL_FEATURES, USERS, baseSeed, createHarness, friendsSeed } = require('./helpers/assistant-harness');
 const { createFakePluggy } = require('./helpers/fake-pluggy');
 
 function expense(desc, value, cat, date, extra = {}) {
@@ -268,7 +268,12 @@ test('personalização: ensinar uma categoria corrige o mês e vale para os pró
 
   assert.match(reply, /Aprendi ✅ Sempre que aparecer \*ifood\*, vou usar \*Lazer\*/);
   assert.match(reply, /Também atualizei 2 gasto\(s\) deste mês/);
-  assert.deepEqual(harness.userValue(USERS.ana, 'regrasCategoria/ifood'), { categoria: 'Lazer', criadoEm: '2026-09-25T15:00:00.000Z', termo: 'ifood' });
+  assert.deepEqual(harness.userValue(USERS.ana, 'regrasCategoria/ifood'), {
+    categoria: 'Lazer',
+    criadoEm: '2026-09-25T15:00:00.000Z',
+    desfazer: { gastos: { a: 'Alimentação', b: 'Alimentação' }, mes: '2026_8' },
+    termo: 'ifood',
+  });
   assert.equal(monthExpenses(harness).a.cat, 'Lazer');
   assert.equal(monthExpenses(harness).b.cat, 'Lazer');
   assert.equal(monthExpenses(harness).c.cat, 'Alimentação', '99 food não é ifood');
@@ -283,10 +288,37 @@ test('personalização: ensinar uma categoria corrige o mês e vale para os pró
   // A regra é só da Ana.
   assert.match(await harness.say(USERS.carlos, 'ifood 30'), /Alimentação/);
 
-  assert.match(await harness.say(USERS.ana, 'esquecer regra ifood'), /Regra esquecida ✅/);
+  // Esquecer a regra desfaz o que ela mudou; o gasto registrado depois, já com a regra, fica como está.
+  assert.match(await harness.say(USERS.ana, 'esquecer regra ifood'), /Regra esquecida ✅[\s\S]*Devolvi 2 gasto\(s\) à categoria de antes/);
   assert.equal(harness.userValue(USERS.ana, 'regrasCategoria/ifood'), null);
+  assert.equal(monthExpenses(harness).a.cat, 'Alimentação');
+  assert.equal(monthExpenses(harness).b.cat, 'Alimentação');
+  assert.equal(harness.firebase.getValue(`transactionsByUser/${USERS.ana.phone}/2026_8/a/cat`), 'Alimentação');
+  assert.equal(Object.values(monthExpenses(harness)).filter((item) => item.desc === 'ifood' && item.cat === 'Lazer').length, 1);
   assert.match(await harness.say(USERS.ana, 'ifood 20'), /Alimentação/);
   assert.match(await harness.say(USERS.ana, 'esquecer regra ifood'), /Não encontrei regra/);
+});
+
+test('personalização: desfazer uma regra respeita o que a pessoa mudou depois', async () => {
+  const harness = createHarness({ seed: richSeed() });
+
+  // Ensinar duas vezes no mesmo mês: o "antes" continua sendo a categoria original.
+  await harness.say(USERS.ana, 'ifood é lazer');
+  await harness.say(USERS.ana, 'ifood é transporte');
+  assert.deepEqual(harness.userValue(USERS.ana, 'regrasCategoria/ifood/desfazer/gastos'), { a: 'Alimentação', b: 'Alimentação' });
+  assert.equal(monthExpenses(harness).a.cat, 'Transporte');
+
+  // Um dos gastos foi corrigido à mão depois: ele não volta atrás.
+  harness.firebase.data.grupos.SALVAMONEY.usuarios[111111].gastos['2026_8'].b.cat = 'Saúde';
+
+  assert.match(await harness.say(USERS.ana, 'esquecer regra ifood'), /Devolvi 1 gasto\(s\) à categoria de antes/);
+  assert.equal(monthExpenses(harness).a.cat, 'Alimentação');
+  assert.equal(monthExpenses(harness).b.cat, 'Saúde');
+
+  // Regra que não mudou nenhum gasto não guarda nada para desfazer.
+  await harness.say(USERS.ana, 'cinema é lazer');
+  assert.equal(harness.userValue(USERS.ana, 'regrasCategoria/cinema/desfazer'), undefined);
+  assert.doesNotMatch(await harness.say(USERS.ana, 'esquecer regra cinema'), /Devolvi/);
 });
 
 test('personalização: categoria desconhecida não vira regra', async () => {
@@ -448,6 +480,52 @@ test('personalização: regra ensinada vale para o que vem do banco', async () =
   await bank.handleWebhook({ event: 'transactions/created', eventId: 'ev-1', itemId: 'item-ana-0001' });
 
   assert.deepEqual(Object.values(monthExpenses(harness)).map((item) => item.cat), ['Moradia', 'Moradia']);
+});
+
+test('personalização: "beleza" não passa por confirmação de uma pergunta em aberto', async () => {
+  const harness = createHarness({ seed: friendsSeed() });
+  const pendingType = () => harness.sessions[USERS.ana.phone]?.pendingAction?.tipo;
+
+  // Sem pergunta em aberto, é só um fecho de conversa.
+  assert.equal(await harness.say(USERS.ana, 'beleza'), 'Fechado! 👍');
+
+  // Pergunta de sim ou não: nada é feito e a pergunta continua valendo.
+  assert.match(await harness.say(USERS.ana, 'remover amigo Carlos'), /Responda SIM/);
+
+  for (const word of ['beleza', 'Fechado!', 'pode ser', 'show']) {
+    assert.match(await harness.say(USERS.ana, word), /responda \*sim\* para confirmar ou \*não\* para cancelar[\s\S]*nada foi feito/);
+  }
+
+  assert.equal(harness.userValue(USERS.ana, 'amigos/222222/estado'), 'ativa');
+  assert.equal(pendingType(), 'friend_remove');
+  assert.match(await harness.say(USERS.ana, 'não'), /cancelado/);
+  assert.equal(harness.userValue(USERS.ana, 'amigos/222222/estado'), 'ativa');
+
+  // Pergunta com outras respostas possíveis: o bot lembra que está esperando.
+  assert.match(await harness.say(USERS.ana, 'recebi 3500'), /É o seu salário\?/);
+  assert.match(await harness.say(USERS.ana, 'beleza'), /Ainda preciso da sua resposta[\s\S]*_cancelar_/);
+  assert.equal(pendingType(), 'salary_income');
+  assert.equal(harness.userValue(USERS.ana, 'entradas'), undefined);
+  assert.match(await harness.say(USERS.ana, 'cancelar'), /não registrei nada/);
+
+  // Pergunta vencida há pouco: fica claro que nada aconteceu.
+  await harness.say(USERS.ana, 'remover amigo Carlos');
+  harness.clock.now = new Date(harness.clock.now.getTime() + 20 * 60 * 1000);
+  assert.match(await harness.say(USERS.ana, 'beleza'), /já expirou e nada foi feito/);
+  assert.equal(harness.userValue(USERS.ana, 'amigos/222222/estado'), 'ativa');
+  assert.equal(pendingType(), undefined);
+  assert.equal(await harness.say(USERS.ana, 'beleza'), 'Fechado! 👍');
+
+  // Pedido de exclusão: qualquer outra resposta cancela, e o bot diz isso.
+  assert.match(await harness.say(USERS.ana, 'apagar meus dados'), /Para confirmar, envie exatamente/);
+  assert.match(await harness.say(USERS.ana, 'beleza'), /Não apaguei nada[\s\S]*_apagar meus dados_/);
+  assert.equal(pendingType(), undefined);
+  assert.equal(harness.userValue(USERS.ana, 'amigos/222222/estado'), 'ativa');
+
+  // Agradecer ou cumprimentar com uma pergunta em aberto continua normal.
+  await harness.say(USERS.ana, 'remover amigo Carlos');
+  assert.match(await harness.say(USERS.ana, 'obrigada'), /De nada/);
+  assert.equal(pendingType(), 'friend_remove');
 });
 
 test('personalização: com a flag desligada nada disso responde', async () => {

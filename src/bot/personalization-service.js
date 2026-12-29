@@ -16,6 +16,8 @@ const { localDateParts } = require('./weekly-report-scheduler');
 // Tudo calculado localmente, com os dados da própria conta.
 
 const MAX_RULES = 50;
+// Quantos gastos uma regra guarda para poder desfazer a própria mudança.
+const MAX_UNDO = 200;
 const MAX_TIPS = 4;
 const FOCUS_BONUS = 40;
 const CARD_DUE_DAYS = 5;
@@ -812,9 +814,22 @@ function createPersonalizationService({
     }
 
     const changed = (await monthExpenses(tag)).filter((expense) => termMatches(expense.desc, term.text) && expense.cat !== category);
+    const month = dateUtils.monthKey(now());
+    // Categoria anterior de cada gasto alterado: "esquecer regra" devolve tudo como estava.
+    const previous = Object.fromEntries(changed.slice(0, MAX_UNDO).map((expense) => [expense.id, expense.cat || 'Outros']));
+
+    // Regra ensinada de novo no mesmo mês: vale a categoria original, não a da regra anterior.
+    if (rules[term.id]?.desfazer?.mes === month) {
+      Object.assign(previous, rules[term.id].desfazer.gastos || {});
+    }
 
     await update(ref(db), {
-      [`${userPath(tag)}/regrasCategoria/${term.id}`]: { categoria: category, criadoEm: now().toISOString(), termo: term.text },
+      [`${userPath(tag)}/regrasCategoria/${term.id}`]: {
+        categoria: category,
+        criadoEm: now().toISOString(),
+        termo: term.text,
+        ...(Object.keys(previous).length ? { desfazer: { gastos: previous, mes: month } } : {}),
+      },
     });
     await recategorize(tag, phone, changed, category);
 
@@ -825,7 +840,7 @@ function createPersonalizationService({
     ].filter(Boolean).join('\n');
   }
 
-  async function removeRule(tag, rawTerm) {
+  async function removeRule(tag, phone, rawTerm) {
     const term = cleanTerm(rawTerm);
     const rules = (await userData.readChild(tag, 'regrasCategoria')) || {};
     const id = term && rules[term.id]
@@ -836,9 +851,39 @@ function createPersonalizationService({
       return `Não encontrei regra para "${String(rawTerm).slice(0, 30)}". Veja as suas: _minhas regras_`;
     }
 
-    await update(ref(db), { [`${userPath(tag)}/regrasCategoria/${id}`]: null });
+    const rule = rules[id];
+    const undo = rule.desfazer?.gastos && /^\d{4}_\d{1,2}$/.test(String(rule.desfazer.mes)) ? rule.desfazer : null;
+    const multipath = { [`${userPath(tag)}/regrasCategoria/${id}`]: null };
+    let restored = 0;
 
-    return `Regra esquecida ✅ "${rules[id].termo}" volta a ser classificado automaticamente. Os gastos já registrados não mudam.`;
+    // Devolve a categoria anterior aos gastos que a regra mudou e que ninguém mexeu depois.
+    if (undo) {
+      const cleanPhone = String(phone || '').replace(/\D/g, '');
+      const [stored, copies] = await Promise.all([
+        userData.readChild(tag, `gastos/${undo.mes}`),
+        cleanPhone ? userData.read(`transactionsByUser/${cleanPhone}/${undo.mes}`) : null,
+      ]);
+
+      Object.entries(undo.gastos).forEach(([expenseId, category]) => {
+        if (typeof category !== 'string' || !category || stored?.[expenseId]?.cat !== rule.categoria) {
+          return;
+        }
+
+        multipath[`${userPath(tag)}/gastos/${undo.mes}/${expenseId}/cat`] = category;
+        restored += 1;
+
+        if (copies?.[expenseId]) {
+          multipath[`transactionsByUser/${cleanPhone}/${undo.mes}/${expenseId}/cat`] = category;
+        }
+      });
+    }
+
+    await update(ref(db), multipath);
+
+    return [
+      `Regra esquecida ✅ "${rule.termo}" volta a ser classificado automaticamente.`,
+      restored ? `Devolvi ${restored} gasto(s) à categoria de antes.` : '',
+    ].filter(Boolean).join('\n');
   }
 
   async function recategorizeLast(session, phone, command) {
@@ -911,7 +956,7 @@ function createPersonalizationService({
       case 'rules':
         return await rulesMessage(tag);
       case 'rule-remove':
-        return await removeRule(tag, command.term);
+        return await removeRule(tag, phone, command.term);
       case 'last':
         return await recategorizeLast(session, phone, command);
       case 'rule':
