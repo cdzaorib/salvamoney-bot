@@ -82,11 +82,13 @@ function percentChange(currentTotal, previousTotal) {
   return Math.round(((currentTotal - previousTotal) / previousTotal) * 100);
 }
 
+// O texto de um lançamento do banco pode trazer o nome de outra pessoa (Pix, boleto) e não
+// é enviado a provedores de IA: vão só categoria, data e valor.
 function normalizeExpenseForAi(expense) {
   return {
     categoria: categoryName(expense),
     data: expense?.date || null,
-    descricao: String(expense?.desc || 'Gasto').slice(0, 80),
+    descricao: expense?.origem === 'banco' ? 'Lançamento do banco' : String(expense?.desc || 'Gasto').slice(0, 80),
     valor: roundMoney(expense?.value),
   };
 }

@@ -27,6 +27,8 @@ const SALARY_MIN = 500;
 const SALARY_TOLERANCE = 0.1;
 const READY_STATUS = new Set(['UPDATED', 'OUTDATED']);
 const NEEDS_USER_STATUS = new Set(['LOGIN_ERROR', 'WAITING_USER_INPUT', 'WAITING_USER_ACTION']);
+// Estado local: a conexão existe, mas não foi possível confirmar que pertence a esta pessoa.
+const UNVERIFIED_STATUS = 'NAO_RECONHECIDA';
 const BANK_ID_PREFIX = 'pg_';
 
 // Identificador opaco enviado ao Pluggy no lugar de telefone, tag ou nome.
@@ -515,7 +517,15 @@ function createBankSyncService({
     if (!ownsItem(tag, item)) {
       logger.warn?.('[banco] conexão recusada: não pertence ao usuário.');
 
-      return { state: 'forbidden' };
+      // Fica visível para a pessoa em vez de parecer "atualizando" para sempre.
+      await update(ref(db), {
+        [`${base}/bancos/itens/${id}/atualizadoEm`]: timestamp,
+        [`${base}/bancos/itens/${id}/avisar`]: null,
+        [`${base}/bancos/itens/${id}/avisarDesde`]: null,
+        [`${base}/bancos/itens/${id}/status`]: UNVERIFIED_STATUS,
+      });
+
+      return { connectorName: storedName, previousStatus: stored.status || null, state: 'forbidden', status: UNVERIFIED_STATUS };
     }
 
     const status = String(item.status || '');
@@ -642,7 +652,10 @@ function createBankSyncService({
     }
 
     if (item.clientUserId) {
-      return item.clientUserId === userId(tag);
+      // O segredo anterior continua valendo durante a troca (APP_SECRET_OLD).
+      return [config.appSecret, config.appSecretOld]
+        .filter(Boolean)
+        .some((secret) => item.clientUserId === opaqueUserId(tag, secret));
     }
 
     return settings.allowItemsWithoutUser === true;
@@ -828,6 +841,7 @@ function createBankSyncService({
 module.exports = {
   BANK_ID_PREFIX,
   NEEDS_USER_STATUS,
+  UNVERIFIED_STATUS,
   READY_STATUS,
   addDays,
   createBankSyncService,

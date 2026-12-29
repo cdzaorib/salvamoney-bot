@@ -3,7 +3,7 @@
 const { createHash, randomBytes } = require('node:crypto');
 const { safeKey } = require('../pluggy/transaction-mapper');
 const { normalizeAccessTag } = require('../services/user-service');
-const { NEEDS_USER_STATUS, addDays } = require('./bank-sync-service');
+const { NEEDS_USER_STATUS, UNVERIFIED_STATUS, addDays } = require('./bank-sync-service');
 const { MESES } = require('./date-utils');
 const { formatCents, formatMoney, normalizedCommand, toCents } = require('./finance-utils');
 const { sessionTag, userPath } = require('./user-data');
@@ -147,6 +147,10 @@ function statusLabel(status) {
 
   if (status === 'REMOVIDO') {
     return '❌ conexão encerrada';
+  }
+
+  if (status === UNVERIFIED_STATUS) {
+    return '❌ não reconhecida, conecte de novo';
   }
 
   return '⏳ aguardando o banco';
@@ -645,8 +649,8 @@ function createBankService({
       return { state: 'error' };
     }
 
-    if (result.state === 'unknown' || result.state === 'forbidden') {
-      // Índice apontando para uma conexão que não é (mais) deste usuário.
+    if (result.state === 'unknown') {
+      // Índice apontando para uma conexão que não está na conta deste usuário.
       await update(ref(db), { [`pluggyItems/${itemId}`]: null });
 
       return result;
@@ -656,6 +660,16 @@ function createBankService({
 
     // Outro pedido da mesma rodada (webhook e página ao mesmo tempo) já cuida dos avisos.
     if (result.joined) {
+      return result;
+    }
+
+    if (result.state === 'forbidden') {
+      // A conexão continua na conta, marcada como não reconhecida, e volta sozinha se a
+      // configuração for corrigida. A pessoa é avisada uma vez.
+      if (result.previousStatus !== UNVERIFIED_STATUS) {
+        await announce(tag, unverifiedMessage(result.connectorName || 'seu banco'), { direct, proactive: !direct });
+      }
+
       return result;
     }
 
@@ -698,6 +712,15 @@ function createBankService({
     return result;
   }
 
+  function unverifiedMessage(name) {
+    return [
+      `⚠️ Não consegui confirmar que a conexão com ${name} é sua, então parei de atualizá-la.`,
+      'Os lançamentos já importados continuam aqui. Para voltar a receber os dados:',
+      `1. _desconectar banco ${name}_`,
+      '2. _conectar banco_',
+    ].join('\n');
+  }
+
   async function balanceMessage(tag, data) {
     const items = itemsOf(data);
     const lines = ['🏦 *Suas contas conectadas*'];
@@ -706,7 +729,7 @@ function createBankService({
     items.forEach((item) => {
       const itemAccounts = accounts.filter((account) => account.itemId === item.id);
 
-      lines.push('', `*${item.nome}* · ${NEEDS_USER_STATUS.has(item.status) || item.status === 'OUTDATED' ? statusLabel(item.status) : agoLabel(item.ultimaSincronizacao)}`);
+      lines.push('', `*${item.nome}* · ${NEEDS_USER_STATUS.has(item.status) || item.status === 'OUTDATED' || item.status === UNVERIFIED_STATUS ? statusLabel(item.status) : agoLabel(item.ultimaSincronizacao)}`);
       lines.push(...(itemAccounts.length ? itemAccounts.map(accountLine) : ['Sem contas informadas ainda.']));
     });
 
@@ -744,7 +767,9 @@ function createBankService({
       '🏦 *Bancos conectados*',
       ...items.map((item, index) => {
         const count = accountsOf(data, item.id).length;
-        const attention = NEEDS_USER_STATUS.has(item.status) ? ` (_reconectar banco ${item.nome}_)` : '';
+        const attention = NEEDS_USER_STATUS.has(item.status)
+          ? ` (_reconectar banco ${item.nome}_)`
+          : item.status === UNVERIFIED_STATUS ? ` (_desconectar banco ${item.nome}_ e depois _conectar banco_)` : '';
 
         return `${index + 1}. ${item.nome} — ${statusLabel(item.status)}${attention} · ${count} conta(s) · ${agoLabel(item.ultimaSincronizacao)}`;
       }),
@@ -933,6 +958,8 @@ function createBankService({
       } else if (result.state === 'removed') {
         await syncService.removeItemData(tag, item.id, { keepHistory: true });
         lines.push(`❌ ${item.nome}: a conexão foi encerrada. Para conectar de novo: _conectar banco_`);
+      } else if (result.state === 'forbidden') {
+        lines.push(`❌ ${item.nome}: não consegui confirmar que esta conexão é sua. Envie _desconectar banco ${item.nome}_ e depois _conectar banco_.`);
       } else {
         lines.push(`⏳ ${item.nome}: o banco ainda está atualizando os dados.`);
       }

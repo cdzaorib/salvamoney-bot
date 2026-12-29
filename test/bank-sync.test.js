@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { hashToken, parseBankCommand } = require('../src/bot/bank-service');
 const { opaqueUserId } = require('../src/bot/bank-sync-service');
+const { createDateUtils } = require('../src/bot/date-utils');
 const {
   categorizeExpense,
   classifyTransaction,
@@ -523,6 +524,110 @@ test('banco: webhook só serve de gatilho, ignora o que não conhece e não repe
   // Transação apagada não volta numa sincronização seguinte.
   await ctx.bank.handleWebhook({ event: 'item/updated', eventId: 'e5', itemId: 'item-ana-0001' });
   assert.deepEqual(expenses(ctx.harness), []);
+});
+
+test('banco: trocar o segredo não congela a conexão em silêncio e o segredo antigo a recupera', async () => {
+  const ctx = setup();
+  const tx = ctx.pluggy.transaction;
+
+  await connect(ctx, { accounts: [checkingAccount([tx({ amount: -40, description: 'PADARIA' })])], connector: 'Nubank', id: 'item-ana-0001' });
+  assert.equal(expenses(ctx.harness).length, 1);
+
+  // Mesmo banco de dados e mesma Pluggy, servidor reiniciado com outra configuração.
+  const restart = (previous, overrides) => {
+    const harness = createHarness({
+      configOverrides: { pluggy: { webhookToken: 'token-do-webhook' }, publicBaseUrl: 'https://bot.example', ...overrides },
+      firebaseOptions: { removeNullOnUpdate: true },
+      pluggyClient: ctx.pluggy.client,
+      seed: previous.firebase.data,
+    });
+
+    return { bank: harness.service.bankService, harness };
+  };
+  // Cada servidor "reiniciado" recomeça a numerar as mensagens: aqui elas ganham ids próprios.
+  let sequence = 0;
+  const ask = (target, text, user = USERS.ana) => target.harness.say(user, text, { messageId: `reinicio-${sequence += 1}` });
+  const rotated = restart(ctx.harness, { appSecret: 'segredo-novo' });
+
+  ctx.pluggy.state.transactions.get('acc-bank-0001').push(tx({ amount: -25, description: 'FARMACIA' }));
+  assert.equal((await rotated.bank.syncAndNotify(USERS.ana.tag, 'item-ana-0001')).state, 'forbidden');
+
+  const notices = rotated.harness.takeSent();
+
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].message, /Não consegui confirmar que a conexão com Nubank é sua[\s\S]*_desconectar banco Nubank_[\s\S]*_conectar banco_/);
+  assert.equal(expenses(rotated.harness).length, 1, 'nada é importado de uma conexão não confirmada');
+  assert.equal(rotated.harness.userValue(USERS.ana, 'bancos/itens/item-ana-0001/status'), 'NAO_RECONHECIDA');
+  assert.match(await ask(rotated, 'meus bancos'), /Nubank — ❌ não reconhecida, conecte de novo \(_desconectar banco Nubank_ e depois _conectar banco_\)/);
+  assert.match(await ask(rotated, 'saldo bancário'), /\*Nubank\* · ❌ não reconhecida/);
+  assert.match(await ask(rotated, 'sincronizar banco'), /❌ Nubank: não consegui confirmar que esta conexão é sua/);
+  assert.match(await ask(rotated, 'minhas dicas'), /conexão com Nubank parou de atualizar\. Para voltar: _meus bancos_/);
+
+  // Nas rodadas seguintes a pessoa não é avisada de novo, e o agendador continua tentando.
+  await rotated.bank.syncAndNotify(USERS.ana.tag, 'item-ana-0001');
+  assert.equal(rotated.harness.takeSent().length, 0);
+  assert.equal(rotated.harness.firebase.getValue('pluggyItems/item-ana-0001/tag'), USERS.ana.tag);
+
+  // Com o segredo anterior informado (APP_SECRET_OLD) a mesma conexão volta a funcionar.
+  const fixed = restart(rotated.harness, { appSecret: 'segredo-novo', appSecretOld: SECRET });
+
+  assert.equal((await fixed.bank.syncAndNotify(USERS.ana.tag, 'item-ana-0001')).state, 'ok');
+  assert.equal(fixed.harness.userValue(USERS.ana, 'bancos/itens/item-ana-0001/status'), 'UPDATED');
+  assert.deepEqual(expenses(fixed.harness).map((expense) => expense.value).sort((a, b) => a - b), [25, 40]);
+  assert.match(await ask(fixed, 'meus bancos'), /Nubank — ✅ ok/);
+
+  // Conexões novas passam a usar o identificador do segredo novo.
+  await ask(fixed, 'conectar banco', USERS.carlos);
+
+  const token = (await ask(fixed, 'sim', USERS.carlos)).match(/#t=([A-Za-z0-9_-]+)/)[1];
+
+  ctx.pluggy.addItem({ accounts: [checkingAccount([], { id: 'acc-bank-0003' })], clientUserId: opaqueUserId(USERS.carlos.tag, 'segredo-novo'), id: 'item-novo' });
+  await fixed.bank.connectToken(token);
+  assert.equal(ctx.pluggy.state.connectTokens.at(-1).clientUserId, opaqueUserId(USERS.carlos.tag, 'segredo-novo'));
+  assert.equal((await fixed.bank.registerItem(token, 'item-novo')).ok, true);
+});
+
+test('banco: o texto do extrato não vai para a IA, nem na análise nem no relatório semanal', async () => {
+  const prompts = [];
+  // O relatório semanal usa o relógio real; a análise do mês usa o relógio do teste.
+  const dateUtils = createDateUtils({ monthIndexMode: 'zero', timeZone: 'America/Sao_Paulo' });
+  const today = dateUtils.todayIso();
+  const pix = (date) => ({ banco: { conta: 'acc-bank-0001', item: 'item-ana-0001', transacao: 'tx-1' }, cat: 'Moradia', date, desc: 'Pix enviado Joao da Silva Pereira', origem: 'banco', user: '111111', value: 1200 });
+  const typed = (date) => ({ cat: 'Alimentação', date, desc: 'mercado', origem: 'texto', user: '111111', value: 90 });
+  const harness = createHarness({
+    configOverrides: { groqApiKey: 'chave-de-teste' },
+    // Sem personalidades nem divisões o relatório semanal é o antigo, escrito pela IA.
+    features: { ...ALL_FEATURES, friends: false, personalities: false, proactive: false, splits: false },
+    groq: {
+      chamarIA: async (messages) => {
+        prompts.push(messages);
+
+        return 'Texto da IA.';
+      },
+    },
+    seed: baseSeed({
+      111111: {
+        gastos: {
+          '2026_8': { pg_1: pix('2026-09-10'), t1: typed('2026-09-11') },
+          [dateUtils.monthKey()]: { pg_2: pix(today), t2: typed(today) },
+        },
+      },
+    }),
+  });
+
+  assert.equal(await harness.say(USERS.ana, 'onde posso economizar?'), 'Texto da IA.');
+  assert.match(await harness.say(USERS.ana, 'relatório da semana'), /^Texto da IA\./);
+  assert.equal(prompts.length, 2);
+
+  const sent = JSON.stringify(prompts);
+
+  assert.doesNotMatch(sent, /Joao|Silva|Pereira|Pix enviado/i);
+  assert.match(sent, /Lançamento do banco/);
+  assert.match(sent, /1200/, 'o valor continua nos dados agregados');
+  assert.match(sent, /mercado/, 'o que a pessoa digitou segue como antes');
+
+  // Para a própria pessoa o lançamento aparece com o texto do banco.
+  assert.match(await harness.say(USERS.ana, 'listar gastos'), /Pix enviado Joao da Silva Pereira/);
 });
 
 test('banco: conexão que pede nova autenticação avisa uma vez e gera link de reconexão', async () => {

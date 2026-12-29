@@ -279,6 +279,43 @@ function createSpendingInsightsService({
     };
   }
 
+  // Retrato de um intervalo de dias (AAAA-MM-DD), que pode cruzar a virada do mês.
+  async function rangeBreakdown(tag, startIso, endIso) {
+    const valid = /^\d{4}-\d{2}-\d{2}$/;
+
+    if (!valid.test(String(startIso)) || !valid.test(String(endIso)) || startIso > endIso) {
+      return null;
+    }
+
+    const dates = [];
+    let year = Number(startIso.slice(0, 4));
+    let month = Number(startIso.slice(5, 7));
+    const lastKey = endIso.slice(0, 7);
+
+    while (dates.length < 3) {
+      dates.push(new Date(Date.UTC(year, month - 1, 15, 12)));
+
+      if (`${year}-${String(month).padStart(2, '0')}` >= lastKey) {
+        break;
+      }
+
+      month += 1;
+
+      if (month > 12) {
+        month = 1;
+        year += 1;
+      }
+    }
+
+    const months = await Promise.all(dates.map((date) => loadMonth(tag, date)));
+
+    return buildBreakdown(months.flatMap((item) => item.expenses).filter((expense) => {
+      const day = String(expense.date || '').slice(0, 10);
+
+      return day >= startIso && day <= endIso;
+    }));
+  }
+
   async function recurring(tag) {
     const parts = dateUtils.dateParts(now());
     const dates = [2, 1, 0].map((offset) => new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1 - offset, 15, 12)));
@@ -370,6 +407,7 @@ function createSpendingInsightsService({
 
   return {
     process,
+    rangeBreakdown,
     recurring,
     snapshot,
   };

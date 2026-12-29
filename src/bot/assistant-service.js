@@ -183,7 +183,14 @@ function createAssistantService({
     userData,
   });
   const migrationService = createMigrationService({ db, firebaseOps, logger, now });
-  const weeklyComposer = createWeeklyReportComposer({ balanceService, features, personalityService, weeklyReportService });
+  const weeklyComposer = createWeeklyReportComposer({
+    balanceService,
+    features,
+    insightsService,
+    personalityService,
+    personalizationService,
+    weeklyReportService,
+  });
 
   function stripSession(session) {
     const { phone: _phone, ...clean } = session || {};
@@ -538,8 +545,30 @@ function createAssistantService({
     });
   }
 
+  // Exemplos mostrados no "ajuda". Cada linha com "- " traz comandos separados por " · ";
+  // test/help.test.js envia todos eles para garantir que continuam funcionando.
   function helpLines() {
     const lines = [];
+
+    if (features.insights) {
+      lines.push('Raio-x dos gastos:', '- raio-x · raio-x de agosto', '- detalhar alimentação · comparar meses', '- onde mais compro · minhas assinaturas', '');
+    }
+
+    if (features.salaryPlan) {
+      lines.push('Salário e investimentos:', '- plano do salário · caiu meu salário', '- recebi 500 de freela · minhas entradas', '- simular 300 por mês por 5 anos', '');
+    }
+
+    if (features.education) {
+      lines.push('Aprender sobre dinheiro:', '- temas · próxima aula · dica do dia', '- por que investir? · o que é CDB?', '- CDB ou poupança?', '');
+    }
+
+    if (features.bankSync && bankService?.available()) {
+      lines.push('Banco (Open Finance, somente leitura):', '- conectar banco · meus bancos', '- saldo bancário · extrato bancário', '- minha fatura · meus investimentos', '');
+    }
+
+    if (personalizationService) {
+      lines.push('Do seu jeito:', '- minhas dicas · minhas preferências', '- me chame de Cris · sou iniciante', '- meu foco é sair das dívidas', '- ifood é lazer · minhas regras', '');
+    }
 
     if (features.friends) {
       lines.push('Amigos:', '- adicionar amigo 123456', '- aceitar amigo 123456', '- apelido Carlos', '- meus amigos', '');
@@ -571,6 +600,8 @@ function createAssistantService({
       if (features.conversationalAi) {
         lines.push('- ativar IA · desativar IA');
       }
+
+      lines.push('');
     }
 
     return lines;

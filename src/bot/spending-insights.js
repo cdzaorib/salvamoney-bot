@@ -321,6 +321,18 @@ function rankedPlaces(breakdown) {
   return breakdown.places.filter((place) => place.conhecido || place.count >= 2);
 }
 
+// Frases curtas para o relatório semanal: divisão da maior categoria e lugares que mais pesaram.
+function periodHighlights(breakdown, categoryName) {
+  const category = breakdown ? findCategory(breakdown, categoryName) : null;
+  const subs = category ? category.subs.filter((sub) => sub.totalCents > 0).slice(0, 3) : [];
+  const places = breakdown ? rankedPlaces(breakdown) : [];
+
+  return {
+    detail: subs.length >= 2 ? `sendo ${joinNames(subs.map((sub) => `${sub.nome} ${money(sub.totalCents)}`))}` : '',
+    places: places.length ? placesText(places, 3) : '',
+  };
+}
+
 function subLine(sub, categoryTotal) {
   const head = `• *${sub.nome}* ${money(sub.totalCents)} (${percent(sub.totalCents, categoryTotal)})`;
   const where = placesText(sub.places, 3, sub.totalCents);
@@ -763,6 +775,7 @@ module.exports = {
   monthMessage,
   monthTip,
   money,
+  periodHighlights,
   placeKeyOf,
   placesMessage,
   projectMonth,

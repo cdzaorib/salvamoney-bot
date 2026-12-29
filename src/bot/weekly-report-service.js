@@ -130,8 +130,22 @@ function biggestExpense(expenses) {
         data: expenseDate(expense),
         descricao: String(expense.desc || 'Gasto').slice(0, 80),
         valor: roundMoney(expense.value),
+        ...(expense.origem === 'banco' ? { origem: 'banco' } : {}),
       }
     : null;
+}
+
+// O texto de um lançamento do banco pode trazer o nome de outra pessoa (Pix, boleto):
+// ele aparece para o próprio usuário, mas não é enviado a provedores de IA.
+function dataForAi(data) {
+  if (data?.maiorGasto?.origem !== 'banco') {
+    return data;
+  }
+
+  return {
+    ...data,
+    maiorGasto: { data: data.maiorGasto.data, descricao: 'Lançamento do banco', valor: data.maiorGasto.valor },
+  };
 }
 
 function biggestSpendingDay(expenses) {
@@ -254,7 +268,7 @@ function buildWeeklyReportPrompt(data) {
     },
     {
       role: 'user',
-      content: `Dados calculados para o relatório semanal:\n${JSON.stringify(data, null, 2)}`,
+      content: `Dados calculados para o relatório semanal:\n${JSON.stringify(dataForAi(data), null, 2)}`,
     },
   ];
 }

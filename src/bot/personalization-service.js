@@ -378,10 +378,10 @@ function buildTips({
   }
 
   const brokenBank = Object.values(bank?.itens || {})
-    .find((item) => ['LOGIN_ERROR', 'WAITING_USER_INPUT', 'WAITING_USER_ACTION'].includes(item?.status));
+    .find((item) => ['LOGIN_ERROR', 'WAITING_USER_INPUT', 'WAITING_USER_ACTION', 'NAO_RECONHECIDA'].includes(item?.status));
 
   if (brokenBank) {
-    add('banco', 70, `🏦 A conexão com ${brokenBank.conector?.nome || 'seu banco'} parou de atualizar. Para voltar: _reconectar banco_`);
+    add('banco', 70, `🏦 A conexão com ${brokenBank.conector?.nome || 'seu banco'} parou de atualizar. Para voltar: ${brokenBank.status === 'NAO_RECONHECIDA' ? '_meus bancos_' : '_reconectar banco_'}`);
   } else if (bankAvailable && !Object.keys(bank?.itens || {}).length && totalCents > 0) {
     add('banco', 25, '🏦 Conecte seu banco e eu registro os gastos sozinho, sem você digitar: _conectar banco_');
   }

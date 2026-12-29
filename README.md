@@ -15,6 +15,11 @@ Bot que registra gastos via WhatsApp e salva direto no Firebase..
 - Vários cartões com ciclo estimado de fatura e parcelamentos
 - Consultoria financeira determinística e pesquisa de investimentos com fontes
 - Lembretes de fechamento e vencimento, relatório semanal com personalidade
+- Raio-x dos gastos por subcategoria e estabelecimento ("R$ 520 com alimentação, sendo R$ 150 de delivery entre iFood e 99Food e R$ 310 de mercado"), comparação com o mês anterior, projeção e assinaturas
+- Plano do salário, registro de entradas e simulador de juros compostos
+- Educação financeira: dúvidas sobre dinheiro e investimentos, comparações e trilha de aulas — sem depender de IA
+- Banco conectado via Pluggy (Open Finance), somente leitura: saldos, fatura, investimentos e lançamentos importados
+- Atendimento personalizado: nome, nível, foco, dicas com os números de cada pessoa e categorias ensinadas
 
 Cada recurso novo tem uma feature flag própria (veja [Feature flags e rollback](#feature-flags-e-rollback)).
 
@@ -40,6 +45,7 @@ Variáveis novas para produção (detalhes no `.env.example`):
 - Modelo Groq: `GROQ_MODEL=openai/gpt-oss-20b` (o antigo `llama-3.1-8b-instant` foi desativado nos planos Free/Developer)
 - Flags: `FEATURE_*` (cada uma com `true` explícito)
 - Timeouts/schedulers: `AI_*_MS`, `DEEPSEEK_TIMEOUT_MS`, `BRAVE_TIMEOUT_MS`, `PROACTIVE_*`
+- Banco (Pluggy): `PUBLIC_BASE_URL`, `APP_SECRET`, `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET`, `PLUGGY_WEBHOOK_SECRET` ou `PLUGGY_WEBHOOK_TOKEN` e os ajustes `BANK_*` (passo a passo em [Banco via Pluggy](#-banco-via-pluggy-open-finance))
 
 O scheduler do relatório semanal automático fica ativo por padrão e envia somente para contas que fizeram opt-in pelo WhatsApp. Para desativar a rotina no processo, configure:
 
@@ -72,7 +78,12 @@ No painel da Evolution API:
 | `quanto gastei hoje?` | Mostra o total e os gastos recentes do dia |
 | `listar gastos` | Mostra até 10 gastos recentes do mês |
 | `configurar relatório semanal sábado 9h` | Muda dia e hora do relatório automático (padrão domingo 20h) |
-| `ajuda` | Mostra todos os comandos |
+| `raio-x` · `detalhar alimentação` | Para onde o dinheiro foi, por subcategoria e estabelecimento |
+| `plano do salário` · `simular 300 por mês por 5 anos` | Divide o salário e projeta juros compostos |
+| `o que é CDB?` · `por que investir?` · `próxima aula` | Tira dúvidas e ensina sobre dinheiro |
+| `conectar banco` · `saldo bancário` | Liga o banco pelo Open Finance (somente leitura) |
+| `bom dia` · `minhas dicas` · `me chame de Cris` | Atendimento com o nome e os números de cada pessoa |
+| `ajuda` | Mostra todos os comandos (só os dos recursos ligados) |
 
 Os comandos dos recursos novos estão nas seções abaixo.
 
@@ -116,7 +127,7 @@ Garantias:
 
 Antes do primeiro recurso com DeepSeek, o bot mostra um aviso curto e pede `aceito`. Ficam guardados estado, versão (`AI_CONSENT_VERSION`) e data. Mudar a versão pede novo aceite.
 
-Enviado à IA: valores agregados, percentuais, categorias padrão, prazos e dados calculados. **Nunca** vão: nome, telefone, e-mail, tag, apelidos (viram `PESSOA_1`), identificadores do Firebase, descrições das transações nem histórico bruto. Há uma camada de redação no gateway como trava final.
+Enviado à IA: valores agregados, percentuais, categorias padrão (com os totais por subcategoria do catálogo fixo, como "Delivery" e "Mercado", quando o raio-x está ligado), prazos, dados calculados e, com a personalização ligada, o nível e o foco declarados. **Nunca** vão: nome (inclusive o escolhido em `me chame de ...`), telefone, e-mail, tag, apelidos (viram `PESSOA_1`), identificadores do Firebase, descrições das transações, nomes de estabelecimentos, dados bancários (banco, conta, saldo, extrato) nem histórico bruto. Há uma camada de redação no gateway como trava final.
 
 O contexto da conversa fica **só em memória**: últimas 6 mensagens ou ~24 h. No Firebase ficam apenas dados financeiros informados, preferências e configurações.
 
@@ -186,7 +197,7 @@ Guardamos apenas apelido, dia estimado de fechamento, dia de vencimento e o indi
 | `minha fatura Nubank fechou hoje` | Corrige o ciclo e libera as cobranças da fatura |
 | `Nubank vence dia 15` | Ajusta o vencimento |
 
-Compras no dia do fechamento ou depois entram na fatura seguinte. Sem integração bancária, o fechamento é sempre uma estimativa.
+Compras no dia do fechamento ou depois entram na fatura seguinte. Para estes cartões cadastrados à mão o fechamento é sempre uma estimativa; com o banco conectado, `minha fatura` (sem nome de cartão) mostra a fatura, o vencimento e o limite reais lidos do banco. Os dois cadastros são independentes.
 
 ## 🧾 Cobranças e pagamentos
 
@@ -228,6 +239,120 @@ Regras: reserva padrão de 6 meses de essenciais (3 a 12); 50/30/20 só como ref
 
 Pesquisa: exige idade, perfil de risco, objetivo, prazo, liquidez, reserva e dívidas. Menores recebem só educação financeira. Até 3 opções (renda fixa, Tesouro, CDB, fundos, ETFs, ações; cripto só quando compatível), comparando compatibilidade, risco, liquidez, prazo, custos/impostos, indicador, data e links. Sem alavancagem ou derivativos. Consultas à Brave são genéricas (sem dados pessoais); fontes oficiais primeiro (BCB, CVM, Tesouro Direto, B3); conclusões exigem duas fontes independentes e divergências são mostradas. Conteúdo web é tratado como não confiável (tentativas de prompt injection são descartadas). Se a pesquisa falhar, a resposta traz o aviso **SEM VERIFICAÇÃO AO VIVO** e nenhuma taxa, preço ou ranking. No Firebase ficam só consultas genéricas, URLs citadas, data e modo.
 
+## 🔎 Raio-x dos gastos
+
+Flag `FEATURE_SPENDING_INSIGHTS`. Tudo calculado no backend, em centavos, sem IA.
+
+| Mensagem | O que faz |
+|---|---|
+| `raio-x` · `raio-x de agosto` · `para onde foi meu dinheiro?` | Categorias do mês com as subcategorias, lugares que mais pesaram, comparação com o mesmo período do mês anterior e projeção de fechamento |
+| `detalhar alimentação` · `quanto gastei com comida?` | "Você gastou R$ 520,40 com alimentação, sendo: Mercado R$ 310,00 — Assaí · Delivery R$ 150,40 — iFood R$ 110,50 (2x) e 99Food R$ 39,90 ..." |
+| `quanto gastei com delivery?` · `quanto gastei no ifood?` | Uma subcategoria ou um estabelecimento |
+| `comparar meses` | Mês atual × anterior, categoria por categoria |
+| `onde mais compro` | Ranking de estabelecimentos |
+| `minhas assinaturas` | Assinaturas e contas que se repetem, com custo mensal e anual |
+
+Como funciona:
+
+- `src/bot/merchants.js` tem um catálogo de mais de 200 estabelecimentos (iFood, 99Food, Rappi, Assaí, Uber, Netflix...) e 40 subcategorias (Mercado, Delivery, Restaurante, Apps de transporte, Combustível, Streaming...). Inclui os nomes que aparecem em fatura e extrato (`IFD*RESTAURANTE`, `UBER *TRIP`, `RAPPI*RAPPI BRASIL`).
+- A categoria gravada no gasto é respeitada; o catálogo só detalha dentro dela. O que não é reconhecido fica em "Outros" da categoria e aparece somado.
+- A projeção ("no ritmo atual, setembro fecha perto de...") não multiplica aluguel, contas mensais nem parcelas.
+- Com o relatório semanal ligado, a maior categoria da semana sai detalhada ("sendo Mercado R$ 310,00 e Delivery R$ 150,40").
+- Com a IA conversacional ligada, ela passa a receber também os totais por subcategoria (nomes do catálogo fixo; nenhuma descrição digitada).
+
+## 💰 Plano do salário e simulador
+
+Flag `FEATURE_SALARY_PLAN`. Usa o mesmo plano determinístico da consultoria (essenciais → dívidas caras → reserva → objetivos → investimentos).
+
+| Mensagem | O que faz |
+|---|---|
+| `plano do salário` · `onde investir meu salário?` | Divide o salário em valores: essenciais, dívida cara, reserva, objetivo e uso livre, explicando o porquê da ordem |
+| `caiu meu salário` · `caiu meu salário de 3500` · `recebi 3500` | Registra a entrada do mês e monta o plano com o valor real |
+| `recebi bônus de 800` · `recebi 500 de freela` · `ganhei 1000` | Registra o dinheiro extra e sugere o destino dele |
+| `tenho 5000 para investir` | Plano para um valor que já existe (não registra entrada) |
+| `minhas entradas` · `apagar última entrada` | Lista e desfaz entradas do mês |
+| `simular 300 por mês por 5 anos` · `simular 10 mil por 2 anos a 10% ao ano` | Juros compostos |
+| `quanto preciso guardar por mês para ter 50 mil em 5 anos?` | Aporte necessário |
+| `em quanto tempo junto 20 mil guardando 500 por mês?` | Prazo |
+
+Regras: o bot pergunta só o que falta (renda, essenciais, dívidas, reserva); nunca indica produto específico nem promete rendimento; o simulador **não usa taxa "do dia"** — vale a taxa informada pela pessoa ou três cenários hipotéticos rotulados (0%, 6% e 10% ao ano), sempre como conta bruta, e avisa quando a taxa informada parece promessa de golpe. Entradas ficam em `entradas/{ano_mes}` e nunca viram gasto.
+
+## 📚 Educação financeira
+
+Flag `FEATURE_FINANCIAL_EDUCATION`. Base de conhecimento local (`src/bot/education-topics.js`): 52 temas, 8 comparações e 30 dicas, revisados para não citar taxas do dia. Funciona sem IA e sem custo.
+
+| Mensagem | O que faz |
+|---|---|
+| `por que investir?` · `como começar a investir?` | Explica o motivo e o passo a passo |
+| `o que é CDB?` · `como funciona o Tesouro Selic?` · `vale a pena investir em ações?` | Explica um tema em poucas linhas, com o cuidado principal |
+| `CDB ou poupança?` · `diferença entre CDB e LCI` | Comparação lado a lado |
+| `temas` | Lista o que o bot sabe explicar |
+| `próxima aula` · `reiniciar trilha` | Trilha de 23 aulas: do orçamento e das dívidas aos investimentos, terminando em como evitar golpes |
+| `dica do dia` | Uma dica curta |
+
+Temas: orçamento, dívidas, cartão de crédito, reserva de emergência, metas, inflação, juros compostos, liquidez × risco × retorno, Selic e CDI, Tesouro Direto (Selic, prefixado e IPCA+), marcação a mercado, CDB, LCI/LCA, FGC, poupança, crédito privado, perfil de investidor, diversificação, ações, ETFs, FIIs, fundos, previdência, cripto, investir no exterior, imposto sobre investimentos, 13º, FGTS, holerite, cheque especial, empréstimos, score, consórcio ou financiamento, alugar ou comprar, golpes, corretoras, Open Finance e outros. Quando a pessoa tem dados no perfil, a explicação termina conectando o tema à situação dela (ex.: dívida cara antes de investir). Perguntas fora da base seguem para a IA conversacional, se estiver ligada.
+
+## 🏦 Banco via Pluggy (Open Finance)
+
+Flag `FEATURE_BANK_SYNC`. Conexão **somente leitura**: o bot não movimenta dinheiro e nunca vê a senha do banco.
+
+### Configuração
+
+1. Crie a aplicação no painel da [Pluggy](https://dashboard.pluggy.ai) e copie `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET`.
+2. Defina `PUBLIC_BASE_URL` com o endereço público do servidor (ex.: `https://SUA-URL.railway.app`) e um `APP_SECRET` longo e aleatório, que não deve mais mudar (veja [Segurança recomendada](#segurança-recomendada)).
+3. Proteja o webhook com `PLUGGY_WEBHOOK_SECRET` (assinatura `X-Pluggy-Signature`, se a sua conta oferecer) **ou** `PLUGGY_WEBHOOK_TOKEN` (valor aleatório; o bot coloca o token na URL do webhook de cada conexão). Sem nenhum dos dois o webhook recusa tudo e a atualização fica só pelo agendador.
+4. Se o painel da Pluggy pedir os domínios autorizados do Connect, inclua o domínio de `PUBLIC_BASE_URL`.
+5. Ligue `FEATURE_BANK_SYNC=true` e reinicie. Na inicialização o servidor avisa no log o que estiver faltando.
+
+Não é preciso cadastrar webhook no painel: cada conexão é criada com `PUBLIC_BASE_URL/webhook/pluggy` como destino.
+
+### Comandos
+
+| Mensagem | O que faz |
+|---|---|
+| `conectar banco` | Explica o que será lido, pede `sim` e envia um link de uso único (20 min) para a página de conexão |
+| `meus bancos` | Conexões, situação e última atualização |
+| `saldo bancário` | Saldo das contas |
+| `extrato bancário` | Últimos lançamentos lidos do banco |
+| `minha fatura` | Fatura atual, vencimento e limite dos cartões conectados |
+| `meus investimentos` | Posição por tipo (renda fixa, fundos, ações...) |
+| `sincronizar banco` | Busca novidades agora |
+| `reconectar banco Nubank` | Renova o acesso quando o banco pede login de novo |
+| `parar de importar lançamentos` · `voltar a importar lançamentos` | Mantém só saldos, sem criar gastos |
+| `desconectar banco` · `desconectar banco Nubank e apagar lançamentos` | Encerra a conexão (com confirmação); os lançamentos ficam, a menos que peça para apagar |
+
+### O que acontece com os dados
+
+- **Fluxo:** `conectar banco` → aceite → link `PUBLIC_BASE_URL/banco/conectar#t=...` → a página abre o widget oficial da Pluggy → a conexão é registrada e a primeira leitura chega no WhatsApp como resumo. Só o hash do link fica guardado; ele expira e vale uma vez.
+- **Dono da conexão:** a Pluggy recebe um identificador opaco (HMAC do `APP_SECRET`), nunca tag, nome ou telefone. O bot só aceita uma conexão cujo identificador confere com o de quem pediu o link.
+- **Lançamentos:** débitos viram gastos (`origem: banco`) e créditos viram entradas. Não entram: pagamento de fatura, transferência entre contas próprias, aplicação e resgate, estorno e lançamento pendente. Compras parceladas no cartão entram parcela por parcela.
+- **Sem duplicar:** um gasto digitado com o mesmo valor em data próxima (±2 dias) é reconhecido como o mesmo lançamento; divisões com amigos casam pelo valor bruto. Reconectar o mesmo banco reaproveita o que já foi importado.
+- **Categorias:** primeiro as regras que a pessoa ensinou, depois o catálogo de estabelecimentos, depois a categoria informada pelo banco.
+- **Primeira importação:** o mês atual e os meses anteriores em que a pessoa não registrava à mão, até `BANK_INITIAL_SYNC_DAYS` (90).
+- **Atualização:** webhook da Pluggy, agendador (`BANK_SYNC_INTERVAL_MS`, 6 h) e `sincronizar banco`. Salário identificado no extrato gera o aviso com o plano do salário; avisos respeitam o horário de 9h a 21h e o `silenciar lembretes`.
+- **IA:** o texto de um lançamento do banco (que pode trazer o nome de outra pessoa, como em um Pix) nunca é enviado a provedores de IA, em nenhum modo — vão só categoria, data e valor. Isso vale também para a análise e o relatório semanal escritos pela IA antiga (Groq).
+- **Guardado no Firebase:** nome do banco, final da conta, saldos, limites, posição de investimentos e os lançamentos. Nada de senha, token do banco ou número completo de conta. `meus dados`, `exportar meus dados` e `apagar meus dados` incluem as conexões (apagar também encerra a conexão na Pluggy).
+- **Limite:** 5 conexões por pessoa.
+
+## 🙋 Personalização
+
+Flag `FEATURE_PERSONALIZATION`. Cada pessoa ajusta como quer ser atendida; nada disso muda cálculos ou regras.
+
+| Mensagem | O que faz |
+|---|---|
+| `bom dia` · `boa noite` · `e aí` | Saudação com o nome, o total do mês, onde o dinheiro foi (com subcategorias), o foco e a dica mais urgente |
+| `minhas dicas` · `como estou?` · `o que posso melhorar?` | Até 4 dicas com os números da pessoa: dívida cara, orçamento, gasto acima do que entrou, fatura vencendo, reserva, delivery, assinaturas, gastos em "Outros", sobra do mês |
+| `me chame de Cris` · `esquecer meu nome` | Nome usado nas respostas e no relatório semanal |
+| `sou iniciante` · `sou intermediário` · `sou avançado` | Ajusta o tom da IA e o ponto de partida da trilha de aulas |
+| `meu foco é sair das dívidas` · `meu foco` · `remover foco` | Focos: sair das dívidas, juntar para um objetivo, montar a reserva, começar a investir, controlar os gastos. Muda a ordem das dicas |
+| `ifood é lazer` · `sempre que aparecer petz use Pets` | Ensina uma categoria: corrige os gastos do mês e vale para os próximos, inclusive os que vêm do banco |
+| `mudar categoria do último gasto para Lazer` · `isso é transporte` | Corrige só o último gasto digitado |
+| `minhas regras` · `esquecer regra ifood` | Lista e desfaz o que foi ensinado |
+| `minhas preferências` | Tudo em um lugar: nome, nível, foco, personalidade, regras, lembretes e bancos |
+| `obrigado` · `valeu` | Resposta curta, sem cair em "não entendi" |
+
+O nome escolhido é tratado como dado pessoal: entra na lista de redação e nunca é enviado à IA. Ficam em `preferencias/perfil` (nome, nível e foco) e `regrasCategoria`.
+
 ## 🚩 Feature flags e rollback
 
 | Variável | Subsistema |
@@ -240,14 +365,25 @@ Pesquisa: exige idade, perfil de risco, objetivo, prazo, liquidez, reserva e dí
 | `FEATURE_FINANCIAL_ADVISOR` | Consultoria financeira |
 | `FEATURE_INVESTMENT_RESEARCH` | Pesquisa de investimentos |
 | `FEATURE_PROACTIVE_MESSAGES` | Lembretes automáticos (requer divisões) |
+| `FEATURE_SPENDING_INSIGHTS` | Raio-x dos gastos, assinaturas e detalhe no relatório semanal |
+| `FEATURE_FINANCIAL_EDUCATION` | Educação financeira (base local, sem IA) |
+| `FEATURE_SALARY_PLAN` | Plano do salário, entradas e simulador |
+| `FEATURE_PERSONALIZATION` | Nome, nível, foco, dicas e categorias ensinadas |
+| `FEATURE_BANK_SYNC` | Banco via Pluggy (exige as variáveis `PLUGGY_*`, `PUBLIC_BASE_URL` e `APP_SECRET`) |
 
 Em produção cada flag só liga com o valor `true`. Em `NODE_ENV=development`, flags sem valor ficam ligadas.
 
-**Rollback:** defina a flag do subsistema com problema como `false` no Railway e reinicie o serviço. Os dados gravados continuam no Firebase (as mudanças são aditivas) e voltam a ser usados quando a flag for religada. Com todas as flags desligadas o bot se comporta como a versão anterior; cobranças criadas no fluxo novo continuam aparecendo e respondendo pelos comandos antigos (`cobranças recebidas`, `aceitar cobrança 1`). Para parar só o consumo de IA sem desligar recursos, reduza `AI_MONTHLY_BUDGET_BRL` ou remova `DEEPSEEK_API_KEY`/`BRAVE_API_KEY`.
+**Rollback:** defina a flag do subsistema com problema como `false` no Railway e reinicie o serviço. Os dados gravados continuam no Firebase (as mudanças são aditivas) e voltam a ser usados quando a flag for religada. As cinco últimas não dependem de IA nem geram custo de provedor (a Pluggy tem cobrança própria). Com todas as flags desligadas o bot se comporta como a versão anterior; cobranças criadas no fluxo novo continuam aparecendo e respondendo pelos comandos antigos (`cobranças recebidas`, `aceitar cobrança 1`). Para parar só o consumo de IA sem desligar recursos, reduza `AI_MONTHLY_BUDGET_BRL` ou remova `DEEPSEEK_API_KEY`/`BRAVE_API_KEY`.
 
 ## 🗃️ Dados e migração
 
 Mudanças só aditivas, sob `grupos/SALVAMONEY/usuarios/{tag}`: `amigos`, `cartoes`, `divisoes`, `privacidade`, `preferencias/personalidade`, `preferencias/lembretes`, `pesquisas`, `idempotencia` (hashes) e `migracoes`. Cobranças novas usam os caminhos existentes (`cobrancasEnviadas`/`cobrancasRecebidas`) com campos extras (`estado`, `valorOriginal`, `valorPago`, `pagamentos`, `fechamentoPrevisto`, `vencimento`...). O perfil financeiro ganha campos opcionais. Controle de custos em `sistema/custosIA`.
+
+Recursos de raio-x, salário, educação, personalização e banco (também só aditivos):
+
+- Por usuário: `entradas/{ano_mes}` (salário e dinheiro extra), `regrasCategoria` (categorias ensinadas), `preferencias/perfil` (nome, nível e foco), `preferencias/educacao` (posição na trilha) e `bancos` (`consentimento`, `itens`, `contas`, `investimentos`, `transacoes` e `preferencias`).
+- Gastos importados do banco ficam em `gastos/{ano_mes}/pg_{id}` com `origem: "banco"`; os digitados não mudam de formato.
+- Na raiz: `pluggyItems/{itemId}` (qual tag é dona da conexão), `bankLinks/{hash}` (links de conexão, sem o token), `pluggyUsers/{id opaco}`, `bankNotices/{tag}` (avisos aguardando o horário permitido) e `pluggyPendingDeletes` (encerramentos a repetir na Pluggy). Todos são limpos pela manutenção periódica ou por `apagar meus dados`.
 
 Migrações idempotentes (rodam na primeira mensagem do usuário com `FEATURE_CARDS` ou `FEATURE_SPLITS`, marcadas em `migracoes/{id}`):
 
@@ -258,7 +394,14 @@ Nada é apagado ou renomeado; tags, sessões, usuários, gastos, cobranças, par
 
 ## ⚠️ Limitações
 
-- Sem integração bancária: fechamento de fatura é estimado e pagamentos dependem da confirmação de quem recebe.
+- Sem banco conectado, fechamento de fatura é estimado; pagamentos entre amigos sempre dependem da confirmação de quem recebe.
+- Banco: a conciliação com gastos digitados é por valor igual e datas próximas — duas compras diferentes de mesmo valor na mesma semana podem ser tratadas como uma. Lançamento já importado não é atualizado se o banco corrigir depois. Pix recebido de amigo aparece como entrada. A correspondência das categorias da Pluggy é aproximada (o nome do estabelecimento tem prioridade).
+- Banco: a checagem de dono depende de a Pluggy devolver na conexão o identificador enviado no token (`clientUserId`). `PLUGGY_ALLOW_ITEMS_WITHOUT_USER=true` dispensa essa checagem e só deve ser usada em teste.
+- Banco: controle de repetição de avisos, de eventos do webhook e limite de requisições ficam em memória, por instância. Com mais de uma instância do servidor, use um armazenamento compartilhado antes de escalar.
+- A integração com a Pluggy foi validada com um cliente simulado nos testes; faça uma conexão de teste (sandbox: `PLUGGY_INCLUDE_SANDBOX=true`) antes de liberar para usuários.
+- O dashboard usa um token único (`DASHBOARD_TOKEN`): quem tem o token consulta os gastos do mês de qualquer telefone vinculado, inclusive os importados do banco. Trate-o como credencial de administrador e não o compartilhe com usuários.
+- Raio-x: gastos com descrição genérica ("compras", "pix") ficam em "Outros" da categoria. Ensinar a categoria (`joão é moradia`) resolve os próximos.
+- Educação e plano do salário são orientação educativa: sem recomendação de produto específico, taxa do dia ou promessa de retorno.
 - O custo de imagem é estimado por requisição; tokens das chamadas antigas ao Groq são estimados pelo tamanho do texto.
 - Com a IA conversacional ligada, as chamadas antigas ao Groq (resumo, dicas, classificador de categoria) também exigem o consentimento do usuário e recebem conteúdo sanitizado.
 - O contexto da IA fica em memória: reiniciar o processo limpa a conversa (dados financeiros não se perdem).
@@ -276,6 +419,16 @@ Configure `DASHBOARD_TOKEN` para proteger `/api/dashboard` e `/api/gasto/:id`. C
 Use `NODE_ENV=production` no Railway. Sem `NODE_ENV`, o backend também assume o modo seguro: webhook e API do dashboard recusam chamadas enquanto os tokens não estiverem configurados. Para desenvolvimento local sem tokens, declare explicitamente `NODE_ENV=development`.
 
 Por padrão, logs escondem telefone, mensagens e transcrições. Use `LOG_SENSITIVE_DATA=true` somente em diagnóstico controlado.
+
+Com `FEATURE_BANK_SYNC` ligada o servidor ganha quatro rotas (ausentes com a flag desligada):
+
+| Rota | Proteção |
+|---|---|
+| `GET /banco/conectar` | Página estática com CSP restrita (script só do endereço do Pluggy Connect e com nonce), `X-Frame-Options: DENY` e sem cache. O token do link fica no fragmento (`#t=`), que não vai para o servidor nem para logs de acesso |
+| `POST /api/banco/connect-token` · `POST /api/banco/item` | Exigem o token de uso único do link; limite de requisições por IP; erros sem detalhes internos |
+| `POST /webhook/pluggy` | Assinatura HMAC (`PLUGGY_WEBHOOK_SECRET`, tolerância de 5 min) ou token (`PLUGGY_WEBHOOK_TOKEN`). O conteúdo do webhook serve só de gatilho: os dados são sempre buscados de novo na API da Pluggy |
+
+Defina um `APP_SECRET` próprio antes de ligar o banco (sem ele o servidor usa o `WEBHOOK_TOKEN` e avisa no log). Esse segredo gera o identificador que prova de quem é cada conexão, então **não o troque sem necessidade**. Para trocar, coloque o valor anterior em `APP_SECRET_OLD`: as conexões existentes continuam reconhecidas e as novas já usam o segredo novo. Se o segredo mudar sem o anterior, a conexão aparece em `meus bancos` como "não reconhecida", para de importar, a pessoa é avisada uma vez e tudo volta sozinho quando o valor anterior for informado.
 
 ### Firebase Realtime Database
 
@@ -341,6 +494,14 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/bot/advisor-service.js` · `financial-planner.js` | Perfil ampliado e plano determinístico |
 | `src/bot/investment-research-service.js` · `src/research/*` | Pesquisa com Brave, política de fontes e catálogo |
 | `src/bot/proactive-scheduler.js` | Lembretes de fechamento e vencimento |
+| `src/bot/merchants.js` | Catálogo de estabelecimentos e subcategorias |
+| `src/bot/spending-insights.js` · `spending-insights-service.js` | Raio-x: contas puras e comandos |
+| `src/bot/education-topics.js` · `education-service.js` | Base de conhecimento, comparações, trilha e interpretação das perguntas |
+| `src/bot/salary-plan-service.js` · `investment-simulator.js` | Plano do salário, entradas e juros compostos |
+| `src/bot/personalization-service.js` | Saudação, dicas, nome, nível, foco e categorias ensinadas |
+| `src/pluggy/pluggy-client.js` · `webhook-signature.js` · `transaction-mapper.js` | Cliente HTTP da Pluggy, verificação do webhook e conversão de lançamentos |
+| `src/bot/bank-service.js` · `bank-sync-service.js` · `bank-sync-scheduler.js` | Comandos, consentimento, link, sincronização, conciliação e manutenção |
+| `src/bank-routes.js` · `bank-connect-page.js` | Rotas e página de conexão do banco |
 
 ---
 

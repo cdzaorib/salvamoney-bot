@@ -65,6 +65,10 @@ const config = {
   publicBaseUrl: String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, ''),
   // Segredo para derivar identificadores opacos (nunca enviamos tag ou telefone a terceiros).
   appSecret: String(process.env.APP_SECRET || process.env.WEBHOOK_TOKEN || ''),
+  // Segredo anterior, aceito durante a troca para as conexões bancárias já criadas.
+  appSecretOld: String(process.env.APP_SECRET_OLD || ''),
+  // Sem APP_SECRET próprio o WEBHOOK_TOKEN faz esse papel: trocá-lo afetaria as conexões.
+  appSecretIsWebhookToken: !process.env.APP_SECRET && Boolean(process.env.WEBHOOK_TOKEN),
   logSensitiveData: process.env.LOG_SENSITIVE_DATA === 'true',
   groqApiKey: process.env.GROQ_API_KEY,
   groqChatUrl: 'https://api.groq.com/openai/v1/chat/completions',
@@ -282,6 +286,10 @@ function featureWarnings(currentConfig = config) {
 
   if (features.bankSync && !currentConfig.appSecret) {
     warnings.push('⚠️ APP_SECRET ausente. Configure para derivar os identificadores opacos enviados à Pluggy.');
+  }
+
+  if (features.bankSync && currentConfig.appSecretIsWebhookToken) {
+    warnings.push('⚠️ APP_SECRET não definido: o WEBHOOK_TOKEN está sendo usado no lugar. Defina um APP_SECRET próprio; se esse valor mudar, as conexões bancárias existentes deixam de ser reconhecidas (use APP_SECRET_OLD durante a troca).');
   }
 
   return warnings;

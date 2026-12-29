@@ -333,3 +333,28 @@ test('rotas do banco: fluxo completo do link até o resumo no WhatsApp', async (
   assert.equal(response.statusCode, 200);
   assert.equal(Object.keys(harness.userValue(USERS.ana, 'gastos/2026_8')).length, 2);
 });
+
+test('config: avisos do banco dizem o que falta sem mostrar valores', () => {
+  const { featureWarnings } = require('../src/config');
+  const ready = {
+    appSecret: 'valor-secreto-123',
+    features: { bankSync: true },
+    pluggy: { clientId: 'id-secreto', clientSecret: 'chave-secreta', webhookToken: 'token-secreto' },
+    publicBaseUrl: 'https://bot.example',
+  };
+  const missing = featureWarnings({ appSecret: '', features: { bankSync: true }, pluggy: {}, publicBaseUrl: '' });
+
+  assert.equal(missing.length, 4);
+  ['PLUGGY_CLIENT_ID', 'PUBLIC_BASE_URL', 'PLUGGY_WEBHOOK_SECRET', 'APP_SECRET ausente']
+    .forEach((name) => assert.ok(missing.some((warning) => warning.includes(name)), name));
+
+  assert.deepEqual(featureWarnings(ready), []);
+  assert.deepEqual(featureWarnings({ features: { bankSync: false }, pluggy: {} }), []);
+
+  // Sem APP_SECRET próprio o WEBHOOK_TOKEN assume o papel: trocá-lo afetaria as conexões.
+  const shared = featureWarnings({ ...ready, appSecretIsWebhookToken: true });
+
+  assert.equal(shared.length, 1);
+  assert.match(shared[0], /APP_SECRET não definido[\s\S]*APP_SECRET_OLD/);
+  assert.doesNotMatch(shared.join(' '), /secret[ao]|valor-secreto/);
+});

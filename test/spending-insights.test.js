@@ -5,10 +5,12 @@ const test = require('node:test');
 
 const { detectarCategoria } = require('../src/bot/categories');
 const { classifyExpense, findMerchant, resolveSubcategory } = require('../src/bot/merchants');
+const { createDateUtils } = require('../src/bot/date-utils');
 const {
   buildBreakdown,
   categoryMessage,
   detectRecurring,
+  periodHighlights,
   projectMonth,
 } = require('../src/bot/spending-insights');
 const { parseInsightCommand, resolveTarget } = require('../src/bot/spending-insights-service');
@@ -246,4 +248,65 @@ test('integração: raio-x usa apenas os gastos do próprio usuário', async () 
 
   assert.match(ana, /R\$ 115,90/);
   assert.match(carlos, /Você gastou \*R\$ 500,00\* com delivery — 1 gasto/);
+});
+
+test('relatório semanal: frases curtas com a divisão da maior categoria e os lugares', () => {
+  const breakdown = buildBreakdown([
+    expense('ifood', 62.5, 'Alimentação'),
+    expense('ifood', 48, 'Alimentação'),
+    expense('99 food', 39.9, 'Alimentação'),
+    expense('mercado assai', 310, 'Alimentação'),
+    expense('presente da tia', 80, 'Outros'),
+  ]);
+
+  assert.deepEqual(periodHighlights(breakdown, 'Alimentação'), {
+    detail: 'sendo Mercado R$ 310,00 e Delivery R$ 150,40',
+    places: 'Assaí R$ 310,00, iFood R$ 110,50 (2x) e 99Food R$ 39,90',
+  });
+
+  // Categoria de um tipo só não ganha "sendo"; compra avulsa sem loja conhecida não é "lugar".
+  assert.deepEqual(periodHighlights(buildBreakdown([expense('presente da tia', 80, 'Outros')]), 'Outros'), { detail: '', places: '' });
+  assert.deepEqual(periodHighlights(null, 'Alimentação'), { detail: '', places: '' });
+});
+
+test('integração: relatório semanal detalha a maior categoria e respeita a flag', async () => {
+  // O relatório semanal usa o relógio real: os gastos entram com a data de hoje.
+  const dateUtils = createDateUtils({ monthIndexMode: 'zero', timeZone: 'America/Sao_Paulo' });
+  const today = dateUtils.todayIso();
+  const seed = () => baseSeed({
+    111111: {
+      gastos: {
+        [dateUtils.monthKey()]: {
+          a: expense('ifood', 62.5, 'Alimentação', today),
+          b: expense('ifood', 48, 'Alimentação', today),
+          c: expense('99 food', 39.9, 'Alimentação', today),
+          d: expense('mercado assai', 310, 'Alimentação', today),
+          e: expense('uber', 23.9, 'Transporte', today),
+        },
+      },
+    },
+    222222: { gastos: { [dateUtils.monthKey()]: { z: expense('shopee', 900, 'Compras', today) } } },
+  });
+  const report = await createHarness({ seed: seed() }).say(USERS.ana, 'relatório da semana');
+
+  assert.match(report, /Ana, seus gastos dos últimos 7 dias: R\$ 484,30 \(5 registros\)/);
+  assert.match(report, /Maior categoria: Alimentação — R\$ 460,40, sendo Mercado R\$ 310,00 e Delivery R\$ 150,40/);
+  assert.match(report, /Onde mais foi: Assaí R\$ 310,00, iFood R\$ 110,50 \(2x\) e 99Food R\$ 39,90/);
+  assert.doesNotMatch(report, /Shopee|900/, 'gastos de outra pessoa não entram');
+  assert.ok((report.match(/^\d\. /gm) || []).length <= 3);
+
+  // Relatório antigo (sem personalidades nem divisões): o texto continua e o detalhe vai no fim.
+  const legacy = await createHarness({
+    features: { ...ALL_FEATURES, friends: false, personalities: false, proactive: false, splits: false },
+    seed: seed(),
+  }).say(USERS.ana, 'relatório da semana');
+
+  assert.match(legacy, /^Relatório da semana:/);
+  assert.match(legacy, /🔎 Alimentação: sendo Mercado R\$ 310,00 e Delivery R\$ 150,40\.\n🏪 Onde mais foi: Assaí/);
+
+  const off = await createHarness({ features: { ...ALL_FEATURES, insights: false, personalization: false }, seed: seed() }).say(USERS.ana, 'relatório da semana');
+
+  assert.match(off, /^Seu resumo da semana:\nGastos dos últimos 7 dias: R\$ 484,30/);
+  assert.match(off, /Maior categoria: Alimentação — R\$ 460,40\n/);
+  assert.doesNotMatch(off, /sendo|Onde mais foi/);
 });

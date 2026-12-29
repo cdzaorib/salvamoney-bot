@@ -5,6 +5,7 @@ const { validateSchema } = require('../ai/schema');
 const { validCategories, categoriaFinal } = require('./categories');
 const { formatMoney, limitLines, roundMoney } = require('./finance-utils');
 const { buildPlan, incomeInfo } = require('./financial-planner');
+const { DEFAULT_SUBCATEGORY, classifyExpense } = require('./merchants');
 const { containsForbiddenWord, promptStyle } = require('./personality-service');
 const { sessionTag } = require('./user-data');
 const { parsearGasto } = require('../expense-parser');
@@ -130,11 +131,23 @@ function createConversationService({
       ? await transactionStore.listMonthlyExpensesWithIds({ group: 'SALVAMONEY', user: tag })
       : [];
     const byCategory = {};
+    const bySub = {};
 
     expenses.forEach((expense) => {
       const category = safeCategory(expense.cat || 'Outros');
+      const value = Number(expense.value || 0);
 
-      byCategory[category] = (byCategory[category] || 0) + Number(expense.value || 0);
+      byCategory[category] = (byCategory[category] || 0) + value;
+
+      // Subcategorias vêm do catálogo fixo (Delivery, Mercado...): nenhum texto digitado sai daqui.
+      if (features.insights && category !== 'Outras') {
+        const { sub } = classifyExpense(expense);
+
+        if (sub !== DEFAULT_SUBCATEGORY) {
+          bySub[category] = bySub[category] || {};
+          bySub[category][sub] = (bySub[category][sub] || 0) + value;
+        }
+      }
     });
 
     const plan = buildPlan(profile);
@@ -152,7 +165,14 @@ function createConversationService({
         topCategorias: Object.entries(byCategory)
           .sort((a, b) => b[1] - a[1])
           .slice(0, 3)
-          .map(([categoria, value]) => ({ categoria, total: roundMoney(value) })),
+          .map(([categoria, value]) => {
+            const subcategorias = Object.entries(bySub[categoria] || {})
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 3)
+              .map(([nome, subTotal]) => ({ nome, total: roundMoney(subTotal) }));
+
+            return { categoria, total: roundMoney(value), ...(subcategorias.length ? { subcategorias } : {}) };
+          }),
         totalGastoLiquido: balances ? balances.gastoPessoalLiquidoCents / 100 : roundMoney(total),
       },
       perfil: {

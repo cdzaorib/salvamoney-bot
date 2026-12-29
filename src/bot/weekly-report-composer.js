@@ -2,6 +2,7 @@
 
 const { formatCents, formatMoney, formatPercent } = require('./finance-utils');
 const { frame } = require('./personality-service');
+const { periodHighlights } = require('./spending-insights');
 const { sessionTag } = require('./user-data');
 
 // Uma prioridade e no máximo três ações práticas, calculadas localmente.
@@ -46,12 +47,61 @@ function priorityAndActions(data, balances) {
 function createWeeklyReportComposer({
   balanceService,
   features = {},
+  insightsService = null,
   personalityService,
+  personalizationService = null,
   weeklyReportService,
 }) {
+  // Divisão da maior categoria e lugares da semana; falha aqui nunca derruba o relatório.
+  async function highlightsFor(tag, data) {
+    if (!features.insights || !insightsService || !data?.quantidadeRegistros || !data.topCategorias?.[0]) {
+      return { detail: '', places: '' };
+    }
+
+    try {
+      const breakdown = await insightsService.rangeBreakdown(tag, data.periodoInicio, data.periodoFim);
+
+      return periodHighlights(breakdown, data.topCategorias[0].categoria);
+    } catch {
+      return { detail: '', places: '' };
+    }
+  }
+
+  // Nome escolhido pela pessoa (ou o primeiro nome da conta) para abrir o relatório.
+  async function nameOf(session) {
+    if (!personalizationService) {
+      return '';
+    }
+
+    try {
+      return (await personalizationService.nameFor(session)) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  // Relatório antigo (sem personalidades nem divisões): o texto fica como era e o
+  // detalhe da maior categoria entra no fim.
+  async function legacyWithHighlights(session, text) {
+    const report = await weeklyReportService.gerarRelatorioSemanal(session, text);
+
+    if (!features.insights || !insightsService) {
+      return report;
+    }
+
+    const data = await weeklyReportService.carregarDadosRelatorioSemanal(session, text);
+    const highlights = await highlightsFor(sessionTag(session), data);
+    const extra = [
+      highlights.detail ? `🔎 ${data.topCategorias[0].categoria}: ${highlights.detail}.` : '',
+      highlights.places ? `🏪 Onde mais foi: ${highlights.places}.` : '',
+    ].filter(Boolean);
+
+    return extra.length ? `${report}\n\n${extra.join('\n')}` : report;
+  }
+
   async function compose(session, text = 'relatório da semana') {
     if (!features.personalities && !features.splits) {
-      return await weeklyReportService.gerarRelatorioSemanal(session, text);
+      return await legacyWithHighlights(session, text);
     }
 
     const data = await weeklyReportService.carregarDadosRelatorioSemanal(session, text);
@@ -65,18 +115,25 @@ function createWeeklyReportComposer({
       ? await personalityService.getPersonality(tag)
       : 'equilibrado';
     const balances = features.splits && balanceService ? await balanceService.computeBalances(tag) : null;
+    const name = await nameOf(session);
     const lines = [];
 
     if (!data.quantidadeRegistros) {
-      lines.push('Nenhum gasto registrado nos últimos 7 dias.');
+      lines.push(name ? `${name}, não há gastos registrados nos últimos 7 dias.` : 'Nenhum gasto registrado nos últimos 7 dias.');
     } else {
-      lines.push(`Gastos dos últimos 7 dias: ${formatMoney(data.totalSemanaAtual)} (${data.quantidadeRegistros} registros)`);
+      const highlights = await highlightsFor(tag, data);
+
+      lines.push(`${name ? `${name}, seus gastos` : 'Gastos'} dos últimos 7 dias: ${formatMoney(data.totalSemanaAtual)} (${data.quantidadeRegistros} registros)`);
       lines.push(data.variacaoPercentual === null
         ? 'Sem histórico suficiente para comparar com a semana anterior.'
         : `Comparado à semana anterior: ${data.variacaoPercentual >= 0 ? '+' : ''}${data.variacaoPercentual}%`);
 
       if (data.topCategorias?.[0]) {
-        lines.push(`Maior categoria: ${data.topCategorias[0].categoria} — ${formatMoney(data.topCategorias[0].total)}`);
+        lines.push(`Maior categoria: ${data.topCategorias[0].categoria} — ${formatMoney(data.topCategorias[0].total)}${highlights.detail ? `, ${highlights.detail}` : ''}`);
+      }
+
+      if (highlights.places) {
+        lines.push(`Onde mais foi: ${highlights.places}`);
       }
     }
 

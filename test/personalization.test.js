@@ -381,6 +381,40 @@ test('personalização: a IA recebe nível e foco, nunca o nome escolhido', asyn
   assert.ok(request.privacy.names.includes('Crisálida'));
 });
 
+test('personalização: a IA recebe o detalhe por subcategoria, sem descrições nem lojas', async () => {
+  const calls = [];
+  const aiGateway = {
+    complete: async (request) => {
+      calls.push(request);
+
+      return request.task === 'conversation_interpret'
+        ? { json: { confidence: 0.9, intent: 'question', precisaDados: true }, ok: true }
+        : { ok: true, text: 'O delivery pesa um terço da alimentação.' };
+    },
+  };
+  const seed = richSeed();
+
+  seed.grupos.SALVAMONEY.usuarios[111111].privacidade = { ia: { estado: 'aceito', versao: 'v-test' } };
+  seed.grupos.SALVAMONEY.usuarios[111111].gastos['2026_8'].z = expense('ração do rex', 90, 'Pets', '2026-09-11');
+
+  const harness = createHarness({ aiGateway, features: { ...ALL_FEATURES, conversationalAi: true }, seed });
+
+  assert.match(await harness.say(USERS.ana, 'será que estou exagerando nas compras de comida?'), /delivery pesa um terço/);
+
+  const reply = calls.find((call) => call.task === 'conversation_reply');
+  const sent = reply.messages.at(-1).content;
+  const data = JSON.parse(sent.slice(sent.indexOf('{')));
+  const food = data.mes.topCategorias.find((item) => item.categoria === 'Alimentação');
+
+  assert.deepEqual(food, {
+    categoria: 'Alimentação',
+    subcategorias: [{ nome: 'Mercado', total: 310 }, { nome: 'Delivery', total: 150.4 }],
+    total: 460.4,
+  });
+  // Só nomes do catálogo fixo: nada do que a pessoa digitou, nem a categoria que ela criou.
+  assert.doesNotMatch(JSON.stringify(calls), /ifood|assai|netflix|joao|rex|Pets/i);
+});
+
 test('personalização: regra ensinada vale para o que vem do banco', async () => {
   const pluggy = createFakePluggy();
   const harness = createHarness({
