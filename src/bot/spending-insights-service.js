@@ -378,6 +378,7 @@ function createSpendingInsightsService({
 module.exports = {
   createSpendingInsightsService,
   parseInsightCommand,
+  resolveCategory,
   resolveTarget,
   subcategoriesOf,
 };

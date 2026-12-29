@@ -16,6 +16,7 @@ const { createFriendService } = require('./friend-service');
 const { createInvestmentResearchService } = require('./investment-research-service');
 const { NO_OPEN_RECEIPT_MESSAGE, createObligationService } = require('./obligation-service');
 const { createPersonalityService, economicoComment, frame } = require('./personality-service');
+const { createPersonalizationService } = require('./personalization-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
 const { createSalaryPlanService } = require('./salary-plan-service');
 const { createSpendingInsightsService } = require('./spending-insights-service');
@@ -135,6 +136,23 @@ function createAssistantService({
     personalityService: features.personalities ? personalityService : null,
     userData,
   });
+  const insightsService = createSpendingInsightsService({ dateUtils, expenseService, now, transactionStore, userData });
+  // Nome preferido, nível, foco, dicas com os números da pessoa e categorias aprendidas.
+  const personalizationService = features.personalization
+    ? createPersonalizationService({
+      bankService,
+      dateUtils,
+      db,
+      expenseService,
+      features,
+      firebaseOps,
+      insightsService,
+      now,
+      timeZone: config?.timeZone,
+      transactionStore,
+      userData,
+    })
+    : null;
   const conversationService = createConversationService({
     aiGateway,
     balanceService,
@@ -145,13 +163,13 @@ function createAssistantService({
     friendService,
     logger,
     personalityService: features.personalities ? personalityService : null,
+    personalizationService,
     splitService,
     summaryHandler,
     todayIso: () => dateUtils.todayIso(now()),
     transactionStore,
     userData,
   });
-  const insightsService = createSpendingInsightsService({ dateUtils, expenseService, now, transactionStore, userData });
   const educationService = createEducationService({ dateUtils, features, now, userData });
   const salaryPlanService = createSalaryPlanService({
     advisorService,
@@ -411,6 +429,7 @@ function createAssistantService({
     const handlers = [
       () => privacyDataService.process(phone, session, text),
       () => (features.personalities ? personalityService.process(session, text) : null),
+      () => (personalizationService ? personalizationService.process(session, text, { phone }) : null),
       () => (features.friends ? friendService.process(session, text) : null),
       () => (features.cards ? cardService.process(session, text) : null),
       () => (bankService ? bankService.process(session, text) : null),
@@ -423,6 +442,8 @@ function createAssistantService({
       () => processObligation(session, text),
       () => (features.splits ? balanceService.process(session, text) : null),
       () => (features.splits && features.friends ? splitService.start(session, text) : null),
+      // Depois de todos os comandos: "ifood é lazer" ensina uma categoria.
+      () => (personalizationService ? personalizationService.processShortRule(session, text, { phone }) : null),
       // Por último: "recebi pix de 200" vira entrada, nunca gasto.
       () => (features.salaryPlan ? salaryPlanService.processIncome(session, text) : null),
     ];

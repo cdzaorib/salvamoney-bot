@@ -757,6 +757,7 @@ module.exports = {
   comparisonMessage,
   detectRecurring,
   displayName,
+  emojiFor,
   findCategory,
   findSub,
   monthMessage,

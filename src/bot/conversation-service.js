@@ -72,7 +72,7 @@ const INTERPRET_SCHEMA = {
   type: 'object',
 };
 
-function interpretPrompt(personality) {
+function interpretPrompt(personality, hint = '') {
   return [
     'Você interpreta mensagens de WhatsApp do assistente financeiro SalvaMoney.',
     'Responda SOMENTE um objeto JSON. Você não executa ações nem acessa dados; o sistema valida e decide.',
@@ -85,17 +85,19 @@ function interpretPrompt(personality) {
     'Respostas: português do Brasil, no máximo 5 linhas, sem prometer retorno, sem recomendar produto específico.',
     'Para investimentos, oriente a enviar "pesquisar investimentos". Nunca peça nome, telefone, e-mail ou tag.',
     promptStyle(personality),
-  ].join('\n');
+    hint,
+  ].filter(Boolean).join('\n');
 }
 
-function replyPrompt(personality) {
+function replyPrompt(personality, hint = '') {
   return [
     'Você responde dúvidas financeiras do usuário do SalvaMoney usando SOMENTE os dados agregados recebidos.',
     'Não invente números; não refaça cálculos principais; se faltar dado, diga qual informação ajudaria.',
     'Ordem de prioridade: essenciais, dívidas caras, reserva de emergência, metas de curto prazo, investimentos.',
     'No máximo 5 linhas. Não recomende produto específico nem prometa retorno. Não execute ações.',
     promptStyle(personality),
-  ].join('\n');
+    hint,
+  ].filter(Boolean).join('\n');
 }
 
 function safeCategory(category) {
@@ -112,6 +114,7 @@ function createConversationService({
   friendService,
   logger = console,
   personalityService,
+  personalizationService = null,
   splitService,
   summaryHandler,
   todayIso = () => new Date().toISOString().slice(0, 10),
@@ -182,11 +185,11 @@ function createConversationService({
     return reply;
   }
 
-  async function answerWithData(session, question, personality, privacy) {
+  async function answerWithData(session, question, personality, privacy, hint = '') {
     const data = await aggregates(session);
     const result = await aiGateway.complete({
       messages: [
-        { content: replyPrompt(personality), role: 'system' },
+        { content: replyPrompt(personality, hint), role: 'system' },
         { content: `Pergunta (redigida): ${question}\nDados agregados:\n${JSON.stringify(data)}`, role: 'user' },
       ],
       privacy,
@@ -215,9 +218,12 @@ function createConversationService({
 
     const friends = friendService && features.friends ? await friendService.activeFriends(tag) : [];
     const me = await userData.getContact(tag);
+    // O nome que a pessoa pediu para usar também é ocultado antes de sair daqui.
+    const preferredName = personalizationService ? await personalizationService.preferredName(tag) : null;
+    const hint = personalizationService ? await personalizationService.promptHint(tag) : '';
     const privacy = {
       knownTags: [tag, ...friends.map((friend) => friend.tag)],
-      names: me?.firstName && me.firstName !== 'Alguém' ? [me.firstName] : [],
+      names: [me?.firstName && me.firstName !== 'Alguém' ? me.firstName : null, preferredName].filter(Boolean),
       nicknames: friends.map((friend) => friend.apelido),
     };
     const redacted = redactText(text, privacy);
@@ -226,7 +232,7 @@ function createConversationService({
     const result = await aiGateway.complete({
       json: true,
       messages: [
-        { content: interpretPrompt(personality), role: 'system' },
+        { content: interpretPrompt(personality, hint), role: 'system' },
         ...history.map((entry) => ({ content: entry.text, role: entry.role })),
         { content: redacted.text, role: 'user' },
       ],
@@ -314,7 +320,7 @@ function createConversationService({
       let reply = action.resposta;
 
       if (action.intent === 'question' && (action.precisaDados || !reply)) {
-        reply = await answerWithData(session, redacted.text, personality, privacy);
+        reply = await answerWithData(session, redacted.text, personality, privacy, hint);
       }
 
       const finalReply = finalizeReply(reply, redacted.placeholders);
