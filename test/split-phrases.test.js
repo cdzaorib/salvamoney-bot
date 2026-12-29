@@ -201,6 +201,15 @@ test('frases: "o Carlos pagou e dividiu comigo" e "a Bia rachou comigo" recebem 
   // "Com a gente" não diz quantos eram: a conta é do amigo, e a parte de quem fala fica em aberto.
   assert.deepEqual(parseSplitMessage('Carlos pagou 90 da pizza e dividiu com a gente', { friends: FRIENDS }).paidBy,
     { apelido: 'Carlos', description: 'Pizza', others: [], shareCents: null, totalCents: 9000 });
+
+  // Sem saber a parte de quem fala, a resposta mostra exemplos, e não um valor que parece certo.
+  const unknown = await createHarness().say(USERS.ana, 'Carlos pagou 90 da pizza e dividiu com a gente');
+
+  assert.equal(unknown, [
+    'Quem pagou a conta é quem registra a divisão.',
+    'Peça para Carlos enviar o valor e com quem dividiu. Exemplo: *dividir 90 de pizza com Ana*',
+    'Para anotar só a sua parte como gasto, envie o valor dela. Exemplo: *gastei 30 com pizza*',
+  ].join('\n'));
 });
 
 test('frases: "o Carlos dividiu comigo" não muda nada quando quem fala pagou ou quando a frase não é sobre quem fala', async () => {

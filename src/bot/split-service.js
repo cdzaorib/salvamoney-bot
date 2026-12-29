@@ -100,13 +100,17 @@ function createSplitService({
     const name = me?.firstName && me.firstName !== 'Alguém' ? me.firstName : firstName(session.name);
     const what = description ? description.toLowerCase() : '';
     const command = `*dividir ${totalCents ? plainValue(fromCents(totalCents)) : '100'}${what ? ` de ${what}` : ''} com ${[name, ...others].join(' e ')}*`;
-    const expense = `*gastei ${shareCents ? plainValue(fromCents(shareCents)) : '50'} ${what ? `com ${what}` : 'no almoço'}*`;
+    const where = what ? `com ${what}` : 'no almoço';
 
+    // Sem saber quantas pessoas eram ("dividiu com a gente"), a parte de cada um não é conta que o bot possa fazer:
+    // as duas mensagens viram exemplos, e não um valor que parece certo.
     return [
       'Quem pagou a conta é quem registra a divisão.',
       !name ? `Peça para ${apelido} registrar a divisão por aqui.`
-        : totalCents ? `Peça para ${apelido} enviar: ${command}` : `Peça para ${apelido} enviar o valor e com quem dividiu. Exemplo: ${command}`,
-      `Para anotar só a sua parte como gasto: ${expense}`,
+        : totalCents && shareCents ? `Peça para ${apelido} enviar: ${command}` : `Peça para ${apelido} enviar o valor e com quem dividiu. Exemplo: ${command}`,
+      shareCents
+        ? `Para anotar só a sua parte como gasto: *gastei ${plainValue(fromCents(shareCents))} ${where}*`
+        : `Para anotar só a sua parte como gasto, envie o valor dela. Exemplo: *gastei 30 ${where}*`,
     ].join('\n');
   }
 
