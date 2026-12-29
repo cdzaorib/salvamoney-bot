@@ -1274,6 +1274,12 @@ ${SITE_URL}`;
       return respostaIA;
     }
 
+    const respostaUltimaTentativa = await assistantService.lastChance(sessaoComPhone, msg);
+
+    if (respostaUltimaTentativa) {
+      return respostaUltimaTentativa;
+    }
+
     return `🤔 Não entendi. Tente:
 _gastei 50 almoço_
 _35 uber_

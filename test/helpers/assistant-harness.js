@@ -7,6 +7,7 @@ const ALL_FEATURES = {
   advisor: true,
   cards: true,
   conversationalAi: false,
+  education: true,
   friends: true,
   insights: true,
   investmentResearch: true,

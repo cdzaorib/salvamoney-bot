@@ -8,6 +8,7 @@ const { createBalanceReportService } = require('./balance-report-service');
 const { createCardService } = require('./card-service');
 const { createConsentService } = require('./consent-service');
 const { createConversationService } = require('./conversation-service');
+const { createEducationService } = require('./education-service');
 const { normalizedCommand } = require('./finance-utils');
 const { createFriendService } = require('./friend-service');
 const { createInvestmentResearchService } = require('./investment-research-service');
@@ -121,6 +122,7 @@ function createAssistantService({
     userData,
   });
   const insightsService = createSpendingInsightsService({ dateUtils, expenseService, now, transactionStore, userData });
+  const educationService = createEducationService({ dateUtils, features, now, userData });
   const migrationService = createMigrationService({ db, firebaseOps, logger, now });
   const weeklyComposer = createWeeklyReportComposer({ balanceService, features, personalityService, weeklyReportService });
 
@@ -342,6 +344,7 @@ function createAssistantService({
       () => (features.friends ? friendService.process(session, text) : null),
       () => (features.cards ? cardService.process(session, text) : null),
       () => (features.insights ? insightsService.process(session, text) : null),
+      () => (features.education ? educationService.process(session, text) : null),
       () => (features.investmentResearch ? researchService.process(session, text) : null),
       () => (features.advisor ? advisorService.process(session, text) : null),
       () => (features.splits && features.friends ? obligationService.process(session, text) : null),
@@ -366,6 +369,15 @@ function createAssistantService({
     }
 
     return await respond(phone, session, await conversationService.process(session, text));
+  }
+
+  // Última tentativa antes do "não entendi": orienta quando a pergunta era sobre dinheiro.
+  async function lastChance(session, text) {
+    if (!hasValidAccessSession(session)) {
+      return null;
+    }
+
+    return features.education ? educationService.fallback(text) : null;
   }
 
   // Contexto usado pelos provedores de IA durante a mensagem.
@@ -475,6 +487,7 @@ function createAssistantService({
     expenseComment,
     frameAlert,
     helpLines,
+    lastChance,
     obligationService,
     personalityService,
     process,
