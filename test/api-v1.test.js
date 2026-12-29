@@ -1,0 +1,309 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const express = require('express');
+const { DUPLICATE_MESSAGE_REPLY } = require('../src/bot-service');
+const { registerApiRoutes } = require('../src/platform/api-routes');
+const { ALL_FEATURES, USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
+
+const { ana, carlos } = USERS;
+const spent = (user, date, desc, value, cat = 'Alimentação') => ({ cat, createdAt: `${date}T12:00:00.000Z`, date, desc, user: user.tag, value });
+
+function seed() {
+  return baseSeed({
+    [ana.tag]: {
+      gastos: {
+        '2026_7': { a1: spent(ana, '2026-08-08', 'farmácia', 45.5, 'Saúde') },
+        '2026_8': { s1: spent(ana, '2026-09-10', 'mercado', 312.45), s2: spent(ana, '2026-09-12', 'uber', 27.3, 'Transporte') },
+      },
+      perfilFinanceiro: { diaRecebimento: 5, rendaMensal: 4500 },
+    },
+    [carlos.tag]: { gastos: { '2026_8': { c1: spent(carlos, '2026-09-11', 'segredo do carlos', 999.99) } } },
+  });
+}
+
+// Um servidor de verdade, em uma porta livre, com o bot inteiro por trás e o banco de mentira.
+async function withApi(work, { config = {}, limits = {} } = {}) {
+  const harness = createHarness({ features: { ...ALL_FEATURES, appApi: true }, seed: seed() });
+  const errors = [];
+  const app = express();
+
+  registerApiRoutes({
+    app,
+    botService: harness.service,
+    config: { features: { appApi: true, cards: true }, http: { allowedOrigins: ['https://app.salvamoney.example'] }, ...config },
+    duplicateReply: DUPLICATE_MESSAGE_REPLY,
+    limits,
+    logger: { error: (...args) => errors.push(args.join(' ')) },
+    now: () => harness.clock.now,
+  });
+
+  const server = app.listen(0, '127.0.0.1');
+
+  await once(server, 'listening');
+
+  const call = async (path, { body, headers = {}, raw, method = body || raw ? 'POST' : 'GET', token } = {}) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`, {
+      body: raw ?? (body && JSON.stringify(body)),
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body || raw ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      method,
+    });
+    const text = await response.text();
+
+    return { headers: response.headers, json: text ? JSON.parse(text) : null, status: response.status };
+  };
+  // O caminho completo de quem usa: pede o código no aplicativo, manda pelo WhatsApp, responde sim.
+  const login = async (user, device = 'iPhone de Teste') => {
+    const { json: pairing } = await call('/auth/pairing', { body: { device } });
+
+    await harness.say(user, pairing.code);
+    await harness.say(user, 'sim');
+
+    return (await call('/auth/pairing/claim', { body: { id: pairing.id, secret: pairing.secret } })).json;
+  };
+
+  try {
+    await work({ ...harness, call, errors, login });
+  } finally {
+    server.close();
+  }
+}
+
+test('api: entrar pelo aplicativo passa pelo sim no WhatsApp, e a sessão sai uma vez só', async () => {
+  await withApi(async ({ call, say }) => {
+    const started = await call('/auth/pairing', { body: { device: 'iPhone da Ana' } });
+
+    assert.equal(started.status, 201);
+    assert.match(started.json.code, /^APP-\d{6}$/);
+    assert.equal(started.json.pollAfterSeconds, 3);
+    assert.equal(started.headers.get('cache-control'), 'no-store');
+
+    const claim = { body: { id: started.json.id, secret: started.json.secret } };
+
+    assert.deepEqual((await call('/auth/pairing/claim', claim)).json, { status: 'pending' });
+
+    await say(ana, started.json.code);
+    await say(ana, 'sim');
+
+    const approved = await call('/auth/pairing/claim', claim);
+
+    assert.equal(approved.status, 200);
+    assert.equal(approved.json.status, 'approved');
+    assert.match(approved.json.token, /^[\w-]{43}$/);
+    assert.match(approved.json.user.id, /^[0-9a-f-]{36}$/);
+    assert.ok(!JSON.stringify(approved.json).includes(ana.tag), 'o código interno da conta não sai para o aplicativo');
+    assert.equal((await call('/auth/pairing/claim', claim)).status, 404, 'a segunda busca não leva nada');
+  });
+});
+
+test('api: sem sessão válida, nenhuma rota de dados responde', async () => {
+  await withApi(async ({ call }) => {
+    const routes = [['/me'], ['/dashboard'], ['/expenses'], ['/devices'], ['/activity'], ['/chat/messages', { body: { clientMessageId: 'mensagem-1', text: 'oi' } }],
+      ['/auth/logout', { method: 'POST' }], ['/devices/abc', { method: 'DELETE' }], ['/dashboard/actions', { body: { tipo: 'desfazer' } }]];
+
+    for (const [path, options = {}] of routes) {
+      for (const token of ['', 'x'.repeat(43), ana.tag, ana.phone]) {
+        const response = await call(path, { ...options, token });
+
+        assert.equal(response.status, 401, `${path} com "${token.slice(0, 8)}"`);
+        assert.deepEqual(response.json, { error: { code: 'unauthorized', message: 'Sessão inválida ou encerrada. Entre de novo.' } });
+      }
+    }
+  }, { limits: { authFailures: { max: 1000, windowMs: 600000 } } });
+});
+
+test('api: cada pessoa só enxerga a própria conta', async () => {
+  await withApi(async ({ call, login }) => {
+    const anaApp = await login(ana, 'iPhone da Ana');
+    const carlosApp = await login(carlos, 'Android do Carlos');
+    const mine = await call('/expenses?month=2026-09', { token: anaApp.token });
+
+    assert.equal(mine.status, 200);
+    assert.equal(mine.json.totalCents, 33975);
+    assert.deepEqual(mine.json.items.map(({ cents, description }) => [description, cents]), [['uber', 2730], ['mercado', 31245]]);
+
+    const everything = JSON.stringify([
+      mine.json, (await call('/dashboard', { token: anaApp.token })).json, (await call('/me', { token: anaApp.token })).json,
+      (await call('/devices', { token: anaApp.token })).json, (await call('/activity', { token: anaApp.token })).json,
+    ]);
+
+    assert.ok(!everything.includes('segredo do carlos') && !everything.includes('Carlos') && !everything.includes('Android'), 'nada do Carlos aparece para a Ana');
+
+    // Nenhum parâmetro troca a conta: telefone, código e id de outra pessoa são ignorados.
+    const forced = await call(`/expenses?month=2026-09&phone=${carlos.phone}&tag=${carlos.tag}&user=${carlos.tag}`, { token: anaApp.token });
+
+    assert.equal(forced.json.totalCents, 33975);
+
+    // O aparelho de outra pessoa não existe para quem chama.
+    const [carlosDevice] = (await call('/devices', { token: carlosApp.token })).json.devices;
+
+    assert.equal((await call(`/devices/${carlosDevice.id}`, { method: 'DELETE', token: anaApp.token })).status, 404);
+    assert.equal((await call('/me', { token: carlosApp.token })).status, 200, 'o Carlos continua conectado');
+    assert.equal((await call('/expenses?month=2026-09', { token: carlosApp.token })).json.totalCents, 99999);
+  });
+});
+
+test('api: /me, aparelhos, atividade e sair', async () => {
+  await withApi(async ({ call, login }) => {
+    const first = await login(ana, 'iPhone da Ana');
+    const second = await login(ana, 'Navegador');
+    const me = (await call('/me', { token: first.token })).json;
+
+    assert.deepEqual(me.channels, { whatsapp: { ending: '1111', linked: true } });
+    assert.equal(me.device.name, 'iPhone da Ana');
+    assert.equal(me.user.id, first.user.id);
+    assert.equal(me.user.name, 'Ana');
+    assert.equal(me.features.appApi, true);
+    assert.ok(!JSON.stringify(me).includes(ana.phone), 'o telefone completo não volta');
+
+    const { devices } = (await call('/devices', { token: first.token })).json;
+
+    assert.deepEqual(devices.map(({ current, name }) => [name, current]), [['iPhone da Ana', true], ['Navegador', false]]);
+    assert.equal((await call(`/devices/${devices[1].id}`, { method: 'DELETE', token: first.token })).status, 204);
+    assert.equal((await call('/me', { token: second.token })).status, 401, 'o aparelho removido perde o acesso na hora');
+
+    assert.equal((await call('/auth/logout', { method: 'POST', token: first.token })).status, 204);
+    assert.equal((await call('/me', { token: first.token })).status, 401);
+
+    const third = await login(ana, 'Outro');
+    const { events } = (await call('/activity', { token: third.token })).json;
+
+    assert.deepEqual(events.map(({ type }) => type).sort(), ['aparelho_conectado', 'aparelho_conectado', 'aparelho_conectado', 'aparelho_removido', 'aparelho_removido']);
+    assert.ok(events.every(({ at, channel }) => at && channel));
+  });
+});
+
+test('api: a conversa do aplicativo é a mesma do WhatsApp, e a resposta não vai para o WhatsApp', async () => {
+  await withApi(async ({ call, login, say, takeSent, userValue }) => {
+    const { token } = await login(ana);
+    const send = async (text, clientMessageId) => await call('/chat/messages', { body: { clientMessageId, text }, token });
+
+    takeSent();
+
+    const saved = await send('padaria 18,50', 'app-msg-0001');
+
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.duplicate, false);
+    assert.match(saved.json.reply, /Anotei: \*padaria\* — R\$ 18,50/i);
+    assert.deepEqual(takeSent(), [], 'nada foi enviado ao WhatsApp');
+
+    // O que foi anotado no aplicativo aparece no WhatsApp, e o contrário.
+    assert.match(await say(ana, 'quanto gastei esse mês?'), /R\$ 358,25/);
+    await say(ana, 'cinema 40');
+    assert.equal((await call('/expenses?month=2026-09', { token })).json.totalCents, 39825);
+
+    // Uma pergunta aberta no WhatsApp pode ser respondida no aplicativo.
+    assert.match(await say(ana, 'R$ 800'), /de quê|De quê/i);
+    assert.doesNotMatch((await send('aluguel', 'app-msg-0002')).json.reply, /Não entendi/);
+    assert.ok(Object.values(userValue(ana, 'gastos/2026_8')).some(({ value }) => value === 800), 'a resposta dada no aplicativo completou o pedido');
+  });
+});
+
+test('api: mensagem repetida pelo aplicativo não é processada duas vezes', async () => {
+  await withApi(async ({ call, login, userValue }) => {
+    const { token } = await login(ana);
+    const body = { clientMessageId: 'app-msg-repetida', text: 'pizza 60' };
+    const count = () => Object.values(userValue(ana, 'gastos/2026_8')).filter(({ desc }) => /pizza/i.test(desc)).length;
+    // Dois toques ao mesmo tempo e uma nova tentativa depois.
+    const [first, second] = await Promise.all([call('/chat/messages', { body, token }), call('/chat/messages', { body, token })]);
+    const third = await call('/chat/messages', { body, token });
+
+    assert.equal(count(), 1);
+    assert.equal(first.json.reply, second.json.reply);
+    assert.equal(third.json.reply, first.json.reply);
+    assert.deepEqual([first, second, third].map(({ json }) => json.duplicate).sort(), [false, true, true]);
+  });
+
+  // Depois de um reinício do servidor, a resposta antiga não existe mais, mas o banco lembra da mensagem.
+  await withApi(async ({ call, login, service, userValue }) => {
+    const { token } = await login(ana);
+    const { devices } = (await call('/devices', { token })).json;
+
+    await service.processarMensagem(ana.phone, 'pizza 60', null, { channel: 'app', messageId: `app:${devices[0].id}:app-msg-antiga` });
+
+    const again = await call('/chat/messages', { body: { clientMessageId: 'app-msg-antiga', text: 'pizza 60' }, token });
+
+    assert.equal(again.status, 409);
+    assert.equal(again.json.error.code, 'duplicate');
+    assert.equal(Object.values(userValue(ana, 'gastos/2026_8')).filter(({ desc }) => /pizza/i.test(desc)).length, 1);
+  });
+});
+
+test('api: recusa pedidos malformados sem derrubar nada', async () => {
+  await withApi(async ({ call, errors, login }) => {
+    const { token } = await login(ana);
+    const bad = [
+      { clientMessageId: 'app-msg-0001' }, { clientMessageId: 'app-msg-0001', text: '   ' }, { clientMessageId: 'curto', text: 'oi' },
+      { clientMessageId: 'app-msg-0001', text: 'a'.repeat(2001) }, { clientMessageId: 'com espaço e ç', text: 'oi' }, { clientMessageId: 'app-msg-0001', text: { $ne: '' } },
+    ];
+
+    for (const body of bad) {
+      assert.equal((await call('/chat/messages', { body, token })).status, 400, JSON.stringify(body).slice(0, 60));
+    }
+
+    assert.equal((await call('/chat/messages', { raw: '{"text": ', token })).status, 400, 'JSON quebrado');
+    assert.equal((await call('/chat/messages', { raw: JSON.stringify({ clientMessageId: 'app-msg-0001', text: 'a'.repeat(70000) }), token })).status, 413, 'corpo grande demais');
+    assert.equal((await call('/expenses?month=2026-13', { token })).status, 400);
+    assert.equal((await call('/expenses?month=../../users', { token })).status, 400);
+    assert.equal((await call('/nao-existe', { token })).status, 404);
+    assert.equal((await call('/auth/pairing/claim', { body: { id: { $gt: '' }, secret: ['x'] } })).status, 404);
+    assert.deepEqual(errors, [], 'nenhum erro interno');
+  });
+});
+
+test('api: limites de tentativas por endereço e por aparelho', async () => {
+  await withApi(async ({ call, clock, login }) => {
+    const { token } = await login(ana);
+    const statuses = [];
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      statuses.push((await call('/auth/pairing', { body: { device: 'x' } })).status);
+    }
+
+    // O login acima já usou um pedido: sobram dois de três.
+    assert.deepEqual(statuses, [201, 201, 429, 429]);
+
+    const blocked = await call('/auth/pairing', { body: { device: 'x' } });
+
+    assert.equal(blocked.json.error.code, 'too_many_requests');
+    assert.ok(Number(blocked.headers.get('retry-after')) > 0);
+
+    const chats = [];
+
+    for (let index = 0; index < 4; index += 1) {
+      chats.push((await call('/chat/messages', { body: { clientMessageId: `app-msg-limite-${index}`, text: 'ajuda' }, token })).status);
+    }
+
+    assert.deepEqual(chats, [200, 200, 429, 429]);
+
+    // Chave inventada muitas vezes: para de responder 401 e passa a limitar.
+    const guesses = [];
+
+    for (let index = 0; index < 4; index += 1) {
+      guesses.push((await call('/me', { token: `${index}`.repeat(43) })).status);
+    }
+
+    assert.deepEqual(guesses, [401, 401, 401, 429]);
+
+    clock.now = new Date(clock.now.getTime() + 11 * 60 * 1000);
+    assert.equal((await call('/auth/pairing', { body: { device: 'x' } })).status, 201, 'a janela passou');
+  }, { limits: { authFailures: { max: 3, windowMs: 600000 }, chat: { max: 2, windowMs: 60000 }, pairing: { max: 3, windowMs: 600000 } } });
+});
+
+test('api: só os sites da lista leem a resposta no navegador', async () => {
+  await withApi(async ({ call }) => {
+    const allowed = await call('/auth/pairing', { headers: { Origin: 'https://app.salvamoney.example' }, method: 'OPTIONS' });
+
+    assert.equal(allowed.status, 204);
+    assert.equal(allowed.headers.get('access-control-allow-origin'), 'https://app.salvamoney.example');
+    assert.equal(allowed.headers.get('access-control-allow-headers'), 'Authorization, Content-Type');
+    assert.equal(allowed.headers.get('access-control-allow-credentials'), null);
+
+    const other = await call('/auth/pairing', { headers: { Origin: 'https://outro.example' }, method: 'OPTIONS' });
+
+    assert.equal(other.headers.get('access-control-allow-origin'), null);
+    assert.equal(other.headers.get('x-content-type-options'), 'nosniff');
+  });
+});

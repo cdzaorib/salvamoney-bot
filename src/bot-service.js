@@ -1880,11 +1880,20 @@ function createBotService({
     obligationService: assistantService.obligationService,
     panel: copilot.panel,
     // O que a API do aplicativo usa: as mesmas instâncias que atendem o WhatsApp.
-    platform: { audit, devicePairing, deviceSessions, identity },
+    platform: {
+      audit,
+      devicePairing,
+      deviceSessions,
+      identity,
+      // Os gastos de um mês, do jeito que o banco guarda. `date` é qualquer dia do mês pedido.
+      listExpenses: async (session, date) => await getGastosMesComIds(session.group, session.user, date),
+      nameOf: nomeDeQuemFala,
+    },
     processarMensagem,
   };
 }
 
 module.exports = {
+  DUPLICATE_MESSAGE_REPLY,
   createBotService,
 };

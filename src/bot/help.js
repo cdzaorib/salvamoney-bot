@@ -186,11 +186,12 @@ const TOPICS = [
       ['personalization', 'me chame de Cris · sou iniciante · meu foco é sair das dívidas'],
       ['personalities', 'personalidades · mudar personalidade para professor'],
       ['privacy', 'meus dados · exportar meus dados · apagar meus dados'],
+      ['appApi', 'meus aparelhos · desconectar aparelho 1 · desconectar todos os aparelhos'],
       ['conversationalAi', 'ativar IA · desativar IA'],
       ['conversationalAi', 'minha memória · apagar memória · desligar memória · limpar conversa'],
     ],
     name: 'conta',
-    names: '(?:minha )?conta(?: do salvamoney)?|perfil|cadastro|tag|codigo|login|ia|inteligencia artificial|privacidade|meus dados|personalidades?|painel|criar conta|entrar|tom|jeito de falar|lembrancas?',
+    names: '(?:minha )?conta(?: do salvamoney)?|perfil|cadastro|tag|codigo|login|ia|inteligencia artificial|privacidade|meus dados|personalidades?|painel|criar conta|entrar|tom|jeito de falar|lembrancas?|aplicativo|app',
     title: '👤 *Sua conta*',
   },
 ];

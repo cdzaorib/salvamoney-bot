@@ -9,13 +9,14 @@ const { createCostTracker } = require('./src/ai/cost-tracker');
 const { createDeepseekClient } = require('./src/ai/deepseek-client');
 const { createMeteredGroq } = require('./src/ai/metered-groq');
 const { createUsageLimits } = require('./src/ai/usage-limits');
-const { createBotService } = require('./src/bot-service');
+const { DUPLICATE_MESSAGE_REPLY, createBotService } = require('./src/bot-service');
 const { createProactiveScheduler } = require('./src/bot/proactive-scheduler');
 const { createWeeklyReportScheduler } = require('./src/bot/weekly-report-scheduler');
 const { config, validateEnv } = require('./src/config');
 const { createFirebaseDb, getFirebaseOps } = require('./src/firebase-db');
 const { createMessageDedupe } = require('./src/message-dedupe');
 const { registerPanelRoutes } = require('./src/panel/panel-routes');
+const { registerApiRoutes } = require('./src/platform/api-routes');
 const { createPool, createPostgresDb } = require('./src/postgres-db');
 const { createGroqClient } = require('./src/providers/groq');
 const { createSendMessage } = require('./src/providers/whatsapp');
@@ -29,7 +30,15 @@ const { createWebhookParser } = require('./src/webhook-parser');
 validateEnv();
 
 const app = express();
-app.use(express.json({ limit: config.jsonLimit }));
+// O endereço de quem chama só é usado para limitar tentativas na API do aplicativo.
+app.set('trust proxy', config.http.trustProxyHops);
+app.disable('x-powered-by');
+
+// O webhook recebe áudio e foto dentro do JSON e precisa de um limite alto. A API do aplicativo
+// tem o próprio limite, bem menor.
+const webhookJson = express.json({ limit: config.jsonLimit });
+
+app.use((req, res, next) => (req.path.startsWith('/api/v1/') ? next() : webhookJson(req, res, next)));
 
 const pool = config.storageBackend === 'postgres' ? createPool(config.databaseUrl) : null;
 const db = pool ? createPostgresDb(pool) : createFirebaseDb(config.firebase);
@@ -110,6 +119,10 @@ registerRoutes({
 
 if (config.features.webPanel) {
   registerPanelRoutes({ app, panel: botService.panel });
+}
+
+if (config.features.appApi) {
+  registerApiRoutes({ app, botService, config, duplicateReply: DUPLICATE_MESSAGE_REPLY });
 }
 
 let bankTimer = null;

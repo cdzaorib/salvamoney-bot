@@ -591,6 +591,8 @@ function createAssistantService({
     const context = {
       aiConsent: false,
       aiDisabled: false,
+      // Por onde a mensagem chegou: "whatsapp" ou "app". A conta e os serviços são os mesmos.
+      canal: options.channel === 'app' ? 'app' : 'whatsapp',
       messageId: options.messageId || null,
       tag: hasValidAccessSession(session) ? sessionTag(session) : null,
     };

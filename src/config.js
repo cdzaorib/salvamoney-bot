@@ -17,6 +17,8 @@ const FEATURE_FLAG_ENV = {
   education: 'FEATURE_FINANCIAL_EDUCATION',
   personalization: 'FEATURE_PERSONALIZATION',
   bankLink: 'FEATURE_BANK_SYNC',
+  // A API do aplicativo e do navegador (/api/v1). Desligada, ninguém consegue parear um aparelho.
+  appApi: 'FEATURE_APP_API',
 };
 
 // O que funciona sozinho já vem ligado: amigos, divisões, cartões e o que personaliza a conversa.
@@ -158,6 +160,14 @@ const config = {
   storageBackend: String(process.env.STORAGE_BACKEND || 'firebase').trim(),
   databaseUrl: String(process.env.DATABASE_URL || '').trim(),
   features: resolveFeatureFlags(),
+  http: {
+    // Sites que podem chamar a API a partir do navegador, separados por vírgula (endereço completo, sem barra no fim).
+    // O aplicativo de celular não precisa estar aqui.
+    allowedOrigins: String(process.env.API_ALLOWED_ORIGINS || '').split(',').map((origin) => origin.trim().replace(/\/+$/, '')).filter(Boolean),
+    // Quantos servidores intermediários ficam na frente (no Railway, um). É de onde sai o endereço de quem chama,
+    // usado só para limitar tentativas. Errar para mais deixaria quem chama forjar o próprio endereço.
+    trustProxyHops: envNumber('TRUST_PROXY_HOPS', process.env.RAILWAY_PUBLIC_DOMAIN ? 1 : 0),
+  },
   // Conexão do banco pelo link do WhatsApp: uma aplicação do Pluggy para todas as pessoas.
   pluggy: {
     clientId: String(process.env.PLUGGY_CLIENT_ID || '').trim(),
