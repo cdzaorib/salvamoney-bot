@@ -1,5 +1,6 @@
 'use strict';
 
+const { categoryFromCatalog } = require('./merchants');
 const { normalizeText } = require('./text-utils');
 
 const CATEGORIAS = {
@@ -213,22 +214,31 @@ function normalizeCustomCategories(value) {
         : String(category.palavras || category.keywords || '')
           .split(/[,;]/);
 
+      // Regra aprendida ("ifood é Lazer"): aponta palavras para uma categoria que
+      // pode ser padrão; o nome da categoria não entra como palavra-chave.
+      const isRule = category.regra === true;
+
       return {
         id: category.id || normalizeText(name).replace(/\W+/g, '-'),
         nome: name,
         palavras: uniqueWords([
-          name,
+          ...(isRule ? [] : [name]),
           ...(words || []),
         ]),
+        ...(isRule ? { regra: true } : {}),
       };
     })
-    .filter((category) => category.nome && !CATEGORIAS_VALIDAS.includes(getCategoryKey(category.nome)));
+    .filter((category) => category.nome && (category.regra
+      ? category.palavras.length > 0
+      : !CATEGORIAS_VALIDAS.includes(getCategoryKey(category.nome))));
 }
 
 function validCategories(customCategories = []) {
   return [
     ...CATEGORIAS_VALIDAS.map(getCategoryLabel),
-    ...normalizeCustomCategories(customCategories).map((category) => category.nome),
+    ...normalizeCustomCategories(customCategories)
+      .filter((category) => !category.regra)
+      .map((category) => category.nome),
   ];
 }
 
@@ -250,11 +260,20 @@ function matchWords(normalizedText, words = []) {
 
 function detectarCategoria(texto, customCategories = []) {
   const normalizedText = normalizeText(texto);
+  const custom = normalizeCustomCategories(customCategories);
 
-  for (const category of normalizeCustomCategories(customCategories)) {
+  // Ordem: regras que o usuário ensinou, categorias personalizadas, estabelecimentos
+  // conhecidos (ex.: "99 food" é delivery, "mercado livre" não é mercado) e listas gerais.
+  for (const category of [...custom.filter((item) => item.regra), ...custom.filter((item) => !item.regra)]) {
     if (matchWords(normalizedText, category.palavras)) {
       return category.nome;
     }
+  }
+
+  const merchantCategory = categoryFromCatalog(normalizedText, { keywords: false });
+
+  if (merchantCategory) {
+    return merchantCategory;
   }
 
   for (const [category, words] of Object.entries(CATEGORIAS)) {
@@ -263,14 +282,14 @@ function detectarCategoria(texto, customCategories = []) {
     }
   }
 
-  return 'Outros';
+  return categoryFromCatalog(normalizedText) || 'Outros';
 }
 
 function categoriaFinal(desc, categoriaSugerida, customCategories = []) {
   const suggestedCategory = getCategoryKey(categoriaSugerida);
   const categories = validCategories(customCategories);
   const customCategory = normalizeCustomCategories(customCategories)
-    .find((category) => normalizeText(category.nome) === normalizeText(categoriaSugerida));
+    .find((category) => !category.regra && normalizeText(category.nome) === normalizeText(categoriaSugerida));
   const suggestedLabel = CATEGORIAS_VALIDAS.includes(suggestedCategory)
     ? getCategoryLabel(suggestedCategory)
     : customCategory?.nome;
@@ -288,8 +307,11 @@ function categoriaFinal(desc, categoriaSugerida, customCategories = []) {
 }
 
 module.exports = {
+  CATEGORIAS_VALIDAS,
   categoriaFinal,
   detectarCategoria,
+  getCategoryKey,
+  getCategoryLabel,
   normalizeCategoryName,
   normalizeCustomCategories,
   validCategories,

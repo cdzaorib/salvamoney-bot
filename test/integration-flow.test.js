@@ -91,6 +91,8 @@ test('integração: fluxo completo amigo → divisão no cartão → fechamento 
   harness.takeSent();
 
   assert.match(await harness.say(USERS.carlos, 'cobranças'), /aguardando fechamento/);
+  // A parte da Ana entra como gasto no mês da compra (setembro).
+  assert.match(await harness.say(USERS.ana, 'resumo'), /Gastos pagos: R\$ 100,00/);
 
   harness.clock.now = new Date('2026-10-03T15:00:00.000Z');
 
@@ -103,7 +105,9 @@ test('integração: fluxo completo amigo → divisão no cartão → fechamento 
   const report = await harness.say(USERS.ana, 'balanço');
 
   assert.match(report, /Valores a receber: R\$ 0,00/);
-  assert.match(await harness.say(USERS.ana, 'resumo'), /Gastos pagos: R\$ 100,00/);
+  // O relógio injetado vale para todo o bot: em outubro o resumo não repete o gasto de setembro.
+  assert.match(await harness.say(USERS.ana, 'resumo'), /Nenhum gasto registrado em Outubro/);
+  assert.equal(Object.values(harness.userValue(USERS.ana, 'gastos/2026_8')).length, 1);
 });
 
 test('integração: IA conversacional com DeepSeek simulada registra gasto só após prévia', async () => {
@@ -229,13 +233,16 @@ test('feature flags: cada subsistema liga e desliga de forma independente', asyn
 
 test('config: em produção as flags exigem "true" explícito; em desenvolvimento ficam ligadas por padrão', () => {
   const allTrue = Object.fromEntries(Object.values(FEATURE_FLAG_ENV).map((name) => [name, 'true']));
+  const FLAGS = 13;
 
-  assert.deepEqual(Object.values(resolveFeatureFlags({}, 'production')), Array(8).fill(false));
-  assert.deepEqual(Object.values(resolveFeatureFlags({ FEATURE_SPLITS: '1' }, 'production')), Array(8).fill(false));
-  assert.deepEqual(Object.values(resolveFeatureFlags(allTrue, 'production')), Array(8).fill(true));
+  assert.deepEqual(Object.values(resolveFeatureFlags({}, 'production')), Array(FLAGS).fill(false));
+  assert.deepEqual(Object.values(resolveFeatureFlags({ FEATURE_SPLITS: '1' }, 'production')), Array(FLAGS).fill(false));
+  assert.deepEqual(Object.values(resolveFeatureFlags(allTrue, 'production')), Array(FLAGS).fill(true));
   assert.equal(resolveFeatureFlags({}, 'development').splits, true);
   assert.equal(resolveFeatureFlags({ FEATURE_SPLITS: 'false' }, 'development').splits, false);
-  assert.equal(Object.keys(FEATURE_FLAG_ENV).length, 8);
+  assert.equal(Object.keys(FEATURE_FLAG_ENV).length, FLAGS);
+  assert.equal(resolveFeatureFlags({ FEATURE_BANK_SYNC: 'true' }, 'production').bankSync, true);
+  assert.equal(resolveFeatureFlags({ FEATURE_BANK_SYNC: 'true' }, 'production').insights, false);
 });
 
 test('config: avisos de configuração não expõem segredos', () => {

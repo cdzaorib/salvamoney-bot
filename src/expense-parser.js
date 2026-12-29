@@ -29,7 +29,18 @@ function parsearGasto(texto) {
 
   const mp = '(?:R\\$\\s*)?\\d{1,3}(?:\\.\\d{3})*(?:[,.]\\d{1,2})?|(?:R\\$\\s*)?\\d+(?:[,.]\\d{1,2})?';
 
-  let m = t.match(new RegExp(`^(${mp})\\s+(.+)$`, 'i'));
+  // "99 35", "99 food 42,90", "no 99pop 18": o 99 é o nome do aplicativo, não o valor.
+  let m = t.match(new RegExp(`^(?:(?:no|na|em|com|de)\\s+)?(99\\s?(?:foods?|pop|taxi|táxi|moto|app|entrega)?)\\s+(${mp})$`, 'i'));
+
+  if (m) {
+    const v = parseMoney(m[2]);
+
+    if (v && v > 0) {
+      return { valor: v, desc: m[1].replace(/\s+/g, ' ').trim() };
+    }
+  }
+
+  m = t.match(new RegExp(`^(${mp})\\s+(.+)$`, 'i'));
 
   if (m) {
     const v = parseMoney(m[1]);

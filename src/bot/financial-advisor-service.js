@@ -2,6 +2,7 @@
 
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { currentDate } = require('./date-utils');
 const { normalizeText } = require('./text-utils');
 
 const FINANCIAL_ADVISOR_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -27,7 +28,7 @@ function roundMoney(value) {
   return Math.round(Number(value || 0) * 100) / 100;
 }
 
-function previousMonthDate(dateUtils, date = new Date()) {
+function previousMonthDate(dateUtils, date = currentDate(dateUtils)) {
   const parts = dateUtils.dateParts(date);
 
   return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 2, 15, 12));

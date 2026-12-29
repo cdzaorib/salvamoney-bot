@@ -8,7 +8,7 @@ const {
   normalizeCategoryName,
   normalizeCustomCategories,
 } = require('./categories');
-const { MESES } = require('./date-utils');
+const { MESES, currentDate } = require('./date-utils');
 const { normalizeText } = require('./text-utils');
 
 function formatMoney(value) {
@@ -187,6 +187,11 @@ function customCategoryPath(group, user, id) {
   return `${customCategoriesPath(group, user)}/${id}`;
 }
 
+// Regras que o usuário ensinou: "ifood é Lazer", "sempre que aparecer X use Y".
+function categoryRulesPath(group, user) {
+  return `grupos/${group}/usuarios/${user}/regrasCategoria`;
+}
+
 function parseCustomCategoryCommand(text) {
   const original = String(text || '').trim();
   const normalized = normalizeText(original);
@@ -228,7 +233,12 @@ function parseCustomCategoryCommand(text) {
 }
 
 function formatCategoryList(categories) {
-  const custom = normalizeCustomCategories(categories);
+  const all = normalizeCustomCategories(categories);
+  const custom = all.filter((category) => !category.regra);
+  const rules = all.filter((category) => category.regra);
+  const ruleLines = rules.length
+    ? ['', 'Regras que você me ensinou:', ...rules.map((rule) => `• ${rule.palavras.join(', ')} → ${rule.nome}`)]
+    : [];
 
   if (!custom.length) {
     return [
@@ -236,6 +246,7 @@ function formatCategoryList(categories) {
       '',
       'Exemplo:',
       'adicionar categoria Pets com ração, veterinário, petshop',
+      ...ruleLines,
     ].join('\n');
   }
 
@@ -249,6 +260,7 @@ function formatCategoryList(categories) {
 
       return `${index + 1}. ${category.nome}${words ? ` — ${words}` : ''}`;
     }),
+    ...ruleLines,
   ].join('\n');
 }
 
@@ -285,9 +297,18 @@ function createExpenseService({
   });
 
   async function getCategoriasPersonalizadas(session) {
-    const snap = await get(ref(db, customCategoriesPath(session.group, session.user)));
+    const [categoriesSnap, rulesSnap] = await Promise.all([
+      get(ref(db, customCategoriesPath(session.group, session.user))),
+      get(ref(db, categoryRulesPath(session.group, session.user))),
+    ]);
+    const rules = Object.entries(rulesSnap?.val?.() || {})
+      .filter(([, rule]) => rule && rule.termo && rule.categoria)
+      .map(([id, rule]) => ({ id, nome: rule.categoria, palavras: [rule.termo], regra: true }));
 
-    return normalizeCustomCategories(snap.val() || {});
+    return [
+      ...normalizeCustomCategories(rules),
+      ...normalizeCustomCategories(categoriesSnap.val() || {}),
+    ];
   }
 
   async function processarCategoriaPersonalizada(session, text) {
@@ -323,7 +344,7 @@ function createExpenseService({
         nome: command.name,
         palavras: command.words,
       }])[0]?.palavras || [normalizeText(command.name)],
-      createdAt: new Date().toISOString(),
+      createdAt: currentDate(dateUtils).toISOString(),
     };
 
     await set(ref(db, customCategoryPath(session.group, session.user, id)), category);
@@ -483,7 +504,7 @@ ${siteUrl}`;
     const category = detectarCategoria(desc, customCategories);
     const installmentValue = Math.round((valor / parcelas) * 100) / 100;
     const parcelaId = String(Date.now());
-    const today = new Date();
+    const today = currentDate(dateUtils);
 
     for (let index = 0; index < parcelas; index++) {
       const date = new Date(today.getFullYear(), today.getMonth() + index, today.getDate());
@@ -504,7 +525,7 @@ ${siteUrl}`;
           parcelaNum: index + 1,
           parcelaTotal: parcelas,
           origem: 'bot',
-          createdAt: new Date().toISOString(),
+          createdAt: currentDate(dateUtils).toISOString(),
         },
       });
     }
@@ -543,7 +564,7 @@ ${siteUrl}`;
         user: session.user,
         viaBot: true,
         origem: source,
-        createdAt: new Date().toISOString(),
+        createdAt: currentDate(dateUtils).toISOString(),
       },
     });
 

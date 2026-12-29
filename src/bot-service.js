@@ -338,6 +338,7 @@ function createBotService({
       : null);
   const dateUtils = createDateUtils({
     monthIndexMode: config.monthIndexMode,
+    now,
     timeZone: TIME_ZONE,
   });
   const { dateParts, todayIso } = dateUtils;

@@ -15,8 +15,13 @@ const MESES = [
   'Dezembro',
 ];
 
-function createDateUtils({ monthIndexMode, timeZone }) {
-  function dateParts(date = new Date()) {
+// Relógio usado quando nenhum serviço informa a data. Aceita dateUtils sem "now".
+function currentDate(dateUtils) {
+  return typeof dateUtils?.now === 'function' ? dateUtils.now() : new Date();
+}
+
+function createDateUtils({ monthIndexMode, now = () => new Date(), timeZone }) {
+  function dateParts(date = now()) {
     return Object.fromEntries(
       new Intl.DateTimeFormat('en-CA', {
         timeZone,
@@ -30,14 +35,14 @@ function createDateUtils({ monthIndexMode, timeZone }) {
     );
   }
 
-  function monthKey(date = new Date()) {
+  function monthKey(date = now()) {
     const parts = dateParts(date);
     const month = monthIndexMode === 'one' ? Number(parts.month) : Number(parts.month) - 1;
 
     return `${parts.year}_${month}`;
   }
 
-  function todayIso(date = new Date()) {
+  function todayIso(date = now()) {
     const parts = dateParts(date);
 
     return `${parts.year}-${parts.month}-${parts.day}`;
@@ -46,6 +51,7 @@ function createDateUtils({ monthIndexMode, timeZone }) {
   return {
     dateParts,
     monthKey,
+    now,
     todayIso,
   };
 }
@@ -53,4 +59,5 @@ function createDateUtils({ monthIndexMode, timeZone }) {
 module.exports = {
   MESES,
   createDateUtils,
+  currentDate,
 };

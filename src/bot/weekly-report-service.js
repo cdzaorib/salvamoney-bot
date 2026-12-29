@@ -2,6 +2,7 @@
 
 const { createTransactionStore, isCountableExpense } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { currentDate } = require('./date-utils');
 const { normalizeText } = require('./text-utils');
 
 const WEEKLY_REPORT_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -39,7 +40,7 @@ function validPositiveNumber(value) {
   return Number.isFinite(number) && number > 0 ? number : null;
 }
 
-function calendarDate(dateUtils, date = new Date()) {
+function calendarDate(dateUtils, date = currentDate(dateUtils)) {
   const parts = dateUtils.dateParts(date);
 
   return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), 12));
@@ -61,7 +62,7 @@ function formatCalendarIso(date) {
   ].join('-');
 }
 
-function weeklyPeriods(dateUtils, date = new Date()) {
+function weeklyPeriods(dateUtils, date = currentDate(dateUtils)) {
   const currentEnd = calendarDate(dateUtils, date);
 
   return {

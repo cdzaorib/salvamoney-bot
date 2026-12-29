@@ -14,6 +14,7 @@ const { createInvestmentResearchService } = require('./investment-research-servi
 const { createObligationService } = require('./obligation-service');
 const { createPersonalityService, economicoComment, frame } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
+const { createSpendingInsightsService } = require('./spending-insights-service');
 const { createSplitService } = require('./split-service');
 const { createUserDataStore, hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyReportComposer } = require('./weekly-report-composer');
@@ -119,6 +120,7 @@ function createAssistantService({
     transactionStore,
     userData,
   });
+  const insightsService = createSpendingInsightsService({ dateUtils, expenseService, now, transactionStore, userData });
   const migrationService = createMigrationService({ db, firebaseOps, logger, now });
   const weeklyComposer = createWeeklyReportComposer({ balanceService, features, personalityService, weeklyReportService });
 
@@ -339,6 +341,7 @@ function createAssistantService({
       () => (features.personalities ? personalityService.process(session, text) : null),
       () => (features.friends ? friendService.process(session, text) : null),
       () => (features.cards ? cardService.process(session, text) : null),
+      () => (features.insights ? insightsService.process(session, text) : null),
       () => (features.investmentResearch ? researchService.process(session, text) : null),
       () => (features.advisor ? advisorService.process(session, text) : null),
       () => (features.splits && features.friends ? obligationService.process(session, text) : null),

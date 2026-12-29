@@ -3,6 +3,7 @@
 const { parseMoney } = require('../expense-parser');
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { currentDate } = require('./date-utils');
 const { normalizeText } = require('./text-utils');
 
 const ALERT_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -391,7 +392,7 @@ function createAlertService({
     }
 
     const expenses = await transactionStore.listMonthlyExpensesWithIds({
-      date: new Date(),
+      date: currentDate(dateUtils),
       group: DEFAULT_GROUP,
       user: normalizeAccessTag(session.tag || session.user),
     });

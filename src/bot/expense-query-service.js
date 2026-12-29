@@ -2,6 +2,7 @@
 
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { currentDate } = require('./date-utils');
 const { normalizeText } = require('./text-utils');
 
 const EXPENSE_QUERY_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -59,7 +60,7 @@ function formatMoney(value) {
   })}`;
 }
 
-function dateFromParts(dateUtils, date = new Date()) {
+function dateFromParts(dateUtils, date = currentDate(dateUtils)) {
   const parts = dateUtils.dateParts(date);
 
   return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), 12));

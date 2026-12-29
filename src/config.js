@@ -11,6 +11,11 @@ const FEATURE_FLAG_ENV = {
   advisor: 'FEATURE_FINANCIAL_ADVISOR',
   investmentResearch: 'FEATURE_INVESTMENT_RESEARCH',
   proactive: 'FEATURE_PROACTIVE_MESSAGES',
+  insights: 'FEATURE_SPENDING_INSIGHTS',
+  education: 'FEATURE_FINANCIAL_EDUCATION',
+  salaryPlan: 'FEATURE_SALARY_PLAN',
+  personalization: 'FEATURE_PERSONALIZATION',
+  bankSync: 'FEATURE_BANK_SYNC',
 };
 
 // Em produção (e sempre que NODE_ENV não for "development") cada flag exige
@@ -56,6 +61,10 @@ const config = {
   siteUrl: process.env.SITE_URL || 'https://cdzaorib.github.io/Salvamoney-site/',
   webhookToken: String(process.env.WEBHOOK_TOKEN || ''),
   dashboardToken: String(process.env.DASHBOARD_TOKEN || ''),
+  // Endereço público deste servidor (links enviados ao usuário e webhook da Pluggy).
+  publicBaseUrl: String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, ''),
+  // Segredo para derivar identificadores opacos (nunca enviamos tag ou telefone a terceiros).
+  appSecret: String(process.env.APP_SECRET || process.env.WEBHOOK_TOKEN || ''),
   logSensitiveData: process.env.LOG_SENSITIVE_DATA === 'true',
   groqApiKey: process.env.GROQ_API_KEY,
   groqChatUrl: 'https://api.groq.com/openai/v1/chat/completions',
@@ -125,6 +134,22 @@ const config = {
     groqAudioUsdPerHour: envOptionalNumber('GROQ_AUDIO_PRICE_USD_PER_HOUR'),
     groqVisionUsdPerRequest: envOptionalNumber('GROQ_VISION_PRICE_USD_PER_REQUEST'),
     braveUsdPer1000Requests: envOptionalNumber('BRAVE_PRICE_USD_PER_1000_REQUESTS'),
+  },
+  pluggy: {
+    clientId: String(process.env.PLUGGY_CLIENT_ID || ''),
+    clientSecret: String(process.env.PLUGGY_CLIENT_SECRET || ''),
+    baseUrl: String(process.env.PLUGGY_BASE_URL || 'https://api.pluggy.ai').replace(/\/+$/, ''),
+    timeoutMs: envNumber('PLUGGY_TIMEOUT_MS', 15000),
+    // Assinatura HMAC dos webhooks (X-Pluggy-Signature). A antiga segue aceita durante a troca.
+    webhookSecret: String(process.env.PLUGGY_WEBHOOK_SECRET || ''),
+    webhookSecretOld: String(process.env.PLUGGY_WEBHOOK_SECRET_OLD || ''),
+    // Alternativa quando a assinatura não está habilitada: token no cabeçalho ou na URL.
+    webhookToken: String(process.env.PLUGGY_WEBHOOK_TOKEN || ''),
+    includeSandbox: process.env.PLUGGY_INCLUDE_SANDBOX === 'true',
+    connectScriptUrl: process.env.PLUGGY_CONNECT_SCRIPT_URL || 'https://cdn.pluggy.ai/pluggy-connect/latest/pluggy-connect.js',
+    linkTtlMinutes: envNumber('BANK_LINK_TTL_MINUTES', 20),
+    syncIntervalMs: envNumber('BANK_SYNC_INTERVAL_MS', 6 * 60 * 60 * 1000),
+    importExpenses: process.env.BANK_IMPORT_EXPENSES !== 'false',
   },
   schedulers: {
     proactiveIntervalMs: envNumber('PROACTIVE_SCHEDULER_INTERVAL_MS', 15 * 60 * 1000),
@@ -199,7 +224,7 @@ function validateEnv() {
 // Avisos de configuração sem valores secretos: apenas nomes de variáveis.
 function featureWarnings(currentConfig = config) {
   const warnings = [];
-  const { features = {}, deepseek = {}, brave = {}, pricing = {} } = currentConfig;
+  const { features = {}, deepseek = {}, brave = {}, pricing = {}, pluggy = {} } = currentConfig;
 
   if (features.conversationalAi && !deepseek.apiKey) {
     warnings.push('⚠️ FEATURE_CONVERSATIONAL_AI ativa sem DEEPSEEK_API_KEY. A IA conversacional usará somente regras locais.');
@@ -236,6 +261,22 @@ function featureWarnings(currentConfig = config) {
 
   if (features.splits && !features.friends) {
     warnings.push('⚠️ FEATURE_SPLITS depende de FEATURE_FRIENDS para usar apelidos.');
+  }
+
+  if (features.bankSync && !(pluggy.clientId && pluggy.clientSecret)) {
+    warnings.push('⚠️ FEATURE_BANK_SYNC ativa sem PLUGGY_CLIENT_ID/PLUGGY_CLIENT_SECRET. A conexão bancária fica indisponível.');
+  }
+
+  if (features.bankSync && !currentConfig.publicBaseUrl) {
+    warnings.push('⚠️ FEATURE_BANK_SYNC ativa sem PUBLIC_BASE_URL. O link para conectar o banco não pode ser gerado.');
+  }
+
+  if (features.bankSync && !pluggy.webhookSecret && !pluggy.webhookToken) {
+    warnings.push('⚠️ PLUGGY_WEBHOOK_SECRET e PLUGGY_WEBHOOK_TOKEN ausentes. O webhook da Pluggy recusará chamadas; a sincronização fica só pelo agendador e pelo comando "sincronizar banco".');
+  }
+
+  if (features.bankSync && !currentConfig.appSecret) {
+    warnings.push('⚠️ APP_SECRET ausente. Configure para derivar os identificadores opacos enviados à Pluggy.');
   }
 
   return warnings;

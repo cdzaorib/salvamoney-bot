@@ -5,6 +5,7 @@ const { parseMoney } = require('../expense-parser');
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { detectarCategoria } = require('./categories');
+const { currentDate } = require('./date-utils');
 const { normalizeText } = require('./text-utils');
 
 const CHARGE_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -741,14 +742,14 @@ function createChargeService({
       ? new Date(`${value}T12:00:00`)
       : new Date(value);
 
-    return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+    return Number.isNaN(parsed.getTime()) ? currentDate(dateUtils) : parsed;
   }
 
   async function prepareLinkedExpenseUpdate(charge, status, {
     onlyIfChanged = false,
     useChargeDate = false,
   } = {}) {
-    const date = useChargeDate ? chargeReferenceDate(charge) : new Date();
+    const date = useChargeDate ? chargeReferenceDate(charge) : currentDate(dateUtils);
     const monthKey = charge.pendenteGastoMes || charge.pagamentoGastoMes || dateUtils.monthKey(date);
     const expenseId = charge.pendenteGastoId || charge.pagamentoGastoId || chargeExpenseId(charge.id);
     const expensePath = chargeExpensePath(charge.tagDestino, monthKey, expenseId);

@@ -2,7 +2,7 @@
 
 const { createTransactionStore, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
-const { MESES } = require('./date-utils');
+const { MESES, currentDate } = require('./date-utils');
 const { normalizeText } = require('./text-utils');
 
 const MONTHLY_SUMMARY_REQUIRED_MESSAGE = 'Entre com sua tag de 6 dígitos usando: entrar 123456';
@@ -76,13 +76,13 @@ function summarizeExpenses(expenses) {
   };
 }
 
-function monthName(dateUtils, date = new Date()) {
+function monthName(dateUtils, date = currentDate(dateUtils)) {
   const parts = dateUtils.dateParts(date);
 
   return MESES[Number(parts.month) - 1].toLowerCase();
 }
 
-function previousMonthDate(dateUtils, date = new Date()) {
+function previousMonthDate(dateUtils, date = currentDate(dateUtils)) {
   const parts = dateUtils.dateParts(date);
 
   return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 2, 15, 12));
