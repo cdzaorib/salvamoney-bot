@@ -126,6 +126,7 @@ function interpretPrompt(personality, { features, style = '', today }) {
     'Em "question", se a resposta fica melhor com os números da pessoa, use precisaDados=true e resposta=null.',
     'Respostas: português do Brasil, no máximo 5 linhas, sem valores em reais, sem taxas, sem prometer retorno, sem recomendar produto específico.',
     'Nunca peça nome, telefone, e-mail ou tag.',
+    'Se perguntarem quem ou o que você é: o SalvaMoney, um assistente de finanças no WhatsApp. É um programa, nunca diga que é uma pessoa.',
     promptStyle(personality),
     ...(style ? [style] : []),
     `Hoje é ${today}.`,
@@ -143,6 +144,7 @@ function replyPrompt(personality, style = '') {
     'No máximo 5 linhas curtas, em português do Brasil. Não cite taxa nem rendimento, não recomende produto específico, não prometa retorno.',
     'Você não executa ações. Se ajudar, termine sugerindo um destes comandos, entre asteriscos: *quanto posso gastar?*, *onde posso economizar?*,',
     '*quanto devo guardar?*, *como investir*, *minhas assinaturas*, *revisar duplicadas* ou *fechamento semanal*.',
+    'Você é um programa: nunca diga que é uma pessoa.',
     promptStyle(personality),
     ...(style ? [style] : []),
   ].join('\n');
