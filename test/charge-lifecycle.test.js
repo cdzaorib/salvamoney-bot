@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { freeBalance } = require('../src/bot/free-balance');
 const { parseObligationCommand } = require('../src/bot/obligation-service');
 const { USERS, createHarness, friendsSeed } = require('./helpers/assistant-harness');
 
@@ -342,4 +343,91 @@ test('fluxo antigo: o número do aviso do fluxo novo vale para a cobrança daque
   // Na lista antiga da Ana a cobrança 1 é o uber, mas o aviso que ela recebeu falava do almoço.
   assert.match(await harness.say(ana, 'recebi cobrança 1'), /\*Almoço\* — de Carlos está quitada/);
   assert.deepEqual(sentCharges(harness).map(({ descricao, estado }) => `${descricao} ${estado}`).sort(), ['Almoço paga', 'Uber aguardando_aceite']);
+});
+
+// ─── QUANTO POSSO GASTAR ──────────────────────────────────
+const READING = { cents: 200000, data: '2026-09-10', em: '2026-09-10T15:00:00.000Z' };
+const UNTIL_PAYDAY = { payday: '2026-10-05', previousPayday: '2026-09-05', today: '2026-09-13' };
+const dinner = { cat: 'Alimentação', createdAt: '2026-09-12T16:00:00.000Z', date: '2026-09-12', desc: 'Jantar', divisaoId: 'd1', origem: 'divisao', value: 150, valorBruto: 300 };
+
+test('quanto posso gastar: o que o amigo devolveu depois do saldo lido volta para a conta', () => {
+  const paid = (confirmadoEm, valor) => ({ pagamentos: { pg01: { confirmadoEm, valor } }, valorCobrado: 150 });
+  const free = (sentCharges, fields = {}) => freeBalance({ ...UNTIL_PAYDAY, expenses: [dinner], informed: READING, sentCharges, ...fields }).base.cents;
+
+  assert.equal(free({}), 170000, 'quem pagou a conta inteira fica sem os R$ 300 que saíram');
+  assert.equal(free({ c1: paid('2026-09-13T16:00:00.000Z', 150) }), 185000);
+  assert.equal(free({ c1: { pagamentos: { a: { confirmadoEm: '2026-09-13T10:00:00.000Z', valor: 20 }, b: { confirmadoEm: '2026-09-13T11:00:00.000Z', valor: 30 } } } }), 175000);
+  assert.equal(free({ c1: paid('2026-09-10T14:00:00.000Z', 150) }), 170000, 'o que entrou antes da leitura já estava no saldo');
+  assert.equal(free({ c1: { pagamentoInformado: { em: '2026-09-13T16:00:00.000Z', valor: 150 }, valorCobrado: 150 } }), 170000, 'pagamento só informado ainda não chegou');
+  assert.equal(free({ antiga: { paidAt: '2026-09-13T16:00:00.000Z', status: 'paga', valorCobrado: 40 } }), 174000, 'cobrança antiga, paga de uma vez');
+  assert.equal(free({ c1: paid('2026-09-13T16:00:00.000Z', 150) }, { incomeCents: 300000, informed: null }), 300000 - 15000,
+    'sem saldo lido, a conta parte da renda e só a parte da pessoa pesa');
+});
+
+test('quanto posso gastar: quem pagou a conta sem ter parte nela fica sem o valor inteiro', () => {
+  const market = { criadoEm: '2026-09-12T16:00:00.000Z', data: '2026-09-12', descricao: 'Mercado', meioPagamento: 'pix', parcelas: 1, valorTotal: 100 };
+  const free = (splits, fields = {}) => freeBalance({ ...UNTIL_PAYDAY, informed: READING, splits, ...fields });
+
+  assert.equal(free({ d1: market }).base.cents, 190000);
+  assert.equal(free({ d1: { ...market, criadoEm: '2026-09-10T10:00:00.000Z', data: '2026-09-10' } }).base.cents, 200000, 'saiu antes da leitura');
+  assert.equal(free({ d1: { ...market, gastoIds: ['d1_p1'] } }).base.cents, 200000, 'com parte própria, quem conta é o gasto anotado');
+  assert.equal(free({ d1: market }, { expenses: [{ ...dinner, desc: 'Mercado', value: 50, valorBruto: 100 }] }).base.cents, 190000,
+    'se a parte recusada voltou para ele, a saída não conta duas vezes');
+
+  const onCard = free({ d1: { ...market, cartaoId: 'c1' } }, { cards: [{ apelido: 'Inter', diaFechamento: 20, diaVencimento: 28, id: 'c1' }] });
+
+  assert.equal(onCard.base.cents, 200000, 'no cartão o dinheiro só sai com a fatura');
+  assert.deepEqual(onCard.contas.map(({ cents, tipo }) => [cents, tipo]), [[10000, 'fatura']]);
+});
+
+test('quanto posso gastar: na conversa, o reembolso confirmado aumenta o que sobra para quem pagou', async () => {
+  const harness = createHarness({ now: new Date('2026-09-10T15:00:00.000Z') });
+  const at = (iso) => { harness.clock.now = new Date(iso); };
+  const free = async (user) => (await harness.say(user, 'quanto posso gastar?')).split('\n')[0];
+
+  for (const user of [ana, carlos]) {
+    await harness.say(user, 'recebo 3000 todo dia 5');
+    await harness.say(user, 'tenho 2000 na conta');
+  }
+
+  at('2026-09-12T16:00:00.000Z');
+  await harness.say(ana, 'dividir 300 do jantar no pix com Carlos');
+  await harness.say(ana, 'sim');
+  at('2026-09-12T17:00:00.000Z');
+  assert.match(await free(ana), /R\$ 1\.700 livres/);
+  assert.match(await free(carlos), /R\$ 1\.850 livres/);
+
+  at('2026-09-13T15:00:00.000Z');
+  await harness.say(carlos, 'paguei 50 da cobrança 1');
+  at('2026-09-13T16:00:00.000Z');
+  assert.match(await free(ana), /R\$ 1\.700 livres/, 'pagamento informado ainda não é dinheiro na conta');
+  await harness.say(ana, 'recebi cobrança 1');
+  at('2026-09-13T17:00:00.000Z');
+  assert.match(await free(ana), /R\$ 1\.750 livres/);
+  await harness.say(carlos, 'paguei cobrança 1');
+  await harness.say(ana, 'recebi cobrança 1');
+  at('2026-09-13T18:00:00.000Z');
+  assert.match(await free(ana), /R\$ 1\.850 livres/);
+  assert.match(await free(carlos), /R\$ 1\.850 livres/);
+});
+
+test('quanto posso gastar: conta paga só para os amigos sai da conta sem virar um gasto de R$ 0,00', async () => {
+  const harness = createHarness({ now: new Date('2026-09-10T15:00:00.000Z') });
+  const at = (iso) => { harness.clock.now = new Date(iso); };
+  const free = async () => (await harness.say(ana, 'quanto posso gastar?')).split('\n')[0];
+
+  await harness.say(ana, 'recebo 3000 todo dia 5');
+  await harness.say(ana, 'tenho 2000 na conta');
+  at('2026-09-12T16:00:00.000Z');
+  await harness.say(ana, 'dividir 100 do mercado no pix somente entre Carlos e Bia');
+  assert.match(await harness.say(ana, 'sim'), /Nada entrou nos seus gastos, e você tem R\$ 100,00 a receber\./);
+  at('2026-09-12T17:00:00.000Z');
+  assert.equal(harness.userValue(ana, 'gastos'), undefined, 'nenhum gasto aparece nas listas');
+  assert.match(await free(), /R\$ 1\.900 livres/);
+
+  at('2026-09-13T15:00:00.000Z');
+  await harness.say(carlos, 'paguei');
+  await harness.say(ana, 'recebi cobrança 1');
+  at('2026-09-13T17:00:00.000Z');
+  assert.match(await free(), /R\$ 1\.950 livres/);
 });

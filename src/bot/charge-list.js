@@ -1,6 +1,7 @@
 'use strict';
 
-const { ESTADOS, estadoDe, isOpen } = require('./charge-state');
+const { ESTADOS, estadoDe, isOpen, storedEstado } = require('./charge-state');
+const { toCents } = require('./finance-utils');
 const { userPath } = require('./user-data');
 
 const NUMBER_VALID_MS = 7 * 24 * 60 * 60 * 1000;
@@ -41,6 +42,24 @@ function chargesIn(node) {
   return Object.entries(node || {})
     .filter(([, charge]) => charge && typeof charge === 'object')
     .map(([id, charge]) => ({ ...charge, id: charge.id || id }));
+}
+
+// Cada pagamento que quem cobrou confirmou. A cobrança antiga, paga de uma vez, só guarda quando foi paga.
+function confirmedPayments(charge) {
+  const payments = Object.values(charge?.pagamentos || {}).filter((payment) => payment?.confirmadoEm);
+
+  if (payments.length) {
+    return payments.map(({ confirmadoEm, valor }) => ({ cents: toCents(valor), em: confirmadoEm }));
+  }
+
+  return storedEstado(charge) === ESTADOS.PAGA && charge.paidAt ? [{ cents: toCents(charge.valorCobrado), em: charge.paidAt }] : [];
+}
+
+// Reparte centavos em partes iguais sem perder nenhum: as primeiras ficam com o que sobra (como nas parcelas).
+function shareOut(cents, count) {
+  const base = Math.floor(cents / count);
+
+  return Array.from({ length: count }, (_, index) => base + (index < cents - base * count ? 1 : 0));
 }
 
 // O número de uma cobrança é a posição dela na lista, e a lista anda quando uma cobrança fecha. O número que um
@@ -122,6 +141,8 @@ module.exports = {
   byCreation,
   chargeTitle,
   chargesIn,
+  confirmedPayments,
   createChargeNumbers,
   numberOpen,
+  shareOut,
 };

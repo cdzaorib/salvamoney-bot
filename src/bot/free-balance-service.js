@@ -366,10 +366,11 @@ function createFreeBalanceService({
     const [bank, avulsas] = await Promise.all([sync || bankSync.refresh(session, phone), oneOffBills(tag)]);
     const { plan = null, snapshot = null } = bank?.plan ? bank : {};
     const movements = plan?.movimentos || [];
-    const [saved, [profile, fixed, savedCards, goals, informed, payments, savings, readings]] = await Promise.all([
+    const [saved, [profile, fixed, savedCards, goals, informed, payments, savings, readings, sentCharges, splits]] = await Promise.all([
       financeData.listExpenses(tag, { from: [addMonthsIso(today(), -2), firstDay(avulsas)].filter(Boolean).sort()[0], to: addMonthsIso(today(), 2) }),
       financeData.readAll(tag, [
         'perfilFinanceiro', 'fixos', 'cartoes', 'metasEconomia', 'saldoInformado', 'pagamentosFatura', 'economias', 'faturasInformadas',
+        'cobrancasEnviadas', 'divisoes',
       ]),
     ]);
     const cards = Object.entries(savedCards || {}).filter(([, card]) => validDay(card?.diaVencimento) && validDay(card?.diaFechamento))
@@ -416,6 +417,8 @@ function createFreeBalanceService({
       recurring: extras.labels,
       savingCents,
       savings: listSavings(savings).filter(({ date }) => date >= since && date <= today()),
+      sentCharges: sentCharges || {},
+      splits: splits || {},
       today: today(),
     });
 

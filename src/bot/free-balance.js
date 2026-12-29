@@ -7,6 +7,7 @@ const { paysBill, unpaidBills } = require('./bill-payment');
 const { invoiceOf, isSameInvoice } = require('./card-bill-name');
 const { cardBills, invoicePayments, unnotedBills, unseenPayments } = require('./card-bills');
 const { addDaysIso, addMonthsIso } = require('./card-cycle');
+const { chargesIn, confirmedPayments, shareOut } = require('./charge-list');
 const { fromCents, toCents } = require('./finance-utils');
 const { savedTowardsGoal } = require('./month-goal');
 const { payOneOffs } = require('./one-off-bill');
@@ -19,6 +20,8 @@ const OVERDUE_DAYS = 20;
 const PACE_DAYS = 28;
 const PACE_MIN_DAYS = 14;
 const PACE_MIN_EXPENSES = 8;
+// Os gastos chegam aqui de dois meses para trás até dois para a frente.
+const WINDOW_MONTHS = 2;
 
 function sumCents(items) {
   return items.reduce((total, { cents }) => total + cents, 0);
@@ -101,7 +104,42 @@ function savedAfter(reading, savings) {
   return sumCents(savings.filter(({ date, em }) => isAfterReading(reading, date, em)));
 }
 
-function availableBase({ bank, expenses, incomeCents, informed, isSeen, movedCents, payments, previousPayday, savings, today }) {
+// O que os amigos devolveram depois da leitura: o dinheiro voltou para a conta e o saldo lido não sabia.
+function receivedAfter({ data, em }, sentCharges) {
+  const isAfter = (payment) => (em ? Date.parse(payment.em) > Date.parse(em) : String(payment.em).slice(0, 10) > data);
+
+  return sumCents(chargesIn(sentCharges).flatMap(confirmedPayments).filter(isAfter));
+}
+
+// Quem pagou a conta inteira sem ter parte nela não tem gasto anotado, mas o dinheiro saiu da conta dele.
+// Aqui a saída entra só na conta do que sobra: nas listas não aparece um gasto de R$ 0,00.
+function outflowsWithoutShare(splits, expenses, today) {
+  const [from, to] = [addMonthsIso(today, -WINDOW_MONTHS), addMonthsIso(today, WINDOW_MONTHS)];
+
+  return Object.entries(splits || {}).flatMap(([id, split]) => {
+    if (!split?.data || (split.gastoIds || []).length) {
+      return [];
+    }
+
+    const count = Number(split.parcelas) || 1;
+
+    return shareOut(toCents(split.valorTotal), count).map((cents, index) => ({
+      createdAt: split.criadoEm,
+      date: addMonthsIso(split.data, index),
+      desc: split.descricao,
+      divisaoId: id,
+      id: `${id}_p${index + 1}`,
+      value: 0,
+      valorBruto: fromCents(cents),
+      ...(split.cartaoId ? { cartaoId: split.cartaoId } : {}),
+      ...(count > 1 ? { parcelaId: id, parcelaNum: index + 1, parcelaTotal: count } : {}),
+    })).filter(({ date, parcelaNum, valorBruto }) => valorBruto > 0 && date >= from && date <= to &&
+      // Se a parte que ninguém pagou voltou para ele, o gasto de verdade já carrega o valor que saiu.
+      !expenses.some((expense) => expense.divisaoId === id && (count === 1 || Number(expense.parcelaNum) === parcelaNum)));
+  });
+}
+
+function availableBase({ bank, expenses, incomeCents, informed, isSeen, movedCents, payments, previousPayday, savings, sentCharges, today }) {
   const settled = expenses.filter((expense) => !isPendingChargeCommitment(expense) && expense.date <= today);
   const accounts = (bank?.accounts || []).filter(({ balanceCents, kind, savings }) =>
     kind === 'BANK' && !savings && balanceCents !== null);
@@ -119,7 +157,8 @@ function availableBase({ bank, expenses, incomeCents, informed, isSeen, movedCen
     const before = { rows: (bank?.rows || []).filter(({ date }) => date < informed.data) };
 
     return {
-      cents: informed.cents - spentAfter(informed, settled, unseenPayments(payments, before)) - savedAfter(informed, savings),
+      cents: informed.cents - spentAfter(informed, settled, unseenPayments(payments, before)) - savedAfter(informed, savings) +
+        receivedAfter(informed, sentCharges),
       data: informed.data,
       saldoCents: informed.cents,
       tipo: 'informado',
@@ -157,15 +196,18 @@ function billExpenses(expenses, { isSeen, today }) {
 // `extras`, o que não está cadastrado como conta fixa; `recurring`, os nomes do que se repete;
 // `recebedores`, o nome de quem costuma receber cada conta fixa; `avulsas`, as contas que se pagam uma vez só;
 // `readings`, o valor da fatura que ela contou, por cartão; `savingCents`, quanto ela disse que
-// quer guardar agora, no lugar do que falta para a meta.
+// quer guardar agora, no lugar do que falta para a meta; `sentCharges`, as cobranças que ela enviou aos
+// amigos; `splits`, as contas que ela dividiu.
 function freeBalance({
   avulsas = [], bank = null, cards = [], dueDay = null, expenses = [], extras = [], fixed = {}, goalCents = 0, incomeCents = 0,
   informed = null, linked = new Set(), movedCents = 0, payday, payments = [], previousPayday, readings = {}, recebedores = {}, recurring = [],
-  savingCents = null, savings = [], today,
+  savingCents = null, savings = [], sentCharges = {}, splits = {}, today,
 }) {
   const isSeen = (expense) => Boolean(expense.bancoId || linked.has(expense.path));
+  // Só para saber o que saiu da conta e o que entra na fatura: no resto, valem os gastos anotados.
+  const outflows = [...expenses, ...outflowsWithoutShare(splits, expenses, today)];
   const base = availableBase({
-    bank, expenses, incomeCents, informed, isSeen, movedCents, payments, previousPayday, savings, today,
+    bank, expenses: outflows, incomeCents, informed, isSeen, movedCents, payments, previousPayday, savings, sentCharges, today,
   });
 
   if (!base) {
@@ -193,7 +235,7 @@ function freeBalance({
     ...upcoming.filter(({ noCartao }) => noCartao),
   ] : [];
   const spent = billExpenses(expenses, { isSeen, today });
-  const toPay = { bank, cards, dueDay, payday, payments, purchases: cardPurchases(expenses, onCard, { isSeen, today }), readings, today };
+  const toPay = { bank, cards, dueDay, payday, payments, purchases: cardPurchases(outflows, onCard, { isSeen, today }), readings, today };
   const told = fromIncome ? unnotedBills({ ...toPay, from: previousPayday, spent }) : [];
   const { items, unknown } = fromIncome
     ? { items: told.filter(({ date, paga }) => !paga && date >= today), unknown: [] }
