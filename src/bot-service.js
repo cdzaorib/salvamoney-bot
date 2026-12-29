@@ -59,6 +59,10 @@ const { createWeeklyReportPreferencesService } = require('./bot/weekly-report-pr
 const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/weekly-report-service');
 const welcome = require('./bot/welcome');
 const { couldBeAnAnswer, isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, pedidosJuntos, soundsLikeTalk } = require('./expense-parser');
+const { createAuditLog } = require('./platform/audit-log');
+const { CODE: DEVICE_CODE, createDevicePairing } = require('./platform/device-pairing');
+const { createDeviceSessions } = require('./platform/device-sessions');
+const { createIdentity } = require('./platform/identity');
 const { createIdempotencyStore } = require('./services/idempotency-store');
 const { createTransactionStore } = require('./services/transaction-store');
 const {
@@ -539,12 +543,23 @@ function createBotService({
     safeLog,
     todayIso,
   });
+  // Contas fora do WhatsApp: id global, aparelhos conectados e o registro das operações sensíveis.
+  // Só o pareamento depende da API do aplicativo estar ligada; ver e remover aparelhos vale sempre.
+  const platformOps = { get, push, ref, remove, set, transaction, update };
+  const audit = createAuditLog({ db, firebaseOps: platformOps, now });
+  const identity = createIdentity({ db, firebaseOps: platformOps, now });
+  const deviceSessions = createDeviceSessions({ db, firebaseOps: platformOps, getSession, now });
+  const devicePairing = createDevicePairing({ audit, botPhone: () => ownPhone, db, deviceSessions, firebaseOps: platformOps, now });
   const assistantService = createAssistantService({
     afterIncome: copilot.afterIncome,
     afterSplit: copilot.afterSplit,
     aiGateway,
     askExpense: copilot.askExpense,
-    bankDeletion: copilot.bankDeletion,
+    // O que cada parte guarda fora dos dados da pessoa e precisa sumir junto com a conta.
+    bankDeletion: async (record) => ({
+      ...await copilot.bankDeletion(record),
+      ...(record?.tag ? { ...await deviceSessions.deletionPaths(record.tag), ...await identity.deletionPaths(record.tag) } : {}),
+    }),
     botPhone: () => ownPhone,
     braveClient,
     config,
@@ -561,6 +576,14 @@ function createBotService({
     logger,
     notificationSender: notifyPerson,
     now,
+    pendingHandlers: {
+      // A liberação de um aparelho sai com o texto do servidor, sem passar pela IA.
+      device_link: async (answer) => {
+        Object.assign(getContext() || {}, { literal: true });
+
+        return await devicePairing.answer(answer);
+      },
+    },
     personalName: copilot.personalName,
     // A IA recebe o tom da conversa (formal, leve, sem emoji) junto do que a pessoa já contou de si.
     personalStyle: async (tag) => [voicePrompt(currentStyle()), await copilot.personalStyle(tag)].filter(Boolean).join(' '),
@@ -1453,6 +1476,14 @@ function createBotService({
       return respostaConta;
     }
 
+    // O código do aplicativo só vale para quem já tem conta: o aparelho entra em uma conta que existe.
+    if (!comConta && DEVICE_CODE.test(typed) && !sessao?.signupStep) {
+      return [
+        'Esse é um código para entrar no aplicativo, e este WhatsApp ainda não tem uma conta do SalvaMoney.',
+        'Para criar a sua, responda *criar conta*. Depois é só mandar o código de novo.',
+      ].join('\n');
+    }
+
     // ── SEM CONTA: a recepção cuida de tudo daqui em diante ──
     if (!comConta) {
       // "Como funciona?" continua sendo uma pergunta, mesmo com o convite em aberto.
@@ -1461,6 +1492,15 @@ function createBotService({
 
     if (mediaInfo?.type === 'contact') {
       return await assistantService.offerContact(phone, sessionWithPhone(sessao, phone), mediaInfo.contacts);
+    }
+
+    // Entrar no aplicativo, ver e remover aparelhos. São respostas de segurança: saem como estão.
+    const aparelho = mediaInfo?.type || options.isPart ? null : await devicePairing.process(phone, sessao, typed);
+
+    if (aparelho) {
+      Object.assign(getContext() || {}, { literal: true });
+
+      return await assistantService.ask(phone, sessionWithPhone(sessao, phone), aparelho);
     }
 
     // Um desabafo sobre dinheiro: a resposta acolhe antes de mostrar os números da pessoa.
@@ -1839,6 +1879,8 @@ function createBotService({
     memory: assistantService.memory,
     obligationService: assistantService.obligationService,
     panel: copilot.panel,
+    // O que a API do aplicativo usa: as mesmas instâncias que atendem o WhatsApp.
+    platform: { audit, devicePairing, deviceSessions, identity },
     processarMensagem,
   };
 }

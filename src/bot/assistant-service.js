@@ -53,6 +53,9 @@ function createAssistantService({
   logger = console,
   notificationSender,
   now = () => new Date(),
+  // Perguntas de sim ou não abertas por outras partes do sistema (por exemplo, liberar um aparelho):
+  // { tipo: async ({ no, pending, phone, session, yes }) => resposta }.
+  pendingHandlers = {},
   personalName = async () => '',
   personalStyle = async () => '',
   questions,
@@ -404,6 +407,13 @@ function createAssistantService({
       return null;
     }
 
+    if (pendingHandlers[pending.tipo]) {
+      // Fecha a pergunta antes de responder: um "sim" repetido não age duas vezes.
+      await clearPending(phone, session);
+
+      return await pendingHandlers[pending.tipo]({ no, pending, phone, session, yes });
+    }
+
     if (no) {
       await clearPending(phone, session);
 
@@ -477,8 +487,13 @@ function createAssistantService({
   }
 
   async function process(phone, session, text) {
-    if (!anyEnabled || !hasValidAccessSession(session)) {
+    if (!hasValidAccessSession(session)) {
       return null;
+    }
+
+    // Com todos os recursos desligados, só as perguntas de outras partes do sistema continuam valendo.
+    if (!anyEnabled) {
+      return pendingHandlers[session.pendingAction?.tipo] ? await handlePending(phone, session, text) : null;
     }
 
     const tag = sessionTag(session);
@@ -636,6 +651,8 @@ function createAssistantService({
     activeFriends: async (session) => (features.friends ? await friendService.activeFriends(sessionTag(session)) : []),
     agent,
     anyEnabled,
+    // Abre uma pergunta em nome de outra parte do sistema: guarda o que espera resposta e devolve o texto.
+    ask: async (phone, session, result) => await respond(phone, session, result),
     composeWeeklyReport: (session, text) => weeklyComposer.compose(session, text),
     consentService,
     expenseComment,
