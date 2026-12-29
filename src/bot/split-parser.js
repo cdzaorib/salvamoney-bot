@@ -48,6 +48,11 @@ const PHONE_REFERENCE = new RegExp(`${NOT_IN_NUMBER}(?:(?:n[uú]mero|whats(?:app
 const LABELED_CODE = new RegExp(`${NOT_IN_NUMBER}(?:tag|c[oó]digo)(?:\\s+d?el[ae])?\\s*:?\\s*(\\d{6})${NUMBER_ENDS}`, 'giu');
 const CODE_AFTER_WORD = new RegExp(`(?<=${NOT_IN_NUMBER}(?:com|c/|de|da|do|para|pra)\\s+)(\\d{6})${NUMBER_ENDS}`, 'giu');
 const NEXT_CODE = new RegExp(`^\\s*(?:,|e|,\\s*e)\\s+(\\d{6})${NUMBER_ENDS}`, 'iu');
+// O jeito antigo de cobrar, "cobrar 222222 80 jantar". Com um amigo citado pelo apelido, os seis dígitos são o valor:
+// "cobrar 150000 do Carlos em 2 vezes".
+const CODE_AFTER_CHARGE = new RegExp(`(?<=${NOT_IN_NUMBER}(?:cobrar|cobra|cobre|cobrei)\\s+)(\\d{6})${NUMBER_ENDS}`, 'giu');
+// "Pix 11 98888-7777" e "meu pix é 11 98888-7777" dão a chave Pix de quem fala, não a pessoa da conta.
+const PIX_KEY_BEFORE = /(?<!\p{L})(?:pix|chave)(?:\s+(?:[ée]|eh|[oa]|meu|minha|pix|cpf|cnpj|celular|telefone|n[uú]mero))*\s*:?\s*$/iu;
 
 // O que pode vir depois de "por 4" ou "em 3": o resto do pedido, não uma coisa contada ("por 4 reais").
 const AFTER_HEAD_COUNT = new Set([',', ';', 'a', 'c', 'c/', 'cartao', 'com', 'credito', 'da', 'de', 'debito', 'do', 'e', 'em', 'entre', 'na',
@@ -57,6 +62,8 @@ const AFTER_EXTRA_PEOPLE = new Set([',', ';', 'na', 'no', 'pela', 'pelo', 'via']
 const EVERYONE = /^(?:pessoas|partes)$/;
 const PEOPLE = /^(?:pessoas?|amig[oa]s?|colegas?|outr[oa]s?)$/;
 const PEOPLE_NUMBERS = { cinco: 5, dez: 10, dois: 2, duas: 2, nove: 9, oito: 8, quatro: 4, seis: 6, sete: 7, tres: 3, um: 1, uma: 1 };
+// "Comprei por 80", "saiu por 60": depois destas palavras, "por" fala de preço.
+const PRICE_VERB = /^(?:comprei|comprou|compramos|comprado|comprada|saiu|custou|paguei|pagamos|ficou|vendi)$/;
 // "Eu pago 50", "minha parte é 50", "eu fico com 50": a parte de quem pagou a conta.
 const OWN_SHARE_LEADS = [['eu', 'fico', 'com'], ['eu', 'entro', 'com'], ['eu', 'vou', 'pagar'], ['minha', 'parte'], ['eu', 'pago'],
   ['fico', 'com'], ['entro', 'com'], ['vou', 'pagar']];
@@ -336,12 +343,15 @@ function computeShares({ includePayer, outsiders = 0, own = null, people, totalC
 }
 
 // O que a pessoa escreveu no lugar do apelido: { phone } ou { tag }, com a posição no texto.
+// `ifAlone` marca os seis dígitos que só são uma pessoa quando a frase não cita nenhum amigo pelo apelido.
 function personReferences(text) {
   const typed = String(text || '');
   const spans = (pattern, key) => [...typed.matchAll(pattern)]
     .map((match) => ({ end: match.index + match[0].length, [key]: match[1], start: match.index }));
-  const sure = [...spans(PHONE_REFERENCE, 'phone'), ...spans(LABELED_CODE, 'tag')];
-  const maybe = spans(CODE_AFTER_WORD, 'tag').filter(({ start }) => !sure.some((other) => start >= other.start && start < other.end));
+  const phones = spans(PHONE_REFERENCE, 'phone').filter(({ start }) => !PIX_KEY_BEFORE.test(typed.slice(0, start)));
+  const sure = [...phones, ...spans(LABELED_CODE, 'tag')];
+  const maybe = [...spans(CODE_AFTER_WORD, 'tag'), ...spans(CODE_AFTER_CHARGE, 'tag').map((span) => ({ ...span, ifAlone: true }))]
+    .filter(({ start }) => !sure.some((other) => start >= other.start && start < other.end));
   const listed = [...sure, ...maybe];
 
   // "Com 222222 e 333333": a lista de pessoas continua.
@@ -358,16 +368,31 @@ function personReferences(text) {
   const rest = [...listed].sort((a, b) => b.start - a.start)
     .reduce((left, { end, start }) => `${left.slice(0, start)} ${left.slice(end)}`, typed);
 
-  return [...sure, ...(hasMoney(tokenizeWithOriginal(rest)) ? maybe : [])].sort((a, b) => a.start - b.start);
+  return [...sure, ...(hasAmount(rest) ? maybe : [])].sort((a, b) => a.start - b.start);
+}
+
+// O número de parcelas ("em 10 vezes") não é outro valor da frase.
+function hasAmount(text) {
+  const tokens = tokenizeWithOriginal(text);
+  const counted = installmentsFrom(tokens).indexes;
+
+  return tokens.some(({ norm }, index) => !counted.includes(index) && moneyValue(norm) !== null);
 }
 
 // Troca cada código ou WhatsApp pelo apelido do amigo. Volta null quando algum não é de um amigo ativo.
 function withNicknames(text, friends, phoneOwners) {
-  return personReferences(text).reverse().reduce((named, { end, phone, start, tag }) => {
-    const friend = named === null ? null : friends.find((item) => item.tag === (tag || phoneOwners[phone]));
+  const typed = String(text || '');
+  const namesFriend = () => findFriendMentions(typed, friends).matches.length > 0;
+
+  return personReferences(typed).reverse().reduce((named, { end, ifAlone, phone, start, tag }) => {
+    if (named === null || (ifAlone && namesFriend())) {
+      return named;
+    }
+
+    const friend = friends.find((item) => item.tag === (tag || phoneOwners[phone]));
 
     return friend ? `${named.slice(0, start)}${friend.apelido}${named.slice(end)}` : null;
-  }, String(text || ''));
+  }, typed);
 }
 
 function peopleNumber(token) {
@@ -378,7 +403,6 @@ function peopleNumber(token) {
 
 // Quantas pessoas dividiram a conta, quando nem todas estão no app. "Por 4", "em 4 pessoas", "entre 4" e
 // "éramos 4" dizem o total de pessoas; "e mais 2 pessoas" e "e 2 amigos", quantas além das citadas.
-// "Comprei por 80 e dividi" fala de preço: sem "pessoas", o número só conta gente depois do pedido de dividir.
 function headCountFrom(tokens, taken, mentioned) {
   const found = { extras: 0, indexes: [], total: null };
   const verbAt = tokens.findIndex(isSplitVerb);
@@ -386,20 +410,28 @@ function headCountFrom(tokens, taken, mentioned) {
   const isPeople = (index, noun = PEOPLE) => noun.test(tokens[index]?.norm || '');
   const endsAt = (index, allowed) => index >= tokens.length || allowed.has(tokens[index].norm);
   const take = (from, to) => found.indexes.push(...Array.from({ length: to - from + 1 }, (_, offset) => from + offset));
+  // Sem "pessoas" depois, o número só conta gente quando vem depois do pedido de dividir e cabe na conta:
+  // "rachei o presente que comprei por 80" e "dividi o ingresso por 60" falam de preço.
+  const fitsBill = (index, at) => {
+    const bills = tokens.filter((token, other) => other !== at && !taken.has(other) && moneyValue(token.norm) !== null);
+
+    return verbAt >= 0 && verbAt < index && !PRICE_VERB.test(tokens[index - 1]?.norm || '') &&
+      (bills.length ? bills.some((token) => moneyValue(token.norm) > numberAt(at)) : numberAt(at) <= 10);
+  };
 
   tokens.forEach(({ norm }, index) => {
     const wePeople = ['eramos', 'somos', 'estavamos', 'fomos'].includes(norm);
 
     if (wePeople || ['por', 'em', 'entre', 'para', 'pra'].includes(norm)) {
       const at = index + 1 + Number((wePeople ? ['em'] : ['os', 'as', 'nos']).includes(tokens[index + 1]?.norm));
-      const alone = wePeople || (['por', 'entre'].includes(norm) && verbAt >= 0 && verbAt < index);
+      const alone = wePeople || (['por', 'entre'].includes(norm) && fitsBill(index, at));
 
       if (numberAt(at) >= 2 && (isPeople(at + 1, EVERYONE) || (alone && endsAt(at + 1, AFTER_HEAD_COUNT)))) {
         found.total = numberAt(at);
         take(index, at + Number(isPeople(at + 1, EVERYONE)));
       }
     } else if (norm === 'mais' && numberAt(index + 1)) {
-      const afterFriend = ['e', ','].includes(tokens[index - 1]?.norm) && mentioned.has(index - 2);
+      const afterFriend = ['e', ','].includes(tokens[index - 1]?.norm) && mentioned.has(index - 2) && numberAt(index + 1) <= 10;
 
       if (isPeople(index + 2) || (afterFriend && endsAt(index + 2, AFTER_EXTRA_PEOPLE))) {
         found.extras += numberAt(index + 1);
@@ -465,6 +497,31 @@ function paidTheBill(tokens, { end, start }, taken) {
     (value !== null && tokens.some((token, index) => index !== at && !taken.has(index) && moneyValue(token.norm) > value));
 
   return !(isPart && at > tokens.findIndex(isSplitVerb));
+}
+
+// Quem pagou foi o amigo: é ele quem registra a divisão. O que se sabe da conta vai na resposta, para ele só copiar.
+function billPaidBy(whoPaid, tokens, taken, { headCount, matches, own }) {
+  const billAt = tokens.findIndex((token, index) => !taken.has(index) && moneyValue(token.norm) !== null);
+  const billCents = billAt < 0 ? null : toCents(moneyValue(tokens[billAt].norm));
+  const seats = headCount.total || matches.length + 1 + headCount.extras;
+  const unnamed = tokens.flatMap(({ norm }, index) => (PAID_WORDS.test(norm) ? [index] : []));
+
+  return {
+    apelido: whoPaid.friend.apelido,
+    description: describe(tokens, new Set([...taken, ...verbIndexes(tokens), ...unnamed]), '') || null,
+    others: matches.filter((match) => match !== whoPaid).map(({ friend }) => friend.apelido),
+    shareCents: billCents === null ? null : own?.explicitCents ?? Math.floor(billCents / seats),
+    totalCents: billCents,
+  };
+}
+
+// "Dividir 100 por 2 com Carlos e Bia": foram ditas menos pessoas do que os nomes da frase.
+function tooManyNames({ extras, total }, people, includePayer) {
+  const names = [...(includePayer ? ['você'] : []), ...people.map((person) => person.apelido), ...(extras ? [`mais ${extras}`] : [])];
+  const named = people.length + (includePayer ? 1 : 0) + extras;
+
+  return `Você falou em ${total} pessoas, mas contei ${named}: ${names.slice(0, -1).join(', ')} e ${names.at(-1)}. Confira e envie de novo.${
+    includePayer && total === named - 1 ? ' Se você não entrou na conta, escreva *sem mim* no fim.' : ''}`;
 }
 
 // "Minha dívida" é um nome; "divida 150 com Carlos" é um pedido.
@@ -598,7 +655,7 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
   if (matches.length === 1) {
     tokens.forEach((token, index) => {
       if (['ele', 'ela'].includes(token.norm) && !usedIndexes.has(index)) {
-        occurrences.get(matches[0].friend.tag).push({ end: index, pronoun: true, start: index });
+        occurrences.get(matches[0].friend.tag).push({ end: index, start: index });
         usedIndexes.add(index);
       }
     });
@@ -625,29 +682,16 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
     ? matches.find(({ friend }) => occurrences.get(friend.tag).some((range) => paidTheBill(tokens, range, usedIndexes)))
     : null;
 
-  // Quem pagou foi o amigo: é ele quem registra a divisão. Daqui não sai cobrança contra quem pagou.
+  // Daqui não sai cobrança contra quem pagou a conta.
   if (whoPaid) {
-    const billAt = tokens.findIndex((token, index) => !usedIndexes.has(index) && moneyValue(token.norm) !== null);
-    const billCents = billAt < 0 ? null : toCents(moneyValue(tokens[billAt].norm));
-    const seats = headCount.total || matches.length + 1 + headCount.extras;
-    const unnamed = tokens.flatMap(({ norm }, index) => (PAID_WORDS.test(norm) ? [index] : []));
-
-    return {
-      paidBy: {
-        apelido: whoPaid.friend.apelido,
-        description: describe(tokens, new Set([...usedIndexes, ...verbIndexes(tokens), ...unnamed]), '') || null,
-        others: matches.filter((match) => match !== whoPaid).map(({ friend }) => friend.apelido),
-        shareCents: billCents === null ? null : own?.explicitCents ?? Math.floor(billCents / seats),
-        totalCents: billCents,
-      },
-    };
+    return { paidBy: billPaidBy(whoPaid, tokens, usedIndexes, { headCount, matches, own }) };
   }
 
   const mentionStarts = [...occurrences.values()].flat().map((range) => range.start);
 
   function valueAfter(range, person) {
     // Valor logo após o apelido ("Carlos me deve 150", "Carlos 50", "Carlos paga 30%").
-    let saysShare = Boolean(range.pronoun);
+    let saysShare = false;
 
     for (let cursor = range.end + 1; cursor <= range.end + 5 && cursor < tokens.length; cursor++) {
       if (mentionStarts.includes(cursor) || [',', ';'].includes(tokens[cursor].norm)) {
@@ -780,12 +824,7 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
   const outsiders = kind === 'split' ? (headCount.total ?? named) - (named - headCount.extras) : 0;
 
   if (kind === 'split' && headCount.total !== null && headCount.total < named) {
-    const names = [...(includePayer ? ['você'] : []), ...people.map((person) => person.apelido), ...(headCount.extras ? [`mais ${headCount.extras}`] : [])];
-
-    return {
-      error: `Você falou em ${headCount.total} pessoas, mas contei ${named}: ${names.slice(0, -1).join(', ')} e ${names.at(-1)}. Confira e envie de novo.${
-        includePayer && headCount.total === named - 1 ? ' Se você não entrou na conta, escreva *sem mim* no fim.' : ''}`,
-    };
+    return { error: tooManyNames(headCount, people, includePayer) };
   }
 
   const shares = computeShares({ includePayer, outsiders, own, people, totalCents });

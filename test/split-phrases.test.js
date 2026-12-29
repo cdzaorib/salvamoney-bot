@@ -253,6 +253,15 @@ test('frases: número de pessoas igual ao de nomes continua dividindo por igual'
 test('frases: preço ou quantidade com "por" não vira número de pessoas', () => {
   assert.deepEqual(shares('comprei um presente por 80 e dividi com Carlos no pix'), { Carlos: 4000, payer: 4000 });
   assert.deepEqual(shares('paguei 60 por 2 ingressos e dividi com Carlos no pix'), { Carlos: 3000, payer: 3000 });
+  assert.deepEqual(shares('rachei o presente por 80 com Carlos no pix'), { Carlos: 4000, payer: 4000 });
+  assert.deepEqual(shares('dividi o ingresso que saiu por 60 com a Bia no pix'), { Bia: 3000, payer: 3000 });
+});
+
+test('frases: "dividir a conta por 2" sem valor pergunta o total em vez de dividir R$ 2,00', async () => {
+  const harness = createHarness();
+
+  assert.match(await harness.say(USERS.ana, 'dividir a conta por 2 com Carlos no pix'), /^Qual foi o valor total\?/);
+  assert.match(await harness.say(USERS.ana, '150'), /total R\$ 150,00[\s\S]*Carlos: R\$ 75,00 a cobrar\n/);
 });
 
 test('frases: menos pessoas do que nomes citados pede para conferir e não grava nada', async () => {
@@ -328,6 +337,15 @@ test('frases: seis dígitos só são uma pessoa depois de "tag", "código", "com
   assert.deepEqual(found('cobrar 80 do código 222222 pelo almoço'), ['222222']);
   assert.deepEqual(found('dividir 100 com 11 92222-2222'), ['11 92222-2222']);
   assert.deepEqual(found('dividir 100 com 5511922222222 no pix'), ['5511922222222']);
+  // O jeito antigo de cobrar: o código logo depois de "cobrar", com o valor em seguida.
+  assert.deepEqual(found('cobrar 222222 80 jantar'), ['222222']);
+  assert.deepEqual(found('cobrar 123456 do Carlos'), []);
+  // O número de parcelas não é outro valor, e a chave Pix de quem fala não é a pessoa da conta.
+  assert.deepEqual(found('dividir a conta de 150000 com Carlos em 10 vezes no Nubank'), []);
+  assert.deepEqual(found('cobrar 300 de 222222 em 3 vezes'), ['222222']);
+  assert.deepEqual(found('cobrar 50 do Carlos, pix 11999998888'), []);
+  assert.deepEqual(found('dividir 100 com Carlos, meu pix é 11 99999-8888'), []);
+  assert.deepEqual(found('dividir 100 no pix com 11 92222-2222'), ['11 92222-2222']);
 });
 
 test('frases: valor de seis dígitos é dividido como qualquer valor', async () => {
@@ -365,13 +383,34 @@ test('frases: código de um amigo vale como o apelido, com prévia, SIM e divis�
 });
 
 test('frases: cobrança pelo código de um amigo passa pela prévia antes de gravar', async () => {
-  const harness = createHarness();
-  const preview = await harness.say(USERS.ana, 'cobrar 50 de 222222 pelo almoço');
+  for (const text of ['cobrar 50 de 222222 pelo almoço', 'cobrar 50 do código 222222 pelo almoço', 'cobrar 222222 50 almoço']) {
+    const harness = createHarness();
+    const preview = await harness.say(USERS.ana, text);
 
-  assert.match(preview, /Almoço — cobrança direta\n• Carlos: R\$ 50,00 a cobrar/);
-  assert.deepEqual(written(harness), []);
+    assert.match(preview, /Almoço — cobrança direta\n• Carlos: R\$ 50,00 a cobrar/, text);
+    assert.deepEqual(written(harness), [], text);
+    await harness.say(USERS.ana, 'sim');
+    assert.deepEqual(owedByFriend(harness), { 222222: 50 }, text);
+  }
+});
+
+test('frases: o código de um amigo também responde à pergunta "com quem você quer dividir?"', async () => {
+  const harness = createHarness();
+
+  assert.match(await harness.say(USERS.ana, 'dividir 80 da pizza'), /^Com quem você quer dividir\?/);
+  assert.match(await harness.say(USERS.ana, '222222'), /^Como você pagou R\$ 80,00\?/);
+  assert.match(await harness.say(USERS.ana, '1'), /Pizza — total R\$ 80,00[\s\S]*Carlos: R\$ 40,00 a cobrar\n/);
   await harness.say(USERS.ana, 'sim');
-  assert.deepEqual(owedByFriend(harness), { 222222: 50 });
+  assert.deepEqual(owedByFriend(harness), { 222222: 40 });
+});
+
+test('frases: seis dígitos depois de "cobrar" são o valor quando a frase cita o amigo pelo apelido', () => {
+  for (const text of ['cobrar 150000 do Carlos em 2 vezes', 'cobrar 123456 do Carlos']) {
+    const { draft } = parseSplitMessage(text, { friends: FRIENDS });
+
+    assert.equal(draft.kind, 'charge', text);
+    assert.deepEqual(draft.participants.map((person) => [person.apelido, person.cents]), [['Carlos', Number(text.match(/\d{6}/)[0]) * 100]], text);
+  }
 });
 
 test('frases: WhatsApp de um amigo vale como o apelido dele', async () => {
@@ -397,7 +436,10 @@ test('frases: código ou WhatsApp de quem não é amigo ativo não grava nada e 
     assert.equal(await harness.say(USERS.ana, text), NOT_A_FRIEND, text);
   }
 
-  assert.equal(await harness.say(USERS.ana, 'cobrar 80 de 333333'), NOT_A_FRIEND.replace('Para dividir', 'Para cobrar'));
+  for (const text of ['cobrar 80 de 333333', 'cobrar 333333 80 jantar', 'cobrar 123456 80 jantar']) {
+    assert.equal(await harness.say(USERS.ana, text), NOT_A_FRIEND.replace('Para dividir', 'Para cobrar'), text);
+  }
+
   assert.doesNotMatch(NOT_A_FRIEND, /tag/i);
   await harness.say(USERS.ana, 'sim');
   assert.deepEqual(written(harness), []);

@@ -238,7 +238,8 @@ test('o texto resume muitas mudanças', () => {
 test('o que outra pessoa já recebeu não volta com "desfazer", e nenhum gasto some no lugar', async () => {
   const told = /^Isso já foi avisado para outra pessoa, então não muda por aqui\. Para cancelar uma cobrança, veja o número em \*cobranças\*/;
 
-  for (const start of [['cobrar 222222 80 jantar'], ['dividir 100 com Carlos', '1', 'sim']]) {
+  // Com as divisões ligadas, a cobrança pelo código de um amigo também mostra a prévia e espera o SIM.
+  for (const start of [['cobrar 222222 80 jantar', 'sim'], ['dividir 100 com Carlos', '1', 'sim']]) {
     for (const text of ['desfazer', 'apagar último', 'errei, foi 90']) {
       const chat = chatWith({}, { seed: friendsSeed() });
 

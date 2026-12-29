@@ -76,16 +76,22 @@ function createSplitService({
   }
 
   // De quem é cada WhatsApp escrito na frase, para o número valer como o apelido do amigo.
-  async function phoneOwners(session, text) {
+  async function phoneOwners(session, phones) {
     const owners = {};
 
-    for (const { phone } of personReferences(text)) {
-      if (phone) {
-        owners[phone] = (await userData.getContactByPhone(phone, { ownerPhone: session.phone })).contact?.tag || null;
-      }
+    for (const phone of phones) {
+      owners[phone] = (await userData.getContactByPhone(phone, { ownerPhone: session.phone })).contact?.tag || null;
     }
 
     return owners;
+  }
+
+  // Só um pedido de dividir ou cobrar faz o WhatsApp da frase ser procurado entre as contas.
+  async function parse(session, text, known) {
+    const parsed = parseSplitMessage(text, known);
+    const phones = parsed ? personReferences(text).flatMap(({ phone }) => (phone ? [phone] : [])) : [];
+
+    return phones.length ? parseSplitMessage(text, { ...known, phoneOwners: await phoneOwners(session, phones) }) : parsed;
   }
 
   // Quem está falando não pagou a conta. Quem pagou é que registra, para a cobrança não sair ao contrário.
@@ -110,7 +116,7 @@ function createSplitService({
     const cards = await cardsFor(tag);
     // "Dia 10" diz quando foi: não é o nome da compra nem a parte do amigo.
     const when = takeWhen(text, today());
-    const parsed = parseSplitMessage(when.rest, { cards, friends, phoneOwners: await phoneOwners(session, when.rest) });
+    const parsed = await parse(session, when.rest, { cards, friends });
 
     if (!parsed) {
       return null;

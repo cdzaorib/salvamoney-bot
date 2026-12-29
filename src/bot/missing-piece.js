@@ -91,7 +91,10 @@ function readFriend(command, text, friends) {
   const [, tag] = plain.match(TAG) || [];
 
   if (tag) {
-    return isCharge ? { piece: tag } : { message: `Para dividir, convide essa pessoa primeiro: *adicionar amigo ${tag}*.` };
+    // O código de quem já é amigo vale como o apelido.
+    return isCharge || friends.some((friend) => friend.tag === tag)
+      ? { piece: tag }
+      : { message: `Para dividir, convide essa pessoa primeiro: *adicionar amigo ${tag}*.` };
   }
 
   const { ambiguous, matches } = findFriendMentions(text, friends, { requireVerb: false });
