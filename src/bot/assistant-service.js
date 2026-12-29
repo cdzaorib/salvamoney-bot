@@ -12,9 +12,10 @@ const { createEducationService } = require('./education-service');
 const { normalizedCommand } = require('./finance-utils');
 const { createFriendService } = require('./friend-service');
 const { createInvestmentResearchService } = require('./investment-research-service');
-const { createObligationService } = require('./obligation-service');
+const { NO_OPEN_RECEIPT_MESSAGE, createObligationService } = require('./obligation-service');
 const { createPersonalityService, economicoComment, frame } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
+const { createSalaryPlanService } = require('./salary-plan-service');
 const { createSpendingInsightsService } = require('./spending-insights-service');
 const { createSplitService } = require('./split-service');
 const { createUserDataStore, hasValidAccessSession, sessionTag } = require('./user-data');
@@ -123,6 +124,15 @@ function createAssistantService({
   });
   const insightsService = createSpendingInsightsService({ dateUtils, expenseService, now, transactionStore, userData });
   const educationService = createEducationService({ dateUtils, features, now, userData });
+  const salaryPlanService = createSalaryPlanService({
+    advisorService,
+    dateUtils,
+    features,
+    now,
+    personalityService: features.personalities ? personalityService : null,
+    transactionStore,
+    userData,
+  });
   const migrationService = createMigrationService({ db, firebaseOps, logger, now });
   const weeklyComposer = createWeeklyReportComposer({ balanceService, features, personalityService, weeklyReportService });
 
@@ -231,6 +241,18 @@ function createAssistantService({
       return await respond(phone, session, reply);
     }
 
+    if (pending.tipo === 'salary_income') {
+      const reply = features.salaryPlan ? await salaryPlanService.answerIncome(session, pending, text) : null;
+
+      if (!reply) {
+        return null;
+      }
+
+      await clearPending(phone, session);
+
+      return await respond(phone, { ...session, pendingAction: null }, reply);
+    }
+
     if (pending.tipo === 'advisor_question') {
       const answer = await advisorService.answer(session, pending, text);
 
@@ -252,6 +274,10 @@ function createAssistantService({
 
       if (pending.origem === 'review') {
         return 'Perfil de investidor revisado ✅';
+      }
+
+      if (pending.origem === 'salary') {
+        return await respond(phone, cleanSession, await salaryPlanService.planOrAsk(cleanSession, pending.contexto || {}));
       }
 
       return await respond(phone, cleanSession, await advisorService.planOrAsk(cleanSession));
@@ -280,6 +306,17 @@ function createAssistantService({
     await clearPending(phone, session);
 
     return message;
+  }
+
+  // "recebi 800" sem cobrança de amigo em aberto é tratado como entrada de dinheiro.
+  async function processObligation(session, text) {
+    const result = features.splits && features.friends ? await obligationService.process(session, text) : null;
+
+    if (features.salaryPlan && result === NO_OPEN_RECEIPT_MESSAGE) {
+      return (await salaryPlanService.incomeFallback(session, text)) || result;
+    }
+
+    return result;
   }
 
   async function processConsent(phone, session, text) {
@@ -344,12 +381,16 @@ function createAssistantService({
       () => (features.friends ? friendService.process(session, text) : null),
       () => (features.cards ? cardService.process(session, text) : null),
       () => (features.insights ? insightsService.process(session, text) : null),
+      // Antes de educação e pesquisa: "como investir meu salário" pede o plano pessoal.
+      () => (features.salaryPlan ? salaryPlanService.process(session, text) : null),
       () => (features.education ? educationService.process(session, text) : null),
       () => (features.investmentResearch ? researchService.process(session, text) : null),
       () => (features.advisor ? advisorService.process(session, text) : null),
-      () => (features.splits && features.friends ? obligationService.process(session, text) : null),
+      () => processObligation(session, text),
       () => (features.splits ? balanceService.process(session, text) : null),
       () => (features.splits && features.friends ? splitService.start(session, text) : null),
+      // Por último: "recebi pix de 200" vira entrada, nunca gasto.
+      () => (features.salaryPlan ? salaryPlanService.processIncome(session, text) : null),
     ];
 
     for (const handler of handlers) {

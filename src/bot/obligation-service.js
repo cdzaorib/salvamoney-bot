@@ -79,6 +79,8 @@ function parseReason(original) {
   return match ? match[1].trim().slice(0, 140) : '';
 }
 
+const NO_OPEN_RECEIPT_MESSAGE = 'Não encontrei cobrança em aberto para confirmar recebimento. Veja: cobranças';
+
 function parsePaymentForms(command, { bareVerbs, connectors, friendVerbs }) {
   let match = command.match(new RegExp(`^${bareVerbs}(?:\\s+(?:a\\s+)?cobranca)?$`));
 
@@ -862,7 +864,7 @@ function createObligationService({
 
     if (selection.none) {
       return command.index || command.amount || command.name
-        ? 'Não encontrei cobrança em aberto para confirmar recebimento. Veja: cobranças'
+        ? NO_OPEN_RECEIPT_MESSAGE
         : null;
     }
 
@@ -1446,6 +1448,7 @@ function createObligationService({
 }
 
 module.exports = {
+  NO_OPEN_RECEIPT_MESSAGE,
   chargeExpenseId,
   createObligationService,
   parseObligationCommand,

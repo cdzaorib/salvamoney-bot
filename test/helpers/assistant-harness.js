@@ -13,6 +13,7 @@ const ALL_FEATURES = {
   investmentResearch: true,
   personalities: true,
   proactive: true,
+  salaryPlan: true,
   splits: true,
 };
 
