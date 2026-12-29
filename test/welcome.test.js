@@ -26,6 +26,10 @@ test('boas-vindas: depois do convite, o lembrete é curto e a explicação respo
   assert.match(welcome.nudge({ greeting: true }), /^Oi! 😊 Para eu te ajudar/);
   assert.match(welcome.nudge({ greeting: true, tone: 'formal' }), /^Olá! Para eu ajudar, falta só criar a sua conta\. Posso criar agora\?/);
   assert.match(welcome.nudge({ greeting: true, tone: 'leve' }), /^E aí! 😄 Pra eu te ajudar/);
+  // "Você é um robô?": a resposta vem antes do lembrete, e nunca diz que é uma pessoa.
+  assert.equal(welcome.nudge({ who: true }),
+    'Sou o SalvaMoney, seu assistente de finanças aqui no WhatsApp. 🤖 Sou um programa, não uma pessoa.\nPara eu te ajudar, só falta criar a sua conta. Crio agora? Responda *sim* 🙂');
+  assert.match(welcome.nudge({ tone: 'formal', who: true }), /^Sou o SalvaMoney, um assistente de finanças[^\n]*Sou um programa, não uma pessoa\.\nPara eu ajudar/);
 
   const about = welcome.about({ friends: true });
 

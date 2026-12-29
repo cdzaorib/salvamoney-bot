@@ -443,6 +443,11 @@ function thanksReply(text, style) {
   return LAUGH.test(command) ? voice.laugh(style) : null;
 }
 
+// "Você é um robô?", "qual é o seu nome?"
+function asksWhoIAm(text) {
+  return WHO_ARE_YOU.test(plainWords(text));
+}
+
 // Última tentativa antes do "não entendi". Um "sim" pode ser resposta à IA, então ela vem antes.
 function smallTalkReply(text, style, { name = '' } = {}) {
   const command = normalizedCommand(text);
@@ -453,7 +458,7 @@ function smallTalkReply(text, style, { name = '' } = {}) {
 
   const plain = plainWords(text);
 
-  if (WHO_ARE_YOU.test(plain)) {
+  if (asksWhoIAm(text)) {
     return voice.whoAmI(style);
   }
 
@@ -479,4 +484,4 @@ function smallTalkReply(text, style, { name = '' } = {}) {
   return CASUAL_HELLO.test(String(text || '').trim()) ? voice.greeting(style, { name, text }) : null;
 }
 
-module.exports = { everydayCommand, isGreeting, plainWords, smallTalkReply, thanksReply, withoutCourtesy };
+module.exports = { asksWhoIAm, everydayCommand, isGreeting, plainWords, smallTalkReply, thanksReply, withoutCourtesy };

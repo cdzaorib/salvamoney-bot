@@ -28,7 +28,7 @@ const { createChargeService } = require('./bot/charge-service');
 const { createCopilotService } = require('./bot/copilot-service');
 const { MESES, createDateUtils } = require('./bot/date-utils');
 const { parseDeleteAnswer } = require('./bot/delete-answer');
-const { everydayCommand, isGreeting, plainWords, smallTalkReply, thanksReply, withoutCourtesy } = require('./bot/everyday-phrases');
+const { asksWhoIAm, everydayCommand, isGreeting, plainWords, smallTalkReply, thanksReply, withoutCourtesy } = require('./bot/everyday-phrases');
 const { createExpenseService } = require('./bot/expense-service');
 const { createExpenseQueryService } = require('./bot/expense-query-service');
 const { firstName, formatDateBr, formatMoney } = require('./bot/finance-utils');
@@ -1142,7 +1142,7 @@ function createBotService({
     // Quem pergunta o que o bot faz recebe a resposta, não só o lembrete da conta.
     return asked
       ? welcome.about({ friends: Boolean(features.friends), tone })
-      : welcome.nudge({ greeting: isGreeting(typed), hasRequest: Boolean(request), tone });
+      : welcome.nudge({ greeting: isGreeting(typed), hasRequest: Boolean(request), tone, who: asksWhoIAm(typed) });
   }
 
   // Uma falha aqui não pode custar a resposta que a pessoa já tem.

@@ -96,10 +96,16 @@ function offer({ friends = false, hasRequest = false, tone = 'neutro' } = {}) {
 }
 
 // Da segunda mensagem em diante, sem repetir a apresentação inteira.
-function nudge({ greeting = false, hasRequest = false, tone = 'neutro' } = {}) {
+function nudge({ greeting = false, hasRequest = false, tone = 'neutro', who = false } = {}) {
   const hello = greeting ? byTone(tone, { formal: 'Olá! ', leve: 'E aí! 😄 ', neutro: 'Oi! 😊 ' }) : '';
+  // "Você é um robô?": a resposta vem antes do lembrete da conta.
+  const intro = who ? `${byTone(tone, {
+    formal: 'Sou o SalvaMoney, um assistente de finanças que funciona aqui no WhatsApp. Sou um programa, não uma pessoa.',
+    leve: 'Sou o SalvaMoney, teu assistente de finanças aqui no WhatsApp. 🤖 Sou um programa, não uma pessoa.',
+    neutro: 'Sou o SalvaMoney, seu assistente de finanças aqui no WhatsApp. 🤖 Sou um programa, não uma pessoa.',
+  })}\n` : '';
 
-  return hello + byTone(tone, {
+  return intro + hello + byTone(tone, {
     formal: `${hasRequest ? 'Para eu cuidar disso' : 'Para eu ajudar'}, falta só criar a sua conta. Posso criar agora? Responda *sim*.`,
     leve: `${hasRequest ? 'Pra eu cuidar disso' : 'Pra eu te ajudar'}, só falta criar sua conta. Crio agora? Responde *sim* 🙂`,
     neutro: `${hasRequest ? 'Para eu cuidar disso' : 'Para eu te ajudar'}, só falta criar a sua conta. Crio agora? Responda *sim* 🙂`,
