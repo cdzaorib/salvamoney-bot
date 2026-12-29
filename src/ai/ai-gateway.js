@@ -1,13 +1,19 @@
 'use strict';
 
 const { getContext } = require('./request-context');
-const { sanitizeMessages } = require('./privacy');
+const { buildModelChains } = require('./model-chain');
+const { placeholdersFor, sanitizeChatMessages, sanitizeMessages } = require('./privacy');
 const { createOllamaClient } = require('./ollama-client');
 
-// Tarefas que podem ir para a IA que conversa (Qwen na Groq ou DeepSeek) e para a reserva, o GPT-OSS.
-// As ligadas a descrições de transações ficam fora dela por regra de privacidade.
+// Tarefas que podem ir para a IA. Cada uma usa a fila de modelos do seu papel (`role`): `chat`
+// conversa, `fast` reescreve respostas curtas e resume, `smart` faz análises. Sem fila própria,
+// `fast` e `smart` usam a de conversa.
+// As tarefas ligadas a descrições de transações ficam fora por regra de privacidade.
 const TASK_POLICIES = {
   advisor_writer: { chat: true, maxTokens: 500 },
+  agent_chat: { chat: true, maxTokens: 700, role: 'chat' },
+  agent_narrate: { chat: true, maxTokens: 350, role: 'fast' },
+  agent_summary: { chat: true, maxTokens: 400, role: 'fast' },
   conversation_interpret: { chat: true, json: true, maxTokens: 400 },
   conversation_reply: { chat: true, maxTokens: 400 },
   expense_category_classifier: { chat: false },
@@ -22,10 +28,13 @@ const TASK_POLICIES = {
 
 const MIN_ATTEMPT_MS = 250;
 
-function estimateTokens(messages) {
-  const chars = (messages || []).reduce((total, message) => total + String(message.content || '').length, 0);
+// Estimativa para reservar o custo antes da chamada: cerca de 4 caracteres por token, contando
+// também as chamadas de ferramenta já feitas e a descrição das ferramentas oferecidas.
+function estimateTokens(messages, tools = []) {
+  const chars = (messages || []).reduce((total, message) =>
+    total + String(message.content || '').length + (message.toolCalls?.length ? JSON.stringify(message.toolCalls).length : 0), 0);
 
-  return Math.ceil(chars / 4);
+  return Math.ceil((chars + (tools.length ? JSON.stringify(tools).length : 0)) / 4);
 }
 
 function parseJsonObject(value) {
@@ -64,46 +73,26 @@ function withTimeout(promise, timeoutMs) {
 }
 
 function createAiGateway({
+  anthropicProvider,
   circuitBreaker,
   config,
   costTracker,
   deepseekClient,
   groqClient,
+  httpClient,
   logger = console,
   now = () => Date.now(),
   ollamaClient = config?.ollama?.baseUrl ? createOllamaClient({ config }) : null,
+  usageLimits = null,
 }) {
   const features = config?.features || {};
   const aiSettings = config?.ai || {};
   const maxRetries = Math.max(0, Math.min(1, Number(aiSettings.maxRetries ?? 1)));
+  const { chains } = buildModelChains({ anthropicProvider, config, deepseekClient, groqClient, httpClient, ollamaClient });
 
-  const hasGroq = () => Boolean(config?.groqApiKey && typeof groqClient?.chatCompletion === 'function');
-  const providers = config?.ollama?.baseUrl ? [
-    {
-      name: 'ollama',
-      available: () => Boolean(ollamaClient),
-      call: (request) => ollamaClient.chat(request),
-      timeoutMs: Number(config.ollama.timeoutMs || 10000),
-    },
-  ] : [
-    aiSettings.textProvider === 'groq' ? {
-      name: 'groq-text',
-      available: hasGroq,
-      call: (request) => groqClient.chatCompletion({ ...request, model: config.groqTextModel }),
-      timeoutMs: Number(config?.groqTextTimeoutMs || 2500),
-    } : {
-      name: 'deepseek',
-      available: () => Boolean(deepseekClient?.isConfigured?.()),
-      call: (request) => deepseekClient.chat(request),
-      timeoutMs: Number(config?.deepseek?.timeoutMs || 2500),
-    },
-    {
-      name: 'groq-fallback',
-      available: hasGroq,
-      call: (request) => groqClient.chatCompletion(request),
-      timeoutMs: Number(config?.groqFallbackTimeoutMs || 2500),
-    },
-  ];
+  function chainFor(task, role) {
+    return chains[role || TASK_POLICIES[task]?.role || 'chat'] || chains.chat;
+  }
 
   function logCall({ durationMs, provider, status, task, usage = {}, costBrl = 0 }) {
     // Somente metadados técnicos: nunca conteúdo, telefone, tag ou valores do usuário.
@@ -139,7 +128,7 @@ function createAiGateway({
       return 'sem_consentimento';
     }
 
-    if (!providers.some((provider) => provider.available())) {
+    if (!chainFor(task).some((provider) => provider.available())) {
       return 'sem_provedor';
     }
 
@@ -148,7 +137,7 @@ function createAiGateway({
 
   function reservedUsage(request) {
     return {
-      inputTokens: estimateTokens(request.messages),
+      inputTokens: estimateTokens(request.messages, request.tools),
       outputTokens: request.maxTokens,
       requests: 1,
     };
@@ -157,12 +146,15 @@ function createAiGateway({
   // Reserva atômica do custo estimado antes de cada tentativa (inclusive retry).
   async function reserve(provider, request) {
     // A instância Ollama é operada pelo dono do bot. A hospedagem é cobrada fora do contador de tokens.
-    if (!costTracker || provider === 'ollama') {
+    if (!costTracker || provider.free) {
       return { allowed: true, reservation: null };
     }
 
     try {
-      return await costTracker.reserve(provider, reservedUsage(request));
+      // Um modelo escolhido em AI_MODELS leva a própria tarifa; os de sempre usam as já configuradas.
+      return provider.price
+        ? await costTracker.reserve(provider.name, reservedUsage(request), { price: provider.price })
+        : await costTracker.reserve(provider.name, reservedUsage(request));
     } catch (_) {
       return { allowed: false, reason: 'controle_indisponivel' };
     }
@@ -196,7 +188,7 @@ function createAiGateway({
         return { error: new Error('circuit_open'), skipped: 'circuit_open' };
       }
 
-      const budget = await reserve(provider.name, request);
+      const budget = await reserve(provider, request);
 
       if (!budget.allowed) {
         logCall({ durationMs: 0, provider: provider.name, status: `bloqueado_${budget.reason}`, task });
@@ -212,6 +204,10 @@ function createAiGateway({
         const usage = result?.usage || {};
         const costBrl = await settle(budget.reservation, { ...usage, requests: 1 });
 
+        await usageLimits?.record(getContext()?.tag, {
+          costBrl,
+          tokens: Number(usage.inputTokens || 0) + Number(usage.outputTokens || 0),
+        });
         circuitBreaker?.recordSuccess(provider.name);
         logCall({ costBrl, durationMs: now() - startedAt, provider: provider.name, status: 'ok', task, usage });
 
@@ -263,10 +259,17 @@ function createAiGateway({
     }
 
     const policy = TASK_POLICIES[task] || {};
+    const providers = chainFor(task);
     const wantsJson = json ?? Boolean(policy.json);
     const defaultDeadline = config?.ollama?.baseUrl ? providers[0].timeoutMs : aiSettings.textDeadlineMs;
     const deadline = now() + Number(deadlineMs || defaultDeadline || 3000);
     const tag = getContext()?.tag;
+    const personal = await userLimit(tag);
+
+    if (personal) {
+      return { ok: false, reason: personal };
+    }
+
     const sanitized = sanitizeMessages(messages, {
       ...privacy,
       knownTags: [...(privacy.knownTags || []), ...(tag ? [tag] : [])],
@@ -321,8 +324,109 @@ function createAiGateway({
     return { ok: false, reason: lastReason };
   }
 
+  // Motivo pelo qual esta pessoa não pode usar a IA agora (ou null): o teto individual do dia ou do mês.
+  async function userLimit(tag) {
+    if (!usageLimits) {
+      return null;
+    }
+
+    const result = await usageLimits.check(tag);
+
+    return result.allowed ? null : result.reason;
+  }
+
+  // Conversa com ferramentas. O modelo recebe a conversa e a lista de ferramentas, e devolve um
+  // texto ou os pedidos de chamada (`message.toolCalls`). Quem executa as ferramentas é o chamador.
+  // `placeholders` devolve os apelidos que saíram trocados por PESSOA_n, para repor na resposta.
+  async function chat({
+    deadlineMs,
+    effort,
+    maxTokens,
+    messages,
+    privacy = {},
+    role,
+    task = 'agent_chat',
+    temperature = 0.4,
+    tools = [],
+  }) {
+    const reason = eligibility(task);
+
+    if (reason) {
+      return { ok: false, reason };
+    }
+
+    const tag = getContext()?.tag;
+    const personal = await userLimit(tag);
+
+    if (personal) {
+      return { ok: false, reason: personal };
+    }
+
+    const policy = TASK_POLICIES[task] || {};
+    const options = { ...privacy, knownTags: [...(privacy.knownTags || []), ...(tag ? [tag] : [])] };
+    const deadline = now() + Number(deadlineMs || aiSettings.chatDeadlineMs || 15000);
+    const request = {
+      effort,
+      maxTokens: maxTokens || policy.maxTokens || 600,
+      messages: sanitizeChatMessages(messages, options),
+      temperature,
+      tools,
+    };
+    let lastReason = 'sem_provedor';
+
+    for (const provider of chainFor(task, role)) {
+      if (!provider.available()) {
+        continue;
+      }
+
+      const { error, result, skipped } = await attemptProvider(provider, request, deadline, task);
+
+      if (skipped) {
+        lastReason = skipped;
+        continue;
+      }
+
+      if (error) {
+        lastReason = error.code === 'timeout' ? 'timeout' : 'erro_provedor';
+        continue;
+      }
+
+      const text = String(result?.text || '').trim();
+      const toolCalls = Array.isArray(result?.toolCalls) ? result.toolCalls : [];
+      const stopped = result?.stopReason || (toolCalls.length ? 'tool_calls' : 'end');
+
+      // Resposta cortada, recusada ou vazia não serve: tenta o próximo modelo da fila.
+      if (!['end', 'tool_calls'].includes(stopped) || (!text && !toolCalls.length)) {
+        lastReason = { length: 'resposta_cortada', refusal: 'recusa_do_modelo' }[stopped] || 'resposta_vazia';
+        logCall({ durationMs: 0, provider: provider.name, status: lastReason, task });
+        continue;
+      }
+
+      return {
+        message: { content: text, raw: result.raw, role: 'assistant', toolCalls },
+        model: provider.label,
+        ok: true,
+        placeholders: placeholdersFor(options),
+        provider: provider.name,
+        usage: result.usage || {},
+      };
+    }
+
+    return { ok: false, reason: lastReason };
+  }
+
+  // Quem recebe os dados em cada papel, para o aviso de privacidade e para o diagnóstico.
+  function describe() {
+    return Object.fromEntries(Object.entries(chains).map(([role, list]) => [
+      role,
+      list.filter((provider) => provider.available()).map((provider) => provider.label),
+    ]));
+  }
+
   return {
+    chat,
     complete,
+    describe,
     eligibility,
     isEnabled,
   };

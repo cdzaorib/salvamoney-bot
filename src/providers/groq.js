@@ -9,6 +9,7 @@ if (!globalThis.File) {
 
 const axios = require('axios');
 const Groq = require('groq-sdk');
+const { messagesToOpenAi, responseFromOpenAi, toolsToOpenAi } = require('../ai/providers/openai-format');
 
 // Estes modelos "pensam" antes de responder, o que gasta tempo e dinheiro. Aqui basta a resposta.
 function thinkingOptions(model) {
@@ -178,6 +179,7 @@ Nunca invente valor.`,
   }
 
   // Texto: Qwen para conversar, GPT-OSS como reserva. A repetição fica a cargo do gateway de IA.
+  // `tools` são as ferramentas que o modelo pode chamar; as chamadas pedidas voltam em `toolCalls`.
   async function chatCompletion({
     json = false,
     maxTokens = 600,
@@ -185,6 +187,7 @@ Nunca invente valor.`,
     model = config.groqFallbackModel,
     temperature = 0.2,
     timeoutMs = config.groqFallbackTimeoutMs || 2500,
+    tools = [],
   }) {
     if (!config.groqApiKey) {
       throw new Error('not_configured');
@@ -193,10 +196,11 @@ Nunca invente valor.`,
     const r = await client.chat.completions.create(
       {
         model,
-        messages,
+        messages: messagesToOpenAi(messages),
         temperature,
         max_tokens: maxTokens,
-        ...(json ? { response_format: { type: 'json_object' } } : {}),
+        ...(tools.length ? { tool_choice: 'auto', tools: toolsToOpenAi(tools) } : {}),
+        ...(json && !tools.length ? { response_format: { type: 'json_object' } } : {}),
         ...thinkingOptions(model),
       },
       {
@@ -205,13 +209,7 @@ Nunca invente valor.`,
       }
     );
 
-    return {
-      text: r.choices?.[0]?.message?.content?.trim() || '',
-      usage: {
-        inputTokens: Number(r.usage?.prompt_tokens || 0),
-        outputTokens: Number(r.usage?.completion_tokens || 0),
-      },
-    };
+    return responseFromOpenAi(r);
   }
 
   return {

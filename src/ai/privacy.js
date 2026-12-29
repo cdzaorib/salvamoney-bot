@@ -117,6 +117,18 @@ function replaceFolded(text, term, replacement) {
   return result + original.slice(cursor).join('');
 }
 
+// Do mais longo para o mais curto, para "Ana Paula" não virar "PESSOA_n Paula".
+function sortedNicknames(nicknames = []) {
+  return [...new Set(nicknames.map((item) => String(item || '').trim()).filter(Boolean))]
+    .sort((a, b) => b.length - a.length);
+}
+
+// Todos os apelidos e o nome trocado de cada um. O número não depende do texto, então vale para a
+// conversa inteira: serve para repor os nomes na resposta e nos argumentos das ferramentas.
+function placeholdersFor({ nicknames = [] } = {}) {
+  return Object.fromEntries(sortedNicknames(nicknames).map((nickname, index) => [`PESSOA_${index + 1}`, nickname]));
+}
+
 function redactText(value, {
   knownTags = [],
   names = [],
@@ -137,10 +149,8 @@ function redactText(value, {
     });
 
   const placeholders = {};
-  const sortedNicknames = [...new Set(nicknames.map((item) => String(item || '').trim()).filter(Boolean))]
-    .sort((a, b) => b.length - a.length);
 
-  sortedNicknames.forEach((nickname, index) => {
+  sortedNicknames(nicknames).forEach((nickname, index) => {
     const placeholder = `PESSOA_${index + 1}`;
     const replaced = replaceFolded(text, nickname, placeholder);
 
@@ -250,6 +260,39 @@ function sanitizeMessages(messages = [], options = {}) {
     }));
 }
 
+// Conversa com ferramentas: o texto de cada mensagem passa pela mesma limpeza. As chamadas que o
+// próprio modelo pediu e o conteúdo que ele devolveu voltam como vieram, porque saíram dele.
+function sanitizeChatMessages(messages = [], options = {}) {
+  return (Array.isArray(messages) ? messages : [])
+    .filter((message) => message && typeof message === 'object')
+    .map((message) => {
+      const content = typeof message.content === 'string'
+        ? sanitizeMessageContent(message.content, options)
+        : sanitizeMessageContent(JSON.stringify(message.content ?? ''), options);
+
+      if (message.role === 'tool') {
+        return {
+          content,
+          ...(message.isError ? { isError: true } : {}),
+          name: message.name,
+          role: 'tool',
+          toolCallId: message.toolCallId,
+        };
+      }
+
+      if (message.role === 'assistant') {
+        return {
+          content,
+          ...(message.raw ? { raw: message.raw } : {}),
+          role: 'assistant',
+          ...(message.toolCalls?.length ? { toolCalls: message.toolCalls } : {}),
+        };
+      }
+
+      return { content, role: message.role === 'system' ? 'system' : 'user' };
+    });
+}
+
 // Verificação usada em testes e como trava final: nenhum dado identificável pode sair.
 function findSensitiveData(text, {
   knownTags = [],
@@ -292,6 +335,8 @@ function findSensitiveData(text, {
 }
 
 module.exports = {
+  placeholdersFor,
+  sanitizeChatMessages,
   FORBIDDEN_KEYS,
   findSensitiveData,
   foldText,

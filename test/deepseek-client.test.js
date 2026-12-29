@@ -23,7 +23,12 @@ function createClient(data = { choices: [{ message: { content: ' oi ' } }], usag
 test('a DeepSeek responde sem "pensar" antes, para caber no tempo da conversa', async () => {
   const { client, requests } = createClient();
 
-  assert.deepEqual(await client.chat({ messages: [{ content: 'oi', role: 'user' }] }), { text: 'oi', usage: { inputTokens: 7, outputTokens: 3 } });
+  assert.deepEqual(await client.chat({ messages: [{ content: 'oi', role: 'user' }] }), {
+    stopReason: 'end',
+    text: 'oi',
+    toolCalls: [],
+    usage: { inputTokens: 7, outputTokens: 3 },
+  });
 
   const [{ body, options, url }] = requests;
 

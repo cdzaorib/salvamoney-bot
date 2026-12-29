@@ -8,6 +8,7 @@ const { createCircuitBreaker } = require('./src/ai/circuit-breaker');
 const { createCostTracker } = require('./src/ai/cost-tracker');
 const { createDeepseekClient } = require('./src/ai/deepseek-client');
 const { createMeteredGroq } = require('./src/ai/metered-groq');
+const { createUsageLimits } = require('./src/ai/usage-limits');
 const { createBotService } = require('./src/bot-service');
 const { createProactiveScheduler } = require('./src/bot/proactive-scheduler');
 const { createWeeklyReportScheduler } = require('./src/bot/weekly-report-scheduler');
@@ -56,6 +57,8 @@ const aiGateway = config.features.conversationalAi
     costTracker,
     deepseekClient: createDeepseekClient({ config }),
     groqClient: rawGroq,
+    // Teto de uso de IA por pessoa, além do teto mensal do sistema.
+    usageLimits: createUsageLimits({ config, db, firebaseOps }),
   })
   : null;
 const braveClient = config.features.investmentResearch ? createBraveClient({ config }) : null;

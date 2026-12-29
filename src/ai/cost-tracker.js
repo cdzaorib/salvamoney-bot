@@ -2,6 +2,8 @@
 
 // Controle mensal de custos das chamadas externas (IA e pesquisa).
 // Nenhuma tarifa é fixada no código: preços e câmbio vêm da configuração.
+// Além dos provedores fixos abaixo, um modelo escolhido em AI_MODELS traz a própria tarifa
+// ("provedor:modelo@entrada/saida") e é contado pelo nome "provedor:modelo".
 
 // Todos os provedores exigem tarifa configurada: sem preço, a chamada é bloqueada
 // (falha fechada), para que o teto mensal seja sempre rígido.
@@ -58,6 +60,16 @@ const BUCKET_LIMIT_KEYS = {
   texto: 'textBrl',
 };
 
+// O banco não aceita ".", "/" nem ":" em nomes de campo.
+function modelKey(provider) {
+  return String(provider || '').replace(/[^A-Za-z0-9_-]/g, '_');
+}
+
+function validPrice(price) {
+  return Boolean(price) && [price.inputUsdPerMTok, price.outputUsdPerMTok]
+    .every((value) => value !== null && value !== undefined && Number.isFinite(Number(value)) && Number(value) >= 0);
+}
+
 function round6(value) {
   return Math.round(Number(value || 0) * 1e6) / 1e6;
 }
@@ -105,6 +117,16 @@ function normalizeLedger(value) {
     base.alertas = { ...current.alertas };
   }
 
+  // Uso por modelo: quantas chamadas, quanto custou e quantos tokens.
+  if (current.modelos && typeof current.modelos === 'object') {
+    base.modelos = Object.fromEntries(Object.entries(current.modelos).map(([key, item]) => [key, {
+      chamadas: Number(item?.chamadas || 0),
+      custo: round6(item?.custo || 0),
+      entrada: Number(item?.entrada || 0),
+      saida: Number(item?.saida || 0),
+    }]));
+  }
+
   if (current.atualizadoEm) {
     base.atualizadoEm = current.atualizadoEm;
   }
@@ -140,25 +162,39 @@ function createCostTracker({
     return `sistema/custosIA/${key}`;
   }
 
-  function pricingConfigured(provider) {
-    const meta = PROVIDERS[provider];
+  // `price` é a tarifa que veio junto do modelo na configuração; os provedores fixos usam as deles.
+  function metaFor(provider, price) {
+    if (PROVIDERS[provider]) {
+      return PROVIDERS[provider];
+    }
+
+    return validPrice(price) ? { bucket: 'texto', pricing: 'tokens' } : null;
+  }
+
+  function tokenPrices(meta, price) {
+    return meta.inputKey
+      ? [pricing[meta.inputKey], pricing[meta.outputKey]]
+      : [price?.inputUsdPerMTok, price?.outputUsdPerMTok];
+  }
+
+  function pricingConfigured(provider, price = null) {
+    const meta = metaFor(provider, price);
 
     if (!meta || pricing.usdBrlRate === null || pricing.usdBrlRate === undefined) {
       return false;
     }
 
     if (meta.pricing === 'tokens') {
-      return pricing[meta.inputKey] !== null && pricing[meta.inputKey] !== undefined &&
-        pricing[meta.outputKey] !== null && pricing[meta.outputKey] !== undefined;
+      return tokenPrices(meta, price).every((value) => value !== null && value !== undefined);
     }
 
     return pricing[meta.priceKey] !== null && pricing[meta.priceKey] !== undefined;
   }
 
-  function estimateCost(provider, usage = {}) {
-    const meta = PROVIDERS[provider];
+  function estimateCost(provider, usage = {}, price = null) {
+    const meta = metaFor(provider, price);
 
-    if (!meta || !pricingConfigured(provider)) {
+    if (!meta || !pricingConfigured(provider, price)) {
       return 0;
     }
 
@@ -166,8 +202,9 @@ function createCostTracker({
     const requests = Number(usage.requests ?? 1);
 
     if (meta.pricing === 'tokens') {
-      const inputCost = Number(usage.inputTokens || 0) * Number(pricing[meta.inputKey]) / 1e6;
-      const outputCost = Number(usage.outputTokens || 0) * Number(pricing[meta.outputKey]) / 1e6;
+      const [inputPrice, outputPrice] = tokenPrices(meta, price);
+      const inputCost = Number(usage.inputTokens || 0) * Number(inputPrice) / 1e6;
+      const outputCost = Number(usage.outputTokens || 0) * Number(outputPrice) / 1e6;
 
       return round6((inputCost + outputCost) * rate);
     }
@@ -264,18 +301,19 @@ function createCostTracker({
   // Reserva atômica: numa única transação do Firebase confere o teto (mês e
   // categoria) e já lança o custo estimado. Chamadas concorrentes não passam
   // juntas do limite. Deve ser chamada antes de CADA tentativa (inclusive retry).
-  async function reserve(provider, estimatedUsage = {}) {
-    const meta = PROVIDERS[provider];
+  async function reserve(provider, estimatedUsage = {}, { price = null } = {}) {
+    const meta = metaFor(provider, price);
 
     if (!meta) {
-      return { allowed: false, reason: 'provedor_desconhecido' };
+      // Modelo escolhido na configuração sem tarifa: o custo é desconhecido, então não roda.
+      return { allowed: false, reason: String(provider).includes(':') ? 'tarifa_nao_configurada' : 'provedor_desconhecido' };
     }
 
-    if (!pricingConfigured(provider)) {
+    if (!pricingConfigured(provider, price)) {
       return { allowed: false, reason: 'tarifa_nao_configurada' };
     }
 
-    const amount = estimateCost(provider, estimatedUsage || {});
+    const amount = estimateCost(provider, estimatedUsage || {}, price);
     const key = monthKey();
     let denied = null;
     let result;
@@ -312,6 +350,7 @@ function createCostTracker({
         amount,
         bucket: meta.bucket,
         monthKey: key,
+        price,
         provider,
         settled: false,
       },
@@ -328,7 +367,7 @@ function createCostTracker({
     reservation.settled = true;
 
     const billable = actualUsage !== null && actualUsage !== undefined;
-    const cost = billable ? estimateCost(reservation.provider, actualUsage) : 0;
+    const cost = billable ? estimateCost(reservation.provider, actualUsage, reservation.price) : 0;
     const delta = round6(cost - reservation.amount);
     const result = await transaction(ref(db, ledgerPath(reservation.monthKey)), (current) => {
       const next = normalizeLedger(current);
@@ -338,9 +377,21 @@ function createCostTracker({
       next.reservasAbertas = round6(Math.max(0, next.reservasAbertas - reservation.amount));
 
       if (billable) {
+        const key = modelKey(reservation.provider);
+        const model = next.modelos?.[key] || { chamadas: 0, custo: 0, entrada: 0, saida: 0 };
+
         next.buckets[reservation.bucket].chamadas += Number(actualUsage.requests ?? 1);
         next.tokens.entrada += Number(actualUsage.inputTokens || 0);
         next.tokens.saida += Number(actualUsage.outputTokens || 0);
+        next.modelos = {
+          ...(next.modelos || {}),
+          [key]: {
+            chamadas: model.chamadas + Number(actualUsage.requests ?? 1),
+            custo: round6(model.custo + cost),
+            entrada: model.entrada + Number(actualUsage.inputTokens || 0),
+            saida: model.saida + Number(actualUsage.outputTokens || 0),
+          },
+        };
       }
 
       next.atualizadoEm = now().toISOString();

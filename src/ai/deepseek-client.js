@@ -3,6 +3,8 @@
 // Cliente mínimo da API compatível com OpenAI da DeepSeek. Não registra prompts,
 // respostas nem cabeçalhos; erros carregam somente status e se podem ser repetidos.
 
+const { messagesToOpenAi, responseFromOpenAi, toolsToOpenAi } = require('./providers/openai-format');
+
 function providerError(message, { retryable = false, status = null, code = null } = {}) {
   const error = new Error(message);
 
@@ -44,8 +46,10 @@ function createDeepseekClient({ config, httpClient }) {
     json = false,
     maxTokens = settings.maxTokens || 600,
     messages,
+    model = settings.model,
     temperature = 0.2,
     timeoutMs = settings.timeoutMs || 2500,
+    tools = [],
   }) {
     if (!isConfigured()) {
       throw providerError('not_configured');
@@ -55,14 +59,15 @@ function createDeepseekClient({ config, httpClient }) {
       const response = await http.post(
         `${String(settings.baseUrl).replace(/\/$/, '')}/chat/completions`,
         {
-          model: settings.model,
-          messages,
+          model: model || settings.model,
+          messages: messagesToOpenAi(messages),
           max_tokens: maxTokens,
           temperature,
           stream: false,
           // Sem isto o modelo "pensa" antes de responder, e a resposta passa do tempo máximo.
           thinking: { type: 'disabled' },
-          ...(json ? { response_format: { type: 'json_object' } } : {}),
+          ...(tools.length ? { tool_choice: 'auto', tools: toolsToOpenAi(tools) } : {}),
+          ...(json && !tools.length ? { response_format: { type: 'json_object' } } : {}),
         },
         {
           headers: {
@@ -72,15 +77,7 @@ function createDeepseekClient({ config, httpClient }) {
           timeout: timeoutMs,
         }
       );
-      const data = response?.data || {};
-
-      return {
-        text: String(data.choices?.[0]?.message?.content || '').trim(),
-        usage: {
-          inputTokens: Number(data.usage?.prompt_tokens || 0),
-          outputTokens: Number(data.usage?.completion_tokens || 0),
-        },
-      };
+      return responseFromOpenAi(response?.data || {});
     } catch (err) {
       throw classifyHttpError(err);
     }

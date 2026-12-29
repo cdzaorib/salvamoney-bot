@@ -160,6 +160,31 @@ const config = {
     timeoutMs: envNumber('DEEPSEEK_TIMEOUT_MS', 2500),
     maxTokens: envNumber('DEEPSEEK_MAX_TOKENS', 600),
   },
+  // Outros provedores de IA. Só são usados quando aparecem em AI_MODELS (ver docs/provedores-de-ia.md).
+  openai: {
+    apiKey: String(process.env.OPENAI_API_KEY || ''),
+    baseUrl: process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+    sendTemperature: process.env.OPENAI_SEND_TEMPERATURE === 'true',
+    timeoutMs: envNumber('OPENAI_TIMEOUT_MS', 15000),
+  },
+  gemini: {
+    apiKey: String(process.env.GEMINI_API_KEY || ''),
+    baseUrl: process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai',
+    timeoutMs: envNumber('GEMINI_TIMEOUT_MS', 15000),
+  },
+  anthropic: {
+    apiKey: String(process.env.ANTHROPIC_API_KEY || ''),
+    effort: String(process.env.ANTHROPIC_EFFORT || '').trim().toLowerCase(),
+    maxTokens: envNumber('ANTHROPIC_MAX_TOKENS', 4096),
+    refusalFallback: process.env.ANTHROPIC_REFUSAL_FALLBACK !== 'false',
+    timeoutMs: envNumber('ANTHROPIC_TIMEOUT_MS', 20000),
+  },
+  // Qualquer outro serviço que fale a API de "chat completions" (um servidor próprio, por exemplo).
+  compat: {
+    apiKey: String(process.env.AI_COMPAT_API_KEY || ''),
+    baseUrl: String(process.env.AI_COMPAT_BASE_URL || '').trim(),
+    timeoutMs: envNumber('AI_COMPAT_TIMEOUT_MS', 15000),
+  },
   brave: {
     apiKey: String(process.env.BRAVE_API_KEY || ''),
     url: process.env.BRAVE_SEARCH_URL || 'https://api.search.brave.com/res/v1/web/search',
@@ -178,6 +203,19 @@ const config = {
     contextMaxMessages: envNumber('AI_CONTEXT_MAX_MESSAGES', 6),
     contextTtlMs: envNumber('AI_CONTEXT_TTL_MS', 24 * 60 * 60 * 1000),
     consentVersion: process.env.AI_CONSENT_VERSION || defaultConsentVersion(),
+    // Fila de modelos por papel, na ordem de tentativa: "provedor:modelo@entrada/saida, ...".
+    // Vazio: vale a fila de sempre (Groq ou DeepSeek, depois a reserva da Groq; ou só o Ollama).
+    models: {
+      chat: String(process.env.AI_MODELS || '').trim(),
+      fast: String(process.env.AI_MODELS_FAST || '').trim(),
+      smart: String(process.env.AI_MODELS_SMART || '').trim(),
+    },
+    // Teto de uso por pessoa (0 desliga aquele teto). O teto do sistema inteiro é AI_MONTHLY_BUDGET_BRL.
+    userLimits: {
+      dailyCalls: envNumber('AI_USER_DAILY_CALLS', 300),
+      dailyTokens: envNumber('AI_USER_DAILY_TOKENS', 400000),
+      monthlyBrl: envNumber('AI_USER_MONTHLY_BRL', 6),
+    },
   },
   budget: {
     monthlyBrl: envNumber('AI_MONTHLY_BUDGET_BRL', 60),
@@ -341,6 +379,62 @@ function featureWarnings(currentConfig = config) {
     warnings.push('⚠️ FEATURE_SPLITS depende de FEATURE_FRIENDS para usar apelidos.');
   }
 
+  warnings.push(...modelChainWarnings(currentConfig));
+
+  return warnings;
+}
+
+// A chave de cada provedor que pode aparecer em AI_MODELS (o Ollama e o servidor próprio usam endereço).
+const PROVIDER_KEY_ENV = {
+  anthropic: ['ANTHROPIC_API_KEY', (c) => c.anthropic?.apiKey],
+  compat: ['AI_COMPAT_BASE_URL', (c) => c.compat?.baseUrl],
+  deepseek: ['DEEPSEEK_API_KEY', (c) => c.deepseek?.apiKey],
+  gemini: ['GEMINI_API_KEY', (c) => c.gemini?.apiKey],
+  groq: ['GROQ_API_KEY', (c) => c.groqApiKey],
+  ollama: ['OLLAMA_BASE_URL', (c) => c.ollama?.baseUrl],
+  openai: ['OPENAI_API_KEY', (c) => c.openai?.apiKey],
+};
+const MODEL_CHAIN_ENV = { chat: 'AI_MODELS', fast: 'AI_MODELS_FAST', smart: 'AI_MODELS_SMART' };
+
+// Problemas nas filas de modelos, sem mostrar chaves: só nomes de variáveis e de provedores.
+function modelChainWarnings(currentConfig = config) {
+  const { parseChain } = require('./ai/model-chain');
+  const warnings = [];
+  const models = currentConfig.ai?.models || {};
+  const pricing = currentConfig.pricing || {};
+  const alreadyPriced = (entry) =>
+    entry.provider === 'ollama' ||
+    (entry.provider === 'groq' && [currentConfig.groqTextModel, currentConfig.groqFallbackModel].includes(entry.model)) ||
+    (entry.provider === 'deepseek' && entry.model === currentConfig.deepseek?.model);
+
+  Object.entries(MODEL_CHAIN_ENV).forEach(([role, envName]) => {
+    const { entries, invalid } = parseChain(models[role]);
+
+    if (invalid.length) {
+      warnings.push(`⚠️ ${envName} tem ${invalid.length} entrada(s) fora do formato provedor:modelo@entrada/saida. Elas foram ignoradas.`);
+    }
+
+    [...new Set(entries.map((entry) => entry.provider))].forEach((provider) => {
+      const [keyName, read] = PROVIDER_KEY_ENV[provider];
+
+      if (!read(currentConfig)) {
+        warnings.push(`⚠️ ${envName} usa ${provider} sem ${keyName}. Os modelos desse provedor serão pulados.`);
+      }
+    });
+
+    if (entries.some((entry) => !entry.price && !alreadyPriced(entry))) {
+      warnings.push(`⚠️ ${envName} tem modelo sem preço (@entrada/saida). Sem preço, o controle de custos bloqueia as chamadas dele.`);
+    }
+
+    if (entries.some((entry) => entry.price) && (pricing.usdBrlRate === null || pricing.usdBrlRate === undefined)) {
+      warnings.push(`⚠️ ${envName} tem preços em dólar, mas falta USD_BRL_RATE. As chamadas ficam bloqueadas até configurar.`);
+    }
+  });
+
+  if (Object.values(models).some(Boolean) && !currentConfig.features?.conversationalAi) {
+    warnings.push('⚠️ Configure FEATURE_CONVERSATIONAL_AI=true para a fila de modelos (AI_MODELS) ser usada.');
+  }
+
   return warnings;
 }
 
@@ -351,6 +445,7 @@ module.exports = {
   defaultConsentVersion,
   envFlag,
   featureWarnings,
+  modelChainWarnings,
   resolveFeatureFlags,
   resolveGroqModel,
   resolveTextProvider,

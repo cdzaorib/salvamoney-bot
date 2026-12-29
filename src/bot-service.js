@@ -6,6 +6,7 @@ const { createAiProviderRouter } = require('./ai/ai-provider-router');
 const { createCircuitBreaker } = require('./ai/circuit-breaker');
 const { createConversationContext } = require('./ai/conversation-context');
 const { createCostTracker } = require('./ai/cost-tracker');
+const { createUsageLimits } = require('./ai/usage-limits');
 const { createDeepseekClient } = require('./ai/deepseek-client');
 const { getContext, runWithContext } = require('./ai/request-context');
 const {
@@ -334,6 +335,9 @@ function createBotService({
         deepseekClient: createDeepseekClient({ config }),
         groqClient: groq,
         logger,
+        usageLimits: typeof transaction === 'function'
+          ? createUsageLimits({ config, db, firebaseOps: { get, ref, transaction, update }, logger, now })
+          : null,
       })
       : null);
   const conversationContext = providedConversationContext || createConversationContext({

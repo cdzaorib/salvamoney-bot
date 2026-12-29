@@ -1,6 +1,27 @@
 'use strict';
 
 const { providerError } = require('./deepseek-client');
+const { toolCallsFromOpenAi, toolsToOpenAi } = require('./providers/openai-format');
+
+// O Ollama recebe os argumentos de uma chamada como objeto (não como texto) e liga o resultado à
+// ferramenta pelo nome.
+function messagesToOllama(messages = []) {
+  return messages.map((message) => {
+    if (message.role === 'tool') {
+      return { role: 'tool', content: String(message.content ?? ''), tool_name: message.name };
+    }
+
+    if (message.role === 'assistant' && message.toolCalls?.length) {
+      return {
+        role: 'assistant',
+        content: String(message.content || ''),
+        tool_calls: message.toolCalls.map((call) => ({ function: { name: call.name, arguments: call.args || {} } })),
+      };
+    }
+
+    return { role: message.role, content: String(message.content ?? '') };
+  });
+}
 
 function createOllamaClient({ config, fetchImpl = fetch }) {
   const { apiKey, baseUrl, model } = config.ollama;
@@ -13,7 +34,7 @@ function createOllamaClient({ config, fetchImpl = fetch }) {
     throw new Error('OLLAMA_BASE_URL precisa usar HTTPS ou apontar para uma instância Ollama privada.');
   }
 
-  async function chat({ json, maxTokens, messages, temperature, timeoutMs }) {
+  async function chat({ json, maxTokens, messages, model: wanted, temperature, timeoutMs, tools = [] }) {
     const headers = { 'Content-Type': 'application/json' };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
@@ -24,18 +45,23 @@ function createOllamaClient({ config, fetchImpl = fetch }) {
         redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
         body: JSON.stringify({
-          model,
-          messages,
+          model: wanted || model,
+          messages: messagesToOllama(messages),
           think: false,
           stream: false,
-          ...(json ? { format: 'json' } : {}),
+          ...(tools.length ? { tools: toolsToOpenAi(tools) } : {}),
+          ...(json && !tools.length ? { format: 'json' } : {}),
           options: { num_predict: maxTokens, temperature },
         }),
       });
       if (!response.ok) throw providerError(`http_${response.status}`, { status: response.status });
       const body = await response.json();
+      const cut = body.done_reason === 'length';
+      const toolCalls = cut ? [] : toolCallsFromOpenAi(body.message?.tool_calls);
       return {
+        stopReason: cut ? 'length' : (toolCalls.length ? 'tool_calls' : 'end'),
         text: typeof body.message?.content === 'string' ? body.message.content.trim() : '',
+        toolCalls,
         usage: {
           inputTokens: Number(body.prompt_eval_count || 0),
           outputTokens: Number(body.eval_count || 0),
