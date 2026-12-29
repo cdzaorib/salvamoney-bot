@@ -24,7 +24,9 @@ function readAnswer(text, { justAsked = true } = {}) {
   const leave = LEAVE.test(plain);
   const sure = YES.test(plain);
 
-  return { later, leave, no: NO.test(plain) || later || leave, sure, text, yes: sure || (justAsked && AGREED.test(plain)) };
+  const agreed = AGREED.test(plain);
+
+  return { agreed, later, leave, no: NO.test(plain) || later || leave, sure, text, yes: sure || (justAsked && agreed) };
 }
 
 // Uma resposta que não abre assunto nenhum: só faz sentido junto da pergunta.
@@ -57,14 +59,15 @@ function createOpenQuestion({ getSession, now = () => new Date(), saveSession })
     return state?.expiresAt === pending.expiresAt ? state : { expiresAt: pending.expiresAt, messages: 0, moved: false };
   }
 
-  // Lê a resposta para a pergunta em aberto. Depois de outro assunto, um "sim" pode ser de outra
-  // conversa. O "não" só preocupa quando também grava alguma coisa.
+  // Lê a resposta para a pergunta em aberto. Depois de outro assunto, um "sim" ou um "ok" pode ser de
+  // outra conversa: o bot mostra a pergunta de novo em vez de lançar, ou de responder "combinado" sem
+  // ter feito nada. O "não" só preocupa quando também grava alguma coisa.
   function read(phone, pending, text, { noSaves = false } = {}) {
     const { moved } = stateOf(phone, pending);
     const answer = readAnswer(text, { justAsked: !moved });
-    const { later, leave, no, sure } = answer;
+    const { agreed, later, leave, no, sure } = answer;
 
-    return { ...answer, justAsked: !moved, unclear: moved && !later && !leave && (sure || (no && noSaves)) };
+    return { ...answer, justAsked: !moved, unclear: moved && !later && !leave && (sure || agreed || (no && noSaves)) };
   }
 
   // A pergunta foi a última coisa dita na conversa?

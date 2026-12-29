@@ -224,9 +224,18 @@ Prioridade de interpretação: **1)** valor devido explícito, **2)** percentual
 | `dividir 180 somente entre Carlos e Ana` | Quem pagou não participa (R$ 90 cada) |
 | `dividir 200 com Carlos e Ana, Carlos 50 e Ana 80` | Valores explícitos por pessoa |
 | `dividir 150 no Nubank com Carlos` | Pula perguntas, mas mostra a prévia |
+| `dividir com Carlos 150` | O valor depois do nome é o total da conta, não a parte dele |
+| `dividir 200 por 4 com Carlos` · `éramos 4` · `e mais 2 pessoas` | Conta quem não está no bot: a parte dessas pessoas fica com quem pagou |
+| `dividir 120 com Carlos, eu pago 80` | A parte de quem pagou é a que ele disser (Carlos fica com R$ 40) |
+| `dividir 150 entre eu, Carlos e Ana` | Divide entre os três |
+| `dividir 80 com Carlos sem mim` | Quem pagou não entra na conta e recebe tudo de volta |
+| `dividir 100 com 11 98888-7777` | O WhatsApp de um amigo vale como o apelido |
+| `dividi 100 com Carlos, ele que pagou` · `o Carlos dividiu o almoço comigo` | Nada é gravado: quem pagou é quem registra, e a resposta mostra a mensagem pronta para ele enviar |
 | `cobrar 80 do Carlos pelo almoço` | Cobrança direta, sem gasto para quem cobra |
 
-Toda divisão mostra prévia com total, participantes, parte de cada um, valores a cobrar, meio de pagamento, cartão/ciclo e o lançamento líquido de quem pagou — e só grava após `sim`, numa única atualização multipath. Se a conta já estava nos gastos, anotada antes ou trazida pelo banco, o bot pergunta na hora se é a mesma e deixa só a parte de quem pagou. Mensagens com tag (`cobrar 80 de 123456`) continuam no fluxo antigo.
+Toda divisão mostra prévia com total, quem divide, parte de cada um, valores a cobrar, meio de pagamento, cartão/ciclo e em quanto fica o gasto de quem pagou — e só grava após `sim`, numa única atualização multipath. A resposta só diz "já avisei" para quem recebeu a mensagem de verdade. Se a conta já estava nos gastos, anotada antes ou trazida pelo banco, o bot pergunta na hora se é a mesma e deixa só a parte de quem pagou.
+
+Só se divide e se cobra de quem é amigo: um nome, código ou número que não é de um amigo recebe a orientação de adicionar a pessoa, e nada é gravado. O código de 6 dígitos de um amigo ainda vale como o apelido (`cobrar 80 de 123456`) e passa pela mesma prévia. Com as divisões desligadas (`FEATURE_SPLITS=false`), essas mensagens seguem o fluxo antigo.
 
 Parcelado no cartão (`dividir 1200 em 3x no Nubank com Carlos`): o bot pergunta se o acerto é **por parcela** (padrão, uma cobrança por fatura) ou **pelo total**.
 

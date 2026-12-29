@@ -151,6 +151,22 @@ test('divisão com amigos também não aceita um sim de outra conversa', async (
   assert.equal(Object.keys(chat.userValue(bia, 'cobrancasRecebidas')).length, 1);
 });
 
+test('um ok depois de outro assunto mostra a pergunta de novo, em vez de dizer "combinado" sem ter feito nada', async () => {
+  const chat = createHarness({ now: NOW, seed: friendsSeed() });
+
+  await chat.say(ana, 'dividir 80 da pizza no pix com Bia');
+  assert.match(await chat.say(ana, 'quanto gastei hoje?'), /Não encontrei gastos hoje/);
+
+  const reply = await chat.say(ana, 'ok');
+
+  assert.match(reply, /^🤔 Só para eu não errar, é sobre isto\?\n\nEstá certo\? Responda \*SIM\* para eu registrar e avisar Bia, ou \*CANCELAR\*\./);
+  assert.doesNotMatch(reply, /Combinado/);
+  assert.equal(chat.userValue(bia, 'cobrancasRecebidas'), undefined);
+  // Mostrada a pergunta, o "beleza" seguinte vale como resposta.
+  assert.match(await chat.say(ana, 'beleza'), /Divisão registrada ✅/);
+  assert.equal(Object.keys(chat.userValue(bia, 'cobrancasRecebidas')).length, 1);
+});
+
 test('falha ao atualizar a pergunta não custa a resposta da pessoa', async () => {
   const errors = [];
   const chat = start({}, { logger: { error: (...args) => errors.push(args.join(' ')), info() {}, warn() {} } });
