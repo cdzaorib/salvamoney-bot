@@ -2,7 +2,7 @@
 
 const { detectarCategoria } = require('./categories');
 const { computeCycle, isoFrom, parseIso } = require('./card-cycle');
-const { byCreation, chargeTitle, chargesIn, numberOpen } = require('./charge-list');
+const { chargeTitle, createChargeNumbers } = require('./charge-list');
 const {
   ESTADOS,
   FINAL_STATES,
@@ -248,21 +248,12 @@ function createObligationService({
     return dateUtils.todayIso(now());
   }
 
-  async function readCharges(path) {
-    return chargesIn((await get(ref(db, path))).val());
-  }
-
-  async function listCharges(tag) {
-    const [sent, received] = await Promise.all([
-      readCharges(`${userPath(tag)}/cobrancasEnviadas`),
-      readCharges(`${userPath(tag)}/cobrancasRecebidas`),
-    ]);
-
-    return {
-      received: received.filter((charge) => charge.tagDestino === undefined || charge.tagDestino === tag).sort(byCreation),
-      sent: sent.filter((charge) => charge.tagOrigem === undefined || charge.tagOrigem === tag).sort(byCreation),
-    };
-  }
+  // Lista numerada única (a pagar, a receber e aguardando fechamento) e os números que os avisos já mostraram.
+  const numbers = createChargeNumbers({ db, firebaseOps, now, today });
+  const listCharges = numbers.list;
+  const numberedOpen = numbers.numbered;
+  // O número que vai escrito em um aviso: a pessoa pode responder com ele mesmo depois de a lista andar.
+  const indexFor = numbers.quote;
 
   async function nicknameMap(tag) {
     const friends = friendService ? await friendService.listFriends(tag) : [];
@@ -277,13 +268,13 @@ function createObligationService({
     return nicknames.get(tag) || firstName(name) || 'alguém';
   }
 
-  // Lista numerada única: a pagar, a receber e aguardando fechamento.
-  async function numberedOpen(tag) {
-    return numberOpen(await listCharges(tag), today());
+  // "*Uber* — para Ana": toda confirmação diz qual é a cobrança e com quem ela é.
+  function named(charge, role, nicknames) {
+    return `*${chargeTitle(charge)}* — ${role === 'devedor' ? 'para' : 'de'} ${counterpartName(charge, role, nicknames)}`;
   }
 
-  async function indexFor(tag, chargeId) {
-    return (await numberedOpen(tag)).find((entry) => entry.charge.id === chargeId)?.index || null;
+  async function namedFor(tag, charge) {
+    return named(charge, charge.tagDestino === tag ? 'devedor' : 'credor', await nicknameMap(tag));
   }
 
   // ─── ESCRITA ATÔMICA NAS DUAS CÓPIAS ───────────────────
@@ -517,6 +508,9 @@ function createObligationService({
       (!withTag || (role === 'devedor' ? charge.tagOrigem : charge.tagDestino) === withTag) &&
       (!onlyRole || role === onlyRole));
 
+    // Quem vê a lista passa a usar os números dela, não os de um aviso antigo.
+    await numbers.forget(tag);
+
     if (!entries.length) {
       return withTag
         ? 'Não há cobranças em aberto entre vocês.'
@@ -551,9 +545,7 @@ function createObligationService({
       return command;
     }
 
-    const all = await numberedOpen(tag);
-
-    return all.some((entry) => entry.index === command.index)
+    return (await numbers.find(tag, command.index))
       ? command
       : { ...command, amount: command.index, ambiguousNumber: false, index: null };
   }
@@ -571,7 +563,9 @@ function createObligationService({
     const entries = all.filter((entry) => entry.role === role && filter(entry));
 
     if (command.index || command.chargeId) {
-      const selected = all.find((entry) => (command.chargeId ? entry.charge.id === command.chargeId : entry.index === command.index));
+      const selected = command.chargeId
+        ? all.find((entry) => entry.charge.id === command.chargeId)
+        : await numbers.find(tag, command.index, all);
 
       if (!selected) {
         return { error: 'Não encontrei essa cobrança. Veja a lista: cobranças' };
@@ -620,6 +614,8 @@ function createObligationService({
 
     const nicknames = await nicknameMap(tag);
 
+    await numbers.forget(tag);
+
     return {
       error: [
         'Encontrei mais de uma cobrança. Qual delas?',
@@ -665,7 +661,7 @@ function createObligationService({
     const { charge, estado } = selection.entry;
 
     if (estado === ESTADOS.INFORMADO) {
-      return 'Você já informou esse pagamento. Aguardando a confirmação de quem recebeu.';
+      return `Você já informou o pagamento de ${await namedFor(tag, charge)}. Aguardando a confirmação de quem recebeu.`;
     }
 
     if (!isPayable(charge, today())) {
@@ -683,7 +679,7 @@ function createObligationService({
     if (command.amount && !command.index && !command.confirmed) {
       return {
         message: [
-          `Informar pagamento de ${formatCents(amount)} em "${chargeTitle(charge)}" (saldo ${formatCents(balance)})?`,
+          `Informar pagamento de ${formatCents(amount)} em ${await namedFor(tag, charge)} (saldo ${formatCents(balance)})?`,
           'Responda SIM para avisar quem recebe ou CANCELAR.',
         ].join('\n'),
         pendingAction: {
@@ -725,7 +721,7 @@ function createObligationService({
     ]);
 
     return [
-      `Pagamento de ${formatCents(amount)} informado ✅`,
+      `Pagamento de ${formatCents(amount)} informado ✅ ${await namedFor(tag, charge)}.`,
       'Avisei quem recebe. A cobrança só encerra depois da confirmação.',
     ].join('\n');
   }
@@ -762,7 +758,7 @@ function createObligationService({
         `${firstName(charge.nomeDestino) || 'Seu amigo'} aceitou a cobrança de ${formatCents(saldoCents(charge))} — ${chargeTitle(charge)} ✅`,
       ]);
 
-      return `Cobrança aceita ✅ ${chargeTitle(charge)} — ${formatCents(saldoCents(charge))}.`;
+      return `Cobrança aceita ✅ ${await namedFor(charge.tagDestino, charge)}, ${formatCents(saldoCents(charge))}.`;
     }, 'aceitar');
   }
 
@@ -785,7 +781,7 @@ function createObligationService({
           'Nada foi apagado. Se for o caso, crie uma nova cobrança com outro valor.',
         ]);
 
-        return `Cobrança recusada.${command.reason ? ' Motivo registrado.' : ''} Avisei quem enviou.`;
+        return `Cobrança recusada: ${await namedFor(charge.tagDestino, charge)}.${command.reason ? ' Motivo registrado.' : ''} Avisei quem enviou.`;
       }, 'recusar');
   }
 
@@ -818,16 +814,16 @@ function createObligationService({
             : `Responda: manter cobrança ${creditorIndex} · cancelar cobrança ${creditorIndex}`,
         ]);
 
-        return 'Contestação enviada. Nada muda até quem cobrou aprovar e reenviar.';
+        return `Contestação enviada: ${await namedFor(charge.tagDestino, charge)}. Nada muda até quem cobrou aprovar e reenviar.`;
       }, 'contestar');
   }
 
   async function setSilenced(session, command) {
     const tag = sessionTag(session);
-    const entries = (await numberedOpen(tag)).filter((entry) => entry.role === 'devedor');
-    const targets = command.index
-      ? entries.filter((entry) => entry.index === command.index)
-      : entries;
+    const all = await numberedOpen(tag);
+    const entries = all.filter((entry) => entry.role === 'devedor');
+    const chosen = command.index ? await numbers.find(tag, command.index, all) : null;
+    const targets = command.index ? entries.filter((entry) => entry === chosen) : entries;
 
     if (!targets.length) {
       return command.index ? 'Não encontrei essa cobrança entre as que você deve.' : 'Você não tem cobranças em aberto.';
@@ -846,9 +842,11 @@ function createObligationService({
 
     await update(ref(db), multipath);
 
+    const which = command.index ? await namedFor(tag, targets[0].charge) : 'para suas cobranças';
+
     return command.value
-      ? `Lembretes silenciados 🔕 ${command.index ? 'para essa cobrança' : 'para suas cobranças'}. A pendência continua visível em: cobranças`
-      : 'Lembretes reativados 🔔';
+      ? `Lembretes silenciados 🔕 ${which}. A pendência continua visível em: cobranças`
+      : `Lembretes reativados 🔔${command.index ? ` ${which}.` : ''}`;
   }
 
   // ─── AÇÕES DO CREDOR ───────────────────────────────────
@@ -944,10 +942,12 @@ function createObligationService({
       : `✅ Recebimento de ${formatCents(amount)} confirmado (pagamento parcial).`,
     estado === ESTADOS.PAGA ? [] : [`Valor original ${formatCents(total)} · pago ${formatCents(paid)}`]).catch(() => false);
 
+    const which = await namedFor(charge.tagOrigem, charge);
+
     return estado === ESTADOS.PAGA
-      ? `Recebimento confirmado ✅ ${chargeTitle(charge)} está quitada (${formatCents(total)}).`
+      ? `Recebimento confirmado ✅ ${which} está quitada (${formatCents(total)}).`
       : [
-        `Pagamento parcial registrado ✅ ${chargeTitle(charge)}`,
+        `Pagamento parcial registrado ✅ ${which}`,
         `Original ${formatCents(total)} · pago ${formatCents(paid)} · saldo ${formatCents(remaining)}`,
       ].join('\n');
   }
@@ -977,7 +977,7 @@ function createObligationService({
     await applyState(charge, previous, { estadoAnterior: null, pagamentoInformado: null });
     await debtorNotice(charge, '⚠️ Quem recebe ainda não identificou seu pagamento.', ['Confira o comprovante e informe de novo quando puder.']);
 
-    return 'Ok, marquei que o pagamento ainda não chegou. Avisei a pessoa.';
+    return `Ok, marquei que o pagamento ainda não chegou: ${await namedFor(tag, charge)}. Avisei a pessoa.`;
   }
 
   async function withSelectedSent(session, command, allowedStates, handler, verb) {
@@ -1010,7 +1010,7 @@ function createObligationService({
 
       return {
         message: [
-          `Reenviar ${chargeTitle(charge)} com o valor sugerido?`,
+          `Reenviar ${await namedFor(charge.tagOrigem, charge)} com o valor sugerido?`,
           `${formatCents(valorCobradoCents(charge))} → ${formatCents(toCents(suggested))} (o valor original fica no histórico)`,
           'Responda SIM para aprovar e reenviar ou CANCELAR.',
         ].join('\n'),
@@ -1054,7 +1054,7 @@ function createObligationService({
 
     await debtorNotice(updated, `🔁 Cobrança reenviada com o valor sugerido: ${formatCents(cents)}.`);
 
-    return `Sugestão aprovada e cobrança reenviada com ${formatCents(cents)} ✅`;
+    return `Sugestão aprovada e cobrança reenviada com ${formatCents(cents)} ✅ ${await namedFor(charge.tagOrigem, charge)}.`;
   }
 
   async function keepCharge(session, command) {
@@ -1069,21 +1069,19 @@ function createObligationService({
       });
       await debtorNotice(charge, `Quem cobrou manteve o valor de ${formatCents(valorCobradoCents(charge))}.`);
 
-      return 'Valor mantido e cobrança reenviada ✅';
+      return `Valor mantido e cobrança reenviada ✅ ${await namedFor(charge.tagOrigem, charge)}.`;
     }, 'manter cobrança');
   }
 
   async function cancelCharge(session, command) {
     const tag = sessionTag(session);
-    const received = command.index
-      ? (await numberedOpen(tag)).find((entry) => entry.index === command.index && entry.role === 'devedor')
-      : null;
+    const chosen = command.index ? await numbers.find(tag, command.index) : null;
 
     // Quem recebeu a cobrança não cancela: recusa ou pede outro valor.
-    if (received) {
+    if (chosen?.role === 'devedor') {
       return [
-        `Só ${counterpartName(received.charge, 'devedor', await nicknameMap(tag))} pode cancelar essa cobrança.`,
-        `Você pode recusar (recusar cobrança ${received.index}) ou pedir outro valor (contestar cobrança ${received.index} valor 50).`,
+        `Só ${counterpartName(chosen.charge, 'devedor', await nicknameMap(tag))} pode cancelar essa cobrança.`,
+        `Você pode recusar (recusar cobrança ${command.index}) ou pedir outro valor (contestar cobrança ${command.index} valor 50).`,
       ].join('\n');
     }
 
@@ -1091,7 +1089,7 @@ function createObligationService({
       [ESTADOS.AGUARDANDO_ACEITE, ESTADOS.ACEITA, ESTADOS.AGUARDANDO_FECHAMENTO, ESTADOS.DISPONIVEL, ESTADOS.CONTESTADA, ESTADOS.PARCIAL, ESTADOS.INFORMADO],
       async (charge) => (command.confirmed ? await executeCancel(charge) : {
         message: [
-          `Cancelar a cobrança ${chargeTitle(charge)} (saldo ${formatCents(saldoCents(charge))})?`,
+          `Cancelar a cobrança ${await namedFor(tag, charge)} (saldo ${formatCents(saldoCents(charge))})?`,
           'Pagamentos já confirmados continuam no histórico.',
           'Responda SIM para cancelar ou NÃO para manter.',
         ].join('\n'),
@@ -1106,7 +1104,7 @@ function createObligationService({
     await applyState(charge, ESTADOS.CANCELADA, { canceladaEm: now().toISOString() });
     await debtorNotice(charge, `A cobrança ${chargeTitle(charge)} foi cancelada por quem cobrou.`).catch(() => false);
 
-    return `Cobrança cancelada: ${chargeTitle(charge)}.`;
+    return `Cobrança cancelada: ${await namedFor(charge.tagOrigem, charge)}.`;
   }
 
   function remindersSilenced(charge, debtorPreferences) {
@@ -1177,7 +1175,7 @@ function createObligationService({
       charge.vencimento ? `Vencimento: ${formatDateBr(charge.vencimento)}` : '',
     ]);
 
-    return 'Lembrete enviado ✅ (máximo de um por cobrança a cada 24 horas).';
+    return `Lembrete enviado ✅ ${await namedFor(tag, charge)} (máximo de um por cobrança a cada 24 horas).`;
   }
 
   // ─── FECHAMENTO E LEMBRETES AUTOMÁTICOS ────────────────
@@ -1427,7 +1425,7 @@ function createObligationService({
       case 'list':
         return await listMessage(session, { onlyRole: command.role || null });
       case 'mark_paid_auto': {
-        const entry = (await numberedOpen(tag)).find((item) => item.index === command.index);
+        const entry = await numbers.find(tag, command.index);
 
         if (!entry) {
           return 'Não encontrei essa cobrança. Veja a lista: cobranças';
@@ -1478,8 +1476,10 @@ function createObligationService({
     buildCharge,
     closeCardCycle,
     executePending,
+    forgetNumbers: numbers.forget,
     idGenerator,
     indexFor,
+    notedEntry: numbers.noted,
     listCharges,
     numberedOpen,
     process,

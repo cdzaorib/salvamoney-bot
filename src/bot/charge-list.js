@@ -1,6 +1,10 @@
 'use strict';
 
 const { ESTADOS, estadoDe, isOpen } = require('./charge-state');
+const { userPath } = require('./user-data');
+
+const NUMBER_VALID_MS = 7 * 24 * 60 * 60 * 1000;
+const RECENT_NOTICE_MS = 48 * 60 * 60 * 1000;
 
 // O nome da cobrança como aparece nas listas e nos avisos: "Sofá (2/3)".
 function chargeTitle(charge) {
@@ -39,9 +43,85 @@ function chargesIn(node) {
     .map(([id, charge]) => ({ ...charge, id: charge.id || id }));
 }
 
+// O número de uma cobrança é a posição dela na lista, e a lista anda quando uma cobrança fecha. O número que um
+// aviso mostrou continua valendo para a cobrança daquele aviso, até a pessoa ver a lista de novo.
+function createChargeNumbers({ db, firebaseOps, now, today }) {
+  const { get, ref, update } = firebaseOps;
+  const notesPath = (tag) => `${userPath(tag)}/avisosCobranca`;
+  const read = async (path) => (await get(ref(db, path))).val();
+  const age = ({ em }) => now().getTime() - Date.parse(em);
+
+  async function list(tag) {
+    const [sent, received] = await Promise.all([read(`${userPath(tag)}/cobrancasEnviadas`), read(`${userPath(tag)}/cobrancasRecebidas`)]);
+
+    return {
+      received: chargesIn(received).filter((charge) => charge.tagDestino === undefined || charge.tagDestino === tag).sort(byCreation),
+      sent: chargesIn(sent).filter((charge) => charge.tagOrigem === undefined || charge.tagOrigem === tag).sort(byCreation),
+    };
+  }
+
+  async function numbered(tag) {
+    return numberOpen(await list(tag), today());
+  }
+
+  async function notes(tag) {
+    return Object.entries((await read(notesPath(tag))) || {})
+      .filter(([, note]) => note?.id && age(note) <= NUMBER_VALID_MS)
+      .map(([index, note]) => ({ ...note, index: Number(index) }));
+  }
+
+  // O número citado em um aviso fica guardado com a cobrança que ele indicava.
+  async function quote(tag, chargeId) {
+    const index = (await numbered(tag)).find(({ charge }) => charge.id === chargeId)?.index || null;
+
+    if (index) {
+      await update(ref(db), { [`${notesPath(tag)}/${index}`]: { em: now().toISOString(), id: chargeId } });
+    }
+
+    return index;
+  }
+
+  // A pessoa viu a lista: os números voltam a ser os de agora. Sem nada guardado, a consulta não grava nada.
+  async function forget(tag) {
+    if (await read(notesPath(tag))) {
+      await update(ref(db), { [notesPath(tag)]: null });
+    }
+  }
+
+  // A cobrança ainda aberta que o último aviso com esse número indicava.
+  async function noted(tag, index, entries = null) {
+    const note = (await notes(tag)).find((item) => item.index === index);
+
+    return (note && (entries || await numbered(tag)).find(({ charge }) => charge.id === note.id)) || null;
+  }
+
+  // O que a pessoa quer dizer com o número: a cobrança do aviso, se continua aberta; senão, a posição de agora.
+  async function find(tag, index, entries = null) {
+    const open = entries || await numbered(tag);
+
+    return (await noted(tag, index, open)) || open.find((entry) => entry.index === index) || null;
+  }
+
+  // O aviso mais recente dos últimos dois dias: é dele que a pessoa fala quando responde só "paguei".
+  async function latest(tag) {
+    return (await notes(tag)).filter((note) => age(note) <= RECENT_NOTICE_MS).sort((a, b) => b.em.localeCompare(a.em))[0] || null;
+  }
+
+  return {
+    find,
+    forget,
+    latest,
+    list,
+    noted,
+    numbered,
+    quote,
+  };
+}
+
 module.exports = {
   byCreation,
   chargeTitle,
   chargesIn,
+  createChargeNumbers,
   numberOpen,
 };

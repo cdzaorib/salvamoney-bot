@@ -596,6 +596,13 @@ function createChargeService({
     return obligations;
   }
 
+  // O número que um aviso do fluxo novo mostrou vale para a cobrança daquele aviso, não para a posição na lista daqui.
+  async function notedCharge(tag, index, role = null) {
+    const entry = index ? await newFlow().notedEntry(tag, index) : null;
+
+    return entry?.charge.estado && (!role || entry.role === role) ? entry.charge : null;
+  }
+
   async function handOver(session, charge, action) {
     try {
       const reply = await newFlow().actOn(session, charge.id, action);
@@ -921,6 +928,9 @@ function createChargeService({
   async function listCharges(session, scope) {
     const tag = normalizeAccessTag(session.tag || session.user);
 
+    // Quem vê a lista passa a usar os números dela.
+    await newFlow().forgetNumbers(tag).catch(() => null);
+
     if (scope === 'received') {
       return listReceivedMessage(await listReceivedCharges(tag));
     }
@@ -983,7 +993,7 @@ function createChargeService({
   async function respondToCharge(session, index, status) {
     const tag = normalizeAccessTag(session.tag || session.user);
     const pending = (await listReceivedCharges(tag)).filter((charge) => charge.status === 'pendente');
-    const selected = pending[index - 1];
+    const selected = (await notedCharge(tag, index, 'devedor')) || pending[index - 1];
 
     if (!selected) {
       return 'Não encontrei cobranças pendentes para responder.';
@@ -1015,7 +1025,7 @@ function createChargeService({
   async function cancelCharge(session, command) {
     const tag = normalizeAccessTag(session.tag || session.user);
     const pending = (await listSentCharges(tag)).filter((charge) => charge.status === 'pendente');
-    let selected = command.index ? pending[command.index - 1] : null;
+    let selected = (await notedCharge(tag, command.index, 'credor')) || (command.index ? pending[command.index - 1] : null);
 
     if (!selected && command.query) {
       const query = normalizeText(command.query);
@@ -1094,6 +1104,12 @@ function createChargeService({
 
   async function markChargeAsPaid(session, command) {
     const tag = normalizeAccessTag(session.tag || session.user);
+    const noted = await notedCharge(tag, command.index, { received: 'devedor', sent: 'credor' }[command.scope]);
+
+    if (noted) {
+      return await handOver(session, noted, 'paid');
+    }
+
     const selected = await selectChargeForPayment(tag, command);
 
     if (selected.ambiguous) {

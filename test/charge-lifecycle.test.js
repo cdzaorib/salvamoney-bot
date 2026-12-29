@@ -102,7 +102,7 @@ test('comandos curtos: "apagar", "excluir" e "cancelar cobrança <nome>" pedem c
     const harness = createHarness();
 
     await split(harness);
-    assert.match(await harness.say(ana, text), /Cancelar a cobrança Almoço[^]*Responda SIM/, text);
+    assert.match(await harness.say(ana, text), /Cancelar a cobrança \*Almoço\* — de Carlos \(saldo R\$ 75,00\)\?[^]*Responda SIM/, text);
     assert.deepEqual(states(harness), ['aguardando_aceite/pendente', 'aguardando_aceite/pendente'], text);
     assert.match(await harness.say(ana, 'sim'), /Cobrança cancelada/, text);
     assert.deepEqual(states(harness), ['cancelada/cancelada', 'cancelada/cancelada'], text);
@@ -120,7 +120,7 @@ test('comandos curtos: cancelar sem dizer qual, com mais de uma cobrança enviad
 
   assert.match(choose, /Almoço — R\$ 75,00 de Carlos — aguardando aceite\n {3}Envie: cancelar cobrança 1/);
   assert.match(choose, /Cinema — R\$ 30,00 de Bia — aguardando aceite\n {3}Envie: cancelar cobrança 2/);
-  assert.match(await harness.say(ana, 'cancelar cobrança da Bia'), /Cancelar a cobrança Cinema/);
+  assert.match(await harness.say(ana, 'cancelar cobrança da Bia'), /Cancelar a cobrança \*Cinema\* — de Bia/);
   assert.match(await harness.say(ana, 'não'), /./);
   assert.match(await harness.say(ana, 'cancelar cobrança do mercado'), /Não encontrei essa cobrança entre as que você enviou/);
   assert.deepEqual(sentCharges(harness).map(({ estado }) => estado), ['aguardando_aceite', 'aguardando_aceite']);
@@ -169,7 +169,7 @@ async function withoutNewFlow(prepare = split) {
 test('fluxo antigo: cobrança criada no fluxo novo é aceita, recusada e cancelada sem ficar com o status sozinho', async () => {
   const accepting = await withoutNewFlow();
 
-  assert.match(await accepting.say(carlos, 'aceitar cobrança 1'), /Cobrança aceita ✅ Almoço — R\$ 75,00/);
+  assert.match(await accepting.say(carlos, 'aceitar cobrança 1'), /Cobrança aceita ✅ \*Almoço\* — para Ana, R\$ 75,00/);
   assert.deepEqual(states(accepting), ['aceita/aceita', 'aceita/aceita']);
   assert.equal(accepting.takeSent()[0].phone, ana.phone);
 
@@ -213,4 +213,133 @@ test('fluxo antigo: cobrança antiga, sem o andamento novo, continua como era', 
   assert.deepEqual(states(harness), ['undefined/aceita', 'undefined/aceita']);
   assert.match(await harness.say(carlos, 'paguei cobrança 1'), /Cobrança marcada como paga ✅/);
   assert.deepEqual(states(harness), ['undefined/paga', 'undefined/paga']);
+});
+
+// ─── NÚMERO DO AVISO ──────────────────────────────────────
+// O Carlos deve o almoço (Ana), o cinema (Bia) e o uber (Ana). O lembrete da Bia cita a cobrança 2.
+async function threeChargesAndReminder() {
+  const harness = createHarness({ seed: everyoneFriends() });
+
+  await split(harness);
+  await split(harness, 'dividir 60 do cinema no pix com Carlos', bia);
+  await split(harness, 'dividir 40 do uber no pix com Carlos');
+  assert.match(await harness.say(carlos, 'cobranças'), /1\. Almoço[^]*2\. Cinema[^]*3\. Uber/);
+  assert.match(await harness.say(bia, 'cobrar novamente Carlos'), /Lembrete enviado ✅ \*Cinema\* — de Carlos/);
+  assert.match(harness.takeSent()[0].message, /Cinema — saldo R\$ 30,00 para Bia\nResponda: paguei cobrança 2 ·/);
+
+  // O Carlos quita o almoço com a Ana: na lista dele o cinema sobe para o número 1 e o uber para o 2.
+  await harness.say(carlos, 'paguei cobrança 1');
+  await harness.say(ana, 'recebi cobrança 1');
+  harness.takeSent();
+  harness.clock.now = new Date(harness.clock.now.getTime() + 60000);
+
+  return harness;
+}
+
+const stateOf = (harness, user, name) => receivedCharges(harness, user).find(({ descricao }) => descricao === name).estado;
+
+test('número do aviso: responder com o número do lembrete vale para a cobrança que o lembrete mostrou', async () => {
+  const harness = await threeChargesAndReminder();
+  const cinema = sentCharges(harness, bia)[0];
+
+  assert.deepEqual(Object.keys(harness.userValue(carlos, 'avisosCobranca')), ['2']);
+  assert.equal(harness.userValue(carlos, 'avisosCobranca/2/id'), cinema.id);
+  assert.match(await harness.say(carlos, 'paguei cobrança 2'), /^Pagamento de R\$ 30,00 informado ✅ \*Cinema\* — para Bia\.\nAvisei quem recebe\./);
+
+  const notices = harness.takeSent();
+
+  assert.deepEqual(notices.map(({ phone }) => phone), [bia.phone]);
+  assert.match(notices[0].message, /Carlos informou pagamento de R\$ 30,00\.\nCinema/);
+  assert.equal(stateOf(harness, carlos, 'Cinema'), 'pagamento_informado');
+  assert.equal(stateOf(harness, carlos, 'Uber'), 'aguardando_aceite');
+});
+
+test('número do aviso: depois de ver a lista de novo, valem os números da lista', async () => {
+  const harness = await threeChargesAndReminder();
+
+  assert.match(await harness.say(carlos, 'cobranças'), /1\. Cinema[^]*2\. Uber/);
+  assert.equal(harness.userValue(carlos, 'avisosCobranca'), null);
+  assert.match(await harness.say(carlos, 'paguei cobrança 2'), /^Pagamento de R\$ 20,00 informado ✅ \*Uber\* — para Ana\./);
+  assert.equal(stateOf(harness, carlos, 'Cinema'), 'aguardando_aceite');
+  assert.equal(stateOf(harness, carlos, 'Uber'), 'pagamento_informado');
+});
+
+test('número do aviso: vale por 7 dias; depois disso, ou se a cobrança do aviso já fechou, conta a posição na lista', async () => {
+  const late = await threeChargesAndReminder();
+
+  late.clock.now = new Date(late.clock.now.getTime() + 8 * 86400000);
+  assert.match(await late.say(carlos, 'paguei cobrança 2'), /\*Uber\* — para Ana/);
+
+  const closed = await threeChargesAndReminder();
+
+  // A Bia cancela o cinema: o número 2 do lembrete não aponta mais para uma cobrança aberta.
+  await closed.say(bia, 'cancelar cobrança 1');
+  await closed.say(bia, 'sim');
+  closed.takeSent();
+  assert.match(await closed.say(carlos, 'paguei cobrança 1'), /\*Uber\* — para Ana/);
+  assert.match(await closed.say(carlos, 'paguei cobrança 2'), /Não encontrei essa cobrança/);
+});
+
+test('número do aviso: "recebi cobrança N" do aviso de pagamento também continua valendo para quem cobrou', async () => {
+  const harness = createHarness();
+
+  await split(harness);
+  await split(harness, 'dividir 60 do cinema no pix com Bia');
+  await harness.say(bia, 'paguei');
+
+  const [notice] = harness.takeSent();
+
+  assert.match(notice.message, /Bia informou pagamento de R\$ 30,00\.[^]*recebi cobrança 2\n.*não recebi cobrança 2/);
+  // O Carlos recusa o almoço: para a Ana, o cinema passa a ser a cobrança 1.
+  await harness.say(carlos, 'recusar cobrança 1');
+  harness.takeSent();
+  assert.match(await harness.say(ana, 'recebi cobrança 2'), /Recebimento confirmado ✅ \*Cinema\* — de Bia está quitada \(R\$ 30,00\)\./);
+  assert.equal(sentCharges(harness).find(({ descricao }) => descricao === 'Cinema').estado, 'paga');
+});
+
+test('confirmações dizem qual é a cobrança e com quem ela é', async () => {
+  const harness = createHarness();
+  const says = async (user, text, expected) => assert.match(await harness.say(user, text), expected, text);
+
+  await split(harness);
+  await says(carlos, 'aceitar cobrança 1', /^Cobrança aceita ✅ \*Almoço\* — para Ana, R\$ 75,00\.$/);
+  await says(carlos, 'silenciar lembretes cobrança 1', /^Lembretes silenciados 🔕 \*Almoço\* — para Ana\./);
+  await says(carlos, 'reativar lembretes cobrança 1', /^Lembretes reativados 🔔 \*Almoço\* — para Ana\.$/);
+  await says(carlos, 'paguei 20 da cobrança 1', /^Pagamento de R\$ 20,00 informado ✅ \*Almoço\* — para Ana\./);
+  await says(carlos, 'paguei cobrança 1', /^Você já informou o pagamento de \*Almoço\* — para Ana\./);
+  await says(ana, 'não recebi cobrança 1', /^Ok, marquei que o pagamento ainda não chegou: \*Almoço\* — de Carlos\./);
+  await says(carlos, 'paguei 20 da cobrança 1', /informado ✅/);
+  await says(ana, 'recebi cobrança 1', /^Pagamento parcial registrado ✅ \*Almoço\* — de Carlos\nOriginal R\$ 75,00 · pago R\$ 20,00 · saldo R\$ 55,00$/);
+  harness.clock.now = new Date(harness.clock.now.getTime() + 60000);
+  await says(ana, 'cobrar novamente Carlos', /^Lembrete enviado ✅ \*Almoço\* — de Carlos /);
+  await says(carlos, 'contestar cobrança 1 valor 50', /^Contestação enviada: \*Almoço\* — para Ana\. Nada muda até quem cobrou aprovar/);
+  await says(ana, 'manter cobrança 1', /^Valor mantido e cobrança reenviada ✅ \*Almoço\* — de Carlos\.$/);
+  await says(carlos, 'paguei 300 para Ana', /O saldo dessa cobrança é R\$ 55,00/);
+  await says(carlos, 'paguei 10 para Ana', /^Informar pagamento de R\$ 10,00 em \*Almoço\* — para Ana \(saldo R\$ 55,00\)\?/);
+  await says(carlos, 'não', /./);
+  await says(ana, 'cancelar cobrança 1', /^Cancelar a cobrança \*Almoço\* — de Carlos \(saldo R\$ 55,00\)\?/);
+  await says(ana, 'sim', /^Cobrança cancelada: \*Almoço\* — de Carlos\./);
+
+  await split(harness, 'dividir 40 do uber no pix com Carlos');
+  await says(carlos, 'recusar cobrança 1 motivo não fui', /^Cobrança recusada: \*Uber\* — para Ana\. Motivo registrado\. Avisei quem enviou\.$/);
+  await split(harness, 'dividir 60 do cinema no pix com Carlos');
+  await says(carlos, 'contestar cobrança 1 valor 20', /Contestação enviada: \*Cinema\*/);
+  await says(ana, 'aprovar sugestão 1', /^Reenviar \*Cinema\* — de Carlos com o valor sugerido\?\nR\$ 30,00 → R\$ 20,00/);
+  await says(ana, 'sim', /^Sugestão aprovada e cobrança reenviada com R\$ 20,00 ✅ \*Cinema\* — de Carlos\./);
+});
+
+test('fluxo antigo: o número do aviso do fluxo novo vale para a cobrança daquele aviso', async () => {
+  // Para o fluxo antigo, as pendentes vêm primeiro: o uber (pendente) fica antes do almoço (já aceito).
+  const harness = await withoutNewFlow(async (flagsOn) => {
+    await split(flagsOn);
+    await flagsOn.say(carlos, 'aceitar cobrança 1');
+    await split(flagsOn, 'dividir 40 do uber no pix com Carlos');
+  });
+
+  assert.match(await harness.say(carlos, 'cobranças recebidas'), /1\. Uber[^]*2\. Almoço/);
+  assert.match(await harness.say(carlos, 'paguei cobrança 2'), /informado ✅ \*Almoço\* — para Ana/);
+  assert.match(harness.takeSent()[0].message, /recebi cobrança 1/);
+  // Na lista antiga da Ana a cobrança 1 é o uber, mas o aviso que ela recebeu falava do almoço.
+  assert.match(await harness.say(ana, 'recebi cobrança 1'), /\*Almoço\* — de Carlos está quitada/);
+  assert.deepEqual(sentCharges(harness).map(({ descricao, estado }) => `${descricao} ${estado}`).sort(), ['Almoço paga', 'Uber aguardando_aceite']);
 });
