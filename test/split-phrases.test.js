@@ -180,6 +180,43 @@ test('frases: "eu paguei" e "paguei ... e dividi" continuam criando a divisão d
   }
 });
 
+test('frases: "o Carlos pagou e dividiu comigo" e "a Bia rachou comigo" recebem a resposta de quando o amigo pagou', async () => {
+  // Cada frase na terceira pessoa responde igual à frase que o bot já entendia, e nada é gravado.
+  const cases = [
+    ['o Carlos pagou 100 do almoço e dividiu comigo', 'Carlos pagou 100 do almoço e dividimos', { apelido: 'Carlos', shareCents: 5000, totalCents: 10000 }],
+    ['Carlos dividiu 100 do almoço comigo', 'Carlos pagou 100 do almoço e dividimos', { apelido: 'Carlos', shareCents: 5000, totalCents: 10000 }],
+    ['a Bia rachou o uber de 60 comigo', 'a Bia pagou o uber de 60 e rachamos', { apelido: 'Bia', shareCents: 3000, totalCents: 6000 }],
+  ];
+
+  for (const [text, known, bill] of cases) {
+    const harness = createHarness();
+    const { paidBy } = parseSplitMessage(text, { friends: FRIENDS });
+
+    assert.deepEqual({ apelido: paidBy.apelido, shareCents: paidBy.shareCents, totalCents: paidBy.totalCents }, bill, text);
+    assert.equal(await harness.say(USERS.ana, text), await createHarness().say(USERS.ana, known), text);
+    await harness.say(USERS.ana, 'sim');
+    assert.deepEqual(written(harness), [], text);
+  }
+
+  // "Com a gente" não diz quantos eram: a conta é do amigo, e a parte de quem fala fica em aberto.
+  assert.deepEqual(parseSplitMessage('Carlos pagou 90 da pizza e dividiu com a gente', { friends: FRIENDS }).paidBy,
+    { apelido: 'Carlos', description: 'Pizza', others: [], shareCents: null, totalCents: 9000 });
+});
+
+test('frases: "o Carlos dividiu comigo" não muda nada quando quem fala pagou ou quando a frase não é sobre quem fala', async () => {
+  // Estas frases continuam fora da divisão: seguem para onde sempre seguiram.
+  for (const text of ['paguei 100 do almoço e o Carlos dividiu comigo', 'gastei 100 no almoço e o Carlos rachou comigo',
+    'quem pagou fui eu e o Carlos dividiu comigo', 'a gente dividiu 100 com o Carlos', 'Carlos dividiu 100 com a Bia']) {
+    assert.equal(parseSplitMessage(text, { friends: FRIENDS }), null, text);
+  }
+
+  const harness = createHarness();
+
+  await harness.say(USERS.ana, 'paguei 100 do almoço e o Carlos dividiu comigo');
+  assert.deepEqual(allExpenses(harness, USERS.ana).map((expense) => expense.value), [100]);
+  assert.deepEqual(sentCharges(harness), []);
+});
+
 test('frases: amigo que já acertou a parte dele não é confundido com quem pagou a conta', () => {
   for (const text of ['dividi 100 com Carlos no pix, ele já me pagou', 'dividi 100 com Carlos no pix e ele já pagou a parte dele',
     'dividi 100 com Carlos no pix, ele ainda não pagou']) {

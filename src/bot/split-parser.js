@@ -75,7 +75,15 @@ const SAYS_SHARE = /^(?:pag\w+|dev\w+|fic\w+|[:=])$/;
 const PAID_NEXT = /^(?:(?:que|quem|ja|tambem) )*(?:(?:foi|e) (?:quem|que) )?(?:ja )?(?:acabou pagando|pagou|pagaram)(?! (?:(?:a|sua) parte|a d?el[ae]|(?:pra|para) mim|de volta)\b)\b/;
 const PAID_BEFORE = /(?:^| )quem pagou (?:foi|e|era) (?:[oa] )?$/;
 // Palavras de "quem pagou foi a Ana" e "ela já pagou tudo" não dão nome à compra.
-const PAID_WORDS = /^(?:quem|ja|tambem|tudo|era|acabou|pagando|pagaram)$/;
+const PAID_WORDS = /^(?:quem|ja|tambem|tudo|era|acabou|pagando|pagaram|dividiu|dividiram|rachou|racharam|gente|conosco)$/;
+// "O Carlos dividiu a conta comigo", "a Bia rachou o uber com a gente": quem dividiu foi a amiga, e a conta é dela.
+// Com "paguei" ou "gastei" na frase a conta é de quem fala, e a frase segue como sempre seguiu.
+const THEY_SPLIT = /^(?:dividiu|dividiram|rachou|racharam)$/;
+const SPLIT_NEXT = /^(?:(?:que|quem|ja|tambem) )*(?:dividiu|dividiram|rachou|racharam)\b/;
+const SPEAKER_PAID = /(?:^| )(?:paguei|pagamos|gastei|gastamos|comprei|compramos|fui eu)(?: |$)/;
+const WITH_SPEAKER = /(?:^| )(?:comigo|conosco|com (?:a gente|nos))(?: |$)/;
+// "Com a gente" não diz quantas pessoas eram.
+const WITH_GROUP = /(?:^| )(?:conosco|com (?:a gente|nos))(?: |$)/;
 
 function tokenizeWithOriginal(text) {
   const prepared = String(text || '')
@@ -483,6 +491,11 @@ function paidTheBill(tokens, { end, start }, taken) {
     return true;
   }
 
+  // "O Carlos dividiu a conta comigo": sem um "dividi" de quem fala, a divisão é do amigo.
+  if (SPLIT_NEXT.test(words(end + 1, end + 4))) {
+    return !tokens.some(isSplitVerb) && WITH_SPEAKER.test(words(0, tokens.length));
+  }
+
   if (!PAID_NEXT.test(words(end + 1, end + 6))) {
     return false;
   }
@@ -503,14 +516,15 @@ function paidTheBill(tokens, { end, start }, taken) {
 function billPaidBy(whoPaid, tokens, taken, { headCount, matches, own }) {
   const billAt = tokens.findIndex((token, index) => !taken.has(index) && moneyValue(token.norm) !== null);
   const billCents = billAt < 0 ? null : toCents(moneyValue(tokens[billAt].norm));
-  const seats = headCount.total || matches.length + 1 + headCount.extras;
+  const unknownSeats = !headCount.extras && WITH_GROUP.test(tokens.map(({ norm }) => norm).join(' '));
+  const seats = headCount.total || (unknownSeats ? null : matches.length + 1 + headCount.extras);
   const unnamed = tokens.flatMap(({ norm }, index) => (PAID_WORDS.test(norm) ? [index] : []));
 
   return {
     apelido: whoPaid.friend.apelido,
     description: describe(tokens, new Set([...taken, ...verbIndexes(tokens), ...unnamed]), '') || null,
     others: matches.filter((match) => match !== whoPaid).map(({ friend }) => friend.apelido),
-    shareCents: billCents === null ? null : own?.explicitCents ?? Math.floor(billCents / seats),
+    shareCents: billCents === null ? null : own?.explicitCents ?? (seats ? Math.floor(billCents / seats) : null),
     totalCents: billCents,
   };
 }
@@ -522,6 +536,11 @@ function tooManyNames({ extras, total }, people, includePayer) {
 
   return `Você falou em ${total} pessoas, mas contei ${named}: ${names.slice(0, -1).join(', ')} e ${names.at(-1)}. Confira e envie de novo.${
     includePayer && total === named - 1 ? ' Se você não entrou na conta, escreva *sem mim* no fim.' : ''}`;
+}
+
+// A frase está na terceira pessoa ("o Carlos dividiu comigo") e não diz que quem fala pagou.
+function saysTheySplit(tokens) {
+  return tokens.some(({ norm }) => THEY_SPLIT.test(norm)) && !SPEAKER_PAID.test(tokens.map(({ norm }) => norm).join(' '));
 }
 
 // "Minha dívida" é um nome; "divida 150 com Carlos" é um pedido.
@@ -572,8 +591,10 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
   const splitIntent = hasSplitIntent(tokens);
   const chargeIntent = tokens.some((token) => CHARGE_VERB.test(token.norm));
   const oweIntent = tokens.some((token) => OWE_VERB.test(token.norm));
+  // "O Carlos dividiu comigo" nunca vira divisão: no máximo a resposta diz que quem pagou é quem registra.
+  const theirSplit = text !== null && !splitIntent && !chargeIntent && !oweIntent && saysTheySplit(tokens);
 
-  if (!splitIntent && !chargeIntent && !oweIntent) {
+  if (!splitIntent && !chargeIntent && !oweIntent && !theirSplit) {
     return null;
   }
 
@@ -607,7 +628,7 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
     };
   }
 
-  if (ambiguous.length) {
+  if (ambiguous.length && !theirSplit) {
     const { options, word } = ambiguous[0];
 
     return {
@@ -646,7 +667,7 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
   });
 
   // Pronome ("ele paga 30%") só é associado quando há um único amigo citado.
-  if (matches.length > 1 && tokens.some((token) => ['ele', 'ela'].includes(token.norm))) {
+  if (!theirSplit && matches.length > 1 && tokens.some((token) => ['ele', 'ela'].includes(token.norm))) {
     return {
       ambiguity: 'Não sei a quem "ele/ela" se refere. Reenvie usando o apelido. Exemplo: dividir 90 com Carlos e Ana, Ana paga 30',
     };
@@ -678,13 +699,17 @@ function parseSplitMessage(typed, { cards = [], friends = [], phoneOwners = {} }
 
   (own?.indexes || []).forEach((index) => usedIndexes.add(index));
 
-  const whoPaid = splitIntent
+  const whoPaid = splitIntent || theirSplit
     ? matches.find(({ friend }) => occurrences.get(friend.tag).some((range) => paidTheBill(tokens, range, usedIndexes)))
     : null;
 
   // Daqui não sai cobrança contra quem pagou a conta.
   if (whoPaid) {
     return { paidBy: billPaidBy(whoPaid, tokens, usedIndexes, { headCount, matches, own }) };
+  }
+
+  if (theirSplit) {
+    return null;
   }
 
   const mentionStarts = [...occurrences.values()].flat().map((range) => range.start);
