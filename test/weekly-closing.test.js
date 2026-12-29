@@ -122,7 +122,7 @@ test('o envio automático não toma o lugar de outra conversa nem mexe na sessã
 test('sem dados para o fechamento o envio automático segue com o relatório de sempre', async () => {
   const { service } = createHarness({ now: SUNDAY, seed: baseSeed() });
 
-  assert.match(await service.gerarFechamentoSemanal(session, 'relatório da semana', { phone: ana.phone }), /Seu resumo da semana/);
+  assert.match(await service.gerarFechamentoSemanal(session, 'relatório da semana', { phone: ana.phone }), /^📊 \*Resumo da semana\*\nNenhum gasto registrado nos últimos 7 dias\./);
 });
 
 test('com o banco conectado o fechamento considera o que ainda não foi lançado, sem lançar sozinho', async () => {

@@ -20,7 +20,7 @@ const { monthGoal } = require('./month-goal');
 const { createNotifier } = require('./notifier');
 const { createObligationService } = require('./obligation-service');
 const { questionOf } = require('./open-question');
-const { DEFAULT_PERSONALITY, PERSONALITIES, containsForbiddenWord, createPersonalityService, economicoComment, frame } = require('./personality-service');
+const { DEFAULT_PERSONALITY, PERSONALITIES, containsForbiddenWord, createPersonalityService, economicoComment } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
 const { createSplitService, splitIdOf } = require('./split-service');
 const { createUserDataStore, hasValidAccessSession, sessionTag } = require('./user-data');
@@ -126,7 +126,6 @@ function createAssistantService({
   const advisorService = createAdvisorService({
     afterIncome,
     now,
-    personalityService: features.personalities ? personalityService : null,
     remember,
     userData,
   });
@@ -139,7 +138,6 @@ function createAssistantService({
     dateUtils,
     logger,
     now,
-    personalityService: features.personalities ? personalityService : null,
     userData,
   });
 
@@ -184,8 +182,12 @@ function createAssistantService({
   async function conversationPreferences(session) {
     const style = features.personalities ? await personalityService.getPersonality(session) : DEFAULT_PERSONALITY;
 
+    const asked = getContext()?.voice;
+
     return [
-      ...(getContext()?.voice?.emoji === false ? ['Ela pediu respostas sem emojis.'] : []),
+      ...(asked?.asked === 'formal' ? ['Ela pediu um tratamento mais formal.'] : []),
+      ...(asked?.asked === 'leve' ? ['Ela pediu um tratamento mais descontraído.'] : []),
+      ...(asked?.emoji === false ? ['Ela pediu respostas sem emojis.'] : []),
       ...(style !== DEFAULT_PERSONALITY ? [`Ela escolheu este jeito de conversa: ${PERSONALITIES[style].descricao}. Sem insultar, humilhar ou julgar os gastos dela.`] : []),
     ];
   }
@@ -220,7 +222,7 @@ function createAssistantService({
     }),
   }) : null;
   const migrationService = createMigrationService({ db, firebaseOps, logger, now });
-  const weeklyComposer = createWeeklyReportComposer({ balanceService, features, personalityService, weeklyReportService });
+  const weeklyComposer = createWeeklyReportComposer({ balanceService, features, weeklyReportService });
 
   function stripSession(session) {
     const { phone: _phone, ...clean } = session || {};
@@ -601,12 +603,6 @@ function createAssistantService({
       : null;
   }
 
-  async function frameAlert(session, message) {
-    const personality = await personalityFor(session);
-
-    return personality ? frame(personality, 'alert', message) : message;
-  }
-
   // Comentário objetivo do Econômico após registrar um gasto.
   async function expenseComment(session) {
     const personality = await personalityFor(session);
@@ -643,7 +639,6 @@ function createAssistantService({
     composeWeeklyReport: (session, text) => weeklyComposer.compose(session, text),
     consentService,
     expenseComment,
-    frameAlert,
     // Convites de amizade feitos para este número antes de a conta existir.
     invitesWaiting: async (session) => (features.friends ? await friendService.claimWaitingInvites(session) : ''),
     memory,

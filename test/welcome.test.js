@@ -15,21 +15,17 @@ test('boas-vindas: a primeira mensagem pergunta se a pessoa quer criar a conta e
   assert.doesNotMatch(offer, /tag|código|123456/);
   assert.doesNotMatch(welcome.offer({ friends: false }), /amigos/);
   assert.match(welcome.offer({ hasRequest: true }), /Assim que ela existir, eu já cuido do que você me mandou\./);
-  // O tom acompanha quem escreve.
-  assert.match(welcome.offer({ tone: 'formal' }), /^Olá! Tudo bem\?[\s\S]*Responda \*sim\* para começarmos\.$/);
-  assert.match(welcome.offer({ tone: 'leve' }), /^E aí! Tudo certo\? 😄/);
+  // Quem ainda não tem conta recebe sempre o mesmo texto do servidor: não há variação por tom.
+  assert.equal(welcome.offer({ tone: 'formal' }), welcome.offer());
 });
 
 test('boas-vindas: depois do convite, o lembrete é curto e a explicação responde a quem pergunta', () => {
   assert.equal(welcome.nudge(), 'Para eu te ajudar, só falta criar a sua conta. Crio agora? Responda *sim* 🙂');
   assert.equal(welcome.nudge({ hasRequest: true }), 'Para eu cuidar disso, só falta criar a sua conta. Crio agora? Responda *sim* 🙂');
   assert.match(welcome.nudge({ greeting: true }), /^Oi! 😊 Para eu te ajudar/);
-  assert.match(welcome.nudge({ greeting: true, tone: 'formal' }), /^Olá! Para eu ajudar, falta só criar a sua conta\. Posso criar agora\?/);
-  assert.match(welcome.nudge({ greeting: true, tone: 'leve' }), /^E aí! 😄 Pra eu te ajudar/);
   // "Você é um robô?": a resposta vem antes do lembrete, e nunca diz que é uma pessoa.
   assert.equal(welcome.nudge({ who: true }),
     'Sou o SalvaMoney, seu assistente de finanças aqui no WhatsApp. 🤖 Sou um programa, não uma pessoa.\nPara eu te ajudar, só falta criar a sua conta. Crio agora? Responda *sim* 🙂');
-  assert.match(welcome.nudge({ tone: 'formal', who: true }), /^Sou o SalvaMoney, um assistente de finanças[^\n]*Sou um programa, não uma pessoa\.\nPara eu ajudar/);
 
   const about = welcome.about({ friends: true });
 
@@ -37,7 +33,6 @@ test('boas-vindas: depois do convite, o lembrete é curto e a explicação respo
   assert.match(about, /E dá para adicionar amigos que também têm conta, para dividir as contas com eles\./);
   assert.match(about, /Crio agora\? Responda \*sim\* 🙂$/);
   assert.doesNotMatch(welcome.about(), /amigos/);
-  assert.match(welcome.about({ tone: 'formal' }), /^Funciona assim:[\s\S]*Posso criar agora\? Responda \*sim\*\.$/);
   assert.doesNotMatch(welcome.about({ friends: true }), /tag|código|grátis|gratuito/i);
 });
 

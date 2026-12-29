@@ -612,14 +612,9 @@ function createBotService({
   async function appendAlertMessages(response, session) {
     try {
       const alertMessages = await alertService.verificarAlertas(session);
-      const framedAlerts = [];
 
-      for (const alertMessage of alertMessages) {
-        framedAlerts.push(await assistantService.frameAlert(session, alertMessage));
-      }
-
-      return framedAlerts.length
-        ? [response, ...framedAlerts].join('\n\n')
+      return alertMessages.length
+        ? [response, ...alertMessages].join('\n\n')
         : response;
     } catch (err) {
       console.error('Erro ao verificar alertas financeiros:', errorSummary(err));
@@ -987,7 +982,7 @@ function createBotService({
 
     return [
       welcome.created({
-        code: tag, friends: Boolean(features.friends), name: firstName(user.name || name), showCode: siteFollowsBot, tone: currentStyle().tone,
+        code: tag, friends: Boolean(features.friends), name: firstName(user.name || name), showCode: siteFollowsBot,
       }),
       invites,
       await atenderPrimeiroPedido(phone, sessao, options),
@@ -1019,7 +1014,7 @@ function createBotService({
       pendingEmail: null,
     });
 
-    return welcome.askName({ tone: currentStyle().tone });
+    return welcome.askName();
   }
 
   async function processarCadastro(phone, msg, sessao, options = {}) {
@@ -1036,7 +1031,6 @@ function createBotService({
       return null;
     }
 
-    const tone = currentStyle().tone;
 
     if (sessao.signupStep === SIGNUP_OFFER) {
       const { no, yes } = welcome.readOffer(msg);
@@ -1048,7 +1042,7 @@ function createBotService({
       if (no) {
         await clearSignupSession(phone, sessao);
 
-        return welcome.declined({ tone });
+        return welcome.declined();
       }
 
       // Outro assunto: a recepção responde e lembra da conta.
@@ -1065,7 +1059,7 @@ function createBotService({
       const name = welcome.readName(msg);
 
       if (!name) {
-        return welcome.readOffer(msg).yes ? welcome.askName({ tone }) : welcome.askNameAgain();
+        return welcome.readOffer(msg).yes ? welcome.askName() : welcome.askNameAgain();
       }
 
       return await createAccountAndSession(phone, sessao, name, options);
@@ -1119,7 +1113,7 @@ function createBotService({
       await accountService.saveAccessSession(phone, user);
 
       return welcome.created({
-        code: tagOf(user), friends: Boolean(features.friends), name: firstName(user.name || sessao.pendingName), showCode: siteFollowsBot, tone,
+        code: tagOf(user), friends: Boolean(features.friends), name: firstName(user.name || sessao.pendingName), showCode: siteFollowsBot,
       });
     }
 
@@ -1128,10 +1122,9 @@ function createBotService({
 
   // Quem escreve sem conta: apresenta o bot e convida a criar. Da segunda vez em diante, só lembra.
   async function recepcionar(phone, sessao, typed, { asked = false } = {}) {
-    const tone = currentStyle().tone;
 
     if (sessao?.saiu) {
-      return welcome.stillOut({ tone });
+      return welcome.stillOut();
     }
 
     // A conta existe, mas a entrada não ficou guardada: melhor pedir de novo do que criar outra.
@@ -1149,13 +1142,13 @@ function createBotService({
     });
 
     if (!alreadyOffered) {
-      return welcome.offer({ friends: Boolean(features.friends), hasRequest: Boolean(request), tone });
+      return welcome.offer({ friends: Boolean(features.friends), hasRequest: Boolean(request) });
     }
 
     // Quem pergunta o que o bot faz recebe a resposta, não só o lembrete da conta.
     return asked
-      ? welcome.about({ friends: Boolean(features.friends), tone })
-      : welcome.nudge({ greeting: isGreeting(typed), hasRequest: Boolean(request), tone, who: asksWhoIAm(typed) });
+      ? welcome.about({ friends: Boolean(features.friends) })
+      : welcome.nudge({ greeting: isGreeting(typed), hasRequest: Boolean(request), who: asksWhoIAm(typed) });
   }
 
   // Uma falha aqui não pode custar a resposta que a pessoa já tem.
@@ -1178,10 +1171,9 @@ function createBotService({
   // A resposta de sempre para o que ninguém entendeu: repete a pergunta em aberto, explica o que
   // faltou ou diz, em uma frase fixa, que não entendeu. É o que sobra quando a IA não está disponível.
   async function respostaPadrao(phone, sessaoComPhone, typed, { fix } = {}) {
-    const style = currentStyle();
 
     return await questions.repeat(phone, { onlyIfLast: true }) || await copilot.explainFix(sessaoComPhone, fix || typed) ||
-      await copilot.explainTopic(sessaoComPhone, typed) || smallTalkReply(typed, style, { name: await nomeDeQuemFala(sessaoComPhone) }) || unknown(style);
+      await copilot.explainTopic(sessaoComPhone, typed) || smallTalkReply(typed, { name: await nomeDeQuemFala(sessaoComPhone) }) || unknown();
   }
 
   // Quando a IA fez a última pergunta da conversa. Fica só na memória do processo: se o servidor
@@ -1268,7 +1260,7 @@ function createBotService({
     const context = {
       ...await assistantService.requestContext(sessaoAtual, options),
       // O tom acompanha o jeito de a pessoa escrever. O áudio transcrito chega por dentro, já contado.
-      voice: options.nested ? currentStyle() : await voice.observe(tagAtual, texto),
+      voice: options.nested ? currentStyle() : await voice.stateOf(tagAtual),
     };
     const run = () => runWithContext(context, async () => {
       // Com o agente ligado para esta pessoa, o motor de regras avisa quando não reconhece o pedido
@@ -1291,7 +1283,7 @@ function createBotService({
         : comAgente ? await dizerComNaturalidade(phone, texto, doMotor, { antes, mediaInfo }) : doMotor;
       const { acolhida, anotados, avisou, relido } = getContext();
       // A frase de acolhida vem antes dos números, quando a pessoa desabafou em vez de pedir.
-      const completa = acolhida && typeof interna === 'string' && interna && interna !== unknown(currentStyle()) ? `${acolhida}\n\n${interna}` : interna;
+      const completa = acolhida && typeof interna === 'string' && interna && interna !== unknown() ? `${acolhida}\n\n${interna}` : interna;
       // O jeito de falar pode ter mudado nesta mesma mensagem: "pode usar emoji" já responde com emoji.
       const resposta = voice.finish(completa, tagAtual ? await voice.stateOf(tagAtual) : context.voice);
 
@@ -1380,7 +1372,7 @@ function createBotService({
     // não têm resposta pronta: chegam ao fim do fluxo e a IA responde.
     const comAgente = Boolean(getContext()?.agent);
     // Um desabafo ("tô sem grana") vira o pedido que ajuda, com uma frase de acolhida na frente.
-    const talk = comAgente || asTyped || known || options.isPart || mediaInfo?.type ? null : moneyTalk(typed, { features, tone: currentStyle().tone });
+    const talk = comAgente || asTyped || known || options.isPart || mediaInfo?.type ? null : moneyTalk(typed, { features });
     const everyday = known || talk?.command || null;
 
     if (hasPendingDelete(sessao) && typed && !parseDeleteAnswer(typed, sessao.pendingDelete.candidates)) {
@@ -1393,11 +1385,10 @@ function createBotService({
     let msg = everyday && !openQuestion ? everyday : typed;
 
     const comConta = hasValidAccessSession(sessao);
-    const style = currentStyle();
 
     // Um "oi" de quem já tem conta recebe um "oi" de volta, não um menu. Com o agente, quem responde é a IA.
     if (comConta && isGreeting(typed) && !mediaInfo?.type) {
-      return options.agentFallback ? NOT_UNDERSTOOD : greeting(style, { name: await nomeDeQuemFala(sessao), text: typed });
+      return options.agentFallback ? NOT_UNDERSTOOD : greeting({ name: await nomeDeQuemFala(sessao), text: typed });
     }
 
     // "Quem é você?" e "o que você faz?" também são conversa: com o agente, a IA responde, e mostra o
@@ -1465,7 +1456,7 @@ function createBotService({
     // ── SEM CONTA: a recepção cuida de tudo daqui em diante ──
     if (!comConta) {
       // "Como funciona?" continua sendo uma pergunta, mesmo com o convite em aberto.
-      return thanksReply(typed, style) || await recepcionar(phone, sessao, typed, { asked: welcome.isMainHelp(everyday || msg) && !isGreeting(typed) });
+      return thanksReply(typed) || await recepcionar(phone, sessao, typed, { asked: welcome.isMainHelp(everyday || msg) && !isGreeting(typed) });
     }
 
     if (mediaInfo?.type === 'contact') {
@@ -1779,7 +1770,7 @@ function createBotService({
     }
 
     // "Cartão" ou "meu banco", sem dizer o que quer: mostra o que dá para pedir sobre o assunto.
-    const conversa = (comAgente ? null : thanksReply(typed, style)) || helpReply(`ajuda com ${typed}`, { hasAccount: true });
+    const conversa = (comAgente ? null : thanksReply(typed)) || helpReply(`ajuda com ${typed}`, { hasAccount: true });
 
     if (conversa) {
       return conversa;

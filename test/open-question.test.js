@@ -70,7 +70,7 @@ test('beleza aceita o que o bot acabou de propor', async () => {
   assert.equal(chat.userValue(ana, 'gastos/2026_11/a').cat, 'Saúde');
   // A pergunta agora é se vale para as próximas compras.
   assert.match(await chat.say(ana, 'beleza'), /Combinado ✅ As próximas compras em \*Farmácia\* vão para \*Saúde\*/);
-  assert.match(await chat.say(ana, 'beleza'), /^Combinado! 👍/);
+  assert.equal(await chat.say(ana, 'beleza'), 'Combinado. Quando quiser, é só escrever.');
 });
 
 test('resposta que não serve repete a pergunta, e cancelar encerra', async () => {

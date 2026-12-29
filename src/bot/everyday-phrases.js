@@ -445,15 +445,15 @@ const MOOD_WHEN = '(?: (?:hoje|agora|demais|ultimamente|(?:n?ess|n?est)a semana|
 const GOOD_MOOD = new RegExp(`^${MOOD_VERB} ${MOOD_MUCH}(?:feliz|animad[oa]|content[ea]|bem|otim[oa]|de boa|tranquil[oa]|empolgad[oa]|orgulhos[oa]|aliviad[oa])${MOOD_WHEN}$`);
 const BAD_MOOD = new RegExp(`^${MOOD_VERB} ${MOOD_MUCH}(?:triste|cansad[oa]|mal|chatead[oa]|estressad[oa]|ansios[oa]|preocupad[oa]|desanimad[oa]|para baixo|exaust[oa]|frustrad[oa]|sem animo)${MOOD_WHEN}$`);
 
-// Não pede nada, então não precisa de conta nem de IA. O tom acompanha o da pessoa.
-function thanksReply(text, style) {
+// Não pede nada, então não precisa de conta nem de IA.
+function thanksReply(text) {
   const command = normalizedCommand(text);
 
   if (THANKS.test(command)) {
-    return voice.thanks(style);
+    return voice.thanks();
   }
 
-  return LAUGH.test(command) ? voice.laugh(style) : null;
+  return LAUGH.test(command) ? voice.laugh() : null;
 }
 
 // "Você é um robô?", "qual é o seu nome?"
@@ -462,7 +462,7 @@ function asksWhoIAm(text) {
 }
 
 // Última tentativa antes do "não entendi". Um "sim" pode ser resposta à IA, então ela vem antes.
-function smallTalkReply(text, style, { name = '' } = {}) {
+function smallTalkReply(text, { name = '' } = {}) {
   const command = normalizedCommand(text);
 
   if (LEAVE.test(command)) {
@@ -472,20 +472,20 @@ function smallTalkReply(text, style, { name = '' } = {}) {
   const plain = plainWords(text);
 
   if (asksWhoIAm(text)) {
-    return voice.whoAmI(style);
+    return voice.whoAmI();
   }
 
   if (GOOD_MOOD.test(plain) || BAD_MOOD.test(plain)) {
-    return voice.mood(style, { good: GOOD_MOOD.test(plain) });
+    return voice.mood({ good: GOOD_MOOD.test(plain) });
   }
 
   // Um "tudo bem" seco é um ok. Com "também", "estou" ou "e você?", a pessoa está respondendo ao cumprimento.
   if (IM_FINE.test(plain) && !FINE.test(command)) {
-    return voice.mood(style, { back: ASKS_BACK.test(plain), good: true });
+    return voice.mood({ back: ASKS_BACK.test(plain), good: true });
   }
 
   if (FINE.test(command)) {
-    return voice.fine(style);
+    return voice.fine();
   }
 
   const { no, sure } = readAnswer(text);
@@ -494,7 +494,7 @@ function smallTalkReply(text, style, { name = '' } = {}) {
     return 'Não tenho nenhuma pergunta em aberto agora. Perguntas antigas perdem a validade depois de um tempo. Pode mandar o pedido de novo.';
   }
 
-  return CASUAL_HELLO.test(String(text || '').trim()) ? voice.greeting(style, { name, text }) : null;
+  return CASUAL_HELLO.test(String(text || '').trim()) ? voice.greeting({ name, text }) : null;
 }
 
 module.exports = { asksWhoIAm, everydayCommand, isGreeting, plainWords, smallTalkReply, thanksReply, withoutCourtesy };

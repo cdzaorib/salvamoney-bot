@@ -1,7 +1,6 @@
 'use strict';
 
 const { formatCents, formatMoney, formatPercent } = require('./finance-utils');
-const { frame } = require('./personality-service');
 const { sessionTag } = require('./user-data');
 
 // Uma prioridade e no máximo três ações práticas, calculadas localmente.
@@ -46,7 +45,6 @@ function priorityAndActions(data, balances) {
 function createWeeklyReportComposer({
   balanceService,
   features = {},
-  personalityService,
   weeklyReportService,
 }) {
   async function compose(session, text = 'relatório da semana') {
@@ -61,11 +59,8 @@ function createWeeklyReportComposer({
     }
 
     const tag = sessionTag(session);
-    const personality = features.personalities && personalityService
-      ? await personalityService.getPersonality(tag)
-      : 'equilibrado';
     const balances = features.splits && balanceService ? await balanceService.computeBalances(tag) : null;
-    const lines = [];
+    const lines = ['📊 *Resumo da semana*'];
 
     if (!data.quantidadeRegistros) {
       lines.push('Nenhum gasto registrado nos últimos 7 dias.');
@@ -88,7 +83,7 @@ function createWeeklyReportComposer({
 
     lines.push('', `🎯 Prioridade: ${priority}`, 'Ações:', ...actions.map((action, index) => `${index + 1}. ${action}`));
 
-    return frame(personality, 'report', lines.join('\n'), { closing: true });
+    return lines.join('\n');
   }
 
   return {

@@ -34,8 +34,8 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 **Do jeito de cada um**
 
 - Conta ligada ao número de WhatsApp: sem senha, sem código, e com um convite para criar a conta logo na primeira mensagem
-- Tom de conversa que acompanha o jeito de a pessoa escrever, do mais solto ao mais formal, com ou sem emoji
-- Desabafos como "tô sem grana" ou "quero me organizar" recebem uma resposta acolhedora, já com os números da própria pessoa
+- Com a IA ligada, é ela que escreve as respostas, acompanhando o jeito de a pessoa escrever e o que foi dito antes; não há frases prontas por tom. Os números vêm sempre do servidor
+- Sem a IA, o bot responde com textos curtos e iguais para todo mundo; desabafos como "tô sem grana" já vêm com os números da própria pessoa
 - Frases livres, ajuda por assunto e explicação de termos, como CDB e reserva de emergência
 - Assistente com IA (Qwen, modelo aberto, na Groq), com consentimento individual, e seis personalidades de conversa
 - Painel no navegador, com link pessoal enviado pelo WhatsApp
@@ -93,7 +93,7 @@ No painel da Evolution API:
 | Mensagem | O que faz |
 |---|---|
 | `oi` · `criar conta` · `entrar` · `sair da conta` | A conta é o próprio número de WhatsApp: sem senha nem código. Quem ainda não tem recebe a pergunta "quer criar a sua?" |
-| `como você fala comigo?` · `fala mais formal` · `sem emoji` | O bot acompanha o jeito de a pessoa escrever, e ela pode fixar o tom |
+| `como você fala comigo?` · `fala mais formal` · `sem emoji` | Preferências de conversa: valem para as respostas escritas pela IA (o `sem emoji` vale para tudo) |
 | `tô sem grana` · `tô preocupado com as contas` · `quero me organizar` · `tenho medo de investir` | Acolhe e mostra o que ajuda: quanto ainda dá para gastar, o retrato da semana, o plano financeiro ou por onde começar a investir |
 | `recebo 3000 todo dia 5` | Guarda a renda e diz quanto é bom, muito bom e excelente guardar |
 | `gastei 50 almoço` · `35 uber` · `mercado 120,50` | Registra o gasto na categoria certa |
@@ -181,12 +181,12 @@ O contexto da conversa fica **só em memória**: últimas 6 mensagens ou ~24 h. 
 
 ## 🎭 Personalidades
 
-`Equilibrado` (padrão), `Econômico`, `Estrategista`, `Motivador`, `Professor` e `Sincerão`. A personalidade muda só tom e apresentação — nunca cálculos, permissões, segurança ou política de investimento. Vale também para alertas e relatório semanal. O Econômico só comenta um gasto quando há orçamento, meta ou prioridade definida, sempre com o impacto em números.
+`Equilibrado` (padrão), `Econômico`, `Estrategista`, `Motivador`, `Professor` e `Sincerão`. A personalidade é uma preferência que segue para a IA, e é a IA que escreve: não existem aberturas, encerramentos nem frases prontas por personalidade. Ela nunca muda cálculos, permissões, segurança ou política de investimento, e os avisos e relatórios automáticos são iguais para todo mundo. O Econômico só comenta um gasto quando há orçamento, meta ou prioridade definida, sempre com o impacto em números.
 
 | Mensagem | O que faz |
 |---|---|
 | `personalidades` | Lista as seis |
-| `testar personalidade sincerão` | Mostra um exemplo |
+| `testar personalidade sincerão` | Explica como ela é |
 | `mudar personalidade para professor` · `quero o modo econômico` | Troca |
 | `minha personalidade` | Mostra a atual |
 

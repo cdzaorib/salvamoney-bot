@@ -7,7 +7,6 @@ const { MONEY_TEXT, formatMoney, fromCents, normalizedCommand, parsePositiveMone
 const { buildPlan, debtLabel, incomeInfo, missingForPlan, planMessage, reserveMonths } = require('./financial-planner');
 const { DETAIL_SLOT } = require('./missing-piece');
 const { isShortAnswer } = require('./open-question');
-const { frame } = require('./personality-service');
 const { sessionTag } = require('./user-data');
 
 const MONEY = new RegExp(MONEY_TEXT, 'i');
@@ -468,7 +467,6 @@ function debtPath({ saldo, tipo }) {
 function createAdvisorService({
   afterIncome = async () => '',
   now = () => new Date(),
-  personalityService,
   remember = async () => {},
   userData,
 }) {
@@ -569,9 +567,7 @@ function createAdvisorService({
       };
     }
 
-    const personality = personalityService ? await personalityService.getPersonality(tag) : 'equilibrado';
-
-    return frame(personality, 'advice', planMessage(buildPlan(profile, { now: now() })), { closing: true });
+    return planMessage(buildPlan(profile, { now: now() }));
   }
 
   async function answer(session, pending, text, { justAsked = false } = {}) {

@@ -5,134 +5,52 @@ const { sessionTag } = require('./user-data');
 
 const DEFAULT_PERSONALITY = 'equilibrado';
 
-// A personalidade muda apenas tom, vocabulário e apresentação. Cálculos, permissões,
-// segurança e política de investimento são idênticos para todas.
+// A personalidade é uma preferência da pessoa sobre o jeito da conversa. Ela segue para a IA como
+// informação (`prompt` e `descricao`), e é a IA que escreve: não há aberturas, encerramentos nem
+// frases prontas por personalidade. Cálculos, permissões, segurança e política de investimento são
+// idênticos para todas, e os textos automáticos do servidor são iguais para todo mundo.
 const PERSONALITIES = {
   equilibrado: {
     aliases: ['equilibrado', 'equilibrada', 'neutro', 'padrao', 'normal'],
     descricao: 'amigável e neutro',
     emoji: '🙂',
-    exemplo: 'Registrei seu gasto. Se quiser, te mostro como está o mês.',
-    fechamento: {
-      advice: 'Qualquer dúvida, é só chamar.',
-      report: 'Boa semana!',
-    },
     nome: 'Equilibrado',
     prompt: 'Tom amigável, neutro e claro. Frases curtas.',
-    abertura: {
-      advice: 'Vamos lá:',
-      alert: 'Aviso rápido:',
-      confirmation: 'Pronto ✅',
-      preview: 'Confere comigo antes de salvar:',
-      reminder: 'Lembrete amigável:',
-      report: 'Seu resumo da semana:',
-      research: 'Encontrei isto para você comparar:',
-    },
   },
   economico: {
     aliases: ['economico', 'economica', 'econ', 'poupador', 'mao de vaca'],
     descricao: 'firme quando um gasto prejudica orçamento ou meta',
     emoji: '🧮',
-    exemplo: 'Esse gasto leva seu orçamento a 92%. Restam R$ 160,00 até o fim do mês.',
-    fechamento: {
-      advice: 'Cada real bem direcionado aproxima sua meta.',
-      report: 'Foco no orçamento nesta semana.',
-    },
     nome: 'Econômico',
     prompt: 'Tom firme e objetivo sobre impacto no orçamento e nas metas definidas pelo usuário. Nunca julgue moralmente o gasto; explique o impacto em números já calculados.',
-    abertura: {
-      advice: 'Vamos direto ao impacto no seu dinheiro:',
-      alert: 'Atenção ao orçamento:',
-      confirmation: 'Registrado ✅',
-      preview: 'Antes de gravar, confira os números:',
-      reminder: 'Lembrete de pendência:',
-      report: 'Balanço da semana, com foco no orçamento:',
-      research: 'Opções para comparar com calma:',
-    },
   },
   estrategista: {
     aliases: ['estrategista', 'estrategico', 'estrategica', 'analitico', 'analitica'],
     descricao: 'analítico, elegante e objetivo',
     emoji: '♟️',
-    exemplo: 'Cenário: 62% do orçamento usado com 40% do mês decorrido. Próximo passo: ajustar a categoria líder.',
-    fechamento: {
-      advice: 'Execute um passo por vez e reavalie.',
-      report: 'Próxima revisão: domingo.',
-    },
     nome: 'Estrategista',
     prompt: 'Tom analítico, elegante e objetivo. Estruture em cenário, prioridade e próximo passo.',
-    abertura: {
-      advice: 'Leitura do cenário:',
-      alert: 'Sinal de atenção:',
-      confirmation: 'Operação registrada ✅',
-      preview: 'Resumo da operação para validação:',
-      reminder: 'Pendência em aberto:',
-      report: 'Leitura estratégica da semana:',
-      research: 'Comparativo objetivo:',
-    },
   },
   motivador: {
     aliases: ['motivador', 'motivadora', 'animado', 'animada', 'coach'],
     descricao: 'celebra progresso e incentiva constância',
     emoji: '🚀',
-    exemplo: 'Mais um registro feito! Constância é o que transforma o mês. 💪',
-    fechamento: {
-      advice: 'Um passo de cada vez — você está no caminho!',
-      report: 'Cada registro conta. Bora pra mais uma semana! 💪',
-    },
     nome: 'Motivador',
     prompt: 'Tom encorajador: celebre progresso real e incentive constância, sem exageros nem promessas.',
-    abertura: {
-      advice: 'Bora organizar isso juntos:',
-      alert: 'Ei, vale um olhar aqui:',
-      confirmation: 'Mandou bem ✅',
-      preview: 'Quase lá! Confere antes de salvar:',
-      reminder: 'Passando pra lembrar:',
-      report: 'Sua semana em números — bora ver o progresso:',
-      research: 'Achei opções para você avaliar:',
-    },
   },
   professor: {
     aliases: ['professor', 'professora', 'didatico', 'didatica', 'explicativo'],
     descricao: 'explica conceitos de forma didática',
     emoji: '📚',
-    exemplo: 'Registrado. Dica: gasto fixo se repete todo mês; variável muda conforme o uso.',
-    fechamento: {
-      advice: 'Se quiser, explico qualquer termo com mais calma.',
-      report: 'Conceito da semana: orçamento é um plano, não uma punição.',
-    },
     nome: 'Professor',
     prompt: 'Tom didático: explique conceitos em linguagem simples, com um exemplo curto quando útil.',
-    abertura: {
-      advice: 'Vamos entender por partes:',
-      alert: 'Vale entender este aviso:',
-      confirmation: 'Registrado ✅',
-      preview: 'Veja como ficou a conta antes de salvar:',
-      reminder: 'Lembrete (e um lembrete de como funciona):',
-      report: 'Aula rápida sobre a sua semana:',
-      research: 'Vamos comparar entendendo cada item:',
-    },
   },
   sincerao: {
     aliases: ['sincerao', 'sincero', 'sincera', 'sincerona', 'direto', 'direta'],
     descricao: 'direto e bem-humorado, sem insultar ou humilhar',
     emoji: '😎',
-    exemplo: 'Papo reto: anotado. O mês ainda tem jogo, mas o delivery está artilheiro.',
-    fechamento: {
-      advice: 'Sem mistério: um ajuste por vez.',
-      report: 'Resumo sincero entregue. Semana que vem tem revanche. 😄',
-    },
     nome: 'Sincerão',
     prompt: 'Tom direto e bem-humorado, sem ironia ofensiva, sem insultos, sem humilhar e sem julgamento moral.',
-    abertura: {
-      advice: 'Papo reto:',
-      alert: 'Sem rodeios:',
-      confirmation: 'Anotado ✅',
-      preview: 'Confere aí antes de eu gravar:',
-      reminder: 'Toc toc, lembrete:',
-      report: 'Sua semana, sem filtro (mas com carinho):',
-      research: 'Sem enrolação, as opções:',
-    },
   },
 };
 
@@ -238,32 +156,12 @@ function listMessage(currentId) {
       `${index + 1}. ${item.emoji} ${item.nome} — ${item.descricao}${id === currentId ? ' (atual)' : ''}`),
     '',
     'Para trocar: _mudar personalidade para professor_',
-    'Para ver um exemplo: _testar personalidade sincerão_',
+    'Para saber mais sobre uma delas: _testar personalidade sincerão_',
   ].join('\n');
 }
 
 function personalityOf(id) {
   return PERSONALITIES[id] || PERSONALITIES[DEFAULT_PERSONALITY];
-}
-
-// Envolve um corpo já calculado com abertura/fechamento do tom escolhido.
-// O corpo (valores, datas, instruções) nunca é alterado.
-function frame(id, kind, body, { closing = false } = {}) {
-  const personality = personalityOf(id);
-  const opening = personality.abertura[kind];
-  const lines = [];
-
-  if (opening) {
-    lines.push(opening);
-  }
-
-  lines.push(body);
-
-  if (closing && personality.fechamento[kind]) {
-    lines.push('', personality.fechamento[kind]);
-  }
-
-  return lines.join('\n');
 }
 
 function promptStyle(id) {
@@ -365,8 +263,8 @@ function createPersonalityService({
 
     if (command.action === 'test') {
       return [
-        `Exemplo ${personality.emoji} ${personality.nome}:`,
-        `"${personality.exemplo}"`,
+        `${personality.emoji} ${personality.nome}: ${personality.descricao}.`,
+        'Não tenho frase pronta para mostrar: quem escreve é a IA, seguindo o jeito que você escolher.',
         '',
         `Para usar: _mudar personalidade para ${personality.nome.toLowerCase()}_`,
       ].join('\n');
@@ -380,8 +278,7 @@ function createPersonalityService({
 
     return [
       `Personalidade trocada para ${personality.emoji} ${personality.nome} ✅`,
-      `"${personality.exemplo}"`,
-      'Vale também para alertas e relatórios automáticos. Os cálculos continuam os mesmos.',
+      'Vale para as respostas escritas pela IA. Avisos, relatórios e cálculos automáticos continuam iguais para todo mundo.',
     ].join('\n');
   }
 
@@ -398,7 +295,6 @@ module.exports = {
   containsForbiddenWord,
   createPersonalityService,
   economicoComment,
-  frame,
   parsePersonalityCommand,
   promptStyle,
   resolvePersonality,

@@ -55,8 +55,6 @@ function firstRequest(text) {
   return typed.length >= 4 && typed.length <= MAX_FIRST_REQUEST && /\d/.test(typed) ? typed : null;
 }
 
-const byTone = (tone, phrases) => phrases[tone] || phrases.neutro;
-
 function perks({ friends }) {
   return [
     '• anotar gastos só de me contar: _gastei 30 no mercado_',
@@ -66,98 +64,53 @@ function perks({ friends }) {
   ];
 }
 
+// Quem ainda não tem conta não aceitou nada sobre IA: estas mensagens são sempre as do servidor, iguais para todo mundo.
 // Primeira mensagem de quem nunca falou com o bot.
-function offer({ friends = false, hasRequest = false, tone = 'neutro' } = {}) {
-  const hello = byTone(tone, {
-    formal: 'Olá! Tudo bem? Eu sou o SalvaMoney, seu assistente de finanças aqui no WhatsApp.',
-    leve: 'E aí! Tudo certo? 😄 Eu sou o SalvaMoney, seu assistente de finanças aqui no WhatsApp.',
-    neutro: 'Oi! Tudo bem? 😊 Eu sou o SalvaMoney, seu assistente de finanças aqui no WhatsApp.',
-  });
-  const ask = byTone(tone, {
-    formal: 'Parece que você ainda não tem conta. Quer criar a sua? Leva poucos segundos e não tem senha: ela fica ligada a este número.',
-    leve: 'Parece que você ainda não tem conta por aqui. Quer criar a sua? É rapidinho e não tem senha: ela fica ligada a este número.',
-    neutro: 'Parece que você ainda não tem conta por aqui. Quer criar a sua? Leva uns segundos e não tem senha: ela fica ligada a este número.',
-  });
+function offer({ friends = false, hasRequest = false } = {}) {
+  const ask = 'Parece que você ainda não tem conta por aqui. Quer criar a sua? Leva uns segundos e não tem senha: ela fica ligada a este número.';
 
   return [
-    hello,
+    'Oi! Tudo bem? 😊 Eu sou o SalvaMoney, seu assistente de finanças aqui no WhatsApp.',
     '',
     hasRequest ? `${ask}\nAssim que ela existir, eu já cuido do que você me mandou.` : ask,
     '',
     'Com a conta você pode:',
     ...perks({ friends }),
     '',
-    byTone(tone, {
-      formal: 'Responda *sim* para começarmos.',
-      leve: 'Responde *sim* que a gente já começa. 🙂',
-      neutro: 'Responda *sim* que a gente já começa. 🙂',
-    }),
+    'Responda *sim* que a gente já começa. 🙂',
   ].join('\n');
 }
 
 // Da segunda mensagem em diante, sem repetir a apresentação inteira.
-function nudge({ greeting = false, hasRequest = false, tone = 'neutro', who = false } = {}) {
-  const hello = greeting ? byTone(tone, { formal: 'Olá! ', leve: 'E aí! 😄 ', neutro: 'Oi! 😊 ' }) : '';
+function nudge({ greeting = false, hasRequest = false, who = false } = {}) {
   // "Você é um robô?": a resposta vem antes do lembrete da conta.
-  const intro = who ? `${byTone(tone, {
-    formal: 'Sou o SalvaMoney, um assistente de finanças que funciona aqui no WhatsApp. Sou um programa, não uma pessoa.',
-    leve: 'Sou o SalvaMoney, teu assistente de finanças aqui no WhatsApp. 🤖 Sou um programa, não uma pessoa.',
-    neutro: 'Sou o SalvaMoney, seu assistente de finanças aqui no WhatsApp. 🤖 Sou um programa, não uma pessoa.',
-  })}\n` : '';
+  const intro = who ? 'Sou o SalvaMoney, seu assistente de finanças aqui no WhatsApp. 🤖 Sou um programa, não uma pessoa.\n' : '';
 
-  return intro + hello + byTone(tone, {
-    formal: `${hasRequest ? 'Para eu cuidar disso' : 'Para eu ajudar'}, falta só criar a sua conta. Posso criar agora? Responda *sim*.`,
-    leve: `${hasRequest ? 'Pra eu cuidar disso' : 'Pra eu te ajudar'}, só falta criar sua conta. Crio agora? Responde *sim* 🙂`,
-    neutro: `${hasRequest ? 'Para eu cuidar disso' : 'Para eu te ajudar'}, só falta criar a sua conta. Crio agora? Responda *sim* 🙂`,
-  });
+  return `${intro}${greeting ? 'Oi! 😊 ' : ''}${hasRequest ? 'Para eu cuidar disso' : 'Para eu te ajudar'}, só falta criar a sua conta. Crio agora? Responda *sim* 🙂`;
 }
 
 // "Como funciona?", de quem já recebeu o convite: explica em poucas linhas e convida de novo.
-function about({ friends = false, tone = 'neutro' } = {}) {
+function about({ friends = false } = {}) {
   return [
-    byTone(tone, {
-      formal: 'Funciona assim: você me conta o que gastou, com as suas palavras, e eu anoto.',
-      leve: 'É simples: você me conta o que gastou, do seu jeito, e eu anoto. 😉',
-      neutro: 'É simples: você me conta o que gastou, do seu jeito, e eu anoto. 😉',
-    }),
+    'É simples: você me conta o que gastou, do seu jeito, e eu anoto. 😉',
     'Sabendo quanto você ganha, eu mostro quanto ainda dá para gastar até o próximo salário e ajudo a guardar e a investir.',
     ...(friends ? ['E dá para adicionar amigos que também têm conta, para dividir as contas com eles.'] : []),
     '',
-    byTone(tone, {
-      formal: 'Para começar, falta só criar a sua conta, que fica ligada a este número. Posso criar agora? Responda *sim*.',
-      leve: 'Pra começar, só falta criar sua conta, que fica ligada a este número. Crio agora? Responde *sim* 🙂',
-      neutro: 'Para começar, só falta criar a sua conta, que fica ligada a este número. Crio agora? Responda *sim* 🙂',
-    }),
+    'Para começar, só falta criar a sua conta, que fica ligada a este número. Crio agora? Responda *sim* 🙂',
   ].join('\n');
 }
 
-function askName({ tone = 'neutro' } = {}) {
-  return byTone(tone, {
-    formal: 'Ótimo. Como posso chamar você?',
-    leve: 'Boa! 🙌 Como eu te chamo?',
-    neutro: 'Boa! 🙌 Como posso te chamar?',
-  });
-}
+const askName = () => 'Boa! 🙌 Como posso te chamar?';
 
 function askNameAgain() {
   return 'Não peguei o seu nome. 😅 Me diga só como posso te chamar, por exemplo: *Cris*\nPara deixar para depois: *cancelar*';
 }
 
-function declined({ tone = 'neutro' } = {}) {
-  return byTone(tone, {
-    formal: 'Sem problema. Quando quiser, é só enviar *criar conta*.',
-    leve: 'De boa! 😉 Quando quiser, é só mandar *criar conta*.',
-    neutro: 'Sem problema! 😉 Quando quiser, é só mandar *criar conta*.',
-  });
-}
+const declined = () => 'Sem problema! 😉 Quando quiser, é só mandar *criar conta*.';
 
-function created({ code = '', friends = false, name, showCode = false, tone = 'neutro' }) {
+function created({ code = '', friends = false, name, showCode = false }) {
   return [
-    byTone(tone, {
-      formal: `Pronto, ${name}. Sua conta está criada e ligada a este WhatsApp.`,
-      leve: `Prontinho, ${name}! 🎉 Sua conta tá criada e ligada a este WhatsApp.`,
-      neutro: `Prontinho, ${name}! 🎉 Sua conta está criada e ligada a este WhatsApp.`,
-    }),
+    `Prontinho, ${name}! 🎉 Sua conta está criada e ligada a este WhatsApp.`,
     'Não tem senha nem código para decorar: é só me chamar por aqui.',
     ...(showCode && code ? [`Para entrar no site, use o código *${code}*.`] : []),
     '',
@@ -187,13 +140,7 @@ function loggedOut() {
   ].join('\n');
 }
 
-function stillOut({ tone = 'neutro' } = {}) {
-  return byTone(tone, {
-    formal: 'Você saiu da sua conta. Para voltar, envie *entrar*.',
-    leve: 'Você saiu da sua conta. Pra voltar é só mandar *entrar* 🙂',
-    neutro: 'Você saiu da sua conta. Para voltar, é só mandar *entrar* 🙂',
-  });
-}
+const stillOut = () => 'Você saiu da sua conta. Para voltar, é só mandar *entrar* 🙂';
 
 function otherNumber() {
   return [

@@ -5,7 +5,6 @@ const { vetResults } = require('../research/source-policy');
 const { researchNotice } = require('./consent-service');
 const { formatDateBr, formatMoney, normalizedCommand } = require('./finance-utils');
 const { buildPlan } = require('./financial-planner');
-const { frame } = require('./personality-service');
 const { sessionTag } = require('./user-data');
 
 const RESEARCH_FIELDS = ['idade', 'perfilRisco', 'objetivo', 'prazo', 'liquidez', 'reservaAtual', 'dividas'];
@@ -159,7 +158,6 @@ function createInvestmentResearchService({
   dateUtils,
   logger = console,
   now = () => new Date(),
-  personalityService,
   userData,
 }) {
   const features = config?.features || {};
@@ -257,7 +255,6 @@ function createInvestmentResearchService({
 
     const plan = buildPlan(profile, { now: now() });
     const options = selectOptions(profile, plan);
-    const personality = personalityService ? await personalityService.getPersonality(tag) : 'equilibrado';
     const header = [];
 
     if (plan.dividasCaras.length) {
@@ -324,7 +321,7 @@ function createInvestmentResearchService({
       urls,
     }).catch(() => logger.warn?.('[research] não foi possível salvar metadados da pesquisa.'));
 
-    return frame(personality, 'research', lines.join('\n'));
+    return lines.join('\n');
   }
 
   async function process(session, text) {

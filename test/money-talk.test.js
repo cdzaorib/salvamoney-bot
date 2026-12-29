@@ -26,11 +26,13 @@ test('desabafo: sem dinheiro, preocupação e vontade de se organizar viram o pe
   }
 });
 
-test('desabafo: o tom da acolhida acompanha quem escreve', () => {
-  assert.equal(moneyTalk('to sem grana', ON).lead, 'Poxa, sei como é. 😕 Vamos olhar juntos quanto ainda dá para usar:');
-  assert.equal(moneyTalk('to sem grana', { ...ON, tone: 'leve' }).lead, 'Putz, sei como é. 😕 Bora ver junto quanto ainda dá pra usar:');
-  assert.equal(moneyTalk('Estou sem dinheiro.', { ...ON, tone: 'formal' }).lead, 'Entendo, é uma fase difícil. Vamos ver quanto ainda está disponível:');
-  assert.match(moneyTalk('tenho medo de investir', { tone: 'formal' }).reply, /^É natural ter esse receio/);
+test('desabafo: sem a IA, a acolhida do servidor é uma só, escreva a pessoa com gíria ou com formalidade', () => {
+  const lead = 'Poxa, sei como é. 😕 Vamos olhar juntos quanto ainda dá para usar:';
+
+  assert.equal(moneyTalk('to sem grana', ON).lead, lead);
+  assert.equal(moneyTalk('Estou sem dinheiro.', ON).lead, lead);
+  assert.equal(moneyTalk('to sem grana', { ...ON, tone: 'leve' }).lead, lead, 'não existe mais variação por tom');
+  assert.match(moneyTalk('tenho medo de investir').reply, /^É normal ter esse receio/);
 });
 
 test('desabafo: medo de investir recebe uma explicação, sem prometer ganho e com o aviso de informação geral', () => {
@@ -55,7 +57,7 @@ test('desabafo: quem perdeu o emprego recebe os passos para atravessar o períod
     assert.match(reply, /_recebo 1500 todo dia 5_/);
   }
 
-  assert.match(moneyTalk('Fui demitido.', { tone: 'formal' }).reply, /^Sinto muito, é um momento difícil\. Vamos por partes:/);
+  assert.equal(moneyTalk('Fui demitido.').reply, moneyTalk('fui demitido', ON).reply);
 });
 
 test('desabafo: sem o plano financeiro ligado, organizar vira três passos na própria resposta', () => {
@@ -131,15 +133,15 @@ test('conversa: "tudo bem?" é um cumprimento; sem a interrogação continua sen
     assert.equal(isGreeting(text), false, text);
   }
 
-  assert.match(smallTalkReply('tudo bem'), /^Combinado! 👍/);
+  assert.equal(smallTalkReply('tudo bem'), 'Combinado. Quando quiser, é só escrever.');
 
   const chat = chatWith();
 
-  assert.match(await chat.say('tudo bem?'), /^Oi(?:, \p{L}+)?! 👋 Tudo ótimo por aqui, e com você\?\n/u);
+  assert.match(await chat.say('tudo bem?'), /^Oi(?:, \p{L}+)?! 👋 Tudo certo por aqui\.\n/u);
   // A resposta ao cumprimento é conversa, e não um pedido de resumo do mês.
-  assert.equal(await chat.say('to bem'), 'Que bom! 😊 Fico feliz por você. Precisando de mim, é só chamar.');
-  assert.equal(await chat.say('bem, e você?'), 'Por aqui tudo ótimo também! 😊 Precisando de mim, é só chamar.');
-  assert.equal(await chat.say('tudo ótimo também'), 'Que bom! 😊 Fico feliz por você. Precisando de mim, é só chamar.');
+  assert.equal(await chat.say('to bem'), 'Que bom! Precisando de mim, é só chamar.');
+  assert.equal(await chat.say('bem, e você?'), 'Tudo certo por aqui também. Precisando de mim, é só chamar.');
+  assert.equal(await chat.say('tudo ótimo também'), 'Que bom! Precisando de mim, é só chamar.');
 });
 
 test('conversa: perguntado, o bot diz que é um programa e não uma pessoa', () => {
@@ -151,15 +153,14 @@ test('conversa: perguntado, o bot diz que é um programa e não uma pessoa', () 
     assert.match(reply, /\*quanto posso gastar\?\*$/);
   }
 
-  assert.match(smallTalkReply('Você é um robô?', { tone: 'formal' }), /^Sou o SalvaMoney, um assistente de finanças[^\n]*Sou um programa, não uma pessoa\./);
   ['é um carro', 'você é legal', 'qual o nome do banco?', 'tem alguém devendo?'].forEach((text) => assert.equal(smallTalkReply(text), null, text));
 });
 
 test('conversa: como a pessoa está recebe uma frase de gente, e o que é pedido continua sendo pedido', () => {
-  assert.equal(smallTalkReply('to feliz hoje'), 'Que bom! 😊 Fico feliz por você. Precisando de mim, é só chamar.');
-  assert.equal(smallTalkReply('tô muito animada', { tone: 'leve' }), 'Aí sim! 😄 Fico feliz por você. Precisando de mim, é só chamar.');
-  assert.match(smallTalkReply('to muito cansado'), /^Poxa, sinto muito\. 😕 Se tiver a ver com dinheiro, me conte que a gente olha junto\. Um bom começo: \*quanto posso gastar\?\*$/);
-  assert.match(smallTalkReply('Estou triste.', { tone: 'formal' }), /^Sinto muito\. Se tiver relação com dinheiro/);
+  assert.equal(smallTalkReply('to feliz hoje'), 'Que bom! Precisando de mim, é só chamar.');
+  assert.equal(smallTalkReply('tô muito animada'), 'Que bom! Precisando de mim, é só chamar.');
+  assert.equal(smallTalkReply('to muito cansado'), 'Sinto muito. Se tiver a ver com dinheiro, me conte que a gente olha junto. Um bom começo: *quanto posso gastar?*');
+  assert.equal(smallTalkReply('Estou triste.'), smallTalkReply('to muito cansado'));
   ['to cansado de pagar juros', 'to feliz com 500 reais', 'estou no mercado'].forEach((text) => assert.equal(smallTalkReply(text), null, text));
 
   Object.entries({

@@ -119,7 +119,7 @@ test('cumprimento e "por favor" não atrapalham o pedido', () => {
     'eai mano blz?': 'eai mano blz?',
     kkk: 'kkk',
   }).forEach(([text, rest]) => assert.equal(withoutCourtesy(text), rest, text));
-  assert.match(smallTalkReply('eai mano blz?', { tone: 'leve' }, { name: 'Ana' }), /^E aí, Ana! 👋 Tudo certo por aqui, e contigo\?/);
+  assert.match(smallTalkReply('eai mano blz?', { name: 'Ana' }), /^Oi, Ana! 👋 Tudo certo por aqui\./);
   assert.match(thanksReply('muito obrigada!'), /Por nada/);
   assert.equal(thanksReply('gastei 30 no top'), null);
   assert.match(smallTalkReply('e aí, beleza?'), /Oi!/);
