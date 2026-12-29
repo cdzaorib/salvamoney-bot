@@ -230,6 +230,8 @@ Prioridade de interpretação: **1)** valor devido explícito, **2)** percentual
 | `dividir 150 entre eu, Carlos e Ana` | Divide entre os três |
 | `dividir 80 com Carlos sem mim` | Quem pagou não entra na conta e recebe tudo de volta |
 | `dividir 100 com 11 98888-7777` | O WhatsApp de um amigo vale como o apelido |
+| `paguei 100 do almoço e o Carlos dividiu comigo` | Quem fala pagou: é a mesma divisão de `dividi 100 do almoço com Carlos` |
+| `comprei 2 pizzas por 80 e dividi com Carlos` · `2 ingressos por 150 cada` | O número antes da coisa é a quantidade: divide R$ 80 (com `cada`, R$ 300) |
 | `dividi 100 com Carlos, ele que pagou` · `o Carlos dividiu o almoço comigo` | Nada é gravado: quem pagou é quem registra, e a resposta mostra a mensagem pronta para ele enviar |
 | `cobrar 80 do Carlos pelo almoço` | Cobrança direta, sem gasto para quem cobra |
 
@@ -270,11 +272,17 @@ Ligada a cartão, a cobrança aparece na hora como **aguardando fechamento**; no
 | `recebi do Carlos` · `Carlos me pagou 50` | credor | Recebimento espontâneo, com confirmação |
 | `não recebi cobrança 2` | credor | Volta ao estado anterior |
 | `aceitar cobrança 2` · `recusar cobrança 2 motivo ...` | devedor | Responde |
+| `aceitar 2` · `recusar 2` · `aceitar cobrança` (quando só uma espera resposta) | devedor | Formas curtas do mesmo pedido |
 | `contestar cobrança 2 valor 50 motivo ...` | devedor | Sugestão; nada muda sozinho |
 | `aprovar sugestão 2` · `manter cobrança 2` · `cancelar cobrança 2` | credor | Reenvia/mantém/cancela (com confirmação) |
+| `cancelar cobrança Carlos` · `apagar cobrança do almoço` | credor | Acha a cobrança pelo nome; com mais de uma, mostra as opções |
 | `cobrar novamente Carlos` | credor | 1 lembrete por cobrança a cada 24 h |
 | `silenciar lembretes` · `reativar lembretes` | devedor | Controla lembretes |
 | `balanço` | ambos | Gasto líquido, a receber, a pagar, aguardando confirmação, parciais e compartilhados |
+
+O número de uma cobrança é a posição dela na lista. O número citado em um aviso continua valendo para aquela cobrança por 7 dias, mesmo que a lista ande; ao ver a lista de novo, valem os números dela.
+
+Quando a cobrança de uma conta dividida deixa de valer — o amigo recusa, quem cobrou cancela ou aprova um valor menor —, o que não vai mais ser recebido volta para o gasto de quem pagou a conta, e a resposta avisa. Cada pagamento parcial confirmado vira um gasto pago de quem deve; o que falta continua pendente, e cancelar depois não apaga o que já foi pago. No *quanto posso gastar?*, o reembolso confirmado depois do saldo informado volta para o que sobra.
 
 Pagamentos parciais preservam valor original, total pago e saldo. Lembretes automáticos (flag `FEATURE_PROACTIVE_MESSAGES`) saem no fechamento estimado e no vencimento, entre 9h e 21h, e param após o pagamento confirmado; depois do vencimento, só lembretes manuais. Reembolsos e partes de amigos não inflam o gasto pessoal líquido.
 
