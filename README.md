@@ -280,6 +280,8 @@ Ligada a cartão, a cobrança aparece na hora como **aguardando fechamento**; no
 | `silenciar lembretes` · `reativar lembretes` | devedor | Controla lembretes |
 | `balanço` | ambos | Gasto líquido, a receber, a pagar, aguardando confirmação, parciais e compartilhados |
 
+Quem recebe um aviso pode responder do jeito que fala: `aceito`, `recuso`, `não aceito`, `paguei`, `chegou`, `recebi sim`, `não chegou`, `o Carlos pagou`, `contesto, era 50`. A resposta só é usada quando existe uma única cobrança esperando por ela (ou quando o aviso das últimas 48 horas aponta para uma) e não há outra pergunta em aberto; com mais de uma, o bot mostra as opções. `cobrar o Carlos de novo` e `lembrar Carlos` mandam o lembrete quando o Carlos tem cobrança aberta.
+
 O número de uma cobrança é a posição dela na lista. O número citado em um aviso continua valendo para aquela cobrança por 7 dias, mesmo que a lista ande; ao ver a lista de novo, valem os números dela.
 
 Quando a cobrança de uma conta dividida deixa de valer — o amigo recusa, quem cobrou cancela ou aprova um valor menor —, o que não vai mais ser recebido volta para o gasto de quem pagou a conta, e a resposta avisa. Cada pagamento parcial confirmado vira um gasto pago de quem deve; o que falta continua pendente, e cancelar depois não apaga o que já foi pago. No *quanto posso gastar?*, o reembolso confirmado depois do saldo informado volta para o que sobra.
