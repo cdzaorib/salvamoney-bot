@@ -2,22 +2,58 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <title>Seu painel · SalvaMoney</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b100e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="SalvaMoney">
+  <title>SalvaMoney · Sua vida financeira</title>
+  <link rel="manifest" href="/painel/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/painel/icon-192.png">
+  <link rel="icon" href="/painel/icon-192.png" type="image/png">
   <link rel="preload" href="/painel/gabarito.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/painel/painel.css">
+  <script src="/painel/painel-math.js" defer></script>
   <script src="/painel/painel.js" defer></script>
 </head>
 <body>
-  <header class="topo">
-    <p class="marca">SalvaMoney</p>
-    <button type="button" class="discreto" id="sair" hidden>Sair</button>
-  </header>
-  <main id="conteudo">
-    <p class="recado" role="status">Buscando seus números…</p>
-    <noscript><p class="recado">Ative o JavaScript do navegador para abrir o painel.</p></noscript>
-  </main>
+  <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
+  <aside class="sidebar" id="sidebar" aria-label="Navegação principal">
+    <div class="brand" aria-label="SalvaMoney">
+      <span class="brand-mark" aria-hidden="true">S</span>
+      <span>Salva<span class="brand-accent">Money</span></span>
+    </div>
+    <nav class="navigation" id="navigation" hidden aria-label="Seções">
+      <button type="button" data-view="overview" aria-current="page"><span class="nav-icon" aria-hidden="true">◫</span>Visão geral</button>
+      <button type="button" data-view="spending"><span class="nav-icon" aria-hidden="true">↕</span>Gastos</button>
+      <button type="button" data-view="commitments"><span class="nav-icon" aria-hidden="true">▤</span>Compromissos</button>
+      <button type="button" data-view="goals"><span class="nav-icon" aria-hidden="true">◎</span>Metas</button>
+      <button type="button" data-view="chat" id="chat-nav" hidden><span class="nav-icon" aria-hidden="true">◌</span>Assistente</button>
+      <button type="button" data-view="agents"><span class="nav-icon" aria-hidden="true">✳</span>Agentes</button>
+      <button type="button" data-view="review"><span class="nav-icon" aria-hidden="true">✓</span>Revisar <span class="nav-count" id="review-count" hidden></span></button>
+    </nav>
+    <div class="sidebar-bottom" id="sidebar-bottom" hidden>
+      <div class="channel-status"><span class="status-dot"></span>Conectado à sua conta</div>
+      <p class="menor">Os mesmos dados do seu WhatsApp.</p>
+      <button class="logout" type="button" id="sair" hidden>Sair do painel</button>
+    </div>
+  </aside>
+  <div class="workspace">
+    <header class="topo">
+      <div>
+        <p class="topo-label" id="page-label">Meu espaço financeiro</p>
+        <p class="marca" id="user-label"></p>
+      </div>
+      <div class="topo-actions" id="topo-actions" hidden>
+        <span class="sync-info" id="sync-info" aria-live="polite"></span>
+        <button type="button" id="refresh" class="outline-button">↻ <span>Atualizar</span></button>
+      </div>
+    </header>
+    <main id="conteudo" tabindex="-1">
+      <div class="recado" role="status"><span class="loading-dot"></span><p>Buscando seus números…</p></div>
+      <noscript><p class="recado">Ative o JavaScript do navegador para abrir o painel.</p></noscript>
+    </main>
+  </div>
   <div class="toast" id="toast" role="status" hidden></div>
 </body>
 </html>

@@ -104,7 +104,21 @@ function createPanelService({
       loadSituation(tag),
       subscriptions.list(tag),
     ]);
-    const spent = summarizeExpenses(splitExpensesByPaymentStatus(expenses.filter(({ date }) => String(date).startsWith(today.slice(0, 7)))).paidExpenses);
+    const monthExpenses = splitExpensesByPaymentStatus(expenses.filter(({ date }) => String(date).startsWith(today.slice(0, 7))));
+    const spent = summarizeExpenses(monthExpenses.paidExpenses);
+    // The panel may display its own user's records, but never exposes ids, tags,
+    // bank reference fields or internal paths. Keep pending separate.
+    const transactionView = (expense, status) => ({
+      data: String(expense.date),
+      nome: String(expense.desc || 'Gasto').slice(0, 160),
+      categoria: String(expense.cat || 'Outros').slice(0, 60),
+      cents: toCents(expense.value),
+      status,
+    });
+    const transactions = [
+      ...monthExpenses.paidExpenses.map((expense) => transactionView(expense, 'pago')),
+      ...monthExpenses.pendingCommitments.map((expense) => transactionView(expense, 'pendente')),
+    ].sort((a, b) => b.data.localeCompare(a.data));
 
     return {
       assinaturas: recurring.map(({ cents, day, grupo, label, mudou, varia }) => ({
@@ -123,6 +137,7 @@ function createPanelService({
       },
       nome: firstName(session.name) || '',
       parcelas: installmentsView(expenses, today),
+      transacoes: { itens: transactions.slice(0, 500), total: transactions.length },
       revisar: issues.map(reviewView),
       semCategoria: places.map(({ cents, expenses: list, key, label }) => ({ cents, chave: key, compras: list.length, nome: label })),
     };
