@@ -435,6 +435,7 @@ function followUpHints(allocated, plan, features) {
 
 function createSalaryPlanService({
   advisorService,
+  bankLatestSalary = null,
   bankSummary = null,
   dateUtils,
   features = {},
@@ -498,10 +499,15 @@ function createSalaryPlanService({
     const today = dateUtils.todayIso(now());
 
     if (type === 'salario') {
-      // O mesmo salário avisado de novo em poucos dias não é contado duas vezes.
-      const limit = dateUtils.todayIso(new Date(now().getTime() - SALARY_DUPLICATE_DAYS * 24 * 60 * 60 * 1000));
-      const duplicate = (await monthIncomes(tag)).some((entry) =>
-        entry.tipo === 'salario' && toCents(entry.valor) === toCents(amount) && String(entry.data) >= limit && String(entry.data) < today);
+      // O mesmo salário avisado de novo em poucos dias (ou já importado do banco) não é contado duas vezes.
+      const limitDate = new Date(now().getTime() - SALARY_DUPLICATE_DAYS * 24 * 60 * 60 * 1000);
+      const limit = dateUtils.todayIso(limitDate);
+      const previousMonth = dateUtils.monthKey(limitDate) !== dateUtils.monthKey(now())
+        ? Object.values((await userData.readChild(tag, `entradas/${dateUtils.monthKey(limitDate)}`)) || {})
+        : [];
+      const duplicate = [...(await monthIncomes(tag)), ...previousMonth].some((entry) =>
+        entry && toCents(entry.valor) === toCents(amount) && String(entry.data) >= limit &&
+        (entry.origem === 'banco' || (entry.tipo === 'salario' && String(entry.data) < today)));
 
       if (duplicate) {
         return;
@@ -624,6 +630,10 @@ function createSalaryPlanService({
 
     lines.push('');
 
+    if (context.doBanco) {
+      lines.push(`🏦 Usei o salário que caiu na sua conta em ${String(context.doBanco).split('-').reverse().slice(0, 2).join('/')}: ${money(amount)}.`);
+    }
+
     if (context.rendaSalva) {
       lines.push(`ℹ️ Guardei ${money(amount)} como sua renda mensal. Para corrigir: _recebo 3000 todo dia 5_`);
     } else if (amount && registered && Math.abs(amount - registered) / registered > 0.2) {
@@ -702,6 +712,7 @@ function createSalaryPlanService({
           campo: missing,
           contexto: {
             modo: mode,
+            doBanco: context.doBanco || null,
             perguntas: (context.perguntas || 0) + 1,
             recebido: context.recebido === true,
             rendaSalva: context.rendaSalva === true,
@@ -725,13 +736,25 @@ function createSalaryPlanService({
     const registered = incomeInfo(profile).conservadora;
     const context = { modo: 'salary', recebido: received === true, valor: amount || null };
 
+    // Sem valor na mensagem: usa o salário que caiu no banco conectado, se houver.
+    if (!amount && typeof bankLatestSalary === 'function') {
+      const fromBank = await bankLatestSalary(tag).catch(() => null);
+
+      if (fromBank?.valor > 0) {
+        amount = fromBank.valor;
+        context.doBanco = fromBank.data;
+        context.recebido = true;
+        context.valor = amount;
+      }
+    }
+
     // Salário informado pela primeira vez vira a renda do cadastro.
     if (amount && !registered) {
       await advisorService.saveFields(tag, { rendaMensal: amount, tipoRenda: profile.tipoRenda || 'fixa' });
       context.rendaSalva = true;
     }
 
-    if (received && (amount || registered)) {
+    if (received && !context.doBanco && (amount || registered)) {
       await recordIncome(tag, { amount: amount || registered, label: 'salário', type: 'salario' });
     }
 

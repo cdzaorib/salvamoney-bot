@@ -11,7 +11,8 @@ function pathParts(path) {
 // optimisticTransactions simula a concorrência otimista do Firebase: o handler
 // roda, o commit espera o próximo ciclo e, se outro escritor mudou o nó nesse
 // intervalo, o handler roda de novo com o valor atual.
-function createFakeFirebase(seed = {}, { optimisticTransactions = false } = {}) {
+// removeNullOnUpdate reproduz o Firebase real, em que gravar null apaga o nó.
+function createFakeFirebase(seed = {}, { optimisticTransactions = false, removeNullOnUpdate = false } = {}) {
   const data = clone(seed) || {};
   const pushes = [];
   const removals = [];
@@ -120,6 +121,11 @@ function createFakeFirebase(seed = {}, { optimisticTransactions = false } = {}) 
       updates.push({ path, value: clone(value) });
 
       Object.entries(value || {}).forEach(([key, fieldValue]) => {
+        if (removeNullOnUpdate && fieldValue === null) {
+          removeValue(`${path}/${key}`);
+          return;
+        }
+
         setValue(`${path}/${key}`, fieldValue);
       });
     },

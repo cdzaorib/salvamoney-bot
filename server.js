@@ -8,12 +8,15 @@ const { createCircuitBreaker } = require('./src/ai/circuit-breaker');
 const { createCostTracker } = require('./src/ai/cost-tracker');
 const { createDeepseekClient } = require('./src/ai/deepseek-client');
 const { createMeteredGroq } = require('./src/ai/metered-groq');
+const { captureRawBody, registerBankRoutes } = require('./src/bank-routes');
 const { createBotService } = require('./src/bot-service');
+const { createBankSyncScheduler } = require('./src/bot/bank-sync-scheduler');
 const { createProactiveScheduler } = require('./src/bot/proactive-scheduler');
 const { createWeeklyReportScheduler } = require('./src/bot/weekly-report-scheduler');
 const { config, validateEnv } = require('./src/config');
 const { createFirebaseDb, getFirebaseOps } = require('./src/firebase-db');
 const { createMessageDedupe } = require('./src/message-dedupe');
+const { createPluggyClient } = require('./src/pluggy/pluggy-client');
 const { createGroqClient } = require('./src/providers/groq');
 const { createSendMessage } = require('./src/providers/whatsapp');
 const { createBraveClient } = require('./src/research/brave-client');
@@ -25,7 +28,8 @@ const { createWebhookParser } = require('./src/webhook-parser');
 validateEnv();
 
 const app = express();
-app.use(express.json({ limit: config.jsonLimit }));
+// O corpo bruto do webhook do Pluggy é guardado para conferir a assinatura.
+app.use(express.json({ limit: config.jsonLimit, verify: captureRawBody }));
 
 const db = createFirebaseDb(config.firebase);
 const firebaseOps = getFirebaseOps();
@@ -55,6 +59,7 @@ const aiGateway = config.features.conversationalAi
   })
   : null;
 const braveClient = config.features.investmentResearch ? createBraveClient({ config }) : null;
+const pluggyClient = config.features.bankSync ? createPluggyClient({ config }) : null;
 const botService = createBotService({
   aiGateway,
   braveClient,
@@ -64,6 +69,7 @@ const botService = createBotService({
   db,
   groq,
   notificationSender: sendMessage,
+  pluggyClient,
   safeLog,
   sessionStore,
 });
@@ -90,6 +96,12 @@ const proactiveScheduler = createProactiveScheduler({
   timeZone: config.timeZone,
 });
 
+const bankSyncScheduler = createBankSyncScheduler({
+  bankService: botService.bankService,
+  enabled: config.features.bankSync,
+  intervalMs: Math.min(config.pluggy.syncIntervalMs, 15 * 60 * 1000),
+});
+
 registerRoutes({
   app,
   botService,
@@ -100,12 +112,14 @@ registerRoutes({
   sessionStore,
   webhookParser,
 });
+registerBankRoutes({ app, bankService: botService.bankService, config });
 
 // ─── GRACEFUL SHUTDOWN ────────────────────────────────────
 function shutdown() {
   console.log('🛑 Encerrando...');
   weeklyReportScheduler.stop();
   proactiveScheduler.stop();
+  bankSyncScheduler.stop();
   process.exit(0);
 }
 
@@ -128,6 +142,7 @@ app.listen(config.port, () => {
 
   weeklyReportScheduler.start();
   proactiveScheduler.start();
+  bankSyncScheduler.start();
   console.log(
     config.weeklyReportSchedulerEnabled
       ? '✅ Relatório semanal automático ativado para contas opt-in'

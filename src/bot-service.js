@@ -296,6 +296,7 @@ function createBotService({
   logger = console,
   notificationSender,
   now = () => new Date(),
+  pluggyClient = null,
   safeLog,
   sessionStore,
   userService: providedUserService,
@@ -472,6 +473,7 @@ function createBotService({
     logger,
     notificationSender,
     now,
+    pluggyClient,
     registrarGasto: registrarGastoComAlertas,
     saveSession,
     summaryHandler: (session) => monthlySummaryService.processarResumoMensal(session, 'resumo do mês'),
@@ -529,6 +531,17 @@ function createBotService({
     }
   }
 
+  // Gasto digitado que já tinha vindo do banco: junta os dois antes de calcular alertas.
+  async function appendBankMatch(response, session) {
+    try {
+      const comment = await assistantService.bankService?.reconcileComment(session);
+
+      return comment ? `${response}\n\n${comment}` : response;
+    } catch (_) {
+      return response;
+    }
+  }
+
   async function appendPersonalityComment(response, session) {
     try {
       const comment = await assistantService.expenseComment(session);
@@ -564,7 +577,7 @@ function createBotService({
       const response = await registrarGasto(session, expense, source);
 
       return shouldCheckAlerts(response)
-        ? await appendPersonalityComment(await appendAlertMessages(response, session), session)
+        ? await appendPersonalityComment(await appendAlertMessages(await appendBankMatch(response, session), session), session)
         : response;
     });
   }
@@ -574,7 +587,7 @@ function createBotService({
       const response = await registrarParcelamento(session, installment);
 
       return shouldCheckAlerts(response)
-        ? await appendAlertMessages(response, session)
+        ? await appendAlertMessages(await appendBankMatch(response, session), session)
         : response;
     });
   }
@@ -1298,6 +1311,7 @@ Ou *ajuda* para ver os comandos.`;
   return {
     MESES,
     apagarGastoPorId,
+    bankService: assistantService.bankService,
     dateParts,
     gerarRelatorioSemanal,
     getGastosMesComIds,

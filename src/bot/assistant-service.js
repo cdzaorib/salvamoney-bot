@@ -5,6 +5,8 @@ const { createMigrationService } = require('../services/migration-service');
 const { splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const { createAdvisorService } = require('./advisor-service');
 const { createBalanceReportService } = require('./balance-report-service');
+const { createBankService } = require('./bank-service');
+const { createBankSyncService } = require('./bank-sync-service');
 const { createCardService } = require('./card-service');
 const { createConsentService } = require('./consent-service');
 const { createConversationService } = require('./conversation-service');
@@ -42,6 +44,7 @@ function createAssistantService({
   logger = console,
   notificationSender,
   now = () => new Date(),
+  pluggyClient = null,
   registrarGasto,
   saveSession,
   summaryHandler,
@@ -67,7 +70,33 @@ function createAssistantService({
 
   const consentService = createConsentService({ config, conversationContext, now, userData });
   const personalityService = createPersonalityService({ now, userData });
-  const privacyDataService = createPrivacyDataService({ conversationContext, db, firebaseOps, now, saveSession, userData });
+  // Conexão bancária (Pluggy). Sem credenciais, os comandos respondem que não está disponível.
+  const bankService = features.bankSync
+    ? createBankService({
+      config,
+      dateUtils,
+      db,
+      features,
+      firebaseOps,
+      logger,
+      notify,
+      now,
+      pluggyClient,
+      syncService: createBankSyncService({
+        config,
+        dateUtils,
+        db,
+        firebaseOps,
+        getCustomCategories: (tag) => expenseService?.getCategoriasPersonalizadas?.({ group: 'SALVAMONEY', user: tag }) || [],
+        logger,
+        now,
+        pluggyClient,
+        userData,
+      }),
+      userData,
+    })
+    : null;
+  const privacyDataService = createPrivacyDataService({ bankService, conversationContext, db, firebaseOps, now, saveSession, userData });
   const friendService = createFriendService({ db, firebaseOps, notify, now, userData });
   const obligationService = createObligationService({ dateUtils, db, firebaseOps, friendService, notify, now, userData });
   const cardService = createCardService({
@@ -126,6 +155,8 @@ function createAssistantService({
   const educationService = createEducationService({ dateUtils, features, now, userData });
   const salaryPlanService = createSalaryPlanService({
     advisorService,
+    bankLatestSalary: bankService ? (tag) => bankService.latestSalary(tag) : null,
+    bankSummary: bankService ? (tag) => bankService.summaryFor(tag) : null,
     dateUtils,
     features,
     now,
@@ -301,6 +332,8 @@ function createAssistantService({
       message = await once(session, `pending:${pending.id}`, pending.tipo, () => obligationService.executePending(session, pending));
     } else if (pending.tipo === 'ai_expense') {
       message = await once(session, `pending:${pending.id}`, 'gasto_ia', () => registrarGasto(session, pending.expense, 'ia'));
+    } else if (['bank_connect', 'bank_disconnect'].includes(pending.tipo) && bankService) {
+      message = await bankService.executePending(session, pending);
     }
 
     await clearPending(phone, session);
@@ -380,6 +413,7 @@ function createAssistantService({
       () => (features.personalities ? personalityService.process(session, text) : null),
       () => (features.friends ? friendService.process(session, text) : null),
       () => (features.cards ? cardService.process(session, text) : null),
+      () => (bankService ? bankService.process(session, text) : null),
       () => (features.insights ? insightsService.process(session, text) : null),
       // Antes de educação e pesquisa: "como investir meu salário" pede o plano pessoal.
       () => (features.salaryPlan ? salaryPlanService.process(session, text) : null),
@@ -523,6 +557,7 @@ function createAssistantService({
 
   return {
     anyEnabled,
+    bankService,
     composeWeeklyReport: (session, text) => weeklyComposer.compose(session, text),
     consentService,
     expenseComment,

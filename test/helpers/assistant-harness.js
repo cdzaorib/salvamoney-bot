@@ -5,6 +5,7 @@ const { createFakeFirebase } = require('./fake-firebase');
 
 const ALL_FEATURES = {
   advisor: true,
+  bankSync: true,
   cards: true,
   conversationalAi: false,
   education: true,
@@ -68,13 +69,15 @@ function createHarness({
   configOverrides = {},
   costTracker = null,
   features = ALL_FEATURES,
+  firebaseOptions = {},
   firebaseOpsOverrides = {},
   groq = {},
   logger = { error() {}, info() {}, warn() {} },
   now = new Date('2026-09-25T15:00:00.000Z'),
+  pluggyClient = null,
   seed = friendsSeed(),
 } = {}) {
-  const firebase = createFakeFirebase(seed);
+  const firebase = createFakeFirebase(seed, firebaseOptions);
   const sessions = Object.fromEntries(Object.values(USERS).map((user) => [user.phone, sessionFor(user)]));
   const sent = [];
   const clock = { now };
@@ -100,6 +103,7 @@ function createHarness({
       return true;
     },
     now: () => clock.now,
+    pluggyClient,
     safeLog: { logMediaUrl: (value) => value, logText: (value) => value, maskPhone: (value) => value },
     sessionStore: {
       getSession: async (phone) => sessions[phone] || null,

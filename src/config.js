@@ -150,6 +150,11 @@ const config = {
     linkTtlMinutes: envNumber('BANK_LINK_TTL_MINUTES', 20),
     syncIntervalMs: envNumber('BANK_SYNC_INTERVAL_MS', 6 * 60 * 60 * 1000),
     importExpenses: process.env.BANK_IMPORT_EXPENSES !== 'false',
+    // Até quantos dias para trás a primeira importação pode ir.
+    initialDays: envNumber('BANK_INITIAL_SYNC_DAYS', 90),
+    // Por padrão só entra conexão criada com o token da própria pessoa. Ligar apenas se a
+    // Pluggy não devolver o clientUserId no item (a checagem de dono deixa de existir).
+    allowItemsWithoutUser: process.env.PLUGGY_ALLOW_ITEMS_WITHOUT_USER === 'true',
   },
   schedulers: {
     proactiveIntervalMs: envNumber('PROACTIVE_SCHEDULER_INTERVAL_MS', 15 * 60 * 1000),

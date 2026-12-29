@@ -58,6 +58,7 @@ function deletionPhrase(tag) {
 }
 
 function createPrivacyDataService({
+  bankService = null,
   conversationContext,
   db,
   firebaseOps,
@@ -79,19 +80,22 @@ function createPrivacyDataService({
   function viewMessage({ account, record }) {
     const perfil = record.perfilFinanceiro || {};
     const privacidade = record.privacidade || {};
+    const bankLine = bankService?.privacyLine(record) || '';
 
     return [
       '📂 Dados guardados no SalvaMoney:',
       `Conta: nome, e-mail${account?.email ? '' : ' (vazio)'}, tag e WhatsApp`,
       `Gastos: ${countExpenses(record.gastos)} · Fixos: ${countEntries(record.fixos)} · Parcelamentos incluídos nos gastos`,
+      `Entradas de dinheiro: ${countExpenses(record.entradas)}`,
       `Cobranças enviadas: ${countEntries(record.cobrancasEnviadas)} · recebidas: ${countEntries(record.cobrancasRecebidas)}`,
       `Divisões: ${countEntries(record.divisoes)} · Amigos: ${countEntries(record.amigos)} · Cartões: ${countEntries(record.cartoes)}`,
       `Metas: ${countEntries(record.metasEconomia)} · Alertas: ${countEntries(record.alertas)} · Pesquisas: ${countEntries(record.pesquisas)}`,
+      ...(bankLine ? [bankLine] : []),
       `Perfil financeiro: ${Object.keys(perfil).length ? 'preenchido' : 'vazio'} · Preferências: ${Object.keys(record.preferencias || {}).join(', ') || 'padrão'}`,
       `IA externa: ${privacidade.ia?.estado || 'não perguntado'} · Pesquisa externa: ${privacidade.pesquisaExterna?.ativo ? 'ativa' : 'desativada'}`,
       '',
       'Conversas com a IA ficam só em memória por até 24h e não são gravadas.',
-      'Comandos: exportar meus dados · apagar meus dados · desativar IA',
+      `Comandos: exportar meus dados · apagar meus dados · desativar IA${bankLine ? ' · desconectar banco' : ''}`,
     ].join('\n');
   }
 
@@ -144,7 +148,7 @@ function createPrivacyDataService({
     });
 
     return [
-      '⚠️ Isso apaga de forma definitiva sua conta, gastos, fixos, metas, alertas, cartões, amigos, divisões, preferências e o vínculo deste WhatsApp.',
+      '⚠️ Isso apaga de forma definitiva sua conta, gastos, entradas, fixos, metas, alertas, cartões, amigos, divisões, preferências, conexões bancárias e o vínculo deste WhatsApp.',
       'Cópias de cobranças que estão com outras pessoas continuam com elas.',
       '',
       'Para confirmar, envie exatamente:',
@@ -195,6 +199,11 @@ function createPrivacyDataService({
       multipath[`${userPath(friendTag)}/amigos/${tag}/contaExcluida`] = true;
       multipath[`${userPath(friendTag)}/amigos/${tag}/atualizadoEm`] = timestamp;
     });
+
+    // Conexões bancárias: encerra no Pluggy e apaga os índices fora do registro do usuário.
+    if (bankService) {
+      Object.assign(multipath, await bankService.deletionPaths(tag, data.record));
+    }
 
     await update(ref(db), multipath);
     await saveSession(phone, null);

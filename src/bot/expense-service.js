@@ -611,7 +611,10 @@ Se foi errado: _apagar último_`;
     const isLatest = /ultimo|último|desfazer|cancelar|errado|duplicado|repetido|ja tinha|já tinha/.test(message);
 
     if (isLatest && !informedValue) {
-      const latest = items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+      // "Último" é o último que a pessoa registrou; lançamento importado do banco só entra se não houver outro.
+      const typed = items.filter((item) => item.origem !== 'banco');
+      const latest = (typed.length ? typed : items)
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
 
       await apagarGastoPorId(session, latest.id);
 
