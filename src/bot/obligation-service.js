@@ -1,8 +1,8 @@
 'use strict';
 
 const { detectarCategoria } = require('./categories');
-const { computeCycle, isoFrom, parseIso } = require('./card-cycle');
-const { chargeTitle, createChargeNumbers } = require('./charge-list');
+const { addMonthsIso, computeCycle, isoFrom, parseIso } = require('./card-cycle');
+const { chargeTitle, createChargeNumbers, shareByWeight, shareOut } = require('./charge-list');
 const {
   ESTADOS,
   FINAL_STATES,
@@ -315,47 +315,168 @@ function createObligationService({
     };
   }
 
-  // Mantém o gasto vinculado do devedor (mesma convenção das cobranças antigas).
-  async function linkedExpenseUpdate(multipath, charge, estado, { value } = {}) {
-    const timestamp = now().toISOString();
-    const monthKey = charge.pendenteGastoMes || monthKeyForIso(linkedDate(charge));
-    const expenseId = charge.pendenteGastoId || chargeExpenseId(charge.id);
-    const path = `${userPath(charge.tagDestino)}/gastos/${monthKey}/${expenseId}`;
-    const snap = await get(ref(db, path));
-    const existing = snap.exists() ? snap.val() : null;
+  // O gasto de quem deve acompanha a cobrança (mesma convenção das cobranças antigas). O que falta pagar fica
+  // pendente e cada pagamento confirmado vira um gasto pago: o resumo mostra as duas coisas, e cancelar ou
+  // recusar o resto não apaga o que a pessoa já pagou.
+  async function linkedExpenseUpdate(multipath, before, after, estado, timestamp, paymentId) {
+    const monthKey = before.pendenteGastoMes || monthKeyForIso(linkedDate(before));
+    const expenseId = before.pendenteGastoId || chargeExpenseId(before.id);
+    const monthPath = `${userPath(before.tagDestino)}/gastos/${monthKey}`;
+    const path = `${monthPath}/${expenseId}`;
+    const month = (await get(ref(db, monthPath))).val() || {};
+    const existing = month[expenseId] || null;
     const legacy = legacyStatusFor(estado);
+    const settled = estado === ESTADOS.PAGA;
+    // O que já foi pago e já tem o seu gasto pago (os pagamentos parciais de antes).
+    const recorded = Object.entries(month)
+      .filter(([id, item]) => id !== expenseId && item?.origem === 'cobranca' && item.cobrancaId === before.id && item.cancelado !== true)
+      .reduce((total, [, item]) => total + toCents(item.value), 0);
+    // Ao quitar, o próprio gasto pendente vira o último pagamento: não nasce outro gasto.
+    const mainCents = settled ? Math.max(valorCobradoCents(after) - recorded, 0) : saldoCents(after);
+    const unrecorded = settled ? 0 : valorPagoCents(after) - recorded;
 
-    if (existing && existing.cobrancaId && existing.cobrancaId !== charge.id) {
+    if (existing && existing.cobrancaId && existing.cobrancaId !== before.id) {
       throw new Error('gasto vinculado pertence a outra cobrança');
     }
 
     if (!existing) {
-      multipath[path] = newLinkedExpense({ ...charge, ...(value !== undefined ? { valorCobrado: value } : {}) }, estado, timestamp);
+      multipath[path] = {
+        ...newLinkedExpense(after, estado, timestamp),
+        ...(settled ? { paidAt: timestamp } : {}),
+        value: fromCents(mainCents),
+      };
     } else {
       multipath[`${path}/cobrancaStatus`] = legacy;
       multipath[`${path}/pendente`] = legacy === 'pendente' || legacy === 'aceita';
       multipath[`${path}/cancelado`] = legacy === 'recusada' || legacy === 'cancelada';
       multipath[`${path}/updatedAt`] = timestamp;
 
-      if (legacy === 'paga') {
-        multipath[`${path}/desc`] = `Pagamento cobrança - ${chargeTitle(charge)}`;
+      if (settled) {
+        multipath[`${path}/desc`] = `Pagamento cobrança - ${chargeTitle(after)}`;
         multipath[`${path}/paidAt`] = timestamp;
       }
 
-      if (value !== undefined) {
-        multipath[`${path}/value`] = value;
+      if (toCents(existing.value) !== mainCents) {
+        multipath[`${path}/value`] = fromCents(mainCents);
       }
     }
 
-    copyFields(multipath, charge, {
+    if (unrecorded > 0) {
+      multipath[`${path}_${paymentId || 'pg00'}`] = {
+        ...newLinkedExpense(after, ESTADOS.PAGA, timestamp),
+        cat: existing?.cat || detectarCategoria(after.descricao || '') || 'Outros',
+        date: existing?.date || linkedDate(after),
+        paidAt: timestamp,
+        value: fromCents(unrecorded),
+      };
+    }
+
+    copyFields(multipath, before, {
       pendenteGastoId: expenseId,
       pendenteGastoMes: monthKey,
     });
   }
 
-  async function applyState(charge, estado, fields = {}, options = {}) {
+  // Os gastos de quem pagou a conta dividida, na ordem das parcelas.
+  async function payerExpenses(charge) {
+    const base = `${userPath(charge.tagOrigem)}/gastos`;
+    const months = (await get(ref(db, base))).val() || {};
+
+    return Object.entries(months)
+      .flatMap(([monthKey, items]) => Object.entries(items || {}).map(([id, item]) => ({ item, path: `${base}/${monthKey}/${id}` })))
+      .filter(({ item }) => item?.origem === 'divisao' && item.divisaoId === charge.divisaoId)
+      .sort((a, b) => (Number(a.item.parcelaNum) || 0) - (Number(b.item.parcelaNum) || 0) ||
+        String(a.item.date || '').localeCompare(String(b.item.date || '')) || a.path.localeCompare(b.path));
+  }
+
+  // Quem pagou sem ter parte na conta não tinha gasto anotado: o que não vai receber passa a ser gasto dele.
+  async function addPayerExpenses(multipath, charge, cents, timestamp) {
+    const split = (await get(ref(db, `${userPath(charge.tagOrigem)}/divisoes/${charge.divisaoId}`))).val();
+
+    // Com parte própria e sem o gasto, foi a pessoa que apagou: ele não volta a aparecer.
+    if (!split?.data || (split.gastoIds || []).length) {
+      return null;
+    }
+
+    const count = Number(split.parcelas) || 1;
+    const gross = shareOut(toCents(split.valorTotal), count);
+    const wanted = count > 1 && charge.parcelaNum ? [Number(charge.parcelaNum) - 1] : gross.map((_, index) => index);
+    const parts = shareByWeight(cents, wanted.map((index) => gross[index]));
+    const desc = split.descricao || charge.descricao || 'Divisão';
+
+    wanted.forEach((index, position) => {
+      const date = addMonthsIso(split.data, index);
+
+      multipath[`${userPath(charge.tagOrigem)}/gastos/${monthKeyForIso(date)}/${charge.divisaoId}_p${index + 1}`] = {
+        cat: detectarCategoria(desc) || 'Outros',
+        compartilhado: true,
+        createdAt: split.criadoEm || timestamp,
+        date,
+        desc: count > 1 ? `${desc} (${index + 1}/${count}x)` : desc,
+        divisaoId: charge.divisaoId,
+        origem: 'divisao',
+        updatedAt: timestamp,
+        user: charge.tagOrigem,
+        value: fromCents(parts[position]),
+        valorBruto: fromCents(gross[index]),
+        viaBot: true,
+        ...(split.meioPagamento ? { meioPagamento: split.meioPagamento } : {}),
+        ...(split.cartaoId ? { cartaoId: split.cartaoId } : {}),
+        ...(count > 1 ? { parcelaId: charge.divisaoId, parcelaNum: index + 1, parcelaTotal: count } : {}),
+      };
+    });
+
+    return { cents, created: true };
+  }
+
+  // O que não vai mais ser cobrado do amigo volta para o gasto de quem pagou a conta. Cobrança direta, sem
+  // conta dividida, não tem gasto para onde voltar.
+  async function returnToPayer(multipath, charge, cents, timestamp) {
+    if (!charge.divisaoId || cents <= 0) {
+      return null;
+    }
+
+    const own = await payerExpenses(charge);
+    const sameInstallment = own.filter(({ item }) => charge.parcelaNum && Number(item.parcelaNum) === Number(charge.parcelaNum));
+    const targets = sameInstallment.length ? sameInstallment : own;
+
+    if (!targets.length) {
+      return await addPayerExpenses(multipath, charge, cents, timestamp);
+    }
+
+    // Cada parcela recebe de volta o que os amigos deviam nela: o valor cheio de nenhuma parcela muda.
+    const owed = targets.map(({ item }) => Math.max(toCents(item.valorBruto ?? item.value) - toCents(item.value), 0));
+
+    shareByWeight(cents, owed).forEach((part, index) => {
+      const { item, path } = targets[index];
+      const value = toCents(item.value) + part;
+
+      multipath[`${path}/value`] = fromCents(value);
+      multipath[`${path}/updatedAt`] = timestamp;
+
+      if (item.valorBruto !== undefined && toCents(item.valorBruto) < value) {
+        multipath[`${path}/valorBruto`] = fromCents(value);
+      }
+    });
+
+    return { cents, created: false };
+  }
+
+  function returnedLine(moved, charge) {
+    if (!moved) {
+      return '';
+    }
+
+    return moved.created
+      ? `Os ${formatCents(moved.cents)} ficaram como gasto seu: ${charge.descricao || 'Divisão'}.`
+      : `Os ${formatCents(moved.cents)} voltaram para o seu gasto de ${charge.descricao || 'Divisão'}.`;
+  }
+
+  // `returned`: centavos que deixam de ser cobrados nesta mudança. Devolve o que voltou para quem pagou.
+  async function applyState(charge, estado, fields = {}, { paymentId = null, returned = 0 } = {}) {
     const multipath = {};
     const timestamp = now().toISOString();
+    const after = { ...charge, ...fields, estado, status: legacyStatusFor(estado) };
 
     copyFields(multipath, charge, {
       ...fields,
@@ -364,12 +485,16 @@ function createObligationService({
       updatedAt: timestamp,
     });
 
-    if (legacyStatusFor(estado) !== legacyStatusFor(storedEstado(charge)) || options.value !== undefined ||
-      !charge.pendenteGastoId) {
-      await linkedExpenseUpdate(multipath, { ...charge, ...fields }, estado, options);
+    if (legacyStatusFor(estado) !== legacyStatusFor(storedEstado(charge)) || !charge.pendenteGastoId ||
+      valorPagoCents(after) !== valorPagoCents(charge) || valorCobradoCents(after) !== valorCobradoCents(charge)) {
+      await linkedExpenseUpdate(multipath, charge, after, estado, timestamp, paymentId);
     }
 
+    const moved = await returnToPayer(multipath, charge, returned, timestamp);
+
     await update(ref(db), multipath);
+
+    return moved;
   }
 
   // ─── CRIAÇÃO (usada pelas divisões) ─────────────────────
@@ -462,10 +587,14 @@ function createObligationService({
     return await notify(contact?.phone, lines.filter(Boolean).join('\n'));
   }
 
-  async function creditorNotice(charge, lines) {
-    const contact = await userData.getContact(charge.tagOrigem);
+  async function noticeTo(tag, lines) {
+    const contact = await userData.getContact(tag);
 
     return await notify(contact?.phone, lines.filter(Boolean).join('\n'));
+  }
+
+  async function creditorNotice(charge, lines) {
+    return await noticeTo(charge.tagOrigem, lines);
   }
 
   function listLine(entry, nicknames) {
@@ -768,17 +897,17 @@ function createObligationService({
       async (charge) => {
         const timestamp = now().toISOString();
 
-        await applyState(charge, ESTADOS.RECUSADA, {
+        const moved = await applyState(charge, ESTADOS.RECUSADA, {
           motivoRecusa: command.reason || null,
           respondedAt: timestamp,
-        });
+        }, { returned: saldoCents(charge) });
 
         const creditorIndexName = (await nicknameMap(charge.tagOrigem)).get(charge.tagDestino) || firstName(charge.nomeDestino) || 'Seu amigo';
 
         await creditorNotice(charge, [
           `${creditorIndexName} recusou a cobrança de ${formatCents(valorCobradoCents(charge))} — ${chargeTitle(charge)}.`,
           command.reason ? `Motivo: ${command.reason}` : '',
-          'Nada foi apagado. Se for o caso, crie uma nova cobrança com outro valor.',
+          `${returnedLine(moved, charge) || 'Nada foi apagado.'} Se for o caso, crie uma nova cobrança com outro valor.`,
         ]);
 
         return `Cobrança recusada: ${await namedFor(charge.tagDestino, charge)}.${command.reason ? ' Motivo registrado.' : ''} Avisei quem enviou.`;
@@ -932,7 +1061,7 @@ function createObligationService({
       fields.paidAt = timestamp;
     }
 
-    await applyState(charge, estado, fields);
+    await applyState(charge, estado, fields, { paymentId });
 
     const updated = { ...charge, valorPago: fromCents(paid) };
     const remaining = saldoCents(updated);
@@ -1037,8 +1166,7 @@ function createObligationService({
     }
 
     const timestamp = now().toISOString();
-
-    await applyState(charge, next, {
+    const moved = await applyState(charge, next, {
       [`historicoValores/h${String(Object.keys(charge.historicoValores || {}).length + 1).padStart(2, '0')}_${now().getTime().toString(36)}`]: {
         de: fromCents(valorCobradoCents(charge)),
         em: timestamp,
@@ -1048,13 +1176,16 @@ function createObligationService({
       estadoAnterior: null,
       valorCobrado: fromCents(cents),
       valorOriginal: charge.valorOriginal ?? charge.valorCobrado,
-    }, { value: fromCents(cents) });
+    }, { returned: valorCobradoCents(charge) - cents });
 
     const updated = { ...charge, valorCobrado: fromCents(cents) };
 
     await debtorNotice(updated, `🔁 Cobrança reenviada com o valor sugerido: ${formatCents(cents)}.`);
 
-    return `Sugestão aprovada e cobrança reenviada com ${formatCents(cents)} ✅ ${await namedFor(charge.tagOrigem, charge)}.`;
+    return [
+      `Sugestão aprovada e cobrança reenviada com ${formatCents(cents)} ✅ ${await namedFor(charge.tagOrigem, charge)}.`,
+      returnedLine(moved, charge),
+    ].filter(Boolean).join('\n');
   }
 
   async function keepCharge(session, command) {
@@ -1101,10 +1232,17 @@ function createObligationService({
   }
 
   async function executeCancel(charge) {
-    await applyState(charge, ESTADOS.CANCELADA, { canceladaEm: now().toISOString() });
-    await debtorNotice(charge, `A cobrança ${chargeTitle(charge)} foi cancelada por quem cobrou.`).catch(() => false);
+    const moved = await applyState(charge, ESTADOS.CANCELADA, { canceladaEm: now().toISOString() }, { returned: saldoCents(charge) });
+    const paid = valorPagoCents(charge);
+    const creditor = (await nicknameMap(charge.tagDestino)).get(charge.tagOrigem) || firstName(charge.nomeOrigem) || 'quem cobrou';
 
-    return `Cobrança cancelada: ${await namedFor(charge.tagOrigem, charge)}.`;
+    // Aviso de cobrança encerrada: sem saldo e sem comandos de pagamento.
+    await noticeTo(charge.tagDestino, [
+      `A cobrança ${chargeTitle(charge)} foi cancelada por ${creditor}. Você não precisa pagar mais nada.`,
+      paid > 0 ? `Os ${formatCents(paid)} que você já pagou continuam anotados.` : '',
+    ]).catch(() => false);
+
+    return [`Cobrança cancelada: ${await namedFor(charge.tagOrigem, charge)}.`, returnedLine(moved, charge)].filter(Boolean).join('\n');
   }
 
   function remindersSilenced(charge, debtorPreferences) {

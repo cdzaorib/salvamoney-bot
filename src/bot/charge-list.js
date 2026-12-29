@@ -62,6 +62,26 @@ function shareOut(cents, count) {
   return Array.from({ length: count }, (_, index) => base + (index < cents - base * count ? 1 : 0));
 }
 
+// Reparte centavos na proporção dos pesos, também sem perder nenhum. Sem peso nenhum, em partes iguais.
+function shareByWeight(cents, weights) {
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  let [given, seen] = [0, 0];
+
+  if (total <= 0) {
+    return shareOut(cents, weights.length);
+  }
+
+  return weights.map((weight) => {
+    seen += weight;
+
+    const part = Math.round((cents * seen) / total) - given;
+
+    given += part;
+
+    return part;
+  });
+}
+
 // O número de uma cobrança é a posição dela na lista, e a lista anda quando uma cobrança fecha. O número que um
 // aviso mostrou continua valendo para a cobrança daquele aviso, até a pessoa ver a lista de novo.
 function createChargeNumbers({ db, firebaseOps, now, today }) {
@@ -144,5 +164,6 @@ module.exports = {
   confirmedPayments,
   createChargeNumbers,
   numberOpen,
+  shareByWeight,
   shareOut,
 };

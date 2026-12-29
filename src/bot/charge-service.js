@@ -5,6 +5,9 @@ const { parseMoney } = require('../expense-parser');
 const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { detectarCategoria } = require('./categories');
+const { chargeTitle, confirmedPayments } = require('./charge-list');
+const { saldoCents } = require('./charge-state');
+const { fromCents } = require('./finance-utils');
 const { createNotifier } = require('./notifier');
 const { createObligationService } = require('./obligation-service');
 const { normalizeText } = require('./text-utils');
@@ -746,7 +749,7 @@ function createChargeService({
     };
 
     if (status === 'paga') {
-      fields.desc = `Pagamento cobrança - ${charge.descricao || 'Cobrança'}`;
+      fields.desc = `Pagamento cobrança - ${chargeTitle(charge)}`;
       fields.paidAt = charge.paidAt || timestamp;
     }
 
@@ -755,18 +758,34 @@ function createChargeService({
 
   function linkedExpenseDescription(charge, status) {
     if (status === 'paga') {
-      return `Pagamento cobrança - ${charge.descricao || 'Cobrança'}`;
+      return `Pagamento cobrança - ${chargeTitle(charge)}`;
     }
 
     return status === 'aceita'
-      ? `Cobrança aceita - ${charge.descricao || 'Cobrança'}`
-      : `Cobrança pendente - ${charge.descricao || 'Cobrança'}`;
+      ? `Cobrança aceita - ${chargeTitle(charge)}`
+      : `Cobrança pendente - ${chargeTitle(charge)}`;
+  }
+
+  // Na cobrança com andamento novo, o gasto guarda só o que falta pagar (ou o último pagamento, se ela já
+  // foi quitada): cada pagamento parcial confirmado tem o seu próprio gasto.
+  function linkedExpenseValue(charge, status) {
+    if (!charge.estado) {
+      return Number(charge.valorCobrado);
+    }
+
+    if (status !== 'paga') {
+      return fromCents(saldoCents(charge));
+    }
+
+    const last = confirmedPayments(charge).sort((a, b) => String(a.em).localeCompare(String(b.em))).at(-1);
+
+    return last ? fromCents(last.cents) : Number(charge.valorCobrado);
   }
 
   function newLinkedExpense(charge, status, date, timestamp) {
     return {
       desc: linkedExpenseDescription(charge, status),
-      value: Number(charge.valorCobrado),
+      value: linkedExpenseValue(charge, status),
       cat: 'Outros',
       date: dateUtils.todayIso(date),
       user: charge.tagDestino,

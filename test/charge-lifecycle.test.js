@@ -431,3 +431,234 @@ test('quanto posso gastar: conta paga só para os amigos sai da conta sem virar 
   at('2026-09-13T17:00:00.000Z');
   assert.match(await free(), /R\$ 1\.950 livres/);
 });
+
+// ─── O QUE NÃO VAI SER COBRADO VOLTA PARA QUEM PAGOU ──────
+const userNode = (harness, user) => harness.firebase.data.grupos.SALVAMONEY.usuarios[user.tag];
+const expensesOf = (harness, user) => Object.values(harness.userValue(user, 'gastos') || {}).flatMap((month) => Object.values(month));
+// O gasto de quem pagou a conta: [o que ficou com a pessoa, o que saiu da conta dela].
+const payerExpenses = (harness, user = ana) => expensesOf(harness, user).filter(({ origem }) => origem === 'divisao')
+  .sort((a, b) => (a.parcelaNum || 0) - (b.parcelaNum || 0)).map(({ value, valorBruto }) => [value, valorBruto]);
+// O que a cobrança deixou nos gastos de quem deve: [valor, situação].
+const debtorExpenses = (harness, user = carlos) => expensesOf(harness, user).filter(({ origem }) => origem === 'cobranca')
+  .map(({ cancelado, pendente, value }) => [value, cancelado ? 'cancelado' : pendente ? 'pendente' : 'pago']).sort(([a], [b]) => b - a);
+
+async function partialPayment(harness, amount = 20) {
+  await harness.say(carlos, `paguei ${amount} da cobrança 1`);
+  await harness.say(ana, 'recebi cobrança 1');
+  harness.takeSent();
+}
+
+test('volta para quem pagou: a cobrança recusada volta inteira para o gasto dele, e o aviso conta isso', async () => {
+  const harness = createHarness();
+
+  await split(harness);
+  assert.deepEqual(payerExpenses(harness), [[75, 150]]);
+  await harness.say(carlos, 'recusar cobrança 1 motivo não fui');
+
+  const [notice] = harness.takeSent();
+
+  assert.equal(notice.phone, ana.phone);
+  assert.match(notice.message, /Carlos recusou a cobrança de R\$ 75,00 — Almoço\.\nMotivo: não fui\nOs R\$ 75,00 voltaram para o seu gasto de Almoço\./);
+  assert.deepEqual(payerExpenses(harness), [[150, 150]]);
+  assert.deepEqual(debtorExpenses(harness), [[75, 'cancelado']]);
+});
+
+test('volta para quem pagou: cancelar a cobrança devolve o valor, e quem devia não recebe comando de pagamento', async () => {
+  const harness = createHarness();
+
+  await split(harness);
+  await harness.say(ana, 'cancelar cobrança 1');
+  assert.equal(await harness.say(ana, 'sim'), 'Cobrança cancelada: *Almoço* — de Carlos.\nOs R$ 75,00 voltaram para o seu gasto de Almoço.');
+  assert.deepEqual(payerExpenses(harness), [[150, 150]]);
+  assert.deepEqual(debtorExpenses(harness), [[75, 'cancelado']]);
+
+  const [notice] = harness.takeSent();
+
+  assert.equal(notice.phone, carlos.phone);
+  assert.equal(notice.message, 'A cobrança Almoço foi cancelada por Ana. Você não precisa pagar mais nada.');
+  assert.doesNotMatch(notice.message, /saldo|paguei|Responda/);
+});
+
+test('volta para quem pagou: cancelar depois de um pagamento parcial devolve só o resto e mantém o que foi pago', async () => {
+  const harness = createHarness();
+
+  await split(harness);
+  await partialPayment(harness);
+  assert.deepEqual(debtorExpenses(harness), [[55, 'pendente'], [20, 'pago']]);
+  await harness.say(ana, 'cancelar cobrança 1');
+  assert.match(await harness.say(ana, 'sim'), /Cobrança cancelada: \*Almoço\* — de Carlos\.\nOs R\$ 55,00 voltaram para o seu gasto de Almoço\./);
+  assert.deepEqual(payerExpenses(harness), [[130, 150]], 'os R$ 20 que o Carlos pagou não são gasto da Ana');
+  assert.deepEqual(debtorExpenses(harness), [[55, 'cancelado'], [20, 'pago']]);
+  assert.match(harness.takeSent()[0].message, /foi cancelada por Ana\. Você não precisa pagar mais nada\.\nOs R\$ 20,00 que você já pagou continuam anotados\./);
+
+  const paid = expensesOf(harness, carlos).find(({ pendente, cancelado }) => !pendente && !cancelado);
+
+  assert.equal(paid.desc, 'Pagamento cobrança - Almoço');
+  assert.equal(paid.cobrancaStatus, 'paga');
+  assert.equal(paid.cobrancaId, sentCharges(harness)[0].id);
+  assert.match(await harness.say(carlos, 'resumo'), /pagos: R\$ 20,00/);
+});
+
+test('volta para quem pagou: aprovar um valor menor devolve a diferença', async () => {
+  const harness = createHarness();
+
+  await split(harness);
+  await harness.say(carlos, 'contestar cobrança 1 valor 50 motivo só comi salada');
+  await harness.say(ana, 'aprovar sugestão 1');
+  assert.match(await harness.say(ana, 'sim'), /Sugestão aprovada e cobrança reenviada com R\$ 50,00 ✅ \*Almoço\* — de Carlos\.\nOs R\$ 25,00 voltaram para o seu gasto de Almoço\./);
+  assert.deepEqual(payerExpenses(harness), [[100, 150]]);
+  assert.deepEqual(debtorExpenses(harness), [[50, 'pendente']]);
+
+  await harness.say(carlos, 'paguei cobrança 1');
+  assert.match(await harness.say(ana, 'recebi cobrança 1'), /quitada \(R\$ 50,00\)/);
+  assert.deepEqual(payerExpenses(harness), [[100, 150]], 'o que a Ana gastou e o que o Carlos pagou somam a conta');
+  assert.deepEqual(debtorExpenses(harness), [[50, 'pago']]);
+});
+
+test('volta para quem pagou: cobrança direta não tem gasto para onde voltar', async () => {
+  const harness = createHarness();
+
+  await split(harness, 'cobrar 80 do Carlos pelo jantar');
+  await harness.say(carlos, 'recusar cobrança 1');
+  assert.match(harness.takeSent()[0].message, /Carlos recusou a cobrança de R\$ 80,00 — Jantar\.\nNada foi apagado\./);
+  assert.deepEqual(expensesOf(harness, ana), []);
+
+  await split(harness, 'cobrar 80 do Carlos pelo jantar');
+  await harness.say(ana, 'cancelar cobrança 1');
+  assert.equal(await harness.say(ana, 'sim'), 'Cobrança cancelada: *Jantar* — de Carlos.');
+  assert.deepEqual(expensesOf(harness, ana), []);
+});
+
+test('volta para quem pagou: quem não tinha parte na conta passa a ter o gasto do que não vai receber', async () => {
+  const harness = createHarness();
+
+  await split(harness, 'dividir 100 do mercado no pix somente entre Carlos e Bia');
+  assert.deepEqual(expensesOf(harness, ana), []);
+  await harness.say(carlos, 'recusar cobrança 1');
+  assert.match(harness.takeSent()[0].message, /Os R\$ 50,00 ficaram como gasto seu: Mercado\./);
+
+  const [created] = expensesOf(harness, ana);
+
+  assert.deepEqual([created.desc, created.value, created.valorBruto, created.origem, created.meioPagamento, created.date],
+    ['Mercado', 50, 100, 'divisao', 'pix', '2026-09-25']);
+  assert.equal(created.divisaoId, sentCharges(harness)[0].divisaoId);
+
+  await harness.say(bia, 'recusar cobrança 1');
+  assert.match(harness.takeSent()[0].message, /Os R\$ 50,00 voltaram para o seu gasto de Mercado\./);
+  assert.deepEqual(payerExpenses(harness), [[100, 100]]);
+});
+
+test('volta para quem pagou: na compra parcelada, o valor volta para a parcela certa sem mudar o que vai na fatura', async () => {
+  const perInstallment = createHarness();
+
+  await perInstallment.say(ana, 'dividir 300 do sofá em 3x no nubank com Carlos');
+  await split(perInstallment, 'por parcela');
+  await perInstallment.say(carlos, 'recusar cobrança 2');
+  assert.match(perInstallment.takeSent()[0].message, /recusou a cobrança de R\$ 50,00 — Sofá \(2\/3\)\.\nOs R\$ 50,00 voltaram para o seu gasto de Sofá\./);
+  assert.deepEqual(payerExpenses(perInstallment), [[50, 100], [100, 100], [50, 100]]);
+
+  const atOnce = createHarness();
+
+  await atOnce.say(ana, 'dividir 301 do sofá em 3x no nubank com Carlos');
+  await split(atOnce, 'pelo total');
+  assert.deepEqual(payerExpenses(atOnce), [[50.17, 100.34], [50.17, 100.33], [50.16, 100.33]]);
+  await atOnce.say(carlos, 'recusar cobrança 1');
+  assert.deepEqual(payerExpenses(atOnce), [[100.34, 100.34], [100.33, 100.33], [100.33, 100.33]]);
+});
+
+test('volta para quem pagou: se a pessoa apagou o gasto dela, nada volta e nenhuma frase promete isso', async () => {
+  const harness = createHarness();
+
+  await split(harness);
+  delete userNode(harness, ana).gastos;
+  await harness.say(ana, 'cancelar cobrança 1');
+  assert.equal(await harness.say(ana, 'sim'), 'Cobrança cancelada: *Almoço* — de Carlos.');
+  assert.deepEqual(expensesOf(harness, ana), []);
+});
+
+// ─── PAGAMENTO PARCIAL NOS GASTOS DE QUEM DEVE ────────────
+test('pagamento parcial: o resumo de quem deve mostra o que já pagou como pago e só o resto como pendente', async () => {
+  const harness = createHarness();
+
+  await split(harness);
+  await partialPayment(harness);
+
+  const summary = await harness.say(carlos, 'resumo');
+
+  assert.match(summary, /pagos: R\$ 20,00/);
+  assert.match(summary, /pendentes: R\$ 55,00/);
+  assert.match(await harness.say(carlos, 'cobranças'), /Almoço — saldo R\$ 55,00 de R\$ 75,00 para Ana — pagamento parcial/);
+  assert.match(await harness.say(carlos, 'balanço'), /Valores a pagar: R\$ 55,00 \(1\)/);
+
+  // Outro pedaço, e depois o resto: o gasto pendente vira o último pagamento, sem nascer outro.
+  await partialPayment(harness, 30);
+  assert.deepEqual(debtorExpenses(harness), [[30, 'pago'], [25, 'pendente'], [20, 'pago']]);
+  await partialPayment(harness, 25);
+  assert.deepEqual(debtorExpenses(harness), [[30, 'pago'], [25, 'pago'], [20, 'pago']]);
+  assert.equal(sentCharges(harness)[0].estado, 'paga');
+  assert.match(await harness.say(carlos, 'resumo'), /pagos: R\$ 75,00/);
+  assert.deepEqual(payerExpenses(harness), [[75, 150]]);
+});
+
+test('pagamento parcial: cobrança de antes desta regra, com o gasto ainda inteiro, é acertada na mudança seguinte', async () => {
+  const before = async () => {
+    const harness = createHarness();
+
+    await split(harness);
+    await partialPayment(harness);
+
+    // Como ficava antes: um gasto só, com a cobrança inteira pendente.
+    const month = Object.values(userNode(harness, carlos).gastos)[0];
+    const [mainId] = Object.keys(month).filter((id) => month[id].pendente);
+
+    Object.keys(month).filter((id) => id !== mainId).forEach((id) => delete month[id]);
+    month[mainId].value = 75;
+    assert.deepEqual(debtorExpenses(harness), [[75, 'pendente']]);
+
+    return harness;
+  };
+  const cancelled = await before();
+
+  await cancelled.say(ana, 'cancelar cobrança 1');
+  await cancelled.say(ana, 'sim');
+  assert.deepEqual(debtorExpenses(cancelled), [[55, 'cancelado'], [20, 'pago']]);
+
+  const paying = await before();
+
+  await partialPayment(paying, 30);
+  assert.deepEqual(debtorExpenses(paying), [[50, 'pago'], [25, 'pendente']]);
+
+  const settled = await before();
+
+  await partialPayment(settled, 55);
+  assert.deepEqual(debtorExpenses(settled), [[75, 'pago']]);
+});
+
+test('pagamento parcial: o resumo não desfaz a conta nem perde o número da parcela', async () => {
+  const harness = createHarness({ now: new Date('2026-10-05T15:00:00.000Z') });
+  const first = () => expensesOf(harness, carlos).filter(({ desc }) => /1\/3/.test(desc)).map(({ desc, value }) => [desc, value])
+    .sort(([, a], [, b]) => b - a);
+  // O gasto que acompanha a parcela 1 some dos gastos do Carlos: o resumo traz de volta.
+  const lose = (isLost) => Object.values(userNode(harness, carlos).gastos).forEach((month) => Object.keys(month)
+    .filter((id) => /1\/3/.test(month[id].desc) && isLost(month[id])).forEach((id) => delete month[id]));
+
+  await harness.say(ana, 'dividir 300 do sofá em 3x no nubank com Carlos');
+  await split(harness, 'por parcela');
+  await partialPayment(harness);
+  await harness.say(carlos, 'resumo');
+  assert.deepEqual(first(), [['Cobrança aceita - Sofá (1/3)', 30], ['Pagamento cobrança - Sofá (1/3)', 20]]);
+
+  lose(({ pendente }) => pendente);
+  assert.deepEqual(first(), [['Pagamento cobrança - Sofá (1/3)', 20]]);
+  await harness.say(carlos, 'resumo');
+  assert.deepEqual(first(), [['Cobrança aceita - Sofá (1/3)', 30], ['Pagamento cobrança - Sofá (1/3)', 20]], 'volta só com o que falta pagar');
+
+  await partialPayment(harness, 30);
+  await harness.say(carlos, 'resumo');
+  assert.deepEqual(first(), [['Pagamento cobrança - Sofá (1/3)', 30], ['Pagamento cobrança - Sofá (1/3)', 20]]);
+
+  lose(({ value }) => value === 30);
+  await harness.say(carlos, 'resumo');
+  assert.deepEqual(first(), [['Pagamento cobrança - Sofá (1/3)', 30], ['Pagamento cobrança - Sofá (1/3)', 20]],
+    'volta com o último pagamento, e não com a parcela inteira');
+});
