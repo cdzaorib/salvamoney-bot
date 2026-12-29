@@ -5,11 +5,29 @@
   const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
   const TOAST_MS = 12000;
   const CATEGORIES_SHOWN = 7;
-  const SVG = 'http://www.w3.org/2000/svg';
   const content = document.getElementById('conteudo');
   const toast = document.getElementById('toast');
   const exit = document.getElementById('sair');
-  const state = { mes: null, painel: null, partes: {} };
+  const state = { mes: null, painel: null, partes: {}, view: 'overview', agents: {}, epoch: 0, token: '' };
+  const nav = document.getElementById('navigation');
+  const sidebarBottom = document.getElementById('sidebar-bottom');
+  const actions = document.getElementById('topo-actions');
+  const refresh = document.getElementById('refresh');
+  const syncInfo = document.getElementById('sync-info');
+  const reviewCount = document.getElementById('review-count');
+  const userLabel = document.getElementById('user-label');
+  const pageLabel = document.getElementById('page-label');
+  const VIEWS = {
+    overview: 'Visão geral', spending: 'Gastos', commitments: 'Compromissos', goals: 'Metas',
+    agents: 'Agentes', review: 'Revisar',
+  };
+  const AGENTS = [
+    { id: 'orcamento', symbol: '↗', name: 'Orçamento', desc: 'Entenda quanto sobra e o que já está comprometido.' },
+    { id: 'parcelas', symbol: '▤', name: 'Parcelas', desc: 'Veja o peso das compras nos próximos meses.' },
+    { id: 'metas', symbol: '◎', name: 'Metas', desc: 'Acompanhe o progresso e organize seus objetivos.' },
+    { id: 'recorrencias', symbol: '↺', name: 'Assinaturas', desc: 'Confira despesas recorrentes e mudanças de preço.' },
+    { id: 'revisao', symbol: '✓', name: 'Conciliação', desc: 'Encontre lançamentos que precisam da sua atenção.' },
+  ];
   const money = new Intl.NumberFormat('pt-BR', { currency: 'BRL', style: 'currency' });
   let toastTimer = null;
 
@@ -73,46 +91,15 @@
     return node;
   }
 
-  // ─── A cédula ───
-  // Linhas de segurança como as do papel-moeda: ondas que se cruzam e, na parte livre, uma rosácea.
-  function gravura(comRosacea) {
-    const svg = document.createElementNS(SVG, 'svg');
-    const draw = (tag, attributes) => {
-      const node = document.createElementNS(SVG, tag);
-
-      Object.entries(attributes).forEach(([name, value]) => node.setAttribute(name, value));
-      svg.append(node);
-    };
-    const wave = (y, height, half, start) =>
-      draw('path', { d: `M${start} ${y}q${half / 2} ${height} ${half} 0${`t${half} 0`.repeat(Math.ceil(1400 / half))}`, 'vector-effect': 'non-scaling-stroke' });
-
-    svg.setAttribute('viewBox', '0 0 1200 100');
-    svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
-    svg.setAttribute('class', 'cedula__gravura');
-
-    for (let height = -84; height <= 84; height += 14) {
-      wave(50, height, 60, -40);
-      wave(50, height, 60, -10);
-    }
-
-    if (comRosacea) {
-      for (let angle = 0; angle < 180; angle += 10) {
-        draw('ellipse', { cx: 600, cy: 50, rx: 42, ry: 17, transform: `rotate(${angle} 600 50)`, 'vector-effect': 'non-scaling-stroke' });
-      }
-    }
-
-    return svg;
-  }
-
+  // Distribuição do dinheiro com segmentos proporcionais.
   function cedula(partes) {
     const node = el('div', { 'aria-hidden': 'true', className: 'cedula' });
 
     partes.forEach(({ cents, parte }) => {
       const piece = el('div', { className: 'cedula__parte', cor: parte });
 
-      piece.append(gravura(parte === 'livre'));
       // Começa no tamanho anterior e cresce até o novo: dá para ver o que a revisão devolveu.
-      piece.style.flexGrow = state.partes[parte] || cents;
+      piece.style.flexGrow = Math.max(0, state.partes[parte] ?? 0);
       requestAnimationFrame(() => requestAnimationFrame(() => {
         piece.style.flexGrow = cents;
       }));
@@ -337,14 +324,14 @@
         el('summary', {}, `Outros gastos que se repetem (${contas.length})`), el('ul', { className: 'linhas' }, contas.map(recorrente))) : null);
   }
 
-  function gastos({ categorias, mes, totalCents }) {
+  function gastos({ categorias, mes, totalCents }, full = false) {
     const titulo = `Gastos de ${mesNome(mes)}`;
 
     if (!categorias.length) {
       return secao(titulo, {}, el('p', {}, 'Nada anotado ainda neste mês.'));
     }
 
-    const cabe = categorias.length <= CATEGORIES_SHOWN + 1;
+    const cabe = full || categorias.length <= CATEGORIES_SHOWN + 1;
     const maiores = cabe ? categorias : categorias.slice(0, CATEGORIES_SHOWN);
     const resto = cabe ? [] : categorias.slice(CATEGORIES_SHOWN);
     const linhas = [...maiores, ...(resto.length
@@ -355,34 +342,253 @@
       el('div', { className: 'item__topo' }, nome, valor(reais(cents))), medidor('neutra', [cents], maior, 'medidor--fino')))));
   }
 
-  // ─── Página ───
-  function render(painel) {
+  // ─── Visões e agentes ───
+  function metric(label, amount, subtitle, icon) {
+    return el('article', { className: 'metric-card' },
+      el('span', { className: 'metric-icon', 'aria-hidden': 'true' }, icon),
+      el('p', { className: 'metric-label' }, label),
+      el('p', { className: 'metric-value' }, amount),
+      el('p', { className: 'metric-sub' }, subtitle));
+  }
+
+  function metrics(painel) {
+    const { gastos: dados, parcelas: futuras } = painel;
+    const pending = painel.revisar.length + painel.semCategoria.length;
+    return el('div', { className: 'metrics' },
+      metric('Gastos do mês', reais(dados.totalCents), 'Despesas pagas registradas', '↕'),
+      metric('Parcelas futuras', reais(futuras.totalCents), 'Até 24 meses à frente', '▤'),
+      metric('Para revisar', String(pending), pending ? 'Aguardando sua confirmação' : 'Nenhuma pendência', '✓'));
+  }
+
+  function pageHeading(title, subtitle, period) {
+    return el('div', { className: 'page-heading' },
+      el('div', {}, el('h1', {}, title), subtitle ? el('p', { className: 'menor' }, subtitle) : null),
+      period ? el('span', { className: 'period' }, period) : null);
+  }
+
+  function go(view) {
+    if (!state.painel || !Object.hasOwn(VIEWS, view)) return;
+    state.view = view;
+    render(state.painel, true);
+  }
+
+  function insightCard(painel) {
+    const pending = painel.revisar.length + painel.semCategoria.length;
+    return el('article', { className: 'insight-card' },
+      el('div', { className: 'agent-card-head' },
+        el('span', { className: 'agent-symbol', 'aria-hidden': 'true' }, '✳'),
+        el('div', {}, el('h2', {}, 'Agentes financeiros'), el('p', { className: 'menor' }, 'Análises sob demanda'))),
+      el('p', {}, pending
+        ? el('span', {}, el('strong', {}, plural(pending, 'item', 'itens')), ' para revisar. A análise de conciliação ajuda a organizar os registros.')
+        : 'Explore seu orçamento, metas, parcelas e assinaturas com os dados atuais.'),
+      el('button', { type: 'button', className: 'principal', onclick: () => go('agents') }, 'Abrir agentes'));
+  }
+
+  function simulator(painel) {
+    const amount = el('input', { type: 'number', min: '0.01', max: '100000000', step: '0.01', value: '1000', inputMode: 'decimal' });
+    const count = el('input', { type: 'number', min: '1', max: '72', step: '1', value: '6', inputMode: 'numeric' });
+    const total = el('input', { type: 'number', min: '0.01', max: '100000000', step: '0.01', placeholder: 'Mesmo valor, se sem juros', inputMode: 'decimal' });
+    const results = el('div', { className: 'sim-results', 'aria-live': 'polite' });
+    function compute() {
+      const result = SalvaPainelMath.simulatePurchase(amount.value, count.value, total.value);
+      if (!result) {
+        results.replaceChildren(el('p', { className: 'alerta' }, 'Informe valores positivos, até duas casas decimais e um número inteiro de parcelas entre 1 e 72.'));
+        return;
+      }
+      const { cash: price, total: installmentTotal, payments } = result;
+      const first = payments[0];
+      const available = painel.livre.faltaDado ? null : painel.livre.livreCents;
+      const row = (label, value) => el('div', { className: 'item__topo' }, label, valor(value));
+      const projection = painel.parcelas.meses.slice(0, Math.min(payments.length, 6)).map((month, i) =>
+        row(maiuscula(mesNome(month.mes)), reais(month.cents + payments[i])));
+      results.replaceChildren(
+        row('Primeira parcela', reais(first)),
+        row('Total parcelado', reais(installmentTotal)),
+        row(installmentTotal >= price ? 'Custo extra vs. à vista' : 'Desconto vs. à vista', reais(Math.abs(installmentTotal - price))),
+        available === null ? el('p', { className: 'menor' }, 'Sem saldo livre calculado, não é possível estimar o impacto à vista.')
+          : el('div', { className: 'agent-result' }, el('span', { className: 'menor' }, 'Saldo livre após pagamento à vista, se feito agora'),
+            el('p', { className: 'sim-result-total' + (available - price < 0 ? ' alerta' : '') }, reais(available - price))),
+        el('h3', {}, 'Parcelas do cenário + parcelas já registradas'),
+        ...projection,
+        el('p', { className: 'menor' }, 'Simulação local, assumindo primeira cobrança no mês atual. Não considera novas receitas, outras despesas nem o fechamento real do cartão. Não registra compras. As parcelas existentes incluem apenas o que ainda está previsto no painel.'));
+    }
+    [amount, count, total].forEach((node) => node.addEventListener('input', compute));
+    compute();
+    return el('section', { className: 'simulator' },
+      el('h2', {}, 'Simular uma compra'),
+      el('p', { className: 'menor' }, 'Compare o valor à vista com o total parcelado informado por você.'),
+      el('div', { className: 'sim-fields' },
+        el('label', {}, 'À vista (R$)', amount),
+        el('label', {}, 'Nº de parcelas', count),
+        el('label', {}, 'Total parcelado (R$)', total)),
+      results);
+  }
+
+  function transactionList(data) {
+    const search = el('input', { type: 'search', placeholder: 'Buscar nome ou categoria', 'aria-label': 'Buscar transação' });
+    const filter = el('select', { 'aria-label': 'Filtrar por situação' },
+      el('option', { value: 'todas' }, 'Todas'), el('option', { value: 'pago' }, 'Pagas'), el('option', { value: 'pendente' }, 'Pendentes'));
+    const output = el('div', { className: 'column-stack', 'aria-live': 'polite' });
+    let page = 0;
+    const PAGE_SIZE = 15;
+    function draw() {
+      const term = String(search.value).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+      const normalize = (x) => String(x).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+      const matches = data.itens.filter((item) => (filter.value === 'todas' || item.status === filter.value)
+        && normalize(item.nome + ' ' + item.categoria).includes(term));
+      const pages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+      page = Math.min(page, pages - 1);
+      const slice = matches.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+      output.replaceChildren(
+        slice.length ? el('ul', { className: 'linhas transactions' }, slice.map((item) =>
+          el('li', {}, el('span', {},
+            el('strong', {}, item.nome), menor(diaMes(item.data) + ' · ' + item.categoria, item.status === 'pendente' ? ' · Pendente' : ' · Pago')),
+            valor(reais(item.cents))))) : el('p', { className: 'menor' }, 'Nenhuma transação corresponde ao filtro.'),
+        el('div', { className: 'pager' }, el('p', { className: 'menor' }, plural(matches.length, 'registro', 'registros') + ' · Página ' + (page + 1) + ' de ' + pages),
+          el('div', {},
+            el('button', { type: 'button', disabled: page === 0, onclick: () => { page--; draw(); } }, 'Anterior'),
+            el('button', { type: 'button', disabled: page + 1 >= pages, onclick: () => { page++; draw(); } }, 'Próxima'))));
+    }
+    [search, filter].forEach((node) => node.addEventListener('input', () => { page = 0; draw(); }));
+    draw();
+    return secao('Lançamentos do mês', { total: plural(data.total, 'registro', 'registros') },
+      el('div', { className: 'transaction-filters' }, search, filter),
+      data.itens.length < data.total ? el('p', { className: 'menor' }, 'Mostrando até os 500 lançamentos mais recentes deste mês.') : null,
+      output);
+  }
+
+  function detailedSpending(painel) {
+    const search = el('input', { type: 'search', placeholder: 'Buscar categoria', 'aria-label': 'Buscar categoria' });
+    const list = el('div');
+    function filter() {
+      const normalize = (value) => String(value).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+      const term = normalize(search.value);
+      const matches = painel.gastos.categorias.filter(({ nome }) => normalize(nome).includes(term));
+      if (term && !matches.length) {
+        list.replaceChildren(el('p', { className: 'menor' }, 'Nenhuma categoria encontrada.'));
+      } else {
+        const totalCents = matches.reduce((sum, item) => sum + item.cents, 0);
+        list.replaceChildren(gastos({ ...painel.gastos, categorias: matches, totalCents }, true));
+      }
+    }
+    search.addEventListener('input', filter);
+    filter();
+    return el('div', { className: 'column-stack' }, search, list,
+      painel.transacoes ? transactionList(painel.transacoes) : el('p', { className: 'menor' }, 'Valores de despesas pagas no mês atual. O detalhamento individual ainda não foi disponibilizado pelo backend.'));
+  }
+
+  function agentResult(result) {
+    return el('div', { className: 'agent-result', role: 'status' },
+      el('h3', {}, result.titulo),
+      el('ul', { className: 'agent-facts' }, (result.fatos || []).map(({ rotulo, valor: v, unidade }) =>
+        el('li', {}, el('span', {}, rotulo), valor(unidade === 'centavos' ? reais(v) : String(v))))),
+      el('p', {}, result.analise),
+      el('p', { className: 'menor' }, (result.modo === 'ia' ? 'Análise por IA · números calculados pelo SalvaMoney' : 'Análise local · sem envio de dados à IA') + (result.atualizadoEm ? ' · ' + new Date(result.atualizadoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '')));
+  }
+
+  function agentsView() {
+    return el('div', { className: 'agent-grid' }, AGENTS.map((agent) => {
+      const current = state.agents[agent.id];
+      return el('article', { className: 'agent-card' },
+        el('div', { className: 'agent-card-head' },
+          el('span', { className: 'agent-symbol', 'aria-hidden': 'true' }, agent.symbol),
+          el('div', { className: 'agent-head-info' }, el('h2', {}, agent.name), el('p', { className: 'agent-state' }, 'Sob demanda · somente leitura'))),
+        el('p', { className: 'menor' }, agent.desc),
+        el('button', { type: 'button', className: 'principal', disabled: current?.loading === true, onclick: () => runAgent(agent.id) },
+          current?.loading ? 'Analisando…' : current?.resultado ? 'Analisar novamente' : 'Analisar agora'),
+        current?.resultado ? agentResult(current.resultado) : null,
+        current?.erro ? el('p', { className: 'alerta', role: 'status' }, current.erro) : null);
+    }));
+  }
+
+  function render(painel, navigate = false) {
     const abertos = new Set([...content.querySelectorAll('details[open] summary')].map(({ textContent }) => textContent.replace(/ \(.*/, '')));
     const hora = new Date(painel.atualizadoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-
+    const pending = painel.revisar.length + painel.semCategoria.length;
+    const period = maiuscula(mesAno(painel.gastos.mes));
     state.painel = painel;
-    exit.hidden = false;
-    document.querySelector('.marca').textContent = painel.nome ? `SalvaMoney de ${painel.nome}` : 'SalvaMoney';
-    content.replaceChildren(
-      sobra(painel.livre),
-      el('div', { className: 'secoes' },
-        el('div', { className: 'coluna' }, revisar(painel), parcelas(painel.parcelas)),
-        el('div', { className: 'coluna' }, metas(painel.metas), assinaturas(painel.assinaturas), gastos(painel.gastos))),
-      el('footer', { className: 'rodape' },
-        el('p', { className: 'menor' }, `Atualizado às ${hora}. O link vale por 2 horas.`),
-        el('button', { onclick: () => carregar(), type: 'button' }, 'Atualizar')),
-    );
+    nav.hidden = sidebarBottom.hidden = actions.hidden = exit.hidden = false;
+    userLabel.textContent = painel.nome ? painel.nome + ' · Minha conta' : 'Minha conta';
+    pageLabel.textContent = VIEWS[state.view];
+    syncInfo.textContent = 'Atualizado às ' + hora;
+    reviewCount.hidden = pending === 0;
+    reviewCount.textContent = String(pending);
+    nav.querySelectorAll('[data-view]').forEach((button) => {
+      if (button.dataset.view === state.view) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+    let view;
+    switch (state.view) {
+      case 'spending':
+        view = [pageHeading('Seus gastos', 'Acompanhe a distribuição das despesas pagas.', period), detailedSpending(painel), assinaturas(painel.assinaturas)];
+        break;
+      case 'commitments':
+        view = [pageHeading('Compromissos', 'Planeje os próximos pagamentos.'), el('div', { className: 'dashboard-grid' },
+          el('div', { className: 'column-stack' }, parcelas(painel.parcelas), simulator(painel)),
+          el('div', { className: 'column-stack' }, sobra(painel.livre), assinaturas(painel.assinaturas)))];
+        break;
+      case 'goals':
+        view = [pageHeading('Suas metas', 'Acompanhe o que já reservou e o que falta.'), metas(painel.metas)];
+        break;
+      case 'agents':
+        view = [pageHeading('Agentes financeiros', 'Análises dos dados atuais. A IA é usada apenas quando autorizada e disponível. Nenhum agente altera suas finanças.'), agentsView()];
+        break;
+      case 'review':
+        view = [pageHeading('Revisar lançamentos', 'Corrija duplicatas e ensine suas categorias ao SalvaMoney.'), revisar(painel)];
+        break;
+      default:
+        view = [pageHeading(painel.nome ? 'Olá, ' + painel.nome + '.' : 'Sua visão financeira', 'Entenda seu dinheiro e planeje o próximo passo.', period),
+          metrics(painel),
+          el('div', { className: 'dashboard-grid' },
+            el('div', { className: 'column-stack' }, sobra(painel.livre), gastos(painel.gastos), parcelas(painel.parcelas)),
+            el('div', { className: 'column-stack' }, insightCard(painel), metas(painel.metas), revisar(painel), assinaturas(painel.assinaturas)))];
+    }
+    content.replaceChildren(el('div', { className: 'page-view' }, ...view),
+      el('footer', { className: 'rodape' }, el('p', { className: 'menor' }, 'Atualizado às ' + hora + ' · Link pessoal válido por 2 horas. Não compartilhe.')));
     content.querySelectorAll('details').forEach((node) => {
       node.open = abertos.has(node.querySelector('summary').textContent.replace(/ \(.*/, ''));
     });
+    if (navigate) {
+      content.focus({ preventScroll: true });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+  }
+
+  async function runAgent(id) {
+    if (busy || !state.painel || state.agents[id]?.loading) return;
+    const epoch = state.epoch;
+    state.agents[id] = { loading: true };
+    render(state.painel);
+    try {
+      const data = await pedir('POST', { agente: id }, '/api/painel/agentes');
+      if (epoch !== state.epoch) return;
+      if (!data) return fechado('Este link não vale mais.');
+      state.agents[id] = { resultado: data };
+    } catch {
+      if (epoch !== state.epoch) return;
+      state.agents[id] = { erro: 'Não consegui executar a análise. Tente novamente.' };
+    }
+    if (epoch === state.epoch && state.view === 'agents' && state.painel) render(state.painel);
   }
 
   function aviso(titulo, texto, botao = null) {
-    exit.hidden = true;
+    nav.hidden = sidebarBottom.hidden = actions.hidden = exit.hidden = true;
+    state.painel = null;
+    userLabel.textContent = '';
+    pageLabel.textContent = 'Meu espaço financeiro';
     content.replaceChildren(el('div', { className: 'recado', role: 'status' }, el('h1', {}, titulo), el('p', {}, ...rich(texto)), botao));
   }
 
   function fechado(titulo) {
+    state.epoch++;
+    busy = false;
+    refresh.disabled = false;
+    content.removeAttribute('aria-busy');
+    state.agents = {};
+    state.painel = null;
+    state.partes = {};
+    state.mes = null;
+    state.view = 'overview';
     guardar('');
     toast.hidden = true;
     aviso(titulo, 'Mande *painel* ao SalvaMoney no WhatsApp e toque no link que ele enviar.');
@@ -430,8 +636,9 @@
     }
   }
 
-  async function pedir(method, body) {
-    const response = await fetch('/api/painel', {
+  async function pedir(method, body, path = '/api/painel') {
+    const response = await fetch(path, {
+      cache: 'no-store',
       body: body ? JSON.stringify(body) : undefined,
       headers: { Authorization: `Bearer ${state.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       method,
@@ -448,26 +655,34 @@
     return await response.json();
   }
 
+  let busy = false;
   async function ocupado(work) {
+    if (busy) return;
+    const epoch = state.epoch;
+    busy = true;
+    refresh.disabled = true;
     content.setAttribute('aria-busy', 'true');
-    content.querySelectorAll('button, select, input').forEach((node) => {
-      node.disabled = true;
-    });
+    const disabledBefore = new Map([...content.querySelectorAll('button, select, input')].map((node) => [node, node.disabled]));
+    disabledBefore.forEach((_, node) => { node.disabled = true; });
 
     try {
       return await work();
     } finally {
-      content.removeAttribute('aria-busy');
-      content.querySelectorAll('button, select, input').forEach((node) => {
-        node.disabled = false;
-      });
+      if (epoch === state.epoch) {
+        busy = false;
+        refresh.disabled = false;
+        content.removeAttribute('aria-busy');
+        disabledBefore.forEach((wasDisabled, node) => { if (node.isConnected) node.disabled = wasDisabled; });
+      }
     }
   }
 
   async function carregar() {
+    const epoch = state.epoch;
     await ocupado(async () => {
       try {
         const data = await pedir('GET');
+        if (epoch !== state.epoch) return;
 
         if (data) {
           render(data.painel);
@@ -475,6 +690,7 @@
           fechado('Este link não vale mais.');
         }
       } catch {
+        if (epoch !== state.epoch) return;
         if (state.painel) {
           avisar('Não consegui atualizar. Confira sua internet e tente de novo.');
         } else {
@@ -486,9 +702,11 @@
   }
 
   async function agir(body) {
+    const epoch = state.epoch;
     await ocupado(async () => {
       try {
         const data = await pedir('POST', body);
+        if (epoch !== state.epoch) return;
 
         if (!data) {
           fechado('Este link não vale mais.');
@@ -498,27 +716,43 @@
 
         render(data.painel);
         avisar(data.mensagem, data.desfazer);
-        content.querySelector('.secoes h2').focus({ preventScroll: true });
+        content.focus({ preventScroll: true });
       } catch {
-        avisar('Não consegui salvar. Nada mudou. Tente de novo.');
+        if (epoch === state.epoch) avisar('Não consegui confirmar a alteração. Atualize antes de tentar novamente.');
       }
     });
   }
 
+  refresh.addEventListener('click', carregar);
+  nav.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-view]');
+    if (button && !busy) go(button.dataset.view);
+  });
   exit.addEventListener('click', async () => {
+    const epoch = state.epoch;
     try {
       await pedir('DELETE');
-      fechado('Painel fechado.');
+      if (epoch === state.epoch) fechado('Painel fechado.');
     } catch {
-      avisar('Não consegui fechar o painel. Tente de novo.');
+      if (epoch === state.epoch) avisar('Não consegui fechar o painel. Tente de novo.');
     }
   });
   // Tocar em um link novo com a aba já aberta só troca o que vem depois do "#".
-  window.addEventListener('hashchange', iniciar);
+  window.addEventListener('hashchange', () => { if (/^[\w-]{43}$/.test(location.hash.slice(1))) iniciar(); });
 
   function iniciar() {
-    guardar(lerSegredo());
-
+    const next = lerSegredo();
+    state.epoch++;
+    busy = false;
+    refresh.disabled = false;
+    content.removeAttribute('aria-busy');
+    state.agents = {};
+    state.partes = {};
+    state.mes = null;
+    state.view = 'overview';
+    toast.hidden = true;
+    aviso('Abrindo seu painel', 'Validando seu acesso…');
+    guardar(next);
     if (state.token) {
       carregar();
     } else {

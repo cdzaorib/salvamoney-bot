@@ -346,3 +346,30 @@ test('rotas: agir, fechar o painel e falhar sem expor detalhes', async () => {
     assert.doesNotMatch(errors[0], /1200|Ana/);
   });
 });
+
+test('agentes do painel exigem sessão e carregam apenas dados da conta autenticada', async () => {
+  await withServer({}, async ({ call }) => {
+    const body = { agente: 'orcamento', phone: bia.phone, user: bia.tag };
+    const refused = await call('/api/painel/agentes', { body, method: 'POST', secret: '' });
+    assert.equal(refused.status, 401);
+    const invalid = await call('/api/painel/agentes', { body: { agente: '__proto__' }, method: 'POST' });
+    assert.equal(invalid.status, 400);
+    const approved = await call('/api/painel/agentes', { body, method: 'POST' });
+    assert.equal(approved.status, 200);
+    assert.equal(approved.headers.get('cache-control'), 'no-store');
+    const result = await approved.json();
+    assert.equal(result.modo, 'local');
+    assert.equal(result.fatos.find(fact => fact.rotulo === 'Saldo livre calculado').valor, 68000);
+    assert.doesNotMatch(JSON.stringify(result), new RegExp(ana.phone + '|' + bia.phone));
+  });
+});
+
+test('lançamentos no painel preservam total do mês e não expõem identificadores', async () => {
+  const { open, panel } = panelHarness();
+  const view = await panel.snapshot(await open(), ana.phone);
+  assert.equal(view.transacoes.total, 5);
+  assert.equal(view.transacoes.itens.filter(x => x.status === 'pago').reduce((acc, x) => acc + x.cents, 0), view.gastos.totalCents);
+  assert.ok(view.transacoes.itens.every(x => Object.keys(x).sort().join(',') === 'categoria,cents,data,nome,status'));
+  const other = await panel.snapshot(await open(bia), bia.phone);
+  assert.equal(other.transacoes.total, 0);
+});

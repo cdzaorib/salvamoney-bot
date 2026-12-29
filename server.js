@@ -15,6 +15,10 @@ const { config, validateEnv } = require('./src/config');
 const { createFirebaseDb, getFirebaseOps } = require('./src/firebase-db');
 const { createMessageDedupe } = require('./src/message-dedupe');
 const { registerPanelRoutes } = require('./src/panel/panel-routes');
+const { createPanelAgents } = require('./src/panel/panel-agents');
+const { runWithContext } = require('./src/ai/request-context');
+const { aiConsentState } = require('./src/bot/consent-service');
+const { createUserDataStore, sessionTag } = require('./src/bot/user-data');
 const { createPool, createPostgresDb } = require('./src/postgres-db');
 const { createGroqClient } = require('./src/providers/groq');
 const { createSendMessage } = require('./src/providers/whatsapp');
@@ -106,7 +110,18 @@ registerRoutes({
 });
 
 if (config.features.webPanel) {
-  registerPanelRoutes({ app, panel: botService.panel });
+  const userData = createUserDataStore({ db, firebaseOps });
+  const agents = createPanelAgents({
+    // Use the existing AI gateway, budget and current consent, never a new API key.
+    complete: aiGateway ? async (session, request) => {
+      const tag = sessionTag(session);
+      if (!tag || aiConsentState(await userData.readChild(tag, 'privacidade'), config.ai.consentVersion) !== 'aceito') {
+        return { ok: false };
+      }
+      return await runWithContext({ tag, aiConsent: true, aiDisabled: false }, () => aiGateway.complete(request));
+    } : undefined,
+  });
+  registerPanelRoutes({ app, panel: botService.panel, agents });
 }
 
 let bankTimer = null;

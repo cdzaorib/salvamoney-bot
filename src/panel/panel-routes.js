@@ -4,12 +4,13 @@ const path = require('node:path');
 const express = require('express');
 const { errorSummary } = require('../error-summary');
 const { bearerToken } = require('../security');
+const { AGENTS, createPanelAgents } = require('./panel-agents');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PAGE_HEADERS = {
   'Cache-Control': 'no-cache',
   'Content-Security-Policy': [
-    "default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'", "img-src 'self' data:", "connect-src 'self'",
+    "default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'", "img-src 'self' data:", "manifest-src 'self'", "connect-src 'self'",
     "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
   ].join('; '),
   'Referrer-Policy': 'no-referrer',
@@ -18,7 +19,7 @@ const PAGE_HEADERS = {
 };
 
 // A página é igual para todo mundo e não tem dado nenhum. Os dados só saem com o segredo do link.
-function registerPanelRoutes({ app, logger = console, panel }) {
+function registerPanelRoutes({ app, logger = console, panel, agents = createPanelAgents() }) {
   const setHeaders = (res) => Object.entries(PAGE_HEADERS).forEach(([name, value]) => res.setHeader(name, value));
 
   app.get('/painel', (_, res) => {
@@ -48,6 +49,10 @@ function registerPanelRoutes({ app, logger = console, panel }) {
   };
 
   app.get('/api/painel', answer(async (session) => ({ painel: await panel.snapshot(session, session.phone) })));
+  app.post('/api/painel/agentes', answer(async (session, { agente }) => {
+    if (!AGENTS.includes(agente)) return null;
+    return await agents.run(session, await panel.snapshot(session, session.phone), agente);
+  }));
   app.post('/api/painel', answer(async (session, body) => await panel.act(session, session.phone, body)));
   app.delete('/api/painel', answer(async (session) => {
     await panel.close(session);
