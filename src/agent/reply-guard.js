@@ -18,11 +18,22 @@ const LEFTOVER = /(?:PESSOA|SOBRENOME)_?\s?\d+|\[(?:usuario|numero|email|documen
 // Só o que afirma em primeira pessoa que o bot fez algo agora. "Nada anotado em maio" não é afirmação.
 const DID = 'anotei|registrei|salvei|gravei|lancei|adicionei|inclui|criei|cadastrei|apaguei|removi|exclui|deletei|atualizei|alterei|troquei|mudei|corrigi|marquei|separei|dividi|cobrei|agendei|defini|configurei|ativei|desativei|guardei|cancelei|desfiz';
 const DONE = 'anotad[oa]s?|registrad[oa]s?|salv[oa]s?|gravad[oa]s?|lancad[oa]s?|adicionad[oa]s?|criad[oa]s?|cadastrad[oa]s?|apagad[oa]s?|removid[oa]s?|excluid[oa]s?|atualizad[oa]s?|alterad[oa]s?|corrigid[oa]s?|feit[oa]|cancelad[oa]s?|desfeit[oa]s?';
+// Entre amigos, "recusei a cobrança" sem ter recusado deixa a conta valendo sem a pessoa saber.
+const DID_FOR_FRIENDS = [
+  '(?:aceitei|recusei|contestei|convidei|bloqueei|desbloqueei)',
+  '(?:enviei|mandei|reenviei) (?:(?:o|a|um|uma|seu|sua) )?(?:convite|cobranca|contestacao|solicitacao|pedido|aviso|lembrete)',
+  'avisei (?:o|a|os|as|ele|ela|eles|elas|quem|pessoa_?\\d+)',
+  'confirmei (?:o|a|seu|sua) (?:pagamento|recebimento|cobranca)',
+].join('|');
+const NOT_DENIED = '(?<!\\bnao )(?<!\\bnao (?:foi|esta|ta|tinha|tenho|havia) )(?<!\\bainda nao )(?<!\\bnem )';
 const CLAIMS = [
-  new RegExp(`(?<!\\bnao )(?<!\\bnao (?:foi|esta|ta|tinha|tenho|havia) )(?<!\\bainda nao )(?<!\\bnem )\\b(?:${DID})\\b(?! nada)`),
+  new RegExp(`${NOT_DENIED}\\b(?:${DID}|${DID_FOR_FRIENDS})\\b(?! nada)`),
   new RegExp(`(?:^|[.!?\\n]\\s*)(?:pronto[,!. ]+)?(?:ja )?(?:ta |esta |ficou |foi )?(?:${DONE})\\b(?!\\?)`),
   /^\s*✅/u,
 ];
+
+// Telefones que as instruções mandam passar a quem corre perigo: não são números inventados.
+const HELP_LINES = [[/\bcvv\b/i, 188], [/\bsamu\b/i, 192]];
 
 // O SalvaMoney não movimenta dinheiro. Dizer que fez um Pix, pagou ou transferiu é sempre falso,
 // mesmo quando algo foi gravado nesta conversa.
@@ -74,8 +85,9 @@ function checkReply(reply, { did = false, facts, forbidden = () => false, year =
   const unknownDates = read.dates.filter((date) => !facts.hasDate(date));
   const unknownDays = read.days.filter((day) => !facts.hasNumber(day));
   const unknownCounts = [...read.plain.matchAll(INSTALLMENTS)].map(([, count]) => Number(count)).filter((count) => count > 1 && !facts.hasNumber(count));
+  const helpLines = HELP_LINES.filter(([name]) => name.test(text)).map(([, number]) => number);
   const unknownBare = bareNumbers(read.plain.replace(/R\$\s*[\d.,]+/g, ' ').replace(/(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?/g, ' '), year)
-    .filter((number) => !facts.hasNumber(number) && !facts.hasMoney(number, counts) && !facts.hasPercent(number));
+    .filter((number) => !helpLines.includes(number) && !facts.hasNumber(number) && !facts.hasMoney(number, counts) && !facts.hasPercent(number));
 
   if (unknownMoney.length) {
     problems.push({ kind: 'valor', note: `Estes valores não vieram de nenhuma ferramenta nem da pessoa: ${unknownMoney.map(formatMoney).join(', ')}.` });

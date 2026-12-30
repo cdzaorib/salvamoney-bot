@@ -37,7 +37,8 @@ const CODES = [
   [new RegExp(`^([^\\p{L}\\p{N}]*)${FRIEND_CODE}([^\\p{L}\\p{N}]*)$`, 'iu'), '$1[pin de amizade]$2'],
   // "Troquei a senha e gastei 1500": o número depois de um verbo de dinheiro é um valor.
   [/(?<!\p{L})(pin|senha)(?!\p{L})((?:(?!gast|pag|compr|receb|ganh|cust)[^\d\n]){0,20})\d[\d\s.-]{2,10}\d(?!\d|\p{L})/giu, '$1$2[numero]'],
-  [/(?<!\p{L})(cvv|cvc|c[oó]digo de seguran[cç]a)(?!\p{L})([^\d\n]{0,20})\d{3,4}(?!\d|\p{L})/giu, '$1$2[numero]'],
+  // CVV também é o Centro de Valorização da Vida, que atende no 188: esse número precisa continuar legível.
+  [/(?<!\p{L})(?!cvv(?:(?!cart)[^\d\n]){0,20}188(?!\d))(cvv|cvc|c[oó]digo de seguran[cç]a)(?!\p{L})([^\d\n]{0,20})\d{3,4}(?!\d|\p{L})/giu, '$1$2[numero]'],
   [/(?<!\p{L})(senha|password)(?!\p{L})([^\n]{0,30}?(?:\s(?:é|eh)\s+|[:=]\s*))(?!\[)\S{4,}/giu, '$1$2[senha]'],
   // O PIN de acesso tem 8 dígitos e pode vir em dois grupos, na linha de baixo da palavra "PIN".
   [/(?<!\p{L})(pin|senha|c[oó]digo|acesso)(?!\p{L})(\D{0,80})\d{4}[\s-]?\d{4}(?!\d|[.,]\d)/giu, '$1$2[numero]'],

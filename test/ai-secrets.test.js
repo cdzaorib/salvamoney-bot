@@ -60,6 +60,8 @@ test('segredos: senha, código de cartão, chave de provedor e chave Pix também
     ['minha senha é gato#24', 'gato#24'],
     ['senha do banco: Abacate9', 'Abacate9'],
     ['cvv 123', '123'],
+    ['cvv é 1884', '1884'],
+    ['o cvv do cartão é 188', '188'],
     ['o código de segurança do cartão é 987', '987'],
     ['gsk_abcdefghijklmnop1234', 'abcdefghijklmnop'],
     ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl', 'eyJzdWIiOiIxIn0'],
@@ -76,6 +78,8 @@ test('segredos: valores, datas, períodos e palavras parecidas continuam no text
     'compara 2025 2026', '2025 2026', 'de 25/09/2026 a 30/09/2026', 'a data de hoje é 2026-09-25', 'parcela 3 de 10',
     'troquei a senha do cartão e gastei 1500', 'O PIN chegou e eu paguei 30 no app', 'o código do produto não chegou', 'gasto2', 'smartphone por 1500', 'iPhone15ProMax256GB',
     'https://loja.example/celular-samsung-galaxy-a15-128gb/p/MLB12', 'paguei 10 20 30 40',
+    // O telefone de quem corre perigo fica inteiro na conversa guardada, que a pessoa relê no aplicativo.
+    'O CVV conversa de graça pelo telefone 188.', 'CVV: 188, a qualquer hora', 'SAMU 192',
   ]) {
     assert.equal(redactSecrets(text), text);
   }
