@@ -298,8 +298,17 @@ test('WhatsApp oficial: um aviso com respostas possíveis sai com botões; se n�
     messaging_product: 'whatsapp', recipient_type: 'individual', to: '5511999990001', type: 'interactive',
   }]);
 
-  // Botões demais, título comprido ou texto acima do limite da Meta: vai o texto, que já traz as opções.
-  const many = { ...extra, buttons: [1, 2, 3, 4].map((id) => ({ id: `x:${id}:y`, title: `Opção ${id}` })) };
+  // Mais de três opções viram uma lista. Elas ficam escondidas até a pessoa abrir, então o texto vai completo.
+  const options = (count) => Array.from({ length: count }, (_, index) => ({ id: `x:${index + 1}:y`, title: `Opção ${index + 1}` }));
+
+  assert.deepEqual(await ok.client.sendMessage.tracked('5511999990001', full, { ...extra, buttons: options(4) }), { id: 'wamid.RESPOSTA', ok: true });
+  assert.deepEqual(ok.sent().at(-1).body, {
+    interactive: { action: { button: 'Ver opções', sections: [{ rows: options(4) }] }, body: { text: full }, type: 'list' },
+    messaging_product: 'whatsapp', recipient_type: 'individual', to: '5511999990001', type: 'interactive',
+  });
+
+  // Opções demais, título comprido ou texto acima do limite da Meta: vai o texto, que já traz as opções.
+  const many = { ...extra, buttons: options(11) };
   const wide = { ...extra, buttons: [{ id: 'a:1:b', title: 'Um título que não cabe no botão' }] };
   const long = { ...extra, text: 'a'.repeat(1100) };
 

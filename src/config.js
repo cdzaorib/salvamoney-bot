@@ -1,6 +1,7 @@
 'use strict';
 
 const { resolveBankProvider } = require('./bank/providers/select');
+const { checkCloudConfig, describeInvalid } = require('./channels/cloud-check');
 const { DEFAULT_PLAN, resolvePlans } = require('./platform/plans');
 
 const nodeEnv = process.env.NODE_ENV || 'production';
@@ -171,12 +172,16 @@ const config = {
     provider: resolveWhatsAppProvider(),
     // API oficial do WhatsApp (Cloud API). Tudo vem do painel do app na Meta. Ver docs/canais-whatsapp.md.
     cloud: {
-      accessToken: String(process.env.WHATSAPP_CLOUD_ACCESS_TOKEN || ''),
+      accessToken: String(process.env.WHATSAPP_CLOUD_ACCESS_TOKEN || '').trim(),
       // A versão da Graph API mostrada no painel do app, como "v23.0". Sem padrão: não se adivinha.
       apiVersion: String(process.env.WHATSAPP_CLOUD_API_VERSION || '').trim(),
-      appSecret: String(process.env.WHATSAPP_CLOUD_APP_SECRET || ''),
+      appSecret: String(process.env.WHATSAPP_CLOUD_APP_SECRET || '').trim(),
+      // Mostra à pessoa que a mensagem dela foi lida (os dois risquinhos azuis).
+      markRead: process.env.WHATSAPP_CLOUD_MARK_READ === 'true',
       phoneNumberId: String(process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID || '').trim(),
-      verifyToken: String(process.env.WHATSAPP_CLOUD_VERIFY_TOKEN || ''),
+      // Os modelos aprovados pela Meta, em JSON. Ver src/channels/cloud-templates.js.
+      templates: String(process.env.WHATSAPP_CLOUD_TEMPLATES || '').trim(),
+      verifyToken: String(process.env.WHATSAPP_CLOUD_VERIFY_TOKEN || '').trim(),
     },
   },
   timeZone: process.env.TZ || 'America/Sao_Paulo',
@@ -368,9 +373,9 @@ function planSettingsProblem({ adminToken, plans }) {
 }
 
 function validateEnv() {
-  const requiredEnv = config.whatsapp.provider === 'cloud'
-    ? ['WHATSAPP_CLOUD_ACCESS_TOKEN', 'WHATSAPP_CLOUD_API_VERSION', 'WHATSAPP_CLOUD_APP_SECRET', 'WHATSAPP_CLOUD_PHONE_NUMBER_ID', 'WHATSAPP_CLOUD_VERIFY_TOKEN']
-    : ['EVOLUTION_API_URL', 'EVOLUTION_API_KEY', 'EVOLUTION_INSTANCE'];
+  const isCloud = config.whatsapp.provider === 'cloud';
+  const cloudCheck = checkCloudConfig();
+  const requiredEnv = isCloud ? [] : ['EVOLUTION_API_URL', 'EVOLUTION_API_KEY', 'EVOLUTION_INSTANCE'];
 
   const provider = String(process.env.WHATSAPP_PROVIDER || '').trim().toLowerCase();
 
@@ -384,7 +389,7 @@ function validateEnv() {
   }
   requiredEnv.push(config.storageBackend === 'postgres' ? 'DATABASE_URL' : 'FIREBASE_DB_URL');
 
-  const missingEnv = requiredEnv.filter((key) => !process.env[key]);
+  const missingEnv = [...(isCloud ? cloudCheck.missing : []), ...requiredEnv.filter((key) => !process.env[key])];
 
   if (missingEnv.length) {
     console.error(`❌ Variáveis ausentes: ${missingEnv.join(', ')}`);
@@ -405,8 +410,8 @@ function validateEnv() {
     process.exit(1);
   }
 
-  if (config.whatsapp.provider === 'cloud' && !/^v\d{1,3}\.\d{1,2}$/.test(config.whatsapp.cloud.apiVersion)) {
-    console.error('❌ WHATSAPP_CLOUD_API_VERSION deve ter o formato v23.0 (a versão mostrada no painel do app na Meta).');
+  if (isCloud && cloudCheck.invalid.length) {
+    console.error(`❌ ${cloudCheck.invalid.map(describeInvalid).join('; ')}.`);
     process.exit(1);
   }
 
@@ -429,7 +434,7 @@ function validateEnv() {
     console.warn('⚠️ GROQ_API_KEY ausente. Áudio e imagem do WhatsApp ficam indisponíveis.');
   }
 
-  if (!config.webhookToken && config.whatsapp.provider !== 'cloud') {
+  if (!config.webhookToken && !isCloud) {
     console.warn(
       config.requireRouteTokens
         ? '⚠️ WEBHOOK_TOKEN ausente. O webhook recusará chamadas enquanto o token não for configurado.'
