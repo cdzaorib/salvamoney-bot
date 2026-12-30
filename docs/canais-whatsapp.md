@@ -68,7 +68,7 @@ antes de enviar, sem nenhum atalho:
 | Passou disso, e há um modelo configurado para aquele aviso | Sai o modelo |
 | Passou disso, sem modelo | **Não sai.** A conta, o convite ou o pagamento continuam valendo e aparecem em *pendências* quando a pessoa abrir a conversa |
 
-Um aviso de conta entre amigos que não saiu por causa disso espera na fila, por até 30 dias. Quando a pessoa
+Um aviso de conta ou um convite de amizade que não saiu por causa disso espera na fila, por até 30 dias. Quando a pessoa
 escreve, o bot responde e, logo depois, manda o aviso. De vários iguais sobre a mesma conta, só vai o mais novo.
 
 O fechamento da semana é tentado até o fim da hora marcada. Se não sair, fica para a semana seguinte.
@@ -286,9 +286,8 @@ dele foi lido pelos resumos da busca, e não nas páginas: vale abrir os links a
 - **Quem usa nome de usuário e esconde o telefone** não é atendido: o bot conhece cada pessoa pelo número. O log
   registra "sem o telefone de quem mandou".
 - **As perguntas no meio da conversa** continuam em texto numerado, nos dois provedores: só os avisos levam botões.
-- **Avisos fora da fila** (convite de amizade, convite de meta em dupla, aviso do banco, alerta de gasto com IA) não
-  são tentados de novo. O convite de amizade continua em *pendências*. Para receber o alerta de gasto, o
-  `ADMIN_PHONE` precisa ter escrito ao bot nas últimas 24 horas.
+- **Avisos fora da fila** (convite de meta em dupla, aviso do banco, alerta de gasto com IA) não são tentados de
+  novo. Para receber o alerta de gasto, o `ADMIN_PHONE` precisa ter escrito ao bot nas últimas 24 horas.
 - **A Meta recebe a confirmação antes de o bot terminar o trabalho.** Se o servidor cair nesse instante, a
   mensagem se perde. Na Evolution é igual.
 - **O registro de entregas** fica só na memória, sem o texto das mensagens. Depois de um reinício, uma falha ainda
