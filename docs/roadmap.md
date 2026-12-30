@@ -17,6 +17,7 @@ em andamento, logo abaixo, está em branches separadas e **não foi publicada**.
 | Lista única do que está pendente, igual no WhatsApp e no painel | Feito |
 | Rotas para o painel web e o contrato delas. [`web-integration.md`](web-integration.md) | Feito para as partes acima. Falta o resto: gastos, categorias, cartões, metas, preferências |
 | IA: DeepSeek atual, modelo por tarefa, segredos fora dos modelos, medição por modelo na tela do operador, 96 conversas de avaliação | Feito e testado com provedores de mentira. **Nenhum provedor de verdade foi chamado** |
+| WhatsApp oficial (API da Meta): botões, listas, modelos, confirmação de entrega e a regra das 24 horas. [`canais-whatsapp.md`](canais-whatsapp.md) | Feito e desligado. Testado com um servidor de mentira. **Nunca falou com a Meta** |
 | Aviso instantâneo entre os canais | Não feito. O painel consulta a cada 30 segundos |
 | Grupos (viagem, apartamento) | Não feito |
 
@@ -87,8 +88,9 @@ Não feito, de propósito:
   arquivos de serviço antes disso seria reescrita sem ganho.
 - **Regras de isolamento por linha no banco.** Sem um papel de banco por pessoa, não protegeriam nada.
   A coluna de dono já existe.
-- **Modelos de mensagem aprovados** na API oficial do WhatsApp (para o bot iniciar conversa fora da
-  janela de atendimento).
+- **Aprovar modelos de mensagem** na API oficial do WhatsApp, para o bot iniciar conversa com quem não escreve há
+  24 horas. O bot já sabe usá-los; criar e aprovar é na conta da Meta. Até lá, os avisos entre amigos esperam a
+  pessoa escrever.
 - **Criar conta sem WhatsApp.** Precisa de e-mail ou SMS, ou seja, de um provedor contratado.
 
 ## Fase 3: aplicativo

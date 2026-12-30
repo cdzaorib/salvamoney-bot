@@ -272,7 +272,7 @@ function createSettlements({ charges, db, firebaseOps, inbox, isBlocked = async 
 
     const rest = toCents(record.deve[record.de]) - toCents(record.deve[record.para]);
 
-    return await notify(contact.phone, (tipo === 'compensacao_aceita'
+    return await notify.tracked(contact.phone, (tipo === 'compensacao_aceita'
       ? [`✅ *${who}* concordou, e as contas de vocês foram simplificadas: ${formatCents(toCents(record.compensado))} se compensaram.`,
         rest ? `Agora ${rest > 0 ? `você deve ${formatCents(rest)} para ${who}` : `${who} te deve ${formatCents(-rest)}`}.` : 'Vocês estão quites.']
       : [`*${who}* preferiu não simplificar as contas agora. Nada mudou: cada conta continua como estava.`]).join('\n'));

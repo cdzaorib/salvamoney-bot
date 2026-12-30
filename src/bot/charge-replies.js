@@ -17,7 +17,7 @@ const total = (view) => view.values.reduce((all, value) => all + value, 0);
 const which = (view, who) => (new Set(view.charges.map(requestIdOf)).size > 1
   ? `${view.charges.length} contas ${view.role === 'devedor' ? 'para' : 'de'} ${who}` : named(view, who));
 // Só diz que avisou quando o aviso saiu mesmo. O que não saiu fica na fila (src/social/outbox.js) e vai depois.
-const told = ({ result }, line) => (result.notified === false ? 'O aviso não saiu agora: vou tentar de novo daqui a pouco.' : line);
+const told = ({ result }, line) => (result.notified === false ? 'O aviso não saiu agora. Ele vai assim que for possível.' : line);
 
 // Para onde foi o valor que deixou de ser cobrado, ou que passou a ser. Sem `moved`, nenhum gasto mudou.
 function movedLine({ moved }, view) {

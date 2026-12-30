@@ -238,7 +238,7 @@ A lista completa, com comentários, está em `.env.example`. As que a Fase 2 tro
 | `API_ALLOWED_ORIGINS` | vazio | Sites que podem ler a API dentro de um navegador, separados por vírgula |
 | `TRUST_PROXY_HOPS` | 1 no Railway, 0 fora | Quantos intermediários ficam na frente do servidor (para o limite por endereço) |
 | `WHATSAPP_PROVIDER` | `evolution` | `evolution` ou `cloud` |
-| `WHATSAPP_CLOUD_*` (cinco) | vazio | Só com `WHATSAPP_PROVIDER=cloud` |
+| `WHATSAPP_CLOUD_*` (cinco obrigatórias, duas opcionais) | vazio | Só com `WHATSAPP_PROVIDER=cloud` |
 | `SALVAMONEY_TEST_DATABASE_URL` | vazio | Só nos testes: um PostgreSQL descartável para os testes de banco |
 
 Depois da Fase 2: `PLANS_ENABLED` e `ADMIN_TOKEN` ([`planos.md`](planos.md)) e `FEATURE_PUBLIC_API`

@@ -171,31 +171,45 @@ function createSocialService({
         const copy = await copyOf(to.tag, from.tag);
         const name = from.firstName || 'Seu amigo';
 
-        return await notify(to.phone, copy?.apelido
+        return await notify.tracked(to.phone, copy?.apelido
           ? `🎉 *${name}* aceitou seu convite! Vocês já podem dividir despesas por aqui. Exemplo: *dividir 100 com ${copy.apelido}*`
           : `🎉 *${name}* aceitou seu convite!\nVocê já tem alguém com esse nome na sua lista. Como quer chamar esta pessoa? Envie, por exemplo: *apelido ${name} trabalho*`);
       },
     },
     amizade_pedida: {
       estado: 'pendente',
-      // Um limite por dia também para quem recebe: o convite fica guardado, mas o WhatsApp não vira um spam.
-      send: async ({ from, pair, to }) => await limits.spend(to.tag, 'recebidos') &&
-        await inbox.ask(to, { id: from.tag, kind: KIND, options: INVITE_OPTIONS, text: inviteText(from, BY_NUMBER.has(pair.origem)) }),
+      // Um limite por dia também para quem recebe: o convite fica guardado, mas o WhatsApp não vira um spam. Só conta o
+      // que chegou: um aviso esperando a vez é tentado várias vezes.
+      send: async ({ from, pair, to }) => {
+        if (!(await limits.spend(to.tag, 'recebidos'))) {
+          return { ok: false };
+        }
+
+        const result = await inbox.ask(to, {
+          id: from.tag, kind: KIND, options: INVITE_OPTIONS, params: { quem: from.firstName || 'Alguém' }, text: inviteText(from, BY_NUMBER.has(pair.origem)),
+        });
+
+        if (!result.ok) {
+          await limits.giveBack(to.tag, 'recebidos');
+        }
+
+        return result;
+      },
     },
     amizade_recusada: {
       estado: 'recusada',
-      send: async ({ from, to }) => await notify(to.phone, `O convite de amizade que você enviou para ${from.firstName || 'essa pessoa'} não foi aceito.`),
+      send: async ({ from, to }) => await notify.tracked(to.phone, `O convite de amizade que você enviou para ${from.firstName || 'essa pessoa'} não foi aceito.`),
     },
     // Quem foi convidado pelo número criou a conta. O convite em si apareceu nas boas-vindas dele.
     convite_entregue: {
       estado: 'pendente',
       isExtra: true,
-      send: async ({ from, to }) => await notify(to.phone, `🎉 ${from.firstName || 'A pessoa que você convidou'} criou a conta no SalvaMoney e já recebeu o seu convite de amizade.`),
+      send: async ({ from, to }) => await notify.tracked(to.phone, `🎉 ${from.firstName || 'A pessoa que você convidou'} criou a conta no SalvaMoney e já recebeu o seu convite de amizade.`),
     },
   };
 
-  // Escreve e envia um aviso, uma vez por mudança. Devolve se saiu, ou null quando não há mais o que avisar: ele já
-  // saiu, ou a situação mudou enquanto esperava na fila.
+  // Escreve e envia um aviso, uma vez por mudança. Devolve o que o canal respondeu ({ ok, reason? }), ou null quando não
+  // há mais o que avisar: ele já saiu, ou a situação mudou enquanto esperava na fila.
   async function sendNow({ de, para, pedido, tipo }) {
     const [pair, from, to] = await Promise.all([friendships.between(de, para), userData.getContact(de), userData.getContact(para)]);
     const { estado, isExtra, send: write } = ANNOUNCE[tipo] || {};
@@ -204,13 +218,13 @@ function createSocialService({
       return null;
     }
 
-    const sent = Boolean(await write({ from, pair, to }));
+    const result = await write({ from, pair, to });
 
-    if (sent && !isExtra) {
+    if (result.ok && !isExtra) {
       await friendships.markTold(pair);
     }
 
-    return sent;
+    return result;
   }
 
   // Um aviso por vez entre as mesmas duas pessoas. Quem toca duas vezes em "aceitar" chega aqui antes de o primeiro envio
@@ -233,7 +247,7 @@ function createSocialService({
     const notice = { de: from, para: to, pedido: pair?.id, tipo };
 
     if (!pair || !isNew || !outbox) {
-      return pair ? await send(notice).catch(whenBusy) ?? undefined : undefined;
+      return pair ? (await send(notice).catch(whenBusy))?.ok : undefined;
     }
 
     const { changes, records: [record] } = await outbox.prepare([{ ...notice, subject: KIND }]);

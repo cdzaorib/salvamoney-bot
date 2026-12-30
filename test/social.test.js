@@ -355,7 +355,7 @@ test('aviso que não saiu: o convite vale, quem convidou fica sabendo, e pedir d
   const { pin } = await world.social.myPin(me(carlos));
 
   await world.say(ana, `adicionar amigo ${pin}`);
-  assert.equal(await world.say(ana, 'sim'), 'O convite para *Carlos* ficou registrado, mas o aviso no WhatsApp não saiu agora. Vou tentar de novo daqui a pouco, e ele também aparece em *meus convites* para Carlos.');
+  assert.equal(await world.say(ana, 'sim'), 'O convite para *Carlos* ficou registrado, mas o aviso no WhatsApp não saiu agora. Ele vai assim que for possível, e o convite também aparece em *meus convites* para Carlos.');
   assert.equal(stateOf(world, carlos, ana), 'convite_recebido');
   assert.match(await world.say(carlos, 'meus convites'), /Convites que você recebeu\*\n• Ana: \*aceitar amigo\* ou \*recusar amigo\*/);
 
@@ -398,6 +398,35 @@ test('aviso que não saiu: a fila tenta de novo sozinha, uma vez só, e desiste 
   later(11);
   assert.deepEqual([await outbox.flush(), world.takeSent()], [{ sent: 0 }, []]);
   assert.deepEqual(Object.values(world.firebase.data.avisosPendentes || {}).filter(Boolean), [], 'a fila fica vazia');
+});
+
+test('aviso que não saiu: na API oficial, o convite espera a pessoa escrever, e as tentativas não gastam o limite dela', async () => {
+  let isOpen = false;
+  const world = start({ sendResult: () => (isOpen ? { id: 'wamid', ok: true } : { ok: false, reason: 'fora_da_janela' }) });
+  const { outbox } = world.service.platform;
+  const later = (hours) => { world.clock.now = new Date(world.clock.now.getTime() + hours * 60 * 60 * 1000); };
+  const used = () => Number(world.userValue(carlos, 'usoAmizade')?.recebidos) || 0;
+
+  assert.equal((await world.social.request(me(ana), carlos.tag)).notified, false);
+
+  // Durante três dias, o servidor confere de vez em quando. Nada sai e nada é descartado.
+  for (let hours = 0; hours < 72; hours += 1) {
+    later(1);
+    await outbox.flush();
+  }
+
+  assert.deepEqual([world.takeSent(), used()], [[], 0]);
+
+  // Outra pessoa escrever não muda nada. Quando é o Carlos, o convite sai na passada seguinte, sem esperar a próxima conferência.
+  isOpen = true;
+  await world.harness.say(bia, 'oi');
+  world.takeSent();
+  assert.deepEqual(await outbox.flush(), { sent: 0 });
+  await world.harness.say(carlos, 'oi');
+  world.takeSent();
+  assert.deepEqual(await outbox.flush(), { sent: 1 });
+  assert.match(world.takeSent()[0].message, /\*Ana\* quer adicionar você como amigo/);
+  assert.equal(used(), 1);
 });
 
 test('notificações: o convite, o aceite e a recusa aparecem na lista de quem precisa saber', async () => {

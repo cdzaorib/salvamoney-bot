@@ -48,18 +48,21 @@ function chargesWorld({ cards = {}, delivers = () => true, optimistic = false, s
 
   function build() {
     const userData = createUserDataStore({ db, firebaseOps });
+    // `delivers` diz se a mensagem sai. Um texto é o motivo de ela não sair, como o canal da API oficial informa.
     const send = async (phone, text, extra = {}) => {
-      const ok = delivers(phone, text) !== false;
+      const result = delivers(phone, text);
 
-      if (ok) {
-        messages.push({ text, to: Object.keys(PEOPLE).find((key) => PEOPLE[key].phone === phone), ...extra });
+      if (result === false || typeof result === 'string') {
+        return { id: null, ok: false, ...(result ? { reason: result } : {}) };
       }
 
-      return ok;
-    };
-    const notify = async (phone, text) => await send(phone, text);
+      messages.push({ text, to: Object.keys(PEOPLE).find((key) => PEOPLE[key].phone === phone), ...extra });
 
-    notify.tracked = async (phone, text, extra) => ({ id: `m${messages.length + 1}`, ok: await send(phone, text, extra) });
+      return { id: `m${messages.length}`, ok: true };
+    };
+    const notify = async (phone, text) => (await send(phone, text)).ok;
+
+    notify.tracked = send;
 
     const inbox = createInbox({ db, firebaseOps, notify, now, userData });
     const outbox = createOutbox({ db, firebaseOps, logger: {}, now });

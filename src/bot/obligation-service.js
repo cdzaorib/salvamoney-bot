@@ -455,7 +455,7 @@ function createObligationService({
     const result = await plans.propose(me, idOf(entry), { count, first });
     const done = result.code === 'proposed' ? `Proposta enviada para ${who} ✅ Eu te conto a resposta. Até lá, a conta continua como está.` : explain(result);
 
-    return [accepted ? `Cobrança aceita ✅ ${named(view, who)}.` : '', result.notified === false ? 'O aviso não saiu agora: vou tentar de novo daqui a pouco.' : done].filter(Boolean).join('\n');
+    return [accepted ? `Cobrança aceita ✅ ${named(view, who)}.` : '', result.notified === false ? 'O aviso não saiu agora. Ele vai assim que for possível.' : done].filter(Boolean).join('\n');
   }
 
   const ACTIONS = {

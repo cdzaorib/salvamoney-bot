@@ -68,8 +68,8 @@ antes de enviar, sem nenhum atalho:
 | Passou disso, e há um modelo configurado para aquele aviso | Sai o modelo |
 | Passou disso, sem modelo | **Não sai.** A conta, o convite ou o pagamento continuam valendo e aparecem em *pendências* quando a pessoa abrir a conversa |
 
-Um aviso de conta entre amigos que não saiu fica na fila: é tentado mais 5 vezes, em cerca de 21 horas, e
-depois sai dela.
+Um aviso de conta entre amigos que não saiu por causa disso espera na fila, por até 30 dias. Quando a pessoa
+escreve, o bot responde e, logo depois, manda o aviso. De vários iguais sobre a mesma conta, só vai o mais novo.
 
 O fechamento da semana é tentado até o fim da hora marcada. Se não sair, fica para a semana seguinte.
 
@@ -80,7 +80,7 @@ nenhum de fábrica. Só estes avisos podem usar modelo: conta nova (`cobranca`),
 (`convite`), lembrete (`lembrete`), pagamento informado (`pagamento`) e fechamento da semana (`relatorio`).
 Os outros esperam a pessoa escrever.
 
-**Comece por estes dois.** Eles só chamam a pessoa para a conversa, e já funcionam com o bot de hoje:
+**Comece por estes dois.** Eles só chamam a pessoa para a conversa:
 
 | | Aviso novo | Fechamento da semana |
 |---|---|---|
@@ -99,8 +99,8 @@ funciona. Depois de aprovados, coloque isto em `WHATSAPP_CLOUD_TEMPLATES`, em um
 Quem não responde ao "aviso novo" é chamado no máximo uma vez por semana. Ele não conta como o aviso em si:
 ninguém pode aceitar com um "sim" uma conta que não viu.
 
-**Modelos completos, para depois.** Trazem os dados e os botões de resposta. A configuração já os aceita, mas
-**os avisos ainda não mandam esses dados para o canal**: até isso mudar, use os dois de cima.
+**Modelos completos, para depois.** Trazem os dados e os botões de resposta, e valem como o próprio aviso. Só são
+usados quando dizem exatamente o que houve: um pedido para mudar o valor ou a data espera a pessoa escrever.
 
 | Aviso | Texto sugerido | `variaveis` | Botões e `botoes` |
 |---|---|---|---|

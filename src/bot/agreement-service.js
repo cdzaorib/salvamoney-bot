@@ -28,7 +28,7 @@ function createAgreementService({ board, charges, friendService, openNotice = as
   const nameIn = ({ lists, names }, tag) => names.get(tag) || firstName(lists.received.find((charge) => charge.tagOrigem === tag)?.nomeOrigem ||
     lists.sent.find((charge) => charge.tagDestino === tag)?.nomeDestino) || 'Alguém';
   // O que não saiu agora fica na fila de avisos e é enviado depois.
-  const told = (result, line) => (result.notified === false ? 'O aviso não saiu agora: vou tentar de novo daqui a pouco.' : line);
+  const told = (result, line) => (result.notified === false ? 'O aviso não saiu agora. Ele vai assim que for possível.' : line);
 
   // ─── JUNTAR AS CONTAS ─────────────────────────────────────
   const titles = (items) => {

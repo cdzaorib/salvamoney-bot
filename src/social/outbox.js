@@ -9,12 +9,18 @@ const { randomBytes } = require('node:crypto');
 //
 // Os dois são gravados junto com a mudança. Se o WhatsApp falhar, ou o servidor cair logo depois, o aviso
 // continua na fila e sai mais tarde: a mudança nunca se desfaz nem se repete por causa dele.
+//
+// Na API oficial do WhatsApp, quem não escreve há 24 horas não pode receber texto livre (docs/canais-whatsapp.md). O
+// aviso fica com `espera` e sai quando a pessoa escrever.
 const QUEUE = 'avisosPendentes';
 const LOG = 'notificacoes';
 // Enquanto o próprio pedido entrega o aviso, a fila não mexe nele.
 const FIRST_TRY_MS = 2 * 60 * 1000;
 const MINUTE = 60 * 1000;
 const RETRY_AFTER = [10 * MINUTE, 30 * MINUTE, 2 * 60 * MINUTE, 6 * 60 * MINUTE, 12 * 60 * MINUTE];
+// Quem espera a pessoa escrever é conferido de tempos em tempos, para o caso de o servidor ter reiniciado nesse meio-tempo.
+const WAIT_CHECK_MS = 6 * 60 * MINUTE;
+const WAIT_MAX_MS = 30 * 24 * 60 * MINUTE;
 const KEEP_MS = 90 * 24 * 60 * MINUTE;
 const KEEP_MAX = 200;
 
@@ -23,6 +29,9 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
   const { get, ref, transaction, update } = firebaseOps;
   const senders = new Map();
   const read = async (path) => (await get(ref(db, path))).val();
+  const later = (ms) => new Date(now().getTime() + ms).toISOString();
+  // Quem escreveu no WhatsApp desde a última passada pela fila.
+  const back = new Set();
   let last = 0;
 
   // Cresce com o tempo: a ordem dos ids é a ordem dos acontecimentos, e o último visto serve de marcador.
@@ -32,8 +41,8 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
     return `n${last.toString(36).padStart(9, '0')}_${randomBytes(4).toString('hex')}`;
   }
 
-  // Quem sabe escrever e enviar os avisos de um assunto. Devolve true (saiu), false (não saiu, tentar depois)
-  // ou null (deixou de fazer sentido: a cobrança foi cancelada antes de o aviso sair).
+  // Quem sabe escrever e enviar os avisos de um assunto. Devolve o que o canal respondeu ({ ok, reason? }), ou só true
+  // ou false, ou null (deixou de fazer sentido: a cobrança foi cancelada antes de o aviso sair).
   function register(subject, send) {
     senders.set(subject, send);
   }
@@ -51,7 +60,7 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
       changes[`${LOG}/${para}/${id}`] = { assunto: subject, de, em, pedido, tipo, ...(valor === null ? {} : { valor }) };
 
       if (!silent) {
-        changes[`${QUEUE}/${id}`] = { ...record, livreEm: new Date(now().getTime() + FIRST_TRY_MS).toISOString(), tentativas: 0 };
+        changes[`${QUEUE}/${id}`] = { ...record, livreEm: later(FIRST_TRY_MS), tentativas: 0 };
         records.push({ ...record, id, tentativas: 0 });
       }
     }
@@ -68,28 +77,52 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
     return { changes, records };
   }
 
+  // O que fica anotado em um aviso que não saiu. Null: ele sai da fila.
+  function retryOf({ em, tentativas }, reason) {
+    if (reason === 'fora_da_janela') {
+      return now().getTime() - Date.parse(em) < WAIT_MAX_MS ? { espera: true, livreEm: later(WAIT_CHECK_MS) } : null;
+    }
+
+    // Qualquer outro motivo quer dizer que repetir não adianta.
+    return reason || RETRY_AFTER[tentativas] === undefined ? null : { livreEm: later(RETRY_AFTER[tentativas]), tentativas: tentativas + 1 };
+  }
+
   async function deliver(record) {
     const send = senders.get(record.assunto);
-    let sent = false;
+    let result = { ok: false };
 
     try {
-      sent = send ? await send(record) : null;
+      const answer = send ? await send(record) : null;
+
+      result = typeof answer === 'boolean' ? { ok: answer } : answer;
     } catch {
       logger.warn?.('[avisos] um aviso não saiu e vai ser tentado de novo.');
     }
 
-    const waitMs = RETRY_AFTER[record.tentativas];
+    const retry = result && !result.ok ? retryOf(record, result.reason) : null;
 
-    if (sent !== false || waitMs === undefined) {
-      await update(ref(db), { [`${QUEUE}/${record.id}`]: null });
-    } else {
-      await update(ref(db, `${QUEUE}/${record.id}`), {
-        livreEm: new Date(now().getTime() + waitMs).toISOString(),
-        tentativas: record.tentativas + 1,
-      });
+    await (retry ? update(ref(db, `${QUEUE}/${record.id}`), retry) : update(ref(db), { [`${QUEUE}/${record.id}`]: null }));
+
+    return Boolean(result?.ok);
+  }
+
+  // A pessoa escreveu no WhatsApp: o que esperava por isso sai na próxima passada, depois da resposta a ela.
+  function heard(tag) {
+    back.add(tag);
+  }
+
+  // De vários avisos iguais sobre a mesma conta que ficaram esperando, só o mais novo interessa.
+  async function dropRepeated(waiting) {
+    const about = ({ assunto, para, pedido, tipo }) => [para, assunto, pedido, tipo].join(' ');
+    const parked = waiting.filter(([, record]) => record?.espera);
+    const newest = new Map(parked.map(([id, record]) => [about(record), id]));
+    const old = new Set(parked.filter(([id, record]) => newest.get(about(record)) !== id).map(([id]) => id));
+
+    if (old.size) {
+      await update(ref(db), Object.fromEntries([...old].map((id) => [`${QUEUE}/${id}`, null])));
     }
 
-    return Boolean(sent);
+    return waiting.filter(([id]) => !old.has(id));
   }
 
   // Tenta de novo os avisos que ficaram para trás. Dois servidores não pegam o mesmo aviso.
@@ -98,10 +131,15 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
       return { sent: 0 };
     }
 
-    const waiting = Object.entries((await read(QUEUE)) || {}).sort(([a], [b]) => a.localeCompare(b));
+    const awake = new Set(back);
+    const isDue = (record) => !(Date.parse(record?.livreEm) > now().getTime()) || Boolean(record.espera && awake.has(record.para));
+
+    back.clear();
+
+    const waiting = await dropRepeated(Object.entries((await read(QUEUE)) || {}).sort(([a], [b]) => a.localeCompare(b)));
     let sent = 0;
 
-    for (const [id] of waiting.filter(([, record]) => !(Date.parse(record?.livreEm) > now().getTime()))) {
+    for (const [id] of waiting.filter(([, record]) => isDue(record))) {
       let mine = null;
       const { committed } = await transaction(ref(db, `${QUEUE}/${id}`), (current) => {
         mine = null;
@@ -110,11 +148,13 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
           return current ?? null;
         }
 
-        if (Date.parse(current.livreEm) > now().getTime()) {
+        if (!isDue(current)) {
           return undefined;
         }
 
-        mine = { ...current, livreEm: new Date(now().getTime() + FIRST_TRY_MS).toISOString() };
+        const { espera: _, ...rest } = current;
+
+        mine = { ...rest, livreEm: later(FIRST_TRY_MS) };
 
         return mine;
       });
@@ -155,7 +195,7 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
     return { [`${LOG}/${tag}`]: null, ...Object.fromEntries(waiting.map(([id]) => [`${QUEUE}/${id}`, null])) };
   }
 
-  return { deletionPaths, deliver, flush, list, markRead, prepare, register };
+  return { deletionPaths, deliver, flush, heard, list, markRead, prepare, register };
 }
 
 module.exports = { LOG, QUEUE, createOutbox };

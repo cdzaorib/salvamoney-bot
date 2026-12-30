@@ -178,7 +178,7 @@ function createFriendService({
     switch (code) {
       case 'sent': return notified
         ? `Pronto, enviei o convite. Assim que *${name}* aceitar, vocês já poderão dividir despesas por aqui.`
-        : `O convite para *${name}* ficou registrado, mas o aviso no WhatsApp não saiu agora. Vou tentar de novo daqui a pouco, e ele também aparece em *meus convites* para ${name}.`;
+        : `O convite para *${name}* ficou registrado, mas o aviso no WhatsApp não saiu agora. Ele vai assim que for possível, e o convite também aparece em *meus convites* para ${name}.`;
       case 'accepted': return acceptedText(friend);
       case 'too_soon': return `${declined ? `${name} não aceitou o seu último convite` : `Você convidou ${name} há pouco tempo`}. Dá para tentar de novo a partir de *${day(until)}*.`;
       case 'limit': return 'Você já enviou muitos convites hoje. Tente de novo amanhã.';

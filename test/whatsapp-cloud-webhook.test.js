@@ -269,12 +269,12 @@ test('API oficial, problema na conta: o log diz o código e o que é, sem o text
 });
 
 // O bot inteiro atrás da API oficial. Cada `connect` é um servidor que acabou de subir sobre o mesmo banco.
-function wholeBot(t) {
+function wholeBot(t, options = {}) {
   let channel = null;
   const harness = createHarness({ sendResult: (phone, text, extra) => channel.sendMessage.tracked(phone, text, extra) });
   const clock = { get now() { return harness.clock.now.getTime(); } };
   const connect = async () => {
-    const started = await startCloud(t, { bot: (...args) => harness.service.processarMensagem(...args), clock, firebaseOps: harness.firebase.ops });
+    const started = await startCloud(t, { bot: (...args) => harness.service.processarMensagem(...args), clock, firebaseOps: harness.firebase.ops, ...options });
 
     channel = started.channel;
 
@@ -340,11 +340,12 @@ test('API oficial, conversa completa: a cobrança chega com botões, o toque ace
   assert.deepEqual(Object.fromEntries(charges()), { Almoço: 'aceita', Uber: 'recusada' });
 });
 
-test('API oficial, conversa completa: fora das 24 horas a cobrança não sai, e quem dividiu a conta não perde nada', async (t) => {
+test('API oficial, conversa completa: fora das 24 horas a cobrança espera, e chega com botões depois que a pessoa escreve', async (t) => {
   captureLogs(t);
 
   const { connect, from, harness } = wholeBot(t);
   const { graph, post } = await connect();
+  const waiting = () => Object.values(harness.firebase.getValue('avisosPendentes') || {}).filter(Boolean).length;
 
   await post(from(ana, { id: 'wamid.D1', text: { body: 'dividir 150 do almoço no pix com Carlos' } }));
   await post(from(ana, { id: 'wamid.D2', text: { body: 'sim' } }));
@@ -353,8 +354,41 @@ test('API oficial, conversa completa: fora das 24 horas a cobrança não sai, e 
   assert.equal(Object.keys(harness.userValue(carlos, 'cobrancasRecebidas')).length, 1);
   assert.match(graph.sent().at(-1).text.body, /Almoço|almoço/);
   // O aviso continua na fila, e a janela não guarda o telefone de ninguém.
-  assert.equal(Object.values(harness.firebase.getValue('avisosPendentes') || {}).filter(Boolean).length, 1);
+  assert.equal(waiting(), 1);
   assert.doesNotMatch(JSON.stringify(harness.firebase.getValue('plataforma/janelasWhatsapp')), /\d{10}/);
+
+  // Dois dias depois, o Carlos escreve: primeiro a resposta a ele, e em seguida o aviso.
+  harness.clock.now = new Date(harness.clock.now.getTime() + 48 * HOUR);
+  await post(from(carlos, { id: 'wamid.D3', text: { body: 'gastei 12 no café' } }));
+  await harness.service.platform.outbox.flush();
+
+  const toCarlos = graph.sent().filter(({ to }) => to === carlos.phone);
+
+  assert.deepEqual(toCarlos.map(({ type }) => type), ['text', 'interactive']);
+  assert.match(toCarlos[1].interactive.body.text, /Almoço/);
+  assert.equal(waiting(), 0);
+});
+
+test('API oficial, conversa completa: com um modelo aprovado, o aviso sai fora das 24 horas e o botão dele aceita aquela conta', async (t) => {
+  captureLogs(t);
+
+  const templates = JSON.stringify({ cobranca: { botoes: ['aceitar', 'recusar'], idioma: 'pt_BR', nome: 'nova_conta_dividida', variaveis: ['quem', 'conta', 'valor'] } });
+  const { connect, from, harness } = wholeBot(t, { cloud: { templates } });
+  const { graph, post } = await connect();
+
+  await post(from(ana, { id: 'wamid.E1', text: { body: 'dividir 150 do almoço no pix com Carlos' } }));
+  await post(from(ana, { id: 'wamid.E2', text: { body: 'sim' } }));
+
+  const { template, type } = graph.sent().find(({ to }) => to === carlos.phone);
+  const [body, accept] = template.components;
+
+  assert.equal(type, 'template');
+  assert.deepEqual(body.parameters.map(({ text }) => text), ['Ana', 'Almoço', 'R$ 75,00']);
+  assert.deepEqual(Object.values(harness.firebase.getValue('avisosPendentes') || {}).filter(Boolean), []);
+
+  // O toque no botão do modelo chega em outro formato, com o mesmo id.
+  await post(from(carlos, { button: { payload: accept.parameters[0].payload, text: 'Aceitar' }, id: 'wamid.E3', text: undefined, type: 'button' }));
+  assert.deepEqual(Object.values(harness.userValue(carlos, 'cobrancasRecebidas')).map(({ estado }) => estado), ['aceita']);
 });
 
 test('API oficial, mensagens recusadas em um pedido com muitas pessoas não atrasam as outras', async (t) => {

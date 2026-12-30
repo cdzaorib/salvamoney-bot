@@ -30,8 +30,9 @@ function createInbox({ db, firebaseOps, hasOpenQuestion = async () => false, not
   }
 
   // Envia o aviso com as opções. Quem está no meio de outra pergunta recebe as opções em palavras, sem
-  // números: "1" continua respondendo só à pergunta que já estava aberta.
-  async function ask(person, { id, itens = null, kind, options, text }) {
+  // números: "1" continua respondendo só à pergunta que já estava aberta. `params` são os dados do aviso (quem, valor,
+  // conta) para um modelo aprovado. Devolve o que o canal respondeu: { id, ok, reason? }.
+  async function ask(person, { id, itens = null, kind, options, params = null, text }) {
     const key = keyOf(kind, id);
     const busy = await hasOpenQuestion(person.phone).catch(() => false);
     const choices = options.map(({ label, say }, index) => (busy ? `• ${label}: *${say}*` : `${index + 1}. ${label}`));
@@ -43,17 +44,18 @@ function createInbox({ db, firebaseOps, hasOpenQuestion = async () => false, not
       [`${userPath(person.tag)}/${NODE}/${key}`]: { acoes: options.map(({ action }) => action), em, id, tipo: kind, ...(itens ? { itens } : {}) },
     });
 
-    const { id: messageId, ok } = await notify.tracked(person.phone, [text, '', ...choices].join('\n'), {
+    const sent = await notify.tracked(person.phone, [text, '', ...choices].join('\n'), {
       buttons: options.map(({ action, label }) => ({ id: `${kind}:${id}:${action}`, title: label })),
+      ...(params ? { params } : {}),
       text,
     });
 
-    if (ok) {
+    if (sent.ok) {
       unanswered.get(person.tag)?.add(key);
-      await update(ref(db, `${userPath(person.tag)}/${NODE}/${key}`), { ...(messageId ? { mensagem: messageId } : {}), novo: true });
+      await update(ref(db, `${userPath(person.tag)}/${NODE}/${key}`), { ...(sent.id ? { mensagem: sent.id } : {}), novo: true });
     }
 
-    return ok;
+    return sent;
   }
 
   // A pessoa mandou uma mensagem. Devolve os avisos que tinham chegado desde a anterior, que são aqueles a que

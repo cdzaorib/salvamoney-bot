@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { situationOf } = require('../src/bot/charge-state');
 const { actionsFor, historyOf } = require('../src/social/charge-view');
-const { chargesWorld, seedOf } = require('./helpers/charges-harness');
+const { PEOPLE, chargesWorld, seedOf } = require('./helpers/charges-harness');
 
 const DAY = '2026-12-30';
 const pendingOf = (world, person) => world.expenses(person).filter((item) => item.pendente && !item.cancelado);
@@ -689,6 +689,137 @@ test('um aviso atrasado conta a cobrança como ela está agora, ou não sai', as
   // Gabriel já aceitou: o pedido não chega mais. Pedro recebe o valor de agora.
   assert.deepEqual(messages.filter(({ to }) => to === 'gabriel'), []);
   assert.ok(messages.filter(({ to }) => to === 'pedro').every(({ text }) => /Sua parte: R\$ 40,00/.test(text)));
+});
+
+// ─── A JANELA DE 24 HORAS DA API OFICIAL ──────────────────
+const HOUR = 60 * 60 * 1000;
+const waitingIn = (world) => Object.values(world.firebase.getValue('avisosPendentes') || {}).filter(Boolean);
+const advance = (world, ms) => { world.clock.now = new Date(world.clock.now.getTime() + ms); };
+
+test('fora da janela de 24 horas: o aviso espera a pessoa escrever, sem gastar as tentativas, e sai uma vez só', async () => {
+  let isOpen = false;
+  let attempts = 0;
+  const world = chargesWorld({ delivers: () => { attempts += 1; return isOpen || 'fora_da_janela'; } });
+  const { notified } = await world.split('carlos', { parts: { gabriel: 60, pedro: 60 }, total: 180 });
+
+  assert.equal(notified, false);
+
+  // Três dias de silêncio. Hoje o aviso se perderia em menos de um.
+  for (let minutes = 0; minutes < 3 * 24 * 60; minutes += 10) {
+    advance(world, 10 * 60 * 1000);
+    await world.outbox.flush();
+  }
+
+  assert.deepEqual(waitingIn(world).map(({ espera, tentativas }) => [espera, tentativas]), [[true, 0], [true, 0]]);
+  assert.ok(attempts <= 2 * (1 + 72 / 6), `${attempts} tentativas`);
+
+  // O Gabriel escreve: só o dele sai, sem esperar a próxima conferência.
+  isOpen = true;
+  world.outbox.heard(PEOPLE.gabriel.tag);
+  assert.deepEqual(await world.outbox.flush(), { sent: 1 });
+  assert.deepEqual(world.takeMessages().map(({ to }) => to), ['gabriel']);
+  assert.deepEqual(await world.outbox.flush(), { sent: 0 });
+
+  // O Pedro também escreveu, mas o servidor reiniciou antes de enviar: a conferência seguinte resolve.
+  world.outbox.heard(PEOPLE.pedro.tag);
+  world.restart();
+  assert.deepEqual(await world.outbox.flush(), { sent: 0 });
+  advance(world, 6 * HOUR);
+  assert.deepEqual(await world.outbox.flush(), { sent: 1 });
+  assert.deepEqual(waitingIn(world), []);
+});
+
+test('fora da janela de 24 horas: quem volta recebe cada aviso uma vez, em ordem, e só o que ainda vale', async () => {
+  let isOpen = false;
+  const world = chargesWorld({ delivers: () => isOpen || 'fora_da_janela' });
+  const id = world.requestId('d1', 'gabriel');
+
+  await world.split('carlos', { parts: { gabriel: 60 }, total: 120 });
+  await world.split('carlos', { description: 'Uber', id: 'd2', parts: { gabriel: 10 }, total: 20 });
+  await world.charges.propose(world.me('carlos'), id, { cents: 5000 });
+  await world.charges.propose(world.me('carlos'), id, { cents: 4000 });
+  await world.charges.cancel(world.me('carlos'), world.requestId('d2', 'gabriel'));
+  await world.outbox.flush();
+  // Dos dois avisos de valor novo, só ficou o último.
+  assert.deepEqual(waitingIn(world).map(({ tipo }) => tipo), ['cobranca_nova', 'cobranca_nova', 'cobranca_novo_valor', 'cobranca_cancelada']);
+
+  isOpen = true;
+  world.outbox.heard(PEOPLE.gabriel.tag);
+  await world.outbox.flush();
+
+  const texts = world.takeMessages().map(({ text }) => text);
+
+  assert.equal(texts.length, 3, texts.join('\n---\n'));
+  assert.match(texts[0], /Restaurante[\s\S]*Sua parte: R\$ 40,00/);
+  assert.match(texts[1], /para \*R\$ 40,00\*/);
+  assert.match(texts[2], /cancelou a cobrança de \*Uber\*/);
+  assert.deepEqual(waitingIn(world), []);
+});
+
+test('fora da janela de 24 horas: o que foi recusado ou esperou um mês sai da fila', async () => {
+  const refused = chargesWorld({ delivers: () => 'recusada' });
+
+  await refused.split('carlos', { parts: { gabriel: 60 }, total: 120 });
+  assert.deepEqual(waitingIn(refused), []);
+
+  const silent = chargesWorld({ delivers: () => 'fora_da_janela' });
+
+  await silent.split('carlos', { parts: { gabriel: 60 }, total: 120 });
+  advance(silent, 29 * 24 * HOUR);
+  await silent.outbox.flush();
+  assert.equal(waitingIn(silent).length, 1);
+  advance(silent, 2 * 24 * HOUR);
+  await silent.outbox.flush();
+  assert.deepEqual(waitingIn(silent), []);
+});
+
+test('fila de avisos: quem só responde sim, não ou "não vale mais" continua sendo entendido', async () => {
+  const world = chargesWorld();
+  const answers = [false, false, true, null];
+  const queue = async () => {
+    const { changes, records } = await world.outbox.prepare([{ de: PEOPLE.carlos.tag, para: PEOPLE.gabriel.tag, pedido: 'x', subject: 'outro', tipo: 'teste' }]);
+
+    await world.firebase.ops.update(world.firebase.ops.ref({}), changes);
+
+    return records[0];
+  };
+
+  world.outbox.register('outro', async () => answers.shift());
+
+  assert.equal(await world.outbox.deliver(await queue()), false);
+  assert.deepEqual(waitingIn(world).map(({ espera, tentativas }) => [espera, tentativas]), [[undefined, 1]]);
+  advance(world, HOUR);
+  assert.deepEqual(await world.outbox.flush(), { sent: 0 });
+  assert.equal(waitingIn(world).length, 1);
+  advance(world, HOUR);
+  assert.deepEqual(await world.outbox.flush(), { sent: 1 });
+  assert.deepEqual(waitingIn(world), []);
+
+  assert.equal(await world.outbox.deliver(await queue()), false);
+  assert.deepEqual(waitingIn(world), []);
+});
+
+test('modelo aprovado: o valor e a conta só vão quando o aviso é mesmo uma conta nova, um lembrete ou um pagamento', async () => {
+  const world = chargesWorld();
+  const id = world.requestId('d1', 'gabriel');
+  const paramsOf = () => world.takeMessages().map(({ params }) => params);
+
+  await world.split('carlos', { parts: { gabriel: 60 }, total: 120 });
+  assert.deepEqual(paramsOf(), [{ conta: 'Restaurante', quem: 'Carlos', valor: 'R$ 60,00' }]);
+
+  await world.charges.accept(world.me('gabriel'), id);
+  assert.deepEqual(paramsOf(), [undefined], '"Gabriel aceitou" não tem modelo');
+  await world.charges.remind(world.me('carlos'), id);
+  assert.deepEqual(paramsOf(), [{ conta: 'Restaurante', quem: 'Carlos', valor: 'R$ 60,00' }]);
+
+  // Os botões são os mesmos de uma conta nova, mas aceitar aqui é concordar com outro valor.
+  await world.charges.propose(world.me('carlos'), id, { cents: 7000 });
+  assert.deepEqual(paramsOf(), [{ quem: 'Carlos' }]);
+  await world.charges.refuse(world.me('gabriel'), id);
+  world.takeMessages();
+
+  await world.charges.reportPayment(world.me('gabriel'), id, { cents: 2000 });
+  assert.deepEqual(paramsOf(), [{ conta: 'Restaurante', quem: 'Gabriel', valor: 'R$ 20,00' }]);
 });
 
 // ─── QUEM JÁ NÃO ESTÁ ─────────────────────────────────────

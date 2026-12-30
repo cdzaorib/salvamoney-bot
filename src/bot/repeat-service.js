@@ -79,7 +79,7 @@ function createRepeatService({ friendService, inbox, recurring, reminds = false,
 
       // Marca antes de enviar: uma queda no meio do caminho não faz a mesma pergunta chegar duas vezes.
       await recurring.markAsked(tag, rule);
-      asked += await inbox.ask(contact, { id, kind: KIND, options, text }) ? 1 : 0;
+      asked += (await inbox.ask(contact, { id, kind: KIND, options, text })).ok ? 1 : 0;
     }
 
     return asked;
@@ -162,7 +162,7 @@ function createRepeatService({ friendService, inbox, recurring, reminds = false,
 
         return [
           `*${draft.description}* de ${monthName(result.rule.month)} enviado ✅ ${formatCents(total(draft))} com ${names}.`,
-          isTold ? '' : 'Algum aviso não saiu agora, e vou tentar de novo daqui a pouco.',
+          isTold ? '' : 'Algum aviso não saiu agora. Ele vai assim que for possível.',
           draft.kind === 'split' && draft.payerCents
             ? `${result.reused ? 'O gasto que já estava anotado passou a contar só a sua parte' : 'O seu gasto ficou em'}${result.reused ? ':' : ''} ${formatCents(draft.payerCents)}.` : '',
           after ? nextLine(after) : '',

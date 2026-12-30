@@ -4,7 +4,7 @@ const { chargeTitle, chargesIn } = require('../bot/charge-list');
 const { ESTADOS, isOpen, isPayable, saldoCents, storedEstado, wasAccepted } = require('../bot/charge-state');
 const { firstName, formatCents } = require('../bot/finance-utils');
 const { requestIdOf, sum } = require('./charge-ledger');
-const { AGREE_OPTIONS, PAY_OPTIONS, amountText, askedCents, decisionText, detailsText, dueCents, optionsFor, parcelLines, planText, shortDate } = require('./charge-texts');
+const { AGREE_OPTIONS, PAY_OPTIONS, amountText, askedCents, decisionText, detailsText, dueCents, informedCents, optionsFor, parcelLines, planText, shortDate } = require('./charge-texts');
 const { parcelsOf } = require('./charge-plan');
 const { awaitsAnswer, isContested, isInformed, isUnrecognized, paymentIdOf, viewRequest } = require('./charge-view');
 
@@ -20,6 +20,18 @@ const listed = (charges, withWho) => charges.map((charge) => {
 
   return `• ${withWho(charge)}${chargeTitle(charge)}: ${formatCents(due)}${due < saldoCents(charge) ? ` (parcela da vez, faltam ${formatCents(saldoCents(charge))} no total)` : ''}`;
 });
+
+// "Almoço", ou "3 contas" quando o aviso fala de várias.
+const nameOf = (charges, view) => (new Set(charges.map(requestIdOf)).size > 1 ? `${charges.length} contas` : view.title);
+
+// Os dados do aviso para um modelo aprovado. O valor e a conta só vão quando o aviso é mesmo "esta é a sua parte" ou
+// "já paguei": um pedido para mudar o valor tem os mesmos botões, e aceitar ali quer dizer outra coisa.
+function templateParams(kind, charges, view, who) {
+  const isRequest = kind === 'cobranca' && !charges.some((charge) => charge.ajuste || isUnrecognized(charge));
+  const valor = kind === 'pagamento' ? formatCents(informedCents(charges)) : isRequest ? amountText(view.values) : '';
+
+  return { quem: who, ...(valor ? { conta: nameOf(charges, view), valor } : {}) };
+}
 
 function createChargeNotices({ canShare = () => false, inbox, nicknamesOf, notify, today, userData }) {
   async function nameFor(viewer, charge) {
@@ -50,17 +62,21 @@ function createChargeNotices({ canShare = () => false, inbox, nicknamesOf, notif
       return null;
     }
 
-    const { options, text } = await describe(contact.tag, { charges, kind });
+    const { options, text, view, who } = await describe(contact.tag, { charges, kind });
 
-    return await inbox.ask(contact, { id, kind, options, text: [...lead, ...(lead.length ? [''] : []), text].join('\n') });
+    return await inbox.ask(contact, {
+      id, kind, options, params: templateParams(kind, charges, view, who), text: [...lead, ...(lead.length ? [''] : []), text].join('\n'),
+    });
   }
 
   // Hora de acertar: a pessoa responde com um número, com "já paguei" ou com o dia em que vai pagar.
   const askToPay = async (contact, id, charges, lines) => await inbox.ask(contact, {
-    id, itens: charges.map((charge) => charge.id), kind: 'acerto', options: PAY_OPTIONS, text: [...lines, ...listed(charges, () => '')].join('\n'),
+    id, itens: charges.map((charge) => charge.id), kind: 'acerto', options: PAY_OPTIONS,
+    params: { conta: nameOf(charges, viewRequest(charges, contact.tag, today())), quem: await nameFor(contact.tag, charges[0]), valor: formatCents(sum(charges, dueCents)) },
+    text: [...lines, ...listed(charges, () => '')].join('\n'),
   });
 
-  const tell = async (contact, lines) => await notify(contact.phone, lines.filter((line) => line !== null && line !== undefined && line !== '').join('\n'));
+  const tell = async (contact, lines) => await notify.tracked(contact.phone, lines.filter((line) => line !== null && line !== undefined && line !== '').join('\n'));
 
   // O que cada mudança diz para a outra pessoa. Devolver null descarta o aviso: ele deixou de fazer sentido.
   const WRITE = {
@@ -189,9 +205,8 @@ function createChargeNotices({ canShare = () => false, inbox, nicknamesOf, notif
     }
 
     const view = viewRequest(charges, para, today());
-    const title = new Set(charges.map(requestIdOf)).size > 1 ? `*${charges.length} contas*` : `*${view.title}*`;
 
-    return await WRITE[tipo]({ charges: view.charges, contact, dados, id: pedido, title, values: view.values, who: await nameFor(para, charges[0]) });
+    return await WRITE[tipo]({ charges: view.charges, contact, dados, id: pedido, title: `*${nameOf(charges, view)}*`, values: view.values, who: await nameFor(para, charges[0]) });
   }
 
   return { describe, send };

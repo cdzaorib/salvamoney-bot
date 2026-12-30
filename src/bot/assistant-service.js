@@ -951,7 +951,16 @@ function createAssistantService({
     createFriendPin,
     expenseComment,
     // A pessoa escreveu: devolve os avisos que tinham chegado desde a última mensagem dela.
-    heard: async (tag) => await friendService.inbox.heard(tag, getContext()?.canal),
+    heard: async (tag) => {
+      const channel = getContext()?.canal;
+
+      // Só uma mensagem no WhatsApp abre a janela de 24 horas.
+      if (channel !== 'app') {
+        outbox.heard(tag);
+      }
+
+      return await friendService.inbox.heard(tag, channel);
+    },
     // Convites de amizade feitos para este número antes de a conta existir.
     invitesWaiting: async (session) => (features.friends ? await friendService.claimWaitingInvites(session) : ''),
     memory,

@@ -514,7 +514,7 @@ function createSplitService({
 
     return [
       sent.length ? `Enviei ${sent.length > 1 ? 'as solicitações' : 'a solicitação'} para ${joinNames(sent)} e te conto assim que ${sent.length > 1 ? 'responderem' : 'responder'}.` : '',
-      waiting.length ? `O aviso de ${joinNames(waiting)} não saiu agora, e vou tentar de novo daqui a pouco.` : '',
+      waiting.length ? `O aviso de ${joinNames(waiting)} não saiu agora. Ele vai assim que for possível.` : '',
     ].filter(Boolean).join(' ');
   }
 
@@ -528,7 +528,7 @@ function createSplitService({
       return code === 'created'
         ? [
           `Anotado ✅ Você deve ${formatCents(cents)} para ${apelido}${description ? ` (*${description}*)` : ''}.`,
-          told?.every(({ ok }) => ok) ? `Avisei ${apelido}.` : `O aviso de ${apelido} não saiu agora, e vou tentar de novo daqui a pouco.`,
+          told?.every(({ ok }) => ok) ? `Avisei ${apelido}.` : `O aviso de ${apelido} não saiu agora. Ele vai assim que for possível.`,
           'Quando pagar, é só me dizer *já paguei*.',
         ].join(' ')
         : failed[code] || (code === 'not_friends' ? `A amizade com ${apelido} não está mais ativa. Nada foi gravado.` : 'Não consegui anotar essa conta. Nada foi gravado.');

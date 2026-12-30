@@ -24,13 +24,21 @@ function createDailyLimits({ daily = DAILY, db, firebaseOps, todayIso }) {
     return committed;
   }
 
+  // O que foi gasto e não aconteceu volta para a conta do dia.
+  async function giveBack(tag, kind) {
+    const dia = todayIso();
+
+    await transaction(ref(db, `${userPath(tag)}/${NODE}`), (current) =>
+      (current?.dia === dia && Number(current[kind]) > 0 ? { ...current, [kind]: Number(current[kind]) - 1 } : current ?? null));
+  }
+
   async function isOver(tag, kind) {
     const current = (await get(ref(db, `${userPath(tag)}/${NODE}`))).val();
 
     return current?.dia === todayIso() && (Number(current[kind]) || 0) >= daily[kind];
   }
 
-  return { isOver, spend };
+  return { giveBack, isOver, spend };
 }
 
 module.exports = { DAILY, createDailyLimits };
