@@ -122,6 +122,10 @@ async function toInbound(message, { botPhone, fetchMedia }) {
     return await media('invoice-csv', message.document, 'text/csv');
   }
 
+  if (message.type === 'document' && (/\.ofx$/i.test(message.document?.filename || '') || /^application\/(?:x-)?ofx(?:;|$)/i.test(message.document?.mime_type || ''))) {
+    return await media('statement-ofx', message.document, 'application/x-ofx');
+  }
+
   if (message.type === 'interactive' || message.type === 'button') {
     return { ...base, text: String(message.interactive?.button_reply?.title || message.interactive?.list_reply?.title || message.button?.text || '') };
   }

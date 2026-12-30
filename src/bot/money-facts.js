@@ -3,6 +3,7 @@
 const { addMonthsIso } = require('./card-cycle');
 const { validCategories } = require('./categories');
 const { formatShort, toCents } = require('./finance-utils');
+const { forecastView } = require('./free-balance');
 const { savedTowardsGoal } = require('./month-goal');
 const { savingsLadder } = require('./savings-ladder');
 const { sessionTag } = require('./user-data');
@@ -62,6 +63,7 @@ function createMoneyFacts({ annual, balances, dateUtils, financeData, goals, loa
     const { goalCents, habit, incomeCents, month, profile, savings, surplusCents } = situation;
     const [good, better, best] = incomeCents > 0 ? savingsLadder(incomeCents, profile.faixasEconomia) : [];
     const monthly = recurring.filter(({ grupo }) => grupo === 'assinatura');
+    const forecast = forecastView(balance);
 
     return {
       assinaturas: monthly.length ? { porMes: reais(sumCents(monthly)), quantidade: monthly.length } : null,
@@ -84,6 +86,18 @@ function createMoneyFacts({ annual, balances, dateUtils, financeData, goals, loa
       })),
       paraRevisar: issues.length,
       parcelas: nextInstallments(expenses, today),
+      // Os mesmos números de ateOSalario, cada um com a sua natureza: observado, informado, calculado ou previsto.
+      previsao: forecast ? {
+        ate: forecast.ate,
+        compromissos: { contas: reais(forecast.compromissos.contasCents), meta: reais(forecast.compromissos.metaCents), natureza: forecast.compromissos.natureza },
+        dias: forecast.dias,
+        gastoAtePagamento: forecast.gastoAtePagamento ? {
+          diasDeHistorico: forecast.gastoAtePagamento.diasDeHistorico, natureza: forecast.gastoAtePagamento.natureza,
+          ritmoPorDia: reais(forecast.gastoAtePagamento.ritmoPorDiaCents), valor: reais(forecast.gastoAtePagamento.cents),
+        } : null,
+        saldoDeHoje: { natureza: forecast.saldoDeHoje.natureza, valor: reais(forecast.saldoDeHoje.cents) },
+        sobraNoPagamento: forecast.sobraNoPagamento ? { natureza: forecast.sobraNoPagamento.natureza, valor: reais(forecast.sobraNoPagamento.cents) } : null,
+      } : null,
     };
   };
 }

@@ -1,29 +1,38 @@
 'use strict';
 
-const { createHash, randomBytes } = require('node:crypto');
+const { randomBytes } = require('node:crypto');
 const { createCategorizer } = require('../bank/category-map');
-const { TIPOS } = require('../bank/classify');
+const { TIPOS, classifyMovements } = require('../bank/classify');
 const { createImporter, movementItem } = require('../bank/importer');
 const { reconcile } = require('../bank/match');
 const { parseInstallment } = require('../bank/merchant');
 const { exactValues } = require('./bank-sync-service');
 const { addMonthsIso } = require('./card-cycle');
 const { formatCents, formatDateBr, normalizedCommand, toCents } = require('./finance-utils');
-const { decodeAttachment, parseInvoiceCsv } = require('./invoice-csv');
+const { decodeAttachment, fingerprint, parseInvoiceCsv } = require('./invoice-csv');
+const { decodeStatement, parseOfx } = require('./statement-ofx');
 const { hasValidAccessSession, sessionTag } = require('./user-data');
 
 const DRAFT_TTL = 15 * 60 * 1000;
 const MAX_DRAFTS = 50;
 const UNDO_PATH = 'revisao/ultimaFatura';
 const NOTHING_NEW = { adjusted: [], already: 0, doubts: [], items: [], returned: [] };
+// As palavras da prévia mudam com o que foi enviado; o resto do caminho é o mesmo.
+const LABELS = {
+  csv: { excluded: 'Créditos/pagamentos', file: 'CSV', title: 'Prévia da fatura', unit: 'compra(s) nova(s)' },
+  extrato: { excluded: 'Entradas, pagamentos de fatura e aplicações, que não são gasto', file: 'arquivo', title: 'Prévia do extrato', unit: 'saída(s) nova(s)' },
+  fatura: { excluded: 'Créditos/pagamentos', file: 'arquivo', title: 'Prévia da fatura', unit: 'compra(s) nova(s)' },
+};
 const EXAMPLE = 'Envie um CSV UTF-8 com a legenda “prévia fatura” ou cole “prévia fatura” numa linha, seguida do CSV. Colunas: data;descricao;valor. Valores positivos são compras.';
 
-function fingerprint(row, ...extra) {
-  const label = normalizedCommand(row.description).replace(/[^a-z0-9]+/g, ' ').trim();
-  const hash = createHash('sha256').update(JSON.stringify([row.date, row.cents, label, ...extra]));
-
-  return `fatura_${hash.digest('hex').slice(0, 32)}`;
-}
+const OFX_PROBLEMS = {
+  binario: 'Esse arquivo não é um extrato em texto, então não abri. Exporte o extrato ou a fatura em *OFX* ou *CSV* no site ou no app do banco.',
+  formato: 'Não reconheci esse arquivo como OFX. Exporte o extrato ou a fatura em *OFX* no site ou no app do banco e envie de novo.',
+  grande: 'Arquivo grande demais. O limite é de 300 KB e 400 movimentações: exporte um período menor, de um mês por vez.',
+  ilegivel: 'Não consegui ler o anexo. Envie o arquivo OFX de novo.',
+  perigoso: 'Esse arquivo traz instruções que um extrato de banco não tem, então não abri. Exporte o OFX de novo no site ou no app do banco.',
+  vazio: 'Não achei nenhuma movimentação válida nesse OFX.',
+};
 
 // A linha do CSV passa pelo mesmo motor da conciliação bancária.
 function toMovement(row) {
@@ -96,7 +105,28 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
       return `CSV inválido ou indisponível. Limite de 64 KB e 150 compras. ${EXAMPLE}`;
     }
 
-    const movements = [...parsed.rows.map(toMovement), ...parsed.refunds.map(toRefund)];
+    return await previewMovements(key, tag, { ...parsed, movements: [...parsed.rows.map(toMovement), ...parsed.refunds.map(toRefund)] });
+  }
+
+  // Extrato de conta ou fatura em OFX. As linhas passam pelo mesmo classificador da conciliação
+  // bancária: pagamento de fatura, entrada de dinheiro e investimento não viram gasto.
+  async function previewOfx(key, tag, base64) {
+    const decoded = decodeStatement(base64);
+    const parsed = decoded.error ? decoded : parseOfx(decoded.text);
+
+    if (parsed.error) {
+      return OFX_PROBLEMS[parsed.error];
+    }
+
+    const typed = classifyMovements(parsed.rows);
+    const movements = typed.filter(({ flow, tipo }) => (tipo === TIPOS.GASTO && flow === 'saida') || tipo === TIPOS.ESTORNO);
+    const isCard = parsed.rows.every(({ kind }) => kind === 'CREDIT');
+
+    return await previewMovements(key, tag, { excluded: typed.length - movements.length, invalid: parsed.invalid, movements }, isCard ? LABELS.fatura : LABELS.extrato);
+  }
+
+  async function previewMovements(key, tag, parsed, labels = LABELS.csv) {
+    const { movements } = parsed;
     const { adjusted, already, doubts, items, returned } = movements.length ? await analyze(tag, movements) : NOTHING_NEW;
     const total = items.reduce((sum, item) => sum + toCents(item.valor), 0);
     const code = randomBytes(3).toString('hex');
@@ -104,8 +134,8 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
     drafts.delete(key);
 
     const message = [
-      `Prévia da fatura · ${items.length} compra(s) nova(s) · ${formatCents(total)}`,
-      `Já registradas ou repetidas no CSV: ${already}. Para você confirmar: ${doubts.length}. Créditos/pagamentos: ${parsed.excluded}. Linhas inválidas: ${parsed.invalid}.`,
+      `${labels.title} · ${items.length} ${labels.unit} · ${formatCents(total)}`,
+      `Já registradas ou repetidas no ${labels.file}: ${already}. Para você confirmar: ${doubts.length}. ${labels.excluded}: ${parsed.excluded}. Linhas inválidas: ${parsed.invalid}.`,
       ...items.slice(0, 6).map((item) => `${formatDateBr(item.data)} · ${item.desc} · ${formatCents(toCents(item.valor))}`),
       items.length > 6 ? `Outras ${items.length - 6} compras incluídas no total.` : '',
       returned.length ? `↩️ Não entram, porque a loja devolveu: ${returned.map((row) => `${row.description} ${formatCents(row.cents)}`).join(', ')}.` : '',
@@ -176,10 +206,11 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
     const [first, ...lines] = String(text).split(/\r?\n/);
     const command = normalizedCommand(first);
     const isPreview = /^(previa|revisar) fatura$/.test(command);
-    const isUndo = /^desfazer (?:a )?(?:ultima )?importacao(?: (?:da |de )?fatura)?$/.test(command);
+    const isUndo = /^desfazer (?:a )?(?:ultima )?importacao(?: (?:d[ao] |de )?(?:fatura|extrato))?$/.test(command);
+    const isOfx = media?.type === 'statement-ofx';
     const confirmation = /^(confirmar|cancelar) fatura ([a-f0-9]{6})$/.exec(command);
 
-    if (!isPreview && !isUndo && !confirmation && media?.type !== 'invoice-csv') {
+    if (!isPreview && !isUndo && !confirmation && !isOfx && media?.type !== 'invoice-csv') {
       return null;
     }
 
@@ -211,6 +242,11 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
 
       if (confirmation) {
         return await confirm(key, tag, confirmation[2]);
+      }
+
+      // Um OFX não precisa de legenda: o arquivo já diz o que é.
+      if (isOfx) {
+        return await previewOfx(key, tag, media.base64);
       }
 
       return isPreview

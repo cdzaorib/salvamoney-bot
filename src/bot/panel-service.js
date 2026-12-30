@@ -4,6 +4,7 @@ const { splitExpensesByPaymentStatus } = require('../services/transaction-store'
 const { addMonthsIso } = require('./card-cycle');
 const { validCategories } = require('./categories');
 const { firstName, toCents } = require('./finance-utils');
+const { forecastView } = require('./free-balance');
 const { GROUPS, headline, hintLines, joinPt, paceLine, sourceLine } = require('./free-balance-service');
 const { savedTowardsGoal } = require('./month-goal');
 const { summarizeExpenses } = require('./monthly-summary-service');
@@ -40,6 +41,8 @@ function freeView({ balance, bankFailed, notes }) {
     dicas: [sourceLine(balance), ...hintLines(balance), ...notes],
     livreCents,
     partes: [...PARTS.map(part), { cents: metaCents, nome: 'Sua meta', parte: 'meta' }].filter(({ cents }) => cents > 0),
+    // O que é fato, o que a pessoa informou e o que é estimativa, para a tela dizer com as palavras certas.
+    previsao: forecastView(balance),
     ritmo: paceLine(balance),
     titulo: headline(balance),
   };

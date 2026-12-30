@@ -15,7 +15,7 @@ refatoração. Tudo está na branch `claude/bold-allen-5yv8h5`.
 | 2. Plataforma | Feito, sem produção. Ver abaixo |
 | 3. Aplicativo | Não começou |
 | 4. Open Finance | Feito em parte. Interface comum, Pluggy e banco de demonstração: feito. Banco MCP: parcial, não lê dados, não pode ser escolhido. [`open-finance.md`](open-finance.md) |
-| 5. Inteligência financeira avançada | Não começou |
+| 5. Inteligência financeira avançada | Feito em parte. Novo: importação de OFX, previsão com a natureza de cada número, exportação em CSV. Faltam Excel, PDF e regra livre. [`inteligencia-financeira.md`](inteligencia-financeira.md) |
 | 6. Comercialização | Não começou |
 | 7. Expansão | Não começou |
 

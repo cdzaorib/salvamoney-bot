@@ -298,7 +298,33 @@ function freeBalance({
   };
 }
 
+// De onde vem o saldo de hoje. observado: lido no banco. informado: dito pela pessoa.
+// calculado: conta feita com a renda que ela informou e o que ela anotou.
+const BASE_NATURE = { banco: 'observado', informado: 'informado', renda: 'calculado' };
+
+// A previsão até o próximo pagamento, com a natureza de cada número: ninguém deve tomar uma
+// estimativa por fato. Não calcula nada novo: só rotula o que `freeBalance` já calculou.
+function forecastView(balance) {
+  if (!balance) {
+    return null;
+  }
+
+  const { base, contasCents, dias, livreCents, metaCents, pagamento, ritmoCents } = balance;
+  // Sem histórico suficiente não há ritmo, e sem ritmo não há previsão: melhor nenhuma do que uma inventada.
+  const spendCents = ritmoCents ? ritmoCents * dias : null;
+
+  return {
+    ate: pagamento,
+    compromissos: { contasCents, metaCents, natureza: 'informado' },
+    dias,
+    gastoAtePagamento: spendCents === null ? null : { cents: spendCents, diasDeHistorico: PACE_DAYS, natureza: 'previsto', ritmoPorDiaCents: ritmoCents },
+    saldoDeHoje: { cents: base.cents, natureza: BASE_NATURE[base.tipo] || 'calculado' },
+    sobraNoPagamento: spendCents === null ? null : { cents: livreCents - spendCents, natureza: 'previsto' },
+  };
+}
+
 module.exports = {
   dailyPace,
+  forecastView,
   freeBalance,
 };

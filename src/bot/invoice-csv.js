@@ -1,7 +1,9 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { isRefundDescription } = require('../bank/classify');
 const { parseBrlCents } = require('./brl-cents');
+const { normalizedCommand } = require('./finance-utils');
 const { normalizeText } = require('./text-utils');
 
 const MAX_BYTES = 64 * 1024;
@@ -14,6 +16,14 @@ const HEADERS = {
 };
 const BILL_PAYMENT = /^(?:pagamento (?:da |de )?fatura|pagamento recebido|recebemos seu pagamento)/;
 const CREDIT = /^(?:estorno|credito em fatura)\b/;
+
+// A identidade de uma linha importada: a mesma compra tem a mesma chave, venha de CSV ou de OFX.
+function fingerprint(row, ...extra) {
+  const label = normalizedCommand(row.description).replace(/[^a-z0-9]+/g, ' ').trim();
+  const hash = createHash('sha256').update(JSON.stringify([row.date, row.cents, label, ...extra]));
+
+  return `fatura_${hash.digest('hex').slice(0, 32)}`;
+}
 
 function decodeAttachment(base64) {
   if (typeof base64 !== 'string' || base64.length > Math.ceil(MAX_BYTES / 3) * 4 ||
@@ -128,4 +138,4 @@ function parseInvoiceCsv(source) {
   return { rows, refunds, excluded, invalid };
 }
 
-module.exports = { decodeAttachment, parseInvoiceCsv };
+module.exports = { decodeAttachment, fingerprint, parseInvoiceCsv };

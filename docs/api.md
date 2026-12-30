@@ -178,6 +178,49 @@ Os gastos de um mês. Sem `month`, o mês atual.
 }
 ```
 
+### `GET /expenses/export?month=AAAA-MM`
+
+Os gastos de um mês em CSV, para abrir em planilha. `month` é obrigatório. A resposta é um arquivo
+(`text/csv`, com `Content-Disposition: attachment`), não JSON:
+
+```
+data;descricao;categoria;valor;origem
+10/09/2026;mercado;Alimentação;312,45;anotado
+```
+
+- Colunas separadas por ponto e vírgula, centavos com vírgula, UTF-8 com marca no começo.
+- `origem` é `anotado`, `banco` ou `fatura`.
+- Um texto que viraria fórmula em planilha (começa com `=`, `+`, `-`, `@`) sai com um apóstrofo na
+  frente e é lido como texto.
+- O arquivo pode ser importado de volta pelo WhatsApp (*prévia fatura*).
+- Cada exportação fica registrada na atividade da conta (`dados_exportados`).
+- Limite próprio: 10 exportações a cada 10 minutos por aparelho.
+
+### Previsão dentro de `GET /dashboard`
+
+`painel.livre.previsao` traz a previsão até o próximo pagamento, com a natureza de cada número,
+para a tela não mostrar estimativa como se fosse saldo:
+
+```json
+{
+  "ate": "2026-10-05", "dias": 10,
+  "saldoDeHoje": { "cents": 300000, "natureza": "observado" },
+  "compromissos": { "contasCents": 80000, "metaCents": 20000, "natureza": "informado" },
+  "gastoAtePagamento": { "cents": 90000, "ritmoPorDiaCents": 9000, "diasDeHistorico": 28, "natureza": "previsto" },
+  "sobraNoPagamento": { "cents": 110000, "natureza": "previsto" }
+}
+```
+
+| `natureza` | Quer dizer |
+|---|---|
+| `observado` | Lido no banco conectado |
+| `informado` | Dito pela pessoa (saldo, contas, meta) |
+| `calculado` | Conta feita com a renda que ela informou e o que ela anotou |
+| `previsto` | Estimativa pelo ritmo de gastos dos últimos 28 dias |
+
+Sem histórico suficiente, `gastoAtePagamento` e `sobraNoPagamento` vêm `null`: não há previsão
+inventada. Sem renda ou dia de pagamento, `previsao` vem `null`.
+
 ## Conversa
 
 ### `POST /chat/messages`

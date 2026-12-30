@@ -5,7 +5,9 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const express = require('express');
 const { DUPLICATE_MESSAGE_REPLY } = require('../src/bot-service');
+const { parseInvoiceCsv } = require('../src/bot/invoice-csv');
 const { registerApiRoutes } = require('../src/platform/api-routes');
+const { expensesCsv, moneyCell, textCell } = require('../src/platform/csv-export');
 const { ALL_FEATURES, USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
 
 const { ana, carlos } = USERS;
@@ -52,7 +54,7 @@ async function withApi(work, { config = {}, limits = {} } = {}) {
     });
     const text = await response.text();
 
-    return { headers: response.headers, json: text ? JSON.parse(text) : null, status: response.status };
+    return { headers: response.headers, json: text && /json/.test(response.headers.get('content-type') || '') ? JSON.parse(text) : null, status: response.status, text };
   };
   // O caminho completo de quem usa: pede o código no aplicativo, manda pelo WhatsApp, responde sim.
   const login = async (user, device = 'iPhone de Teste') => {
@@ -310,4 +312,75 @@ test('api: só os sites da lista leem a resposta no navegador', async () => {
     assert.equal(other.headers.get('access-control-allow-origin'), null);
     assert.equal(other.headers.get('x-content-type-options'), 'nosniff');
   });
+});
+
+test('exportação: célula que viraria fórmula em planilha sai como texto, e os centavos nunca passam por número quebrado', () => {
+  for (const attack of ['=HYPERLINK("http://x.example";"clique")', '+55 11 91111-1111', '-2+3', '@SUM(A1:A9)', '\t=1+1', "=cmd|' /C calc'!A0"]) {
+    assert.match(textCell(attack).replace(/^"/, ''), /^'/, attack);
+  }
+
+  assert.equal(textCell('Padaria; Centro'), '"Padaria; Centro"');
+  assert.equal(textCell('Loja "Tal"'), '"Loja ""Tal"""');
+  assert.equal(textCell('linha\u0000com\u0007controle'), 'linha com controle');
+  assert.equal(textCell('mercado'), 'mercado', 'texto comum não muda');
+  assert.deepEqual([0, 5, 100, 123456, 31245, -990].map(moneyCell), ['0,00', '0,05', '1,00', '1234,56', '312,45', '-9,90']);
+});
+
+test('exportação: o arquivo abre em planilha e pode ser importado de volta com os mesmos valores', () => {
+  const csv = expensesCsv([
+    { category: 'Alimentação', cents: 31245, date: '2026-09-10', description: 'mercado', source: null },
+    { category: 'Outros', cents: 1990, date: '2026-09-11', description: '=1+1; "teste"', source: 'banco' },
+  ]);
+
+  assert.ok(csv.startsWith('\uFEFFdata;descricao;categoria;valor;origem\r\n'));
+  assert.match(csv, /10\/09\/2026;mercado;Alimentação;312,45;anotado\r\n/);
+  assert.match(csv, /11\/09\/2026;"'=1\+1; ""teste""";Outros;19,90;banco\r\n/);
+
+  const back = parseInvoiceCsv(csv);
+
+  assert.deepEqual(back.rows.map(({ cents, date }) => [date, cents]), [['2026-09-10', 31245], ['2026-09-11', 1990]]);
+  assert.equal(back.invalid, 0);
+});
+
+test('api: exportar em CSV entrega só os gastos da própria conta e fica registrado na atividade', async () => {
+  await withApi(async ({ call, login }) => {
+    const anaApp = await login(ana, 'iPhone da Ana');
+    const file = await call('/expenses/export?month=2026-09', { token: anaApp.token });
+
+    assert.equal(file.status, 200);
+    assert.match(file.headers.get('content-type'), /^text\/csv; charset=utf-8/);
+    assert.equal(file.headers.get('content-disposition'), 'attachment; filename="salvamoney-2026-09.csv"');
+    assert.equal(file.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(file.text.replace(/^\uFEFF/, '').trim().split('\r\n'), [
+      'data;descricao;categoria;valor;origem', '10/09/2026;mercado;Alimentação;312,45;anotado', '12/09/2026;uber;Transporte;27,30;anotado',
+    ]);
+    assert.doesNotMatch(file.text, /segredo do carlos|999,99/);
+
+    // Parâmetro nenhum troca a conta, e mês malformado não vira caminho de arquivo.
+    assert.doesNotMatch((await call(`/expenses/export?month=2026-09&tag=${carlos.tag}&phone=${carlos.phone}`, { token: anaApp.token })).text, /segredo do carlos/);
+    assert.equal((await call('/expenses/export', { token: anaApp.token })).status, 400);
+    assert.equal((await call('/expenses/export?month=../../etc', { token: anaApp.token })).status, 400);
+    assert.equal((await call('/expenses/export?month=2026-09')).status, 401);
+
+    const { events } = (await call('/activity', { token: anaApp.token })).json;
+
+    assert.deepEqual(events.filter(({ type }) => type === 'dados_exportados').map(({ channel, detail }) => [channel, detail]), [
+      ['app', 'gastos de 2026-09 em CSV'], ['app', 'gastos de 2026-09 em CSV'],
+    ]);
+  });
+});
+
+test('api: exportação tem limite próprio de pedidos por aparelho', async () => {
+  await withApi(async ({ call, login }) => {
+    const { token } = await login(ana);
+
+    assert.equal((await call('/expenses/export?month=2026-09', { token })).status, 200);
+    assert.equal((await call('/expenses/export?month=2026-09', { token })).status, 200);
+
+    const blocked = await call('/expenses/export?month=2026-09', { token });
+
+    assert.equal(blocked.status, 429);
+    assert.ok(Number(blocked.headers.get('retry-after')) > 0);
+    assert.equal((await call('/expenses?month=2026-09', { token })).status, 200, 'o resto da API continua respondendo');
+  }, { limits: { export: { max: 2, windowMs: 60000 } } });
 });

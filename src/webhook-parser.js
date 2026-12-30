@@ -39,9 +39,13 @@ function createWebhookParser() {
     return (body?.data || body)?.message || {};
   }
 
+  // Fatura em CSV ou extrato em OFX: os dois documentos que o bot sabe abrir.
   function invoiceDocument(message) {
     const doc = message?.documentMessage || message?.documentWithCaptionMessage?.message?.documentMessage;
-    return doc && (/\.csv$/i.test(doc.fileName || '') || /^text\/csv(?:;|$)/i.test(doc.mimetype || '')) ? doc : null;
+    const isOfx = doc && (/\.ofx$/i.test(doc.fileName || '') || /^application\/(?:x-)?ofx(?:;|$)/i.test(doc.mimetype || ''));
+    const isCsv = doc && (/\.csv$/i.test(doc.fileName || '') || /^text\/csv(?:;|$)/i.test(doc.mimetype || ''));
+
+    return isOfx || isCsv ? Object.assign(doc, { importType: isOfx ? 'statement-ofx' : 'invoice-csv' }) : null;
   }
 
   function getTextFromWebhook(body) {
@@ -158,10 +162,10 @@ function createWebhookParser() {
     const invoice = invoiceDocument(msg);
     if (invoice) {
       return {
-        type: 'invoice-csv',
+        type: invoice.importType,
         base64: invoice.base64 || msg.base64 || data.base64 || body?.base64 || null,
         mediaUrl: null,
-        mimeType: 'text/csv',
+        mimeType: invoice.importType === 'statement-ofx' ? 'application/x-ofx' : 'text/csv',
       };
     }
 

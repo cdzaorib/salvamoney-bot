@@ -3,6 +3,7 @@
 const express = require('express');
 const { errorSummary } = require('../error-summary');
 const { bearerToken } = require('../security');
+const { expensesCsv } = require('./csv-export');
 const { createRateLimiter } = require('./rate-limit');
 
 // A API do aplicativo e do navegador. Ela não tem regra de negócio própria: cada rota chama o mesmo
@@ -19,6 +20,7 @@ const LIMITS = {
   authFailures: { max: 30, windowMs: 10 * MINUTE },
   chat: { max: 30, windowMs: MINUTE },
   claim: { max: 300, windowMs: 10 * MINUTE },
+  export: { max: 10, windowMs: 10 * MINUTE },
   pairing: { max: 10, windowMs: 10 * MINUTE },
   session: { max: 240, windowMs: MINUTE },
 };
@@ -179,6 +181,17 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
     return result ? res.json(result) : fail(res, 400, 'bad_request');
   }));
 
+  // Os gastos de um mês, no formato que as duas rotas abaixo devolvem.
+  async function monthExpenses(session, month) {
+    // Meio-dia do dia 15: nenhum fuso horário empurra a data para o mês vizinho.
+    const date = month ? new Date(`${month}-15T12:00:00.000Z`) : now();
+    const items = (await listExpenses(session, date)).map(({ cat, createdAt, date: day, desc, id, origem, value }) => ({
+      category: cat || 'Outros', cents: Math.round(Number(value || 0) * 100), createdAt: createdAt || '', date: day || '', description: desc || 'Gasto', id, source: origem || 'texto',
+    }));
+
+    return items.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  }
+
   router.get('/expenses', authed(async (req, res, { session }) => {
     const month = String(req.query.month || '');
 
@@ -186,18 +199,27 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
       return fail(res, 400, 'bad_request');
     }
 
-    // Meio-dia do dia 15: nenhum fuso horário empurra a data para o mês vizinho.
-    const date = month ? new Date(`${month}-15T12:00:00.000Z`) : now();
-    const items = (await listExpenses(session, date)).map(({ cat, createdAt, date: day, desc, id, origem, value }) => ({
-      category: cat || 'Outros', cents: Math.round(Number(value || 0) * 100), createdAt: createdAt || '', date: day || '', description: desc || 'Gasto', id, source: origem || 'texto',
-    }));
+    const items = await monthExpenses(session, month);
 
-    return res.json({
-      items: items.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)),
-      month: month || null,
-      totalCents: items.reduce((total, { cents }) => total + cents, 0),
-    });
+    return res.json({ items, month: month || null, totalCents: items.reduce((total, { cents }) => total + cents, 0) });
   }));
+
+  // Os gastos de um mês em CSV, para abrir em planilha. Só os da própria conta, e o pedido fica
+  // registrado na atividade dela.
+  router.get('/expenses/export', authed(async (req, res, { session, tag }) => {
+    const month = String(req.query.month || '');
+
+    if (!MONTH.test(month)) {
+      return fail(res, 400, 'bad_request');
+    }
+
+    const csv = expensesCsv((await monthExpenses(session, month)).reverse());
+
+    await audit.record(tag, 'dados_exportados', { canal: 'app', detalhe: `gastos de ${month} em CSV` });
+    res.setHeader('Content-Disposition', `attachment; filename="salvamoney-${month}.csv"`);
+
+    return res.type('text/csv; charset=utf-8').send(csv);
+  }, { limit: 'export' }));
 
   // ─── CONVERSA ─────────────────────────────────────────────
   // A mesma conversa do WhatsApp: mesmo motor, mesma IA, mesma pergunta em aberto. A resposta volta

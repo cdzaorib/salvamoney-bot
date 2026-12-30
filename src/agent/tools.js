@@ -349,7 +349,7 @@ function createTools({
 
   const tools = [
     {
-      description: 'Visão geral dos números da pessoa hoje: quanto ela pode gastar até o próximo salário, total e maiores categorias do mês, orçamento, meta de guardar, metas com nome, parcelas dos próximos meses, assinaturas e saldo com amigos. Use em perguntas abertas sobre a situação financeira dela. Valores em reais.',
+      description: 'Visão geral dos números da pessoa hoje: quanto ela pode gastar até o próximo salário, total e maiores categorias do mês, orçamento, meta de guardar, metas com nome, parcelas dos próximos meses, assinaturas e saldo com amigos. Use em perguntas abertas sobre a situação financeira dela. Valores em reais. Em `previsao`, cada valor traz a sua `natureza`: observado (lido no banco), informado (dito pela pessoa), calculado (conta feita com o que ela informou) ou previsto (estimativa pelo ritmo de gastos dos últimos dias). Um valor previsto é estimativa: diga isso ao citá-lo, e nunca o apresente como saldo.',
       handler: panorama,
       name: 'panorama',
       parameters: { additionalProperties: false, properties: {}, type: 'object' },
