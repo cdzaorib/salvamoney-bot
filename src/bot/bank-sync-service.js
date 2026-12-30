@@ -3,7 +3,7 @@
 const { createCategorizer } = require('../bank/category-map');
 const { TIPOS, classifyMovements, isSameBillPayment } = require('../bank/classify');
 const { findConnection, parseConnections } = require('../bank/connections');
-const { createPluggyClient } = require('../bank/pluggy-client');
+const { createBankProviders } = require('../bank/providers');
 const { buildSyncPlan } = require('../bank/sync-plan');
 const { addDaysIso, addMonthsIso } = require('./card-cycle');
 const { formatCents, formatDateBr, formatMoney, formatShort, normalizedCommand, toCents } = require('./finance-utils');
@@ -34,8 +34,10 @@ function shortDate(iso) {
   return formatDateBr(iso).slice(0, 5);
 }
 
-function bankWarnings({ missingValue, partial, problems, viaLink }) {
+function bankWarnings({ missingValue, partial, problems, simulated, viaLink }) {
   return [
+    // Números de um banco de mentira nunca aparecem sem este aviso.
+    simulated ? '🧪 *Dados de demonstração.* Este banco não existe: os valores abaixo são inventados para teste.' : '',
     ...new Set(problems.map((problem) => `${problemText(viaLink, problem)} Os números não incluem esse banco.`)),
     missingValue ? `⚠️ ${plural(missingValue, 'compra em outra moeda veio', 'compras em outra moeda vieram')} sem o valor em reais e não entrou na conta.` : '',
     partial && !problems.length ? '⚠️ O banco ainda está atualizando e pode faltar alguma movimentação.' : '',
@@ -94,10 +96,11 @@ function exactValues(adjusted, source) {
 
 function createBankSyncService({
   dateUtils, env = process.env, fetchImpl = fetch, financeData, linkedConnection = async () => null, logger = console,
-  notConnected = NOT_CONNECTED, now = () => new Date(), rules,
+  notConnected = NOT_CONNECTED, now = () => new Date(), providers = createBankProviders({ fetchImpl, now }), rules,
 }) {
   const connections = parseConnections(env.PLUGGY_PERSONAL_CONNECTIONS);
-  const client = createPluggyClient({ fetchImpl, now });
+  // Cada conexão é lida pelo provedor em que nasceu. As antigas, sem essa marca, são do Pluggy.
+  const readerOf = (connection) => providers.byName(connection.provider) || providers.byName();
   const cache = new Map();
   const running = new Map();
   const today = () => dateUtils.todayIso(now());
@@ -133,7 +136,7 @@ function createBankSyncService({
     const tag = sessionTag(session);
     const from = defaultStart(days);
     // Banco ligado ou desligado há pouco: o que estava guardado já não vale.
-    const items = connection.itemIds.join();
+    const items = `${connection.provider || ''}:${connection.itemIds.join()}`;
     const saved = cache.get(tag);
 
     if (!fresh && saved && saved.items === items && saved.expiresAt > now().getTime() && saved.snapshot.from <= from && saved.snapshot.to === today()) {
@@ -143,7 +146,7 @@ function createBankSyncService({
     const query = `${tag}:${from}:${items}`;
 
     if (!running.has(query)) {
-      running.set(query, client.fetchSnapshot(connection, { from, to: today() }).finally(() => running.delete(query)));
+      running.set(query, readerOf(connection).fetchSnapshot(connection, { from, to: today() }).finally(() => running.delete(query)));
     }
 
     const snapshot = { ...await running.get(query), viaLink: Boolean(connection.viaLink) };

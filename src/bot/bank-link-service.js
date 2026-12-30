@@ -1,7 +1,7 @@
 'use strict';
 
 const { createHash, randomBytes } = require('node:crypto');
-const { createPluggyLinkClient, isItemId } = require('../bank/pluggy-link-client');
+const { DEFAULT_PROVIDER, SIMULATED_PROVIDER, createBankProviders } = require('../bank/providers');
 const { bankWarnings } = require('./bank-sync-service');
 const { formatCents, formatDateBr, normalizedCommand } = require('./finance-utils');
 const { hasValidAccessSession, sessionTag, userPath } = require('./user-data');
@@ -56,14 +56,23 @@ const shortDate = (iso) => formatDateBr(iso).slice(0, 5);
 
 function itemsOf(data) {
   return Object.entries(data?.itens || {}).filter(([, item]) => item)
-    .map(([id, { banco, conectadoEm }]) => ({ conectadoEm: String(conectadoEm || ''), id, nome: banco || 'Banco' }))
+    .map(([id, { banco, conectadoEm, provedor }]) => ({ conectadoEm: String(conectadoEm || ''), id, nome: banco || 'Banco', provedor: provedor || DEFAULT_PROVIDER }))
     .sort((a, b) => a.conectadoEm.localeCompare(b.conectadoEm));
 }
 
-function consentNotice() {
+function consentNotice(provider) {
+  if (provider.capabilities.simulated) {
+    return [
+      '🧪 *Conectar um banco de demonstração*',
+      '• Este banco não existe: os saldos e as compras são inventados, só para testar.',
+      '• Nada aqui vem do seu banco de verdade, e nenhuma senha é pedida.',
+      '• Para sair: *desconectar banco*.',
+    ].join('\n');
+  }
+
   return [
     '🏦 *Conectar seu banco*',
-    '• A senha é digitada na tela segura do Pluggy, a empresa que faz a conexão. Eu não recebo nem guardo.',
+    `• A senha é digitada na tela segura do ${provider.label}, a empresa que faz a conexão. Eu não recebo nem guardo.`,
     '• Eu só leio saldo, compras e fatura. Não consigo mexer no seu dinheiro.',
     '• Guardo o nome do banco e as compras que você mandar lançar. O extrato não é gravado e não vai para a IA.',
     '• Só este WhatsApp vê os dados do banco. Para sair: *desconectar banco*.',
@@ -105,14 +114,17 @@ function statementMessage(snapshot) {
 // qual conexão: ler, conferir e lançar as compras é trabalho da conciliação.
 function createBankLinkService({
   audit = null, baseUrl = '', db, enabled = false, fetchImpl = fetch, firebaseOps, getSnapshot, hasOwnerSetup, logger = console, notify,
-  now = () => new Date(), settings = {}, userData,
+  now = () => new Date(), providers = null, settings = {}, userData,
 }) {
   const { ref, update } = firebaseOps;
-  const { clientId, clientSecret } = settings;
-  const hasKeys = Boolean(enabled && clientId && clientSecret);
+  const registry = providers || createBankProviders({ fetchImpl, now, settings: { pluggy: settings } });
+  // Novas conexões nascem no provedor ativo. As que já existem continuam com o provedor de origem.
+  const provider = registry.active;
+  const hasKeys = Boolean(enabled && provider.isReady);
   const isReady = Boolean(hasKeys && baseUrl);
-  const client = createPluggyLinkClient({ clientId, clientSecret, fetchImpl });
   const bankOf = async (tag) => (await userData.readChild(tag, NODE)) || {};
+  // O aceite vale para a empresa nomeada no aviso: trocar de provedor pede o aceite de novo.
+  const hasConsent = ({ consentimento }) => consentimento?.versao === CONSENT_VERSION && (consentimento.provedor || DEFAULT_PROVIDER) === provider.name;
 
   // A conexão no formato que a conciliação usa. Só para o telefone que ligou o banco: a tag sozinha não basta.
   async function connectionFor(session, phone) {
@@ -121,9 +133,12 @@ function createBankLinkService({
     }
 
     const data = await bankOf(sessionTag(session));
-    const itemIds = itemsOf(data).map(({ id }) => id);
+    // Só as conexões do provedor ativo são lidas: as de outro provedor ficam à espera de serem desconectadas.
+    const itemIds = itemsOf(data).filter(({ provedor }) => provedor === provider.name).map(({ id }) => id);
 
-    return itemIds.length && digits(phone) && data.telefone === digits(phone) ? { clientId, clientSecret, itemIds, viaLink: true } : null;
+    return itemIds.length && digits(phone) && data.telefone === digits(phone)
+      ? { ...provider.connectionOf(itemIds), provider: provider.name, viaLink: true }
+      : null;
   }
 
   async function createLink(tag, phone, item) {
@@ -165,11 +180,7 @@ function createBankLinkService({
 
     const { codigo } = await bankOf(link.tag);
 
-    return {
-      accessToken: await client.createConnectToken({ clientUserId: codigo, itemId: link.itemId }),
-      includeSandbox: settings.includeSandbox === true,
-      updateItem: link.itemId || null,
-    };
+    return { ...await provider.startConnection({ clientRef: codigo, connectionId: link.itemId || null }), updateItem: link.itemId || null };
   }
 
   // A página avisa qual conexão foi criada. Vale só a que nasceu com o código desta pessoa.
@@ -180,13 +191,14 @@ function createBankLinkService({
       return { error: 'link_invalido', status: 410 };
     }
 
-    if (!isItemId(itemId) || (link.itemId && link.itemId !== itemId)) {
+    if (!provider.isConnectionId(itemId) || (link.itemId && link.itemId !== itemId)) {
       return { error: 'conexao_recusada', status: 400 };
     }
 
-    const [item, data] = await Promise.all([client.getItem(itemId), bankOf(link.tag)]);
+    // O id veio do navegador e não prova nada: quem diz de quem é a conexão é o provedor.
+    const [item, data] = await Promise.all([provider.describeConnection(itemId), bankOf(link.tag)]);
 
-    if (item?.id !== itemId || !data.codigo || item.clientUserId !== data.codigo) {
+    if (item?.id !== itemId || !data.codigo || item.clientRef !== data.codigo) {
       logger.warn?.('[banco] conexão de outra pessoa recusada.');
 
       return { error: 'conexao_recusada', status: 403 };
@@ -202,11 +214,11 @@ function createBankLinkService({
       return { error: 'limite', status: 409 };
     }
 
-    const banco = String(item.connector?.name || 'Banco').replace(/[*_~`]/g, '').slice(0, 40);
+    const banco = String(item.institution || 'Banco').replace(/[*_~`]/g, '').slice(0, 40);
 
     await update(ref(db), {
       [`${LINKS}/${link.hash}`]: null,
-      [`${userPath(link.tag)}/${NODE}/itens/${itemId}`]: { banco, conectadoEm: data.itens?.[itemId]?.conectadoEm || now().toISOString() },
+      [`${userPath(link.tag)}/${NODE}/itens/${itemId}`]: { banco, conectadoEm: data.itens?.[itemId]?.conectadoEm || now().toISOString(), provedor: provider.name },
       [`${userPath(link.tag)}/${NODE}/link`]: null,
       [`${userPath(link.tag)}/${NODE}/telefone`]: link.phone,
     });
@@ -223,15 +235,24 @@ function createBankLinkService({
   }
 
   // Apaga aqui na hora. Se o Pluggy não responder, o encerramento lá fica na fila.
-  async function closeItems(ids) {
+  // Encerra cada conexão no provedor em que ela nasceu. O que não der certo fica na fila.
+  async function closeItems(items) {
     const waiting = {};
 
-    await Promise.all(ids.map(async (id) => {
+    await Promise.all(items.map(async ({ id, provedor = DEFAULT_PROVIDER }) => {
       try {
-        await client.deleteItem(id);
+        const owner = registry.byName(provedor);
+
+        // Só o banco de demonstração pode sumir sem deixar nada fora daqui. Uma autorização de
+        // verdade, de um provedor que este servidor não tem carregado, fica na fila até ele voltar.
+        if (!owner && provedor !== SIMULATED_PROVIDER) {
+          throw new Error('provedor ausente');
+        }
+
+        await owner?.closeConnection(id);
       } catch {
-        logger.warn?.('[banco] o Pluggy não encerrou uma conexão. Nova tentativa mais tarde.');
-        waiting[`${DELETES}/${id}`] = { criadoEm: now().toISOString() };
+        logger.warn?.('[banco] o provedor não encerrou uma conexão. Nova tentativa mais tarde.');
+        waiting[`${DELETES}/${id}`] = { criadoEm: now().toISOString(), ...(provedor === DEFAULT_PROVIDER ? {} : { provedor }) };
       }
     }));
 
@@ -239,12 +260,12 @@ function createBankLinkService({
   }
 
   async function retryDeletes() {
-    const ids = hasKeys ? Object.entries((await userData.read(DELETES)) || {}).filter(([, item]) => item).map(([id]) => id) : [];
+    const items = hasKeys ? Object.entries((await userData.read(DELETES)) || {}).filter(([, item]) => item).map(([id, { provedor }]) => ({ id, provedor })) : [];
 
-    if (ids.length) {
-      const waiting = await closeItems(ids);
+    if (items.length) {
+      const waiting = await closeItems(items);
 
-      await update(ref(db), Object.fromEntries(ids.map((id) => [`${DELETES}/${id}`, waiting[`${DELETES}/${id}`] || null])));
+      await update(ref(db), Object.fromEntries(items.map(({ id }) => [`${DELETES}/${id}`, waiting[`${DELETES}/${id}`] || null])));
     }
   }
 
@@ -254,7 +275,7 @@ function createBankLinkService({
 
     return {
       ...(data?.link ? { [`${LINKS}/${data.link}`]: null } : {}),
-      ...await closeItems(itemsOf(data).map(({ id }) => id)),
+      ...await closeItems(itemsOf(data)),
     };
   }
 
@@ -279,8 +300,8 @@ function createBankLinkService({
       return `Você já tem ${MAX_ITEMS} bancos conectados, que é o limite. Para trocar: *desconectar banco*`;
     }
 
-    return data.consentimento?.versao === CONSENT_VERSION ? await createLink(tag, phone, item) : {
-      message: `${consentNotice()}\n\nPosso mandar o link? Responda *SIM* ou *NÃO*.`,
+    return hasConsent(data) ? await createLink(tag, phone, item) : {
+      message: `${consentNotice(provider)}\n\nPosso mandar o link? Responda *SIM* ou *NÃO*.`,
       pending: { acao: 'conectar_banco', ...(item ? { itemId: item.id } : {}) },
     };
   }
@@ -301,7 +322,7 @@ function createBankLinkService({
     const { action, target } = command;
 
     if (action === 'info') {
-      return `${consentNotice()}\n\nPara começar: *conectar banco*`;
+      return `${consentNotice(provider)}\n\nPara começar: *conectar banco*`;
     }
 
     if (action !== 'balance' && action !== 'statement') {
@@ -373,7 +394,9 @@ function createBankLinkService({
 
     const tag = sessionTag(session);
 
-    await update(ref(db), { [`${userPath(tag)}/${NODE}/consentimento`]: { em: now().toISOString(), versao: CONSENT_VERSION } });
+    await update(ref(db), {
+      [`${userPath(tag)}/${NODE}/consentimento`]: { em: now().toISOString(), ...(provider.name === DEFAULT_PROVIDER ? {} : { provedor: provider.name }), versao: CONSENT_VERSION },
+    });
 
     return { clear: true, message: await createLink(tag, phone, itemsOf(await bankOf(tag)).find(({ id }) => id === itemId) || null) };
   }
@@ -390,7 +413,7 @@ function createBankLinkService({
     const root = `${userPath(sessionTag(session))}/${NODE}`;
     const items = itemsOf(await bankOf(sessionTag(session)));
     const closing = items.filter(({ id }) => Object.values(itens || {}).includes(id));
-    const waiting = await closeItems(closing.map(({ id }) => id));
+    const waiting = await closeItems(closing);
     const isLast = closing.length === items.length;
 
     await update(ref(db), {
@@ -405,12 +428,15 @@ function createBankLinkService({
       clear: true,
       message: [
         'Banco desconectado ✅ Suas compras já lançadas continuam aqui.',
-        ...(Object.keys(waiting).length ? ['O Pluggy não respondeu agora, então vou repetir o encerramento lá até dar certo.'] : []),
+        ...(Object.keys(waiting).length ? [`O ${provider.label} não respondeu agora, então vou repetir o encerramento lá até dar certo.`] : []),
       ].join('\n'),
     };
   }
 
-  return { connectionFor, deletionPaths, isReady, openLink, process, registerItem, replyConnect, replyDisconnect, retryDeletes };
+  return {
+    connectionFor, deletionPaths, isReady, openLink, page: { label: provider.label, mode: provider.capabilities.connect }, process, registerItem, replyConnect, replyDisconnect,
+    retryDeletes,
+  };
 }
 
 module.exports = { createBankLinkService, parseBankCommand };

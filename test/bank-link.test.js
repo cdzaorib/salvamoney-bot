@@ -237,7 +237,7 @@ test('rotas: a página não tem dado nenhum e as chaves nunca saem do servidor',
   const token = await chat.askLink(ana);
   const opened = await post('/api/banco/abrir', { token });
 
-  assert.deepEqual(opened, { data: { accessToken: 'autorizacao-da-tela', includeSandbox: true, updateItem: null }, status: 200 });
+  assert.deepEqual(opened, { data: { accessToken: 'autorizacao-da-tela', includeSandbox: true, mode: 'widget', updateItem: null }, status: 200 });
   assert.deepEqual(await post('/api/banco/abrir', {}), { data: { error: 'link_invalido' }, status: 410 });
 
   chat.world.fail = () => true;

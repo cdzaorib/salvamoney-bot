@@ -516,6 +516,7 @@ function createBotService({
   const audit = createAuditLog({ db, firebaseOps: platformOps, now });
   const copilot = createCopilotService({
     audit,
+    bank: config.bank,
     dateUtils,
     db,
     env,
@@ -525,6 +526,7 @@ function createBotService({
     getSession,
     loadFriends: async (session) => await assistantService.activeFriends(session),
     logger,
+    nodeEnv: config.nodeEnv,
     notificationSender: notifyPerson,
     now,
     panelUrl: config.panelUrl,

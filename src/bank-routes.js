@@ -17,8 +17,8 @@ function registerBankRoutes({ app, bankLink, logger = console, scriptUrl }) {
     const nonce = randomBytes(18).toString('base64');
 
     setHeaders(res);
-    res.setHeader('Content-Security-Policy', bankConnectCsp({ nonce, scriptUrl }));
-    res.type('html').send(bankConnectPage({ nonce, scriptUrl }));
+    res.setHeader('Content-Security-Policy', bankConnectCsp({ mode: bankLink.page?.mode, nonce, scriptUrl }));
+    res.type('html').send(bankConnectPage({ ...bankLink.page, nonce, scriptUrl }));
   });
 
   const answer = (work) => async (req, res) => {

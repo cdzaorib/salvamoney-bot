@@ -1,6 +1,7 @@
 'use strict';
 
 const { getContext } = require('../ai/request-context');
+const { createBankProviders } = require('../bank/providers');
 const { parsearGastoIncompleto } = require('../expense-parser');
 const { createPanelAccess } = require('../panel/panel-access');
 const { createSelicClient } = require('../research/selic-client');
@@ -59,6 +60,7 @@ const NO_SAVES = new Set(['fatura_manual', 'investir', 'revisar']);
 // revisão, fechamento e o que ele aprende. Sessão guarda só a pergunta em aberto.
 function createCopilotService({
   audit = null,
+  bank = {},
   dateUtils,
   db,
   env,
@@ -68,6 +70,7 @@ function createCopilotService({
   getSession,
   loadFriends = async () => [],
   logger = console,
+  nodeEnv = 'development',
   notificationSender,
   now = () => new Date(),
   panelUrl = '',
@@ -81,14 +84,16 @@ function createCopilotService({
   const rules = createMerchantRulesService({ financeData, now });
   const userData = createUserDataStore({ db, firebaseOps });
   const notify = createNotifier({ logger, notificationSender });
+  // O provedor bancário ativo e os que ainda têm conexões para ler ou encerrar.
+  const bankProviders = createBankProviders({ fetchImpl, nodeEnv, now, provider: bank.provider, settings: { pluggy } });
   const bankSync = createBankSyncService({
     dateUtils, env, fetchImpl, financeData, linkedConnection: async (session, phone) => await bankLink.connectionFor(session, phone), logger,
-    ...(features.bankLink ? { notConnected: 'Você ainda não tem banco conectado neste WhatsApp. Para conectar: *conectar banco*' } : {}), now, rules,
+    ...(features.bankLink ? { notConnected: 'Você ainda não tem banco conectado neste WhatsApp. Para conectar: *conectar banco*' } : {}), now, providers: bankProviders, rules,
   });
   // Quem liga o banco pelo link usa a mesma conciliação de quem foi cadastrado no servidor.
   const bankLink = createBankLinkService({
     audit, baseUrl: panelUrl, db, enabled: features.bankLink === true, fetchImpl, firebaseOps, getSnapshot: bankSync.getSnapshot,
-    hasOwnerSetup: bankSync.hasOwnerSetup, logger, notify, now, settings: pluggy, userData,
+    hasOwnerSetup: bankSync.hasOwnerSetup, logger, notify, now, providers: bankProviders, settings: pluggy, userData,
   });
   const review = createReviewService({ dateUtils, financeData, now, rules });
   const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, rules });

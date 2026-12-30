@@ -1,8 +1,8 @@
 'use strict';
 
-// Página aberta pelo link de uso único enviado no WhatsApp. Ela só carrega o
-// widget oficial do Pluggy: a senha do banco é digitada dentro dele e nunca
-// passa pelo servidor do SalvaMoney.
+// Página aberta pelo link de uso único enviado no WhatsApp. Com um provedor de verdade, ela só
+// carrega a tela oficial dele: a senha do banco é digitada lá dentro e nunca passa pelo servidor
+// do SalvaMoney. Com o banco de demonstração, não carrega nada de fora e diz que os dados são inventados.
 
 function escapeHtml(value) {
   return String(value)
@@ -25,8 +25,13 @@ function scriptOrigin(scriptUrl) {
 
 // O widget injeta os próprios estilos, por isso style-src precisa de 'unsafe-inline';
 // scripts continuam restritos ao nonce e à origem do Pluggy.
-function bankConnectCsp({ nonce, scriptUrl }) {
+function bankConnectCsp({ mode = 'widget', nonce, scriptUrl }) {
   const origin = scriptOrigin(scriptUrl);
+
+  // O banco de demonstração não fala com ninguém além deste servidor.
+  if (mode === 'instant') {
+    return ["default-src 'none'", `script-src 'nonce-${nonce}'`, "style-src 'unsafe-inline'", "connect-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"].join('; ');
+  }
 
   return [
     "default-src 'none'",
@@ -42,8 +47,18 @@ function bankConnectCsp({ nonce, scriptUrl }) {
   ].join('; ');
 }
 
-function bankConnectPage({ nonce, scriptUrl }) {
+function bankConnectPage({ label = 'Pluggy', mode = 'widget', nonce, scriptUrl }) {
   const safeNonce = escapeHtml(nonce);
+  const demo = mode === 'instant';
+  const points = demo ? [
+    '<b>Este banco não existe.</b> Os saldos e as compras são inventados, só para testar.',
+    'Nada aqui vem do seu banco de verdade, e nenhuma senha é pedida.',
+    'Para sair, envie <b>desconectar banco</b> no WhatsApp.',
+  ] : [
+    `A senha do banco é digitada na tela segura do ${escapeHtml(label)}. O SalvaMoney não recebe nem guarda.`,
+    'O acesso é só de leitura: saldo, compras e fatura.',
+    'Você pode sair quando quiser enviando <b>desconectar banco</b> no WhatsApp.',
+  ];
 
   return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -70,16 +85,14 @@ button:disabled{opacity:.45;cursor:default}
 </head>
 <body>
 <main>
-<h1>Conectar seu banco</h1>
+<h1>${demo ? 'Conectar um banco de demonstração' : 'Conectar seu banco'}</h1>
 <ul>
-<li>A senha do banco é digitada na tela segura do Pluggy. O SalvaMoney não recebe nem guarda.</li>
-<li>O acesso é só de leitura: saldo, compras e fatura.</li>
-<li>Você pode sair quando quiser enviando <b>desconectar banco</b> no WhatsApp.</li>
+${points.map((point) => `<li>${point}</li>`).join('\n')}
 </ul>
 <button id="start" disabled>Preparando…</button>
 <p class="status" id="status" role="status" aria-live="polite"></p>
 </main>
-<script nonce="${safeNonce}" src="${escapeHtml(scriptUrl)}"></script>
+${demo ? '' : `<script nonce="${safeNonce}" src="${escapeHtml(scriptUrl)}"></script>`}
 <script nonce="${safeNonce}">
 (function () {
   'use strict';
@@ -142,6 +155,13 @@ button:disabled{opacity:.45;cursor:default}
   }
 
   function openWidget() {
+    // Banco de demonstração: não há tela de banco, a conexão nasce na hora.
+    if (session && session.mode === 'instant') {
+      button.disabled = true;
+      register(String(session.connectionId));
+      return;
+    }
+
     if (!session || typeof PluggyConnect === 'undefined') {
       fail('Não consegui carregar a tela do banco. Verifique sua conexão e abra o link de novo.');
       return;
@@ -182,10 +202,10 @@ button:disabled{opacity:.45;cursor:default}
 
   button.addEventListener('click', openWidget);
   post('/api/banco/abrir', { token: token }).then(function (result) {
-    if (!result.ok || !result.data.accessToken) { fail(reason(result)); return; }
+    if (!result.ok || !(result.data.accessToken || result.data.connectionId)) { fail(reason(result)); return; }
     session = result.data;
     button.disabled = false;
-    button.textContent = session.updateItem ? 'Reconectar meu banco' : 'Conectar meu banco';
+    button.textContent = session.mode === 'instant' ? 'Conectar banco de demonstração' : session.updateItem ? 'Reconectar meu banco' : 'Conectar meu banco';
   }).catch(function () { fail(reason(null)); });
 })();
 </script>

@@ -1,5 +1,7 @@
 'use strict';
 
+const { resolveBankProvider } = require('./bank/providers/select');
+
 const nodeEnv = process.env.NODE_ENV || 'production';
 
 const FEATURE_FLAG_ENV = {
@@ -187,6 +189,8 @@ const config = {
     trustProxyHops: envNumber('TRUST_PROXY_HOPS', process.env.RAILWAY_PUBLIC_DOMAIN ? 1 : 0),
   },
   // Conexão do banco pelo link do WhatsApp: uma aplicação do Pluggy para todas as pessoas.
+  // Qual provedor de dados bancários atende às novas conexões: pluggy (padrão) ou simulado (só fora de produção).
+  bank: { provider: String(process.env.BANK_PROVIDER || '').trim().toLowerCase() || 'pluggy' },
   pluggy: {
     clientId: String(process.env.PLUGGY_CLIENT_ID || '').trim(),
     clientSecret: String(process.env.PLUGGY_CLIENT_SECRET || '').trim(),
@@ -335,6 +339,13 @@ function validateEnv() {
 
   if (missingEnv.length) {
     console.error(`❌ Variáveis ausentes: ${missingEnv.join(', ')}`);
+    process.exit(1);
+  }
+
+  const bankProvider = resolveBankProvider(config.bank.provider, { nodeEnv: config.nodeEnv });
+
+  if (bankProvider.error) {
+    console.error(`❌ ${bankProvider.error}`);
     process.exit(1);
   }
 
