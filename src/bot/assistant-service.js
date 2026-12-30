@@ -705,6 +705,17 @@ function createAssistantService({
     return await respond(phone, session, answered.acted ? answered.result : answered);
   }
 
+  // A última tentativa antes do "não entendi": o aviso que acabou de chegar ou a conta que a pessoa citou por um nome que não existe.
+  async function answerUnread(phone, session, text) {
+    if (!hasValidAccessSession(session)) {
+      return null;
+    }
+
+    const found = await noticeDesk.repeat(session) || (features.splits && features.friends ? await obligationService.unread(session, text) : null);
+
+    return found ? await respond(phone, session, found) : null;
+  }
+
   async function processConsent(phone, session, text) {
     if (!features.conversationalAi && !features.investmentResearch) {
       return null;
@@ -928,6 +939,7 @@ function createAssistantService({
     agent,
     answerBills,
     answerNotice,
+    answerUnread,
     answerSplit,
     anyEnabled,
     // Abre uma pergunta em nome de outra parte do sistema: guarda o que espera resposta e devolve o texto.

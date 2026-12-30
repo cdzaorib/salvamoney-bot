@@ -4,7 +4,7 @@ const { getContext } = require('../ai/request-context');
 const { keyOf } = require('../social/inbox');
 const { normalizedCommand } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
-const { readAnswer } = require('./open-question');
+const { readAnswer, readAsSaid } = require('./open-question');
 const { sessionTag } = require('./user-data');
 
 // A resposta a um aviso de outra pessoa ("1", "aceito", "minha parte era 50"). O bot só decide sozinho a que
@@ -91,7 +91,7 @@ function createNoticeDesk({ consentAsked = () => false, inbox, isForOpen = () =>
     // O botão tocado e a mensagem citada dizem sozinhos de qual aviso se trata.
     if (exact) {
       const kind = kindOf(exact.kind);
-      const reading = buttonAction ? { action: buttonAction, strength: 'said' } : kind?.read(text, said);
+      const reading = buttonAction ? { action: buttonAction, strength: 'said' } : kind && readAsSaid(kind.read, text, said);
 
       if (!kind || !reading) {
         return null;
@@ -110,7 +110,7 @@ function createNoticeDesk({ consentAsked = () => false, inbox, isForOpen = () =>
       return null;
     }
 
-    const readings = kinds.map((kind) => ({ kind, reading: kind.read(text, said) })).filter(({ reading }) => reading);
+    const readings = kinds.map((kind) => ({ kind, reading: readAsSaid(kind.read, text, said) })).filter(({ reading }) => reading);
 
     if (!readings.length) {
       return null;
@@ -175,6 +175,20 @@ function createNoticeDesk({ consentAsked = () => false, inbox, isForOpen = () =>
       : askWhich(waiting, { lead: 'Você tem mais de um aviso esperando resposta. Qual deles?' });
   }
 
+  // Ninguém entendeu a mensagem, e ela veio logo depois de um aviso: pode ser a resposta a ele, dita de um jeito que o bot não conhece.
+  async function repeat(session) {
+    const novos = getContext()?.novos;
+    const fresh = novos?.size ? (await allWaiting(session)).filter(({ item, kind }) => novos.has(keyOf(kind.kind, item.id))) : [];
+
+    if (!fresh.length) {
+      return null;
+    }
+
+    return fresh.length === 1
+      ? await showAgain(session, fresh[0], '🤔 Não entendi essa. Se é a resposta para este aviso, escolha uma opção:')
+      : askWhich(fresh, { lead: '🤔 Não entendi essa. Você está respondendo a um destes avisos?' });
+  }
+
   // A escolha entre os avisos. `restore` é a pergunta que estava aberta antes desta; `retry`, a resposta para ela.
   async function choose(session, pending, { no, text }) {
     const option = pickOption(pending.opcoes, text);
@@ -199,7 +213,7 @@ function createNoticeDesk({ consentAsked = () => false, inbox, isForOpen = () =>
       return { message: 'Esse aviso já foi resolvido. 🙂', restore };
     }
 
-    const reading = pending.resposta ? kind.read(pending.resposta, readAnswer(pending.resposta)) : null;
+    const reading = pending.resposta ? readAsSaid(kind.read, pending.resposta) : null;
 
     return reading ? { ...await settle(session, { item, kind, reading }), restore } : await showAgain(session, { item, kind }, 'Certo, é este:');
   }
@@ -212,7 +226,7 @@ function createNoticeDesk({ consentAsked = () => false, inbox, isForOpen = () =>
     return item ? await showAgain(session, { item, kind }, '') : null;
   }
 
-  return { allWaiting, answer, choose, remind, show };
+  return { allWaiting, answer, choose, remind, repeat, show };
 }
 
 module.exports = { WHICH, createNoticeDesk };

@@ -406,15 +406,19 @@ function parseObligationCommand(text) {
     return { action: 'accept', all: true, index: null };
   }
 
+  if (/^(?:eu )?(?:recus(?:ar|o)|rejeit(?:ar|o)|nao aceito)\s+(?:todas?(?: (?:as cobrancas|elas))?|tudo|nenhuma(?: (?:delas|cobranca))?)(?=$|\s+(?:motivo|porque|pois)\b)/.test(command)) {
+    return { action: 'refuse', all: true, index: null, reason: parseReason(original) };
+  }
+
   match = command.match(/^recusar(?:\s+(?:a\s+)?(cobranca))?(?:\s+(\d{1,3})\b|(?=$|\s+(?:motivo|porque|pois)\b))/);
 
   if (match && (match[1] || match[2])) {
     return { action: 'refuse', index: match[2] ? Number(match[2]) : null, reason: parseReason(original) };
   }
 
-  // "Aceitar a do Carlos", "recusar o cinema porque não fui", "aceito a cobrança do Carlos". Sem o artigo, "aceitar Carlos" também pode
+  // "Aceitar a do Carlos", "não reconheço o cinema", "recusar o cinema porque não fui". Sem o artigo, "aceitar Carlos" também pode
   // ser um convite de amizade: aí só vale o nome da conta ("aceitar mercado").
-  match = command.match(/^(?:(?:eu )?(?:quero|queria|vou|pode) )?(aceitar|aceito|recusar|recuso) ((?:[ao]|ess[ae]) )?((?:cobranca |conta )?)(.+)$/);
+  match = command.match(/^(?:(?:eu )?(?:quero|queria|vou|pode) )?(aceitar|aceito|recusar|recuso|rejeito|nao (?:aceito|reconheco)) ((?:[ao]|ess[ae]) )?((?:cobranca |conta )?)(.+)$/);
 
   if (match && !/^(?:motivo|porque|pois)\b/.test(match[4])) {
     const about = topicOf(match[4]);

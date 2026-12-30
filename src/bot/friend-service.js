@@ -1,5 +1,6 @@
 'use strict';
 
+const { getContext } = require('../ai/request-context');
 const { createInbox } = require('../social/inbox');
 const { validateNickname } = require('../social/nicknames');
 const { INVITE_OPTIONS, KIND, createSocialService } = require('../social/social-service');
@@ -256,6 +257,31 @@ function createFriendService({
     return code === 'not_found'
       ? PICKS.decline.none
       : `Convite de ${nameOf(friend)} recusado. Se não quiser receber outro dessa pessoa: *bloquear ${nameOf(friend)}*`;
+  }
+
+  // "Quem é?" e "bloquear", ditos para um convite que está esperando resposta.
+  async function inviteFrom(session, friendTag) {
+    return (await social.pendingInvites(sessionTag(session))).find(({ tag }) => tag === friendTag) || null;
+  }
+
+  async function explainInvite(session, friendTag) {
+    const friend = await inviteFrom(session, friendTag);
+
+    if (!friend) {
+      return PICKS.accept.none;
+    }
+
+    // O convite apareceu de novo: a próxima resposta curta é para ele.
+    await inbox.shown(sessionTag(session), getContext()?.canal, KIND, friendTag, INVITE_OPTIONS);
+
+    return [
+      `É *${withEnding(friend)}*, que também usa o SalvaMoney. Esse é o nome que a própria pessoa cadastrou: na dúvida, fale com ela antes de aceitar.`,
+      'Se você aceitar, vocês podem dividir contas. Nenhum dos dois vê o saldo, a renda nem os gastos do outro.',
+      '',
+      ...INVITE_OPTIONS.map(({ label }, index) => `${index + 1}. ${label}`),
+      '',
+      'Se não conhece essa pessoa, responda *bloquear*.',
+    ].join('\n');
   }
 
   async function cancelOf(session, friendTag) {
@@ -729,15 +755,28 @@ function createFriendService({
         return { action: command === '1' ? 'aceitar' : 'recusar', strength: 'bare' };
       }
 
-      if (/^(?:sim )?(?:eu )?(?:aceito|aceitar|aceita|pode aceitar|quero aceitar)(?: sim)?$/.test(command)) {
+      if (/^(?:sim )?(?:eu )?(?:aceito|aceitar|aceita|aceitei|pode aceitar|quero aceitar)(?: sim)?$/.test(command)) {
         return { action: 'aceitar', strength: 'said' };
+      }
+
+      if (/^(?:pode |quero )?(?:me )?adicion(?:ar?|e|o)(?: (?:sim|ai|ele|ela))*$/.test(command)) {
+        return { action: 'aceitar', strength: 'loose' };
+      }
+
+      if (/^(?:quero |pode )?bloque(?:ar|ia|io)(?: (?:ele|ela|sim|ess[ea] (?:pessoa|numero|contato)))?$/.test(command)) {
+        return { action: 'bloquear', strength: 'loose' };
+      }
+
+      // "Quem é?", "que convite é esse?"
+      if (/^(?:(?:mas )?quem (?:e|eh|seria|foi)(?: (?:ess[ea](?: (?:pessoa|numero|contato))?|ele|ela|voce))?|(?:que|qual) convite(?: (?:e|eh))?(?: esse)?|(?:o )?que (?:e|eh) isso|como assim|de quem (?:e|eh)(?: isso)?)$/.test(command)) {
+        return { action: 'detalhes', strength: 'loose' };
       }
 
       if (/^(?:eu )?(?:recuso|recusar|recusa|rejeito|nao aceito|nao quero aceitar)$/.test(command)) {
         return { action: 'recusar', strength: 'said' };
       }
 
-      if (/^nao (?:conheco|sei quem (?:e|eh))(?: (?:ess[ea]|est[ea]|ele|ela|a|o)(?: pessoa| numero| cara| menina| contato)?)?$/.test(command)) {
+      if (/^(?:nao|nem) (?:conheco|sei quem (?:e|eh))(?: (?:ess[ea]|est[ea]|ele|ela|a|o)(?: pessoa| numero| cara| menina| contato)?)?$/.test(command)) {
         return { action: 'recusar', strength: 'loose' };
       }
 
@@ -753,9 +792,15 @@ function createFriendService({
       }));
     },
 
-    answer: async (session, { id }, { action }) => (action === 'adiar'
-      ? 'Sem problema, o convite fica guardado. Quando quiser responder: *meus convites*'
-      : action === 'aceitar' ? await acceptOf(session, id) : await declineOf(session, id)),
+    async answer(session, { id }, { action }) {
+      switch (action) {
+        case 'aceitar': return await acceptOf(session, id);
+        case 'adiar': return 'Sem problema, o convite fica guardado. Quando quiser responder: *meus convites*';
+        case 'bloquear': return await askBlock(session, id, await inviteFrom(session, id));
+        case 'detalhes': return await explainInvite(session, id);
+        default: return await declineOf(session, id);
+      }
+    },
   };
 
   return {

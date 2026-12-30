@@ -9,7 +9,7 @@ const YES = wordsOf(
   'ai|eu|la|mesmo|ser|anotar|atualizar|colocar|criar|fazer|gravar|guardar|lancar|mandar|mudar|salvar|separar',
 );
 // "Ok" e "beleza" só respondem quando a pergunta foi a última coisa dita. Depois disso, é conversa.
-const AGREED = wordsOf('ok|okay|certo|certinho|beleza|blz|fechou|fechado|combinado|joia|tranquilo|demorou|(?:esta?|ta) (?:bom|certo|otimo)', 'ai|entao|sim');
+const AGREED = wordsOf('ok|okay|certo|certinho|beleza|blz|fechou|fechado|combinado|joia|tranquilo|demorou|perfeito|show|exato|exatamente|correto|confere|(?:esta?|ta|tudo) (?:bom|bem|certo|otimo)', 'ai|entao|isso|por mim|sim');
 const NO = /^(?:nao|n|nn|nao nao|nao quero|nao precisa|(?:acho )?melhor nao|claro que nao|de jeito nenhum|nem pensar|negativo)$/;
 const LEAVE = /^(?:cancelar?|desist(?:ir|i|o)|esquece(?: isso)?|deixa(?: (?:para|pra) la| quieto| assim)?)$/;
 const LATER = /^(?:depois(?: eu (?:vejo|respondo|decido))?|mais tarde|outra hora|outro dia|agora nao|hoje nao|nao agora|por enquanto nao|ainda nao|nao ainda)$/;
@@ -27,6 +27,29 @@ function readAnswer(text, { justAsked = true } = {}) {
   const agreed = AGREED.test(plain);
 
   return { agreed, later, leave, no: NO.test(plain) || later || leave, sure, text, yes: sure || (justAsked && agreed) };
+}
+
+// O jeito de digitar no WhatsApp, escrito por extenso: "n fui nao" é "não fui", e em "blz, aceito" e "eu? nem fui" a resposta é o que
+// vem depois. O "não" do começo só sai quando o resto diz o que não foi ("não, foi 50"): em "não, pode deixar", ele é a resposta.
+const TYPED = { eh: 'é', n: 'não', num: 'não', oq: 'o que', oque: 'o que', pq: 'porque', q: 'que', tava: 'estava', vc: 'você', vcs: 'vocês' };
+const OPENS = /^(?:(?:ah+|aff|beleza|blz|certo|claro|demorou|eita|epa|entendi|nossa|okay|ok|opa|ops|oxe|oxi|perfeito|poxa|putz|show|t[aá] (?:bom|certo)|top|tudo bem|u[eé]|uai|vish|vixe)(?:[\s,.!?;:]+)|(?:eu|mas|olha|sim|t[áa]|mano|cara)[,.!?;:]+\s*|n[aã]o[,.!?;:]+\s*(?=.*\d|(?:eu )?(?:n[aã]o|nem)\s))(?=\S)/i;
+
+function inFull(text) {
+  let plain = String(text || '').replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f]+/gu, ' ').replace(/\p{L}+/gu, (word) => TYPED[word.toLowerCase()] || word)
+    .replace(/\s+/g, ' ').trim();
+
+  while (OPENS.test(plain)) {
+    plain = plain.replace(OPENS, '');
+  }
+
+  return plain.replace(/^((?:eu )?(?:n[aã]o|nem) .+?),? n[aã]o([.!]*)$/i, '$1$2');
+}
+
+// Lê a mensagem por extenso e, se ninguém entendeu, como ela foi escrita.
+function readAsSaid(read, text, said = readAnswer(text)) {
+  const plain = inFull(text);
+
+  return (plain && plain !== text ? read(plain, readAnswer(plain)) : null) || read(text, said);
 }
 
 // Uma resposta que não abre assunto nenhum: só faz sentido junto da pergunta.
@@ -123,4 +146,4 @@ function createOpenQuestion({ getSession, now = () => new Date(), saveSession })
   return { afterMessage, isLast, keep, read, repeat };
 }
 
-module.exports = { createOpenQuestion, isShortAnswer, questionOf, readAnswer };
+module.exports = { createOpenQuestion, inFull, isShortAnswer, questionOf, readAnswer, readAsSaid };

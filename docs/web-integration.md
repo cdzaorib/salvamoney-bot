@@ -631,7 +631,7 @@ type ChargeRoutes = {
   'POST /charges/:id/keep-value': { response: Change<'already_done' | 'amount_kept'> & { charge: ChargeDetail } };
   'POST /charges/:id/propose-value': {
     body: { amountCents: Cents; per?: 'installment' | 'total'; reason?: string };
-    response: Change<'already_done' | 'already_requested' | 'amount_increase_requested' | 'amount_lowered' | 'sent_again'> & { charge: ChargeDetail };
+    response: Change<'already_done' | 'already_requested' | 'amount_increase_requested' | 'amount_lowered' | 'sent_again' | 'suggested_amount_approved'> & { charge: ChargeDetail };
   };
   'POST /charges/:id/absorb': { response: Change<'absorbed' | 'already_done'> & { charge: ChargeDetail } };
   'GET /charges/:id/redistribution': { response: { redistribution: Redistribution } };

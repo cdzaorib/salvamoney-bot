@@ -161,6 +161,20 @@ test('contestar: o valor sugerido só vale quando quem cobra aprova, e aprovar e
   });
 });
 
+test('responder uma contestação com o valor sugerido é concordar com ela', async () => {
+  await world(async ({ ana, carlos, charge }) => {
+    const id = await charge(6000, { accepted: false });
+
+    await carlos.post(`/charges/${id}/contest`, { amountCents: 5000 });
+
+    const agreed = await ana.post(`/charges/${id}/propose-value`, { amountCents: 5000 });
+
+    // Quem sugeriu 50 já concordou com 50: não precisa aceitar de novo.
+    assert.deepEqual([agreed.result, agreed.changed, agreed.charge.status, agreed.charge.amountCents], ['suggested_amount_approved', true, 'accepted', 5000]);
+    assert.deepEqual([(await carlos.get(`/charges/${id}`)).charge.status, (await carlos.get(`/charges/${id}`)).charge.amountCents], ['accepted', 5000]);
+  });
+});
+
 test('manter o valor, corrigir para menos e pedir um valor maior: cada um com o seu caminho', async () => {
   await world(async ({ ana, carlos, charge }) => {
     const id = await charge(6000, { accepted: false });

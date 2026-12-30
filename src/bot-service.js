@@ -1264,7 +1264,8 @@ function createBotService({
   async function respostaPadrao(phone, sessaoComPhone, typed, { fix } = {}) {
 
     return await questions.repeat(phone, { onlyIfLast: true }) || await copilot.explainFix(sessaoComPhone, fix || typed) ||
-      await copilot.explainTopic(sessaoComPhone, typed) || smallTalkReply(typed, { name: await nomeDeQuemFala(sessaoComPhone) }) || unknown();
+      await copilot.explainTopic(sessaoComPhone, typed) || smallTalkReply(typed, { name: await nomeDeQuemFala(sessaoComPhone) }) ||
+      await assistantService.answerUnread(phone, sessaoComPhone, typed) || unknown();
   }
 
   // Quando a IA fez a última pergunta da conversa. Fica só na memória do processo: se o servidor
@@ -1509,6 +1510,15 @@ function createBotService({
     // "Quem é você?" e "o que você faz?" também são conversa: com o agente, a IA responde, e mostra o
     // menu se for o caso. Quem pede ajuda pelo nome continua recebendo o menu direto.
     const asksAboutBot = asksWhoIAm(typed) || (known === 'ajuda' && !/\b(?:ajuda|help|menu|comandos?|socorro)\b/.test(plainWords(typed)));
+
+    // "O que é isso?", logo depois de um aviso, é sobre o aviso.
+    const sobreAviso = comConta && asksAboutBot && getContext()?.novos?.size && !options.isPart && !mediaInfo?.type
+      ? await assistantService.answerNotice(phone, sessionWithPhone(sessao, phone), typed, { quotedId: options.quotedId })
+      : null;
+
+    if (sobreAviso) {
+      return sobreAviso;
+    }
 
     if (comConta && options.agentFallback && asksAboutBot && !mediaInfo?.type) {
       return NOT_UNDERSTOOD;

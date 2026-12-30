@@ -8,10 +8,10 @@ const { cleanLabel, normalizeText } = require('./text-utils');
 
 const MAX_VALUE = 100000000;
 const WHO = '(?:(?:eu|n[oó]s|a gente)(?: e (?:(?:a |o )?(?:minha?|meu) |a |o )?\\p{L}+)? )?(?:quero|queremos|quer|vamos|vou|pretendo|pretendemos|preciso|precisamos|bora) ';
-const CREATE = new RegExp(`^(?:${WHO})?(?:(?:criar|adicionar|cadastrar|fazer|abrir|come[cç]ar)(?: uma?)?(?: nova)?|nova) meta\\b`, 'iu');
+const CREATE = new RegExp(`^(?:${WHO})?(?:(?:cri(?:ar?|e)|adicion(?:ar?|e)|cadastr(?:ar?|e)|fa(?:zer|z|[cç]a)|abr(?:ir|e|a)|come[cç]ar|defin(?:ir|e|a)|coloc(?:ar?|que)|bot(?:ar?|e)|regist(?:rar?|re)|mont(?:ar?|e))(?: uma?| a)?(?: nova)?|nova) meta\\b`, 'iu');
 const GATHER = new RegExp(`^(?:${WHO})?(?:juntar|guardar|economizar|poupar)(?: (?:dinheiro|grana))?(?!\\p{L})`, 'iu');
 const CHANGE = /^(?:mudar?|alterar?|aumentar?|diminuir|atualizar?|trocar?)(?: o (?:valor|prazo))?(?: (?:d?[ao]|minha|nossa))? meta\b/i;
-const BARE = /^(?:(?:minha|nossa) )?meta\b/i;
+const BARE = /^(?:(?:minha|nossa|uma) )?meta\b/i;
 // "guardar 500 por mês" e "criar meta de economizar 500" são a meta do mês, que já existia.
 const MONTHLY = /\b(?:(?:por|ao|todo|cada|(?:n?es[st]e|do)) m[eê]s|todos os meses|mensal(?:mente)?|mensais)\b/i;
 const MONTHLY_NAME = /^(?:e )?(?:economi\w+|guardar|juntar|poupar|mes|gast\w+|despesas?|limite|orcamento)\b/;

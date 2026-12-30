@@ -76,7 +76,7 @@ const JUST_SPENT = /^(?:gastar|pagar|comprar)\s+/i;
 // "aluguel 1200 já pago" e "o boleto 300 vencido" contam o que aconteceu com a conta, não o nome dela.
 const ALREADY_PAID = /\s+(?:j[aá]\s+)?(?:foi\s+)?pag[oa]s?$/i;
 const PAID_LATE = /[\s,]+(?:que\s+)?(?:j[aá]\s+)?(?:(?:estava|tava)\s+)?(?:venceu|vencid[oa]s?|atrasad[oa]s?|em\s+atraso)$/i;
-const ABOUT = /^(?:uns|umas|cerca de|mais ou menos|quase|s[oó]|por volta de|em torno de)\s+(?=(?:R\$\s*)?\d)/i;
+const ABOUT = /^(?:uns|umas|cerca de|mais ou menos|mais(?: de)?|quase|s[oó]|por volta de|em torno de)\s+(?=(?:R\$\s*)?\d)/i;
 // Sem "gastei" na frente, "35 uber" é um gasto. "Agora ganho 4000", "tenho que pagar 900 de IPTU",
 // "emprestei 50 pro Carlos" e "50 reais é muito?" têm valor, mas falam de outra coisa.
 const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:(?:nos|a gente) )?(?:eramos|somos|fomos|estavamos)(?: em| so| apenas)* \\d{1,2}(?: pessoas?)?$|^(?:errei|na verdade|quis dizer|correcao)\\b(?! d[eoa]\\b)|\\b(?:${[
@@ -85,7 +85,7 @@ const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:
   'lembr(?:a|ar|e|ete)', 'avis(?:a|ar|e)', 'guard(?:ei|ar|ando)', 'junt(?:ei|ar|ando)', 'economiz(?:ei|ar|ando)', 'poup(?:ei|ar)',
   'invest(?:i|ir|indo)', '(?:mov|pag|pass|tir|bot|coloc|cobr|compr|envi|mand|mud|troc|transfer)[aei]r', 'divid\\w+', 'rach\\w+',
   'separ(?:ar?|e|ei|ando)', 'reserv(?:ar|e|ei|ando)', 'agend(?:ar|e|ei|ando)', '(?:agenda|marquei) (?:[oa] |uma? )?(?:dentista|consulta|medic[oa]|exames?|pagamento|boleto|conta)',
-  'emprestei', 'pedi (?:dinheiro|emprestad[oa]|(?:r\\$ ?)?\\d[\\d.,]*(?: reais)? (?:para|pr[ao]|ao?))', 'joguei', 'botei', 'coloquei', 'depositei', 'pus', 'transferi', 'vendi', 'perdi', 'achei', 'cobrei', 'devolv\\w+', 'falt(?:a|ou)',
+  'emprestei', 'pedi (?:dinheiro|emprestad[oa]|(?:r\\$ ?)?\\d[\\d.,]*(?: reais)? (?:para|pr[ao]|ao?))', 'joguei', 'botei', 'coloquei', 'depositei', 'pus', 'transferi', 'vendi', 'perdi', 'achei', 'cobrei', 'devolv\\w+', '(?:falt|rest)(?:am?|ou|aram|ando)', '(?:aceit|contest|recus)(?:ar|ei|o)', 'concordo',
   'sera', 'quanto', 'quando', 'quais', 'qual', 'onde', 'como', 'por ?que', 'saldo', 'limite', 'no maximo', 'me segur\\w+', 'custam?',
   '(?:me|nos) (?:deu|deram|pag\\w+|mand\\w+|dev\\w+|emprest\\w+)', 'minhas? faturas?', '(?:faturas?|cartao)\\b.*\\b(?:veio|vem|esta|ta|fechou|fecha|vence)', 'chegou', 'chegaram',
   'e (?:de )?(?:r\\$ ?)?\\d[\\d.,]*',
@@ -146,7 +146,7 @@ function placeName(text) {
 
 // "comprei um tênis de 300" fala do tênis, não de "um tênis de".
 function itemName(text) {
-  return text.replace(/^(?:n?[oa]s?|em|um|uma|uns|umas|meu|minha)\s+/i, '').replace(/[\s,:]*(?:\s(?:(?:custou|deu|foi|ficou|saiu|veio)(?: em| por| de)?|de|por|no valor de))?[\s,:=–—-]*$/i, '').trim();
+  return text.replace(/^(?:(?:mais\s+)?uma?|n?[oa]s?|em|uns|umas|meu|minha)\s+/i, '').replace(/[\s,:]*(?:\s(?:(?:custou|deu|foi|ficou|saiu|veio)(?: em| por| de)?|de|por|no valor de))?[\s,:=–—-]*$/i, '').trim();
 }
 
 // "Dia 10" é uma data e "em 2027" é um ano.
@@ -315,21 +315,29 @@ function parsearGasto(texto, hoje = '') {
   const found = [paid.rest, text].map((option) => amountAndName(option, Boolean(verb))).find((option) => option?.desc && option.valor > 0);
 
   // "Coloca 300 no nubank" leva o dinheiro de um lugar para outro.
-  if (!found || isOnlyHedge(found.desc) || ANOTHER_AMOUNT.test(found.desc) || LIST_LEFTOVER.test(found.desc) || (isNote(verb) && isBankName(found.desc))) {
+  if (!found || saysNothing(found.desc) || ANOTHER_AMOUNT.test(found.desc) || LIST_LEFTOVER.test(found.desc) || (isNote(verb) && isBankName(found.desc))) {
     return null;
   }
 
   return { ...found, ...(date && date !== hoje ? { data: date } : {}), ...(paid.conta ? { conta: paid.conta } : {}) };
 }
 
-// "Acho que uns 300" responde a uma pergunta: não é um gasto chamado "acho que uns".
-const HEDGE = /\b(?:acho|achei|creio|penso|talvez|aproximadamente|cerca|quase|sei la|mais ou menos|por volta)\b/;
-const ONLY_FILLER = /^(?:(?:acho|achei|creio|penso|talvez|tipo|uns|umas|cerca|quase|mais|menos|ou|de|que|por|volta|aproximadamente|sei|la|no|maximo|minimo|pelo|ate|so|eu|foi|deu|da|ser|deve)(?:\s+|$))+$/;
+// Palavras que acompanham um valor sem dizer com o que ele foi: "acho que uns 300", "comi só 30", "isso 50", "veio 20". Nada disso é
+// um gasto com esse nome.
+const NOT_A_NAME = new Set([
+  'acho achei creio penso talvez tipo cerca quase mais menos volta aproximadamente sei la maximo minimo ate so somente apenas ser deve verdade mesmo entao agora ja ai',
+  'nao sim mas ok blz beleza certo errado ne ta esta estava tava pago',
+  'foi era eram sao e deu da ficou fica saiu sai custou custa veio vem faz fez faria comi bebi comeu bebeu despesa valor preco',
+  'isso isto aquilo esse essa este esta aquele aquela tudo todo toda total outro outra meu minha seu sua eu ele ela eles elas voce vc nos',
+  'a o as os um uma uns umas de do dos das que por no na pelo pela ou em com para pra pro entre torno media faixa',
+].join(' ').split(' '));
+const plainWords = (text) => normalizeText(text).replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter(Boolean);
 
-function isOnlyHedge(desc) {
-  const plain = normalizeText(desc).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+// Em "uns 50 ou 60", o 60 também não é um nome. Só "99" é: o aplicativo.
+function saysNothing(desc) {
+  const words = plainWords(desc);
 
-  return HEDGE.test(plain) && ONLY_FILLER.test(plain);
+  return words.some((word) => NOT_A_NAME.has(word)) && words.every((word) => NOT_A_NAME.has(word) || /^(?!99$)\d+$/.test(word));
 }
 
 const MAX_CLEAR_WORDS = 5;
@@ -350,8 +358,7 @@ function soundsLikeTalk(texto, hoje = '') {
   return !isClearExpense(texto, hoje) && TALK.test(normalizeText(readDate(texto, hoje).rest));
 }
 
-// Palavras que acompanham um valor dito como resposta: "acho que uns 300", "no máximo 2 mil", "entre 2 e 3 mil".
-const AROUND_A_VALUE = /\b(?:acho|achei|creio|penso|talvez|tipo|uns|umas|cerca|quase|mais|menos|ou|de|que|por|volta|aproximadamente|sei|la|no|na|maximo|minimo|pelo|ate|so|eu|foi|deu|da|dos|das|ser|deve|em|torno|media|faixa|entre|e|reais|real|contos?|pilas?|mil|k)\b/g;
+const MONEY_WORD = /^(?:reais|real|contos?|pilas?|mil|k)$/;
 
 // Logo depois de uma pergunta, "1500", "uns 300" e "no máximo 2 mil" são só a resposta: um valor e
 // nada que dê nome a um gasto. "Mercado 30", "gastei 30" e "anota 30 de pão" continuam sendo gastos.
@@ -363,7 +370,7 @@ function couldBeAnAnswer(texto, hoje = '') {
     return false;
   }
 
-  return !normalizeText(said).replace(/r\$/g, ' ').replace(/\d[\d.,]*/g, ' ').replace(/[^a-z ]+/g, ' ').replace(AROUND_A_VALUE, ' ').trim();
+  return plainWords(normalizeText(said).replace(/r\$|\d[\d.,]*/g, ' ')).every((word) => NOT_A_NAME.has(word) || MONEY_WORD.test(word));
 }
 
 const HALF_NOTE = /^(?:anot|registr)|\b(?:gasto|despesa|compra|gastei|paguei|comprei)\b/i;
@@ -376,19 +383,21 @@ const LONE_VALUE = /^(?:(?:R\$\s*)?\d[\d.,]* ?reais|R\$\s*\d[\d.,]*|\d{2,5}(?:[.
 function parsearGastoIncompleto(texto, hoje = '') {
   const { date, rest } = readDate(texto, hoje);
   const { isLoose, opened, said, verb } = readVerb(rest.replace(/[.!]+$/, ''));
-  const isLone = !verb && LONE_VALUE.test(opened.trim());
+  const paid = takePayment(cleanText(said).replace(ABOUT, '').replace(/\s+mesmo$/i, ''));
+  // "Era 50" e "gastei isso, 50": tem o valor, e o resto não dá nome a nada.
+  const vague = NOT_SPENT.test(normalizeText(texto)) ? null : amountAndName(paid.rest, Boolean(verb));
+  const value = JUST_MONEY.test(paid.rest) ? parseMoney(paid.rest) : vague && saysNothing(vague.desc) && !/\d/.test(vague.desc) ? vague.valor : null;
+  // Um número sozinho pode ser outra coisa. Com palavras em volta ("uns 5"), é um valor.
+  const isLone = !verb && (LONE_VALUE.test(opened.trim()) || (value !== null && /\p{L}/u.test(opened)));
 
   if (!(verb || isLone) || /\?\s*$/.test(texto) || isNotExpense(texto)) {
     return null;
   }
 
-  const paid = takePayment(cleanText(said).replace(ABOUT, ''));
   const known = { ...(date && date !== hoje ? { data: date } : {}), ...(paid.conta ? { conta: paid.conta } : {}) };
 
-  if (JUST_MONEY.test(paid.rest)) {
-    const valor = parseMoney(paid.rest);
-
-    return valor > 0 ? { ...known, valor, ...(isLone ? { solto: true } : {}) } : null;
+  if (value !== null) {
+    return value > 0 ? { ...known, valor: value, ...(isLone ? { solto: true } : {}) } : null;
   }
 
   const desc = placeName(itemName(paid.rest));

@@ -258,3 +258,23 @@ test('muda valor e prazo de uma meta sem criar outra igual', async () => {
   assert.match(await chat.say(ana, 'mudar meta carro para 30000 até dezembro de 2028'), /R\$ 30\.000[\s\S]*31\/12\/2028/);
   assert.match(await chat.say(ana, 'criar meta moto 9000 até 10/10/2020'), /já passou/);
 });
+
+test('uma meta dita de qualquer jeito é meta, e nunca um gasto', async () => {
+  const spent = (harness) => Object.values(harness.userValue(ana, 'gastos') || {}).flatMap((month) => Object.values(month || {})).filter(Boolean);
+
+  for (const phrase of ['definir meta viagem 5000', 'cria uma meta viagem de 5000', 'faz uma meta viagem 5000', 'coloca meta viagem 5000', 'uma meta de 5000 pra viagem', 'registra a meta viagem 5000']) {
+    const harness = talk();
+    const reply = await harness.say(ana, phrase);
+
+    assert.deepEqual(harness.goals().map(({ alvo, nome }) => [nome, alvo]), [['Viagem', 5000]], `${phrase} → ${reply}`);
+    assert.deepEqual(spent(harness), [], phrase);
+  }
+
+  // Um valor sem dizer para quê: o bot mostra os dois caminhos.
+  for (const phrase of ['meta 200', 'minha meta é 200', 'definir meta 200']) {
+    const harness = talk();
+
+    assert.equal(await harness.say(ana, phrase), 'Meta de R$ 200 para quê?\n• Guardar todo mês: *guardar 200 por mês*\n• Juntar para alguma coisa: *criar meta viagem 200*', phrase);
+    assert.deepEqual([harness.goals(), spent(harness)], [[], []], phrase);
+  }
+});

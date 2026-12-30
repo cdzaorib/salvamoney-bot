@@ -6,6 +6,7 @@ const {
   couldBeAnAnswer,
   parseMoney,
   parsearGasto,
+  parsearGastoIncompleto,
   parsearParcelaIncerta,
   parsearParcelamento,
   parsearVariosGastos,
@@ -234,5 +235,24 @@ test('um valor sem nome pode ser a resposta a uma pergunta; com nome, verbo ou p
 
   for (const text of ['mercado 30', 'uber 35', 'gastei 30 no mercado', 'paguei 120 de luz', 'anota mercado 30', '1500 no pix', 'pizza', 'sim']) {
     assert.equal(couldBeAnAnswer(text, '2026-09-25'), false, text);
+  }
+});
+
+test('um valor cercado de palavras que não dizem nada vira a pergunta "de quê?", e não um gasto com esse nome', () => {
+  for (const [text, valor] of [
+    ['uns 50', 50], ['acho que uns 300', 300], ['era 50', 50], ['comi só 30', 30], ['mais 50', 50], ['veio 20', 20], ['gastei isso, 50', 50], ['foi uns 5', 5], ['só 40 mesmo', 40],
+  ]) {
+    assert.equal(parsearGasto(text, '2026-09-25'), null, text);
+    assert.deepEqual([parsearGastoIncompleto(text, '2026-09-25')?.valor, parsearGastoIncompleto(text, '2026-09-25')?.desc], [valor, undefined], text);
+  }
+
+  // O que falta pagar, ou o que alguém aceitou, não é dinheiro que saiu.
+  for (const text of ['faltam 50', 'resta 50', 'tá faltando 35', 'aceito 50', 'contesto 50', 'concordo com 50', 'uns 50?']) {
+    assert.deepEqual([parsearGasto(text, '2026-09-25'), parsearGastoIncompleto(text, '2026-09-25')], [null, null], text);
+  }
+
+  // Com qualquer palavra que dê nome, continua sendo um gasto. "99" é o aplicativo.
+  for (const [text, desc, valor] of [['99 25', '99', 25], ['foi 30 de pão', 'pão', 30], ['mais 30 de pão', 'pão', 30], ['mais um uber 20', 'uber', 20], ['gastei mais de 30 no mercado', 'mercado', 30], ['pix 50', 'pix', 50], ['conta 80', 'conta', 80]]) {
+    assert.deepEqual([parsearGasto(text, '2026-09-25')?.desc, parsearGasto(text, '2026-09-25')?.valor], [desc, valor], text);
   }
 });

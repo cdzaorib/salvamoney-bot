@@ -173,7 +173,7 @@ function registerChargeRoutes({ bills, dayOf, nowMs, once, route }) {
     'propose-value': {
       body: { amountCents: requiredCents, per, reason },
       repeated: { said_before: 'already_requested' },
-      results: { lowered: 'amount_lowered', proposed: 'amount_increase_requested', resent: 'sent_again' },
+      results: { approved: 'suggested_amount_approved', lowered: 'amount_lowered', proposed: 'amount_increase_requested', resent: 'sent_again' },
       role: 'creditor',
       run: (me, id, input) => charges.propose(me, id, { cents: input.amountCents, per: PER[input.per], reason: input.reason }),
     },

@@ -640,23 +640,41 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
   const resolved = (charge, at, resultado) => (charge.contestacao && !charge.contestacao.resolvidaEm
     ? { contestacao: { ...charge.contestacao, resolvidaEm: at, resultado } } : {});
 
-  // Concordar com o valor sugerido fecha o acordo: quem sugeriu já disse que aquele é o valor certo. `expected` é o valor
-  // que quem cobrou viu.
+  const suggestedCents = (charge) => (charge.contestacao?.valorSugerido ? toCents(charge.contestacao.valorSugerido) : null);
+
+  // Concordar com o valor sugerido fecha o acordo: quem sugeriu já disse que aquele é o valor certo.
+  async function agree(work, tell, contested, me) {
+    const { at } = work;
+    const from = sum(contested, valorCobradoCents);
+    const to = sum(contested, suggestedCents);
+    const steps = [];
+
+    for (const charge of contested) {
+      steps.push(await revalue(work, charge, suggestedCents(charge), me.tag, {
+        ...(charge.aceitaEm ? {} : { aceitaEm: at, respondedAt: at }), ...resolved(charge, at, 'aprovada'),
+      }));
+    }
+
+    tell({ dados: { de: from, lado: 'devedor', para: to }, de: me.tag, para: contested[0].tagDestino, pedido: requestIdOf(contested[0]), tipo: 'valor_aceito', valor: fromCents(to) });
+
+    return { cents: to, code: 'approved', fromCents: from, moved: movedIn(steps), returnedCents: from - to };
+  }
+
+  // `expected` é o valor que quem cobrou viu.
   async function approve(me, id, { expected = null } = {}) {
     return await finish(await act(me, id, 'credor', async (work, tell) => {
-      const { at, charges } = work;
+      const { charges } = work;
       const contested = charges.filter(isContested);
 
       if (!contested.length) {
         return whyNot(charges);
       }
 
-      if (contested.some((charge) => !charge.contestacao?.valorSugerido)) {
+      if (contested.some((charge) => suggestedCents(charge) === null)) {
         return { code: 'needs_value' };
       }
 
-      const from = sum(contested, valorCobradoCents);
-      const to = sum(contested, (charge) => toCents(charge.contestacao.valorSugerido));
+      const to = sum(contested, suggestedCents);
 
       if (expected !== null && expected !== to) {
         return { code: 'changed' };
@@ -666,17 +684,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
         return { code: 'below_paid', paidCents: sum(contested, valorPagoCents) };
       }
 
-      const steps = [];
-
-      for (const charge of contested) {
-        steps.push(await revalue(work, charge, toCents(charge.contestacao.valorSugerido), me.tag, {
-          ...(charge.aceitaEm ? {} : { aceitaEm: at, respondedAt: at }), ...resolved(charge, at, 'aprovada'),
-        }));
-      }
-
-      tell({ dados: { de: from, lado: 'devedor', para: to }, de: me.tag, para: contested[0].tagDestino, pedido: requestIdOf(contested[0]), tipo: 'valor_aceito', valor: fromCents(to) });
-
-      return { cents: to, code: 'approved', fromCents: from, moved: movedIn(steps), returnedCents: from - to };
+      return await agree(work, tell, contested, me);
     }), me, 'contestacao');
   }
 
@@ -712,6 +720,12 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
 
       const from = sum(target, valorCobradoCents);
       const parts = values.parts || target.map(valorCobradoCents);
+
+      // Cobrar o mesmo valor que a pessoa sugeriu é concordar com ela: não há por que pedir outra resposta.
+      if (target.every((charge, index) => isContested(charge) && suggestedCents(charge) === parts[index])) {
+        return await agree(work, tell, target, me);
+      }
+
       const accepted = target.every(wasAccepted);
       const pedido = requestIdOf(first);
       const notice = { de: me.tag, para: first.tagDestino, pedido, valor: fromCents(values.cents) };

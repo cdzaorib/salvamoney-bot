@@ -16,6 +16,7 @@ const { NOT_FOUND, planProblem, replyTo } = require('./charge-replies');
 const { ESTADOS, hasInvoice, isOpen, isPayable, label, saldoCents, storedEstado, valorCobradoCents, wasAccepted } = require('./charge-state');
 const { formatCents, joinNames, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
+const { readAsSaid } = require('./open-question');
 const { takePeriod } = require('./period-text');
 const { takeNext } = require('./relative-date');
 const { hasOpenQuestion, sessionTag } = require('./user-data');
@@ -214,11 +215,12 @@ function createObligationService({
   }
 
   function confirmPayment(ctx, action, entries, cents, { unsure = false } = {}) {
-    const [{ view, who }] = entries;
-    const list = payableOf(entries, ctx.world.day);
+    const [{ charges: all, kind, view, who }] = entries;
+    const list = kind === 'pagamento' ? all : payableOf(entries, ctx.world.day);
     const total = sum(list, saldoCents);
     const ids = idsOf(entries);
     const several = list.length > 1;
+    const told = kind === 'pagamento' ? informedCents(all) : 0;
     const unanswered = action === 'recebi' && list.some((charge) => !wasAccepted(charge));
 
     return action === 'paguei'
@@ -230,6 +232,7 @@ function createObligationService({
       ])
       : confirm(ctx, action, ids, { cents }, [
         `Confirmar recebimento de ${formatCents(cents)} de ${who}?`,
+        told && told !== cents ? `O aviso foi de ${formatCents(told)}.` : null,
         ...(several ? spread(list, cents) : [`${view.title}: saldo ${formatCents(total)} → ${formatCents(total - cents)}${total === cents ? ' (quitada)' : ''}`]),
         unanswered ? `${who} ainda não respondeu a essa cobrança e vai poder dizer se reconhece o pagamento.` : null,
         'Responda SIM para confirmar ou CANCELAR.',
@@ -240,7 +243,7 @@ function createObligationService({
   // `explicit` diz que a pessoa apontou a conta (um aviso, um item aberto, um número); `sure`, que ela já confirmou.
   async function payment(ctx, action, found, data = {}) {
     const { day } = ctx.world;
-    const { all = false, explicit = false, half = false, left = false, sure = false, unsure = false } = data;
+    const { all = false, asks = false, explicit = false, half = false, left = false, sure = false, unsure = false } = data;
     const core = action === 'paguei' ? charges.reportPayment : charges.confirmPayment;
     let { cents = null } = data;
     let entries = found;
@@ -316,6 +319,19 @@ function createObligationService({
     const informed = entry.kind === 'pagamento';
     const target = entries.length > 1 ? idsOf(entries) : idOf(entry);
 
+    // Quem recebe disse outro valor. "Era 75", para quem avisou 40, pode ser o preço da conta, e não o que chegou.
+    if (action === 'recebi' && informed && cents !== null && !sure && cents <= sum(entry.charges, saldoCents)) {
+      const told = informedCents(entry.charges);
+
+      if (cents > told && unsure) {
+        return await openEntry(ctx, entry, { lead: `O aviso foi de ${formatCents(told)}, e não de ${formatCents(cents)}. Quanto chegou?` });
+      }
+
+      if (asks || cents > told || (unsure && cents < told)) {
+        return confirmPayment(ctx, action, [entry], cents);
+      }
+    }
+
     // Já informado, já pago, contestado: a regra explica.
     if (!list.length || (informed && !half)) {
       return say(ctx, await core(ctx.world.me, target, { cents }));
@@ -356,13 +372,24 @@ function createObligationService({
   const hasListOpen = (session) => hasOpenQuestion(session, now()) && session.pendingAction?.tipo === 'charge_pick' && session.pendingAction.acao === 'abrir';
 
   // ─── AS OUTRAS AÇÕES ──────────────────────────────────────
+  // O valor dito é o que já está valendo, na conta toda ou em cada parcela?
+  const isValueOf = ({ charges: list }, cents, per = null) => cents !== null && (cents === sum(list, valorCobradoCents) ||
+    (per !== 'total' && list.length > 1 && list.every((charge) => valorCobradoCents(charge) === cents)));
+
   // Um valor novo, dito por quem deve (contestar) ou por quem cobrou (propor).
-  async function revalue(ctx, action, entry, { cents = null, per = null, reason = null, same = false, sure = false, unsure = false }) {
+  async function revalue(ctx, action, entry, { agrees = false, cents = null, per = null, reason = null, same = false, sure = false, unsure = false }) {
     const { me } = ctx.world;
     const total = sum(entry.charges, valorCobradoCents);
 
     if (cents === null && !same) {
       return askValue(entry, action);
+    }
+
+    // "Aceito 75" e "é 75 mesmo", para uma conta de 75, não contestam nada.
+    if (action === 'contestar' && entry.kind === 'cobranca' && isValueOf(entry, cents, per)) {
+      return agrees ? await ACTIONS.aceitar(ctx, entry) : confirm(ctx, 'aceitar', entry.alvo ?? entry.ref, {}, [
+        `${formatCents(total)} é mesmo a sua parte em *${entry.view.title}*. Quer aceitar?`, 'Responda SIM ou CANCELAR.',
+      ]);
     }
 
     if (unsure && !sure) {
@@ -432,7 +459,9 @@ function createObligationService({
   }
 
   const ACTIONS = {
-    aceitar: async (ctx, entry) => say(ctx, await charges.accept(ctx.world.me, idOf(entry))),
+    // "Pago 75" aceita uma conta de 75. Com outro valor, o bot mostra as opções de novo.
+    aceitar: async (ctx, entry, { cents = null } = {}) => (cents === null || isValueOf(entry, cents)
+      ? say(ctx, await charges.accept(ctx.world.me, idOf(entry))) : await openEntry(ctx, entry)),
 
     async cancelar(ctx, entry, { confirmed = false, whole = null }) {
       const { day, lists: all, me } = ctx.world;
@@ -482,7 +511,20 @@ function createObligationService({
     outro_dia: async (ctx, entry) => askDate(entry),
     prometer: async (ctx, entry, { date }) => (date ? say(ctx, await charges.promise(ctx.world.me, idOf(entry), { date })) : askDate(entry)),
     parcelar: async (ctx, entry, data) => await inParcels(ctx, entry, data),
-    propor: async (ctx, entry, data) => await revalue(ctx, 'propor', entry, data),
+
+    // Para quem contestou 75 e sugeriu 50: "era 75 mesmo" mantém o valor, e "50 então" concorda com a sugestão.
+    async propor(ctx, entry, data) {
+      const isContest = entry.kind === 'contestacao' && data.cents !== null;
+
+      if (isContest && isValueOf(entry, data.cents, data.per)) {
+        return await ACTIONS.manter(ctx, entry);
+      }
+
+      const suggested = sum(entry.charges, (charge) => toCents(charge.contestacao?.valorSugerido || 0));
+
+      return isContest && data.cents === suggested ? await ACTIONS.concordar(ctx, entry) : await revalue(ctx, 'propor', entry, data);
+    },
+
     recusar: async (ctx, entry, { reason = null }) => say(ctx, await charges.refuse(ctx.world.me, idOf(entry), { reason }), { why: reason }),
 
     // Repartir o que alguém recusou entre quem ficou. Quem já tinha aceitado precisa concordar com o novo valor.
@@ -649,7 +691,8 @@ function createObligationService({
       case 'pending': return await lists.pending(ctx, command);
       case 'plan': return await planned(ctx, command);
       case 'splits': return await lists.shared(ctx, command);
-      case 'accept': return command.all ? await acceptAll(ctx) : await decide(ctx, command);
+      case 'accept':
+      case 'refuse': return command.all ? await answerAll(ctx, ACTION_OF[command.action], command) : await decide(ctx, command);
       case 'cancel': return command.all ? await cancelAll(ctx, command) : await decide(ctx, command);
       case 'confirm_receipt':
       case 'inform_payment': return await paid(ctx, command);
@@ -720,6 +763,34 @@ function createObligationService({
     }
 
     return await perform(ctx, action, found.entries, data);
+  }
+
+  // "Recusar o cinema", sem nenhuma conta com esse nome, ou "aceito" sem nada esperando resposta. Convites, metas e propostas
+  // também se aceitam pelo nome, e já tiveram a vez deles.
+  async function unread(session, text) {
+    const command = parseObligationCommand(text);
+    const action = ACTION_OF[command?.action];
+
+    if (!['aceitar', 'recusar'].includes(action) || !(command.about || command.natural) || hasOpenQuestion(session, now())) {
+      return null;
+    }
+
+    const ctx = await open(session);
+    const waiting = merged(ctx.world, ctx.world.entries.filter(({ kind }) => kind === 'cobranca'));
+
+    if (waiting.length) {
+      const { tags = [] } = command.about ? board.findPeople(ctx.world, command.about) : {};
+      const theirs = waiting.filter(({ view }) => tags.includes(view.other));
+
+      return await pick(ctx, action, theirs.length ? theirs : waiting, {
+        data: { reason: command.reason || null },
+        lead: theirs.length ? `É ${theirs.length > 1 ? 'uma destas' : 'esta'}?` : 'Não achei essa conta entre as que esperam a sua resposta. É uma destas?',
+      });
+    }
+
+    // "Não reconheço essa compra" também se diz de um gasto do extrato.
+    return /\breconheco\b/.test(normalizedCommand(text)) ? null
+      : `Não ${command.about ? 'encontrei nada com esse nome' : 'há nada'} esperando a sua resposta${command.about ? '' : ' agora'}. Para ver o que está em aberto: *pendências*`;
   }
 
   // "Paguei 50 pro Carlos" e "recebi 600" também são um gasto e dinheiro que entrou: sem conta em que o valor caiba,
@@ -839,16 +910,29 @@ function createObligationService({
       : `Não encontrei a cobrança ${index}. Veja a lista: *cobranças*`;
   }
 
-  async function acceptAll(ctx) {
+  // "Aceitar todas" e "recusar todas".
+  async function answerAll(ctx, action, { reason = null }) {
     const waiting = ctx.world.entries.filter(({ kind }) => kind === 'cobranca');
 
     if (waiting.length < 2) {
-      return waiting.length ? await ACTIONS.aceitar(ctx, waiting[0]) : NOTHING_TO.aceitar;
+      return waiting.length ? await ACTIONS[action](ctx, waiting[0], { reason }) : NOTHING_TO[action];
     }
 
-    return confirm(ctx, 'aceitar_todas', waiting.map(({ ref }) => ref), {}, [
-      `Aceitar estas ${waiting.length} cobranças?`, ...waiting.map((entry) => `• ${itemLine(entry, entry.view, entry.who)}`), 'Responda SIM para confirmar ou CANCELAR.',
+    return confirm(ctx, `${action}_todas`, waiting.map(({ ref }) => ref), { reason }, [
+      `${action === 'aceitar' ? 'Aceitar' : 'Recusar'} estas ${waiting.length} cobranças?`, ...waiting.map((entry) => `• ${itemLine(entry, entry.view, entry.who)}`), 'Responda SIM para confirmar ou CANCELAR.',
     ]);
+  }
+
+  async function doAnswerAll(ctx, action, alvo, { reason = null }) {
+    const done = [];
+
+    for (const entry of currentOf(ctx.world, alvo).filter(({ kind }) => kind === 'cobranca')) {
+      const result = action === 'aceitar' ? await charges.accept(ctx.world.me, idOf(entry)) : await charges.refuse(ctx.world.me, idOf(entry), { reason });
+
+      done.push(['accepted', 'adjusted', 'recognized', 'refused'].includes(result.code) ? `${action === 'aceitar' ? '✅' : '•'} ${named(entry.view, entry.who)}` : say(ctx, result));
+    }
+
+    return done.length ? [action === 'aceitar' ? 'Prontinho:' : 'Recusei, e avisei quem enviou:', ...done].join('\n') : GONE;
   }
 
   // ─── DESISTIR DA CONTA INTEIRA ────────────────────────────
@@ -1085,7 +1169,7 @@ function createObligationService({
 
   // A resposta para a conta que a pessoa abriu. "Contestar o cinema", com o mercado aberto, é sobre outra.
   function readOpen({ assunto, conta = '' }, text, said) {
-    const reading = answers.read(assunto, text, said);
+    const reading = readAsSaid((typed, answer) => answers.read(assunto, typed, answer), text, said);
 
     return reading?.about && !speaksOf(conta, reading.about) ? null : reading;
   }
@@ -1224,16 +1308,8 @@ function createObligationService({
       return entries.length ? confirmCancelAll(ctx, entries) : GONE;
     }
 
-    if (acao === 'aceitar_todas') {
-      const done = [];
-
-      for (const entry of currentOf(ctx.world, alvo).filter(({ kind }) => kind === 'cobranca')) {
-        const result = await charges.accept(me, idOf(entry));
-
-        done.push(['accepted', 'adjusted', 'recognized'].includes(result.code) ? `✅ ${named(entry.view, entry.who)}` : say(ctx, result));
-      }
-
-      return done.length ? ['Prontinho:', ...done].join('\n') : GONE;
+    if (acao === 'aceitar_todas' || acao === 'recusar_todas') {
+      return await doAnswerAll(ctx, acao.split('_')[0], alvo, data);
     }
 
     const ids = new Set([].concat(alvo));
@@ -1471,6 +1547,7 @@ function createObligationService({
     processDueRemindersFor: charges.dueReminders,
     questions: new Set([...QUESTIONS, ...OLD_QUESTIONS]),
     relationship,
+    unread,
   };
 }
 

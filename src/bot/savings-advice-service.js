@@ -20,6 +20,9 @@ const GOAL = [
   new RegExp(`^(?:(?:eu )?(?:quero|vou|pretendo|preciso) )?(?:guardar|economizar|poupar|juntar) (${MONEY_TEXT})(?: reais)? ${EVERY_MONTH}$`, 'i'),
   new RegExp(`^(?:minha )?meta (?:mensal )?(?:e |de )?(?:guardar |economizar |poupar )?(${MONEY_TEXT})(?: reais)? ${EVERY_MONTH}$`, 'i'),
   new RegExp(`^(?:(?:eu )?(?:quero|vou|pretendo|preciso) )?(?:guardar|poupar|juntar) (${MONEY_TEXT})(?: reais)?$`, 'i'),
+  // "Meta do mês 200", "definir minha meta mensal de 200", "minha meta é guardar 200".
+  new RegExp(`^(?:(?:criar?|defin(?:ir|e|a)|coloc(?:ar?|que)|bot(?:ar?|e)|quero|nova|uma|minha|a) )*meta (?:(?:d[oe]|deste|desse|para o|pro) mes|mensal)(?: (?:e|de|em|para|pra|guardar|economizar|poupar|juntar))* (${MONEY_TEXT})(?: reais)?$`, 'i'),
+  new RegExp(`^(?:a )?(?:minha )?meta e (?:de )?(?:guardar|poupar|juntar) (${MONEY_TEXT})(?: reais)?(?: (?:n?esse|n?este|no) mes)?$`, 'i'),
   new RegExp(`^(?:mudar?|alterar?|aumentar?|diminuir|trocar?|atualizar?) (?:o valor d)?(?:a )?minha meta(?: (?:do mes|mensal|de economia))? (?:para|pra) (${MONEY_TEXT})(?: reais)?(?: ${EVERY_MONTH})?$`, 'i'),
 ];
 const MOVE = '(?:adicion|bot|coloc|deposit)(?:ar?|ei)|coloque|coloquei|bote|poe|ponha|pus|mandei|joguei|passei|transfer(?:i|ir)|transfere';
