@@ -120,3 +120,24 @@ test('o log avisa o que falta para o Qwen responder, sem pedir nada da DeepSeek'
   assert.deepEqual(featureWarnings({ ...base, features: {}, pricing: { ...prices, groqTextInputUsdPerMTok: null } }), []);
   assert.match(featureWarnings({ ...base, ai: { textProvider: 'deepseek' } }).join(), /sem DEEPSEEK_API_KEY/);
 });
+
+test('com a fila de modelos escolhida, o log não diz que a IA ficou sem resposta por falta da Groq ou da DeepSeek', () => {
+  const { featureWarnings } = require('../src/config');
+  const base = { features: { conversationalAi: true }, groqApiKey: '', pricing: { usdBrlRate: 5 } };
+  const chain = { models: { chat: 'compat:modelo-proprio@1/2' } };
+
+  // Sem a fila, o aviso continua valendo: ninguém responderia.
+  assert.match(featureWarnings({ ...base, ai: { textProvider: 'groq' } }).join(), /sem GROQ_API_KEY\. A IA conversacional usará somente regras locais/);
+  assert.match(featureWarnings({ ...base, ai: { textProvider: 'deepseek' } }).join(), /sem DEEPSEEK_API_KEY/);
+
+  // Com a fila apontando para outro provedor, quem responde é ele: nada de "somente regras locais".
+  for (const textProvider of ['groq', 'deepseek']) {
+    const warnings = featureWarnings({ ...base, ai: { ...chain, textProvider } }).join();
+
+    assert.doesNotMatch(warnings, /regras locais/);
+    assert.doesNotMatch(warnings, /Tarifas da DeepSeek/);
+  }
+
+  // Uma fila só com espaços não conta como escolhida.
+  assert.match(featureWarnings({ ...base, ai: { models: { chat: '   ' }, textProvider: 'groq' } }).join(), /regras locais/);
+});

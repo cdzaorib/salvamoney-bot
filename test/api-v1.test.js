@@ -118,7 +118,7 @@ test('api: entrar pelo aplicativo passa pelo sim no WhatsApp, e a sessão sai um
 
 test('api: sem sessão válida, nenhuma rota de dados responde', async () => {
   await withApi(async ({ call }) => {
-    const routes = [['/me'], ['/dashboard'], ['/expenses'], ['/devices'], ['/activity'], ['/chat/messages', { body: { clientMessageId: 'mensagem-1', text: 'oi' } }],
+    const routes = [['/me'], ['/dashboard'], ['/expenses'], ['/devices'], ['/activity'], ['/chat/messages'], ['/chat/messages', { body: { clientMessageId: 'mensagem-1', text: 'oi' } }],
       ['/auth/logout', { method: 'POST' }], ['/devices/abc', { method: 'DELETE' }], ['/dashboard/actions', { body: { tipo: 'desfazer' } }]];
 
     for (const [path, options = {}] of routes) {
@@ -223,6 +223,19 @@ test('api: a conversa do aplicativo é a mesma do WhatsApp, e a resposta não va
     assert.match(await say(ana, 'R$ 800'), /de quê|De quê/i);
     assert.doesNotMatch((await send('aluguel', 'app-msg-0002')).json.reply, /Não entendi/);
     assert.ok(Object.values(userValue(ana, 'gastos/2026_8')).some(({ value }) => value === 800), 'a resposta dada no aplicativo completou o pedido');
+  });
+});
+
+test('api: com o assistente desligado no servidor, não há conversa guardada para devolver', async () => {
+  await withApi(async ({ call, login }) => {
+    const { token } = await login(ana);
+
+    await call('/chat/messages', { body: { clientMessageId: 'app-sem-ia-1', text: 'pizza 60' }, token });
+
+    const history = await call('/chat/messages', { token });
+
+    assert.equal(history.status, 200);
+    assert.deepEqual(history.json, { messages: [], stored: false });
   });
 });
 

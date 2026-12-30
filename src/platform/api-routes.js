@@ -273,6 +273,11 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
   // ─── CONVERSA ─────────────────────────────────────────────
   // A mesma conversa do WhatsApp: mesmo motor, mesma IA, mesma pergunta em aberto. A resposta volta
   // só para o aplicativo; nada do que é dito aqui é reenviado ao WhatsApp da pessoa.
+  //
+  // A conversa recente, de qualquer canal: as mesmas mensagens que o assistente guarda para reler.
+  // É assim que o que foi dito no WhatsApp aparece no aplicativo. Só a da própria conta.
+  router.get('/chat/messages', authed(async (req, res, { tag }) => res.json(await botService.platform.conversation(tag))));
+
   router.post('/chat/messages', authed(async (req, res, { device, phone }) => {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     const clientMessageId = String(req.body?.clientMessageId || '');

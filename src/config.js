@@ -439,8 +439,11 @@ function validateEnv() {
 function featureWarnings(currentConfig = config) {
   const warnings = [];
   const { ai = {}, features = {}, deepseek = {}, brave = {}, ollama = {}, pluggy = {}, pricing = {} } = currentConfig;
-  const chatsOnGroq = Boolean(features.conversationalAi && !ollama.baseUrl && ai.textProvider === 'groq');
-  const chatsOnDeepseek = Boolean(features.conversationalAi && !ollama.baseUrl && !chatsOnGroq);
+  // Com AI_MODELS preenchida, quem responde é a fila de modelos: a Groq e a DeepSeek só entram se
+  // estiverem nela, e os avisos sobre a fila ficam em modelChainWarnings.
+  const chainChosen = Boolean(String(ai.models?.chat || '').trim());
+  const chatsOnGroq = Boolean(features.conversationalAi && !ollama.baseUrl && !chainChosen && ai.textProvider === 'groq');
+  const chatsOnDeepseek = Boolean(features.conversationalAi && !ollama.baseUrl && !chainChosen && !chatsOnGroq);
 
   if (ollama.baseUrl && !features.conversationalAi) {
     warnings.push('⚠️ Configure FEATURE_CONVERSATIONAL_AI=true para ativar o Ollama.');

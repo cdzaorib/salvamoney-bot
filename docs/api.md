@@ -262,6 +262,45 @@ inventada. Sem renda ou dia de pagamento, `previsao` vem `null`.
 
 ## Conversa
 
+### `GET /chat/messages`
+
+A conversa recente da conta, do jeito que o assistente a guarda para ter contexto: o que foi dito no
+WhatsApp **e** no aplicativo, na ordem. É o que deixa a pessoa continuar no aplicativo uma conversa
+começada no WhatsApp (o caminho contrário já funciona sozinho: o assistente relê a mesma conversa
+em qualquer canal).
+
+Resposta `200`:
+
+```json
+{
+  "stored": true,
+  "messages": [
+    { "at": "2026-09-25T15:00:00.000Z", "from": "me", "text": "gastei 30 no mercado" },
+    { "at": "2026-09-25T15:00:01.000Z", "from": "bot", "text": "✅ Anotei: *mercado* — R$ 30,00 (Alimentação)" }
+  ]
+}
+```
+
+- `from`: `me` (a pessoa) ou `bot` (o SalvaMoney). Não há indicação de em qual canal a mensagem foi
+  dita: o servidor não guarda isso.
+- `stored: false`, com a lista vazia, quando o servidor **não guarda** a conversa desta conta: o
+  assistente está desligado no servidor, a pessoa não aceitou a IA, ou ela desligou a memória. Não é
+  erro.
+- `stored: true` com a lista vazia: a conversa é guardada, mas não há nada (conta nova, memória
+  apagada ou mensagens fora do prazo).
+
+O que vem é uma **cópia resumida**, não o histórico completo:
+
+- só as últimas mensagens (24 por padrão) dos últimos 30 dias, com até 600 caracteres cada, sem
+  quebras de linha;
+- e-mails, documentos e números longos saem escondidos (`[email]`, `[documento]`, `[numero]`), do
+  jeito que ficam guardados;
+- respostas literais, como o código de entrada do aplicativo, não entram;
+- *apagar memória*, *desligar memória* e *desativar IA* apagam essa conversa no servidor, e a rota
+  passa a devolver a lista vazia.
+
+A rota só lê. Ela não tem parâmetro para escolher a conta: vale a sessão do aparelho.
+
 ### `POST /chat/messages`
 
 A mesma conversa do WhatsApp: mesmo motor, mesma IA, mesma pergunta em aberto.
@@ -297,7 +336,9 @@ Repetição:
 Falha: se o processamento der erro, a resposta é `500 internal`, e a mensagem pode ser repetida com o
 mesmo `clientMessageId`. O que já tinha sido anotado não é anotado de novo.
 
-O que é dito no aplicativo não é reenviado ao WhatsApp, e o contrário também não.
+O que é dito no aplicativo não é reenviado ao WhatsApp, e o contrário também não: nenhuma mensagem é
+mandada de um canal para o outro. O que existe é a leitura da conversa recente guardada
+(`GET /chat/messages`, acima).
 
 ## O que ainda não existe
 

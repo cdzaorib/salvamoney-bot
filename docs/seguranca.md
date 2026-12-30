@@ -123,10 +123,16 @@ Detalhes em [`arquitetura-conversa.md`](arquitetura-conversa.md).
 | Receber uma cópia | `exportar meus dados` |
 | Apagar a conta e tudo o que há nela | `apagar meus dados` (pede uma frase exata de confirmação) |
 | Ver, corrigir e apagar o que a IA lembra | `o que você lembra de mim?`, `corrigir lembrança 1 para …`, `esquecer lembrança 1`, `apagar memória` |
+| Ver a conversa recente guardada | A tela Conversa do aplicativo mostra a conversa que o servidor guarda para a IA, com o aviso de como apagar |
 | Desligar a memória ou a IA | `desligar memória`, `desativar IA` |
 | Ver e desligar aparelhos | `meus aparelhos`, `desconectar aparelho 1` |
 | Ver e revogar o acesso de outros programas | `chaves de acesso`, `revogar chave 1`, `revogar todas as chaves`, ou a tela Conta do aplicativo |
 | Desconectar o banco | `desconectar banco` |
+
+A leitura da conversa recente pelo aplicativo (`GET /api/v1/chat/messages`) exige a sessão do
+aparelho e não aceita parâmetro para escolher a conta. Ela devolve só quem falou, quando e o texto,
+do jeito que está guardado: com documentos, e-mails e números longos já escondidos. Quem não aceitou
+a IA, ou desligou a memória, recebe a lista vazia. O aplicativo não grava essa conversa no aparelho.
 
 Retenção: a conversa recente guardada para a IA é apagada depois de 30 dias. Lembranças têm origem,
 data e confiança, e só viram "fato" quando a pessoa disse. Os gastos ficam até a pessoa apagar.

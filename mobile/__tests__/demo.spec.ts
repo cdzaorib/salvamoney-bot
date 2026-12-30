@@ -19,10 +19,12 @@ describe('modo demonstração', () => {
   test('não fala com servidor nenhum', async () => {
     const demo = createDemoApi(now);
 
-    await Promise.all([demo.me(), demo.plan(), demo.devices(), demo.activity(), demo.dashboard(), demo.expenses(null), demo.expenses('2026-08'), demo.sendMessage('oi', 'id-12345678'), demo.logout()]);
+    await Promise.all([demo.me(), demo.plan(), demo.devices(), demo.activity(), demo.dashboard(), demo.expenses(null), demo.expenses('2026-08'), demo.sendMessage('oi', 'id-12345678'), demo.chatHistory(), demo.logout()]);
 
     expect(demo.isDemo).toBe(true);
     expect(globalThis.fetch).not.toHaveBeenCalled();
+    // Sem conta, não há conversa guardada: a demonstração não inventa uma.
+    expect(await demo.chatHistory()).toEqual({ messages: [], stored: false });
   });
 
   test('os números fecham entre si', async () => {

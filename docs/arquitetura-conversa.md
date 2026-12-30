@@ -130,6 +130,10 @@ Regras:
 - **A pessoa controla:** `minha memória` (ver), `esquecer lembrança 2`, `corrigir lembrança 2 para …`,
   `apagar memória`, `desligar memória`, `ligar memória`. `limpar conversa` apaga só as mensagens.
 - Uma limpeza diária remove conversas vencidas, mesmo de quem não voltou a escrever.
+- **A conversa é uma só para os dois canais.** O que a pessoa escreve no aplicativo entra na mesma
+  lista de mensagens, e o modelo relê tudo em qualquer canal. O aplicativo lê essa lista
+  (`GET /api/v1/chat/messages`, só a da conta da sessão do aparelho) para mostrar a conversa recente
+  na tela. Nada a mais é guardado por causa disso, e o que sai é a cópia já sem dados pessoais.
 
 ## Privacidade no caminho até o provedor
 

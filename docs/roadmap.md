@@ -82,14 +82,18 @@ Feito:
 - Entrada pelo código confirmado no WhatsApp, Início (casos para conferir com desfazer, livre até o
   pagamento, previsão com a natureza de cada número, categorias, parcelas, recorrentes, metas),
   Gastos por mês com planilha, Conversa e Conta (aparelhos, atividade, plano, tema).
+- A Conversa mostra a conversa recente guardada pelo servidor (o que foi dito no WhatsApp e no
+  aplicativo) e a busca de novo quando a pessoa volta para o aplicativo.
 - Demonstração com dados inventados e avisados em toda tela, sem falar com o servidor.
-- 89 testes automáticos, que rodam no GitHub a cada envio.
+- 110 testes automáticos, que rodam no GitHub a cada envio.
 - Configuração de builds (`eas.json`) validada, e projetos nativos gerados sem erro.
 
 Conferido só localmente:
 
 - Ensaio no navegador com o servidor de verdade: 45 verificações, incluindo um gasto anotado no
   WhatsApp aparecer no aplicativo e uma categoria escolhida no aplicativo valer no WhatsApp.
+- Ensaio da conversa entre os canais: 21 verificações, com um modelo de IA de mentira, local (nenhum
+  modelo de verdade foi chamado).
 
 Não feito:
 
@@ -99,9 +103,11 @@ Não feito:
 - **Telas de cartões, bancos, metas (edição), simulador, investimentos, agentes, finanças
   compartilhadas, memória e assinatura.** Cada uma precisa antes de uma rota na API. Hoje esses
   recursos funcionam pela conversa. A lista completa está em [`aplicativo.md`](aplicativo.md).
-- **Áudio, foto, documento, histórico e resposta aos poucos na conversa.**
+- **Áudio, foto, documento, histórico completo e resposta aos poucos na conversa.**
 - **Notificações no celular.**
-- **Conversa espelhada entre os canais.** Os dados aparecem nos dois; o texto da conversa, não.
+- **Conversa em tempo real entre os canais.** O aplicativo mostra a conversa recente ao abrir e ao
+  voltar para ele, em cópia resumida (uma linha por mensagem). Com ele aberto na frente, o que for
+  dito no WhatsApp não aparece sozinho, e a tela não diz em qual canal cada mensagem foi dita.
 
 ## Fase 7: leitura por outros programas
 
@@ -143,7 +149,7 @@ serviço de verdade.
 |---|---|---|
 | Gasto anotado no WhatsApp aparece no aplicativo | Automático | `api-v1.test.js`; ensaio no navegador |
 | Categoria corrigida no aplicativo vale no WhatsApp | Automático | `api-v1.test.js`, `panel.test.js`; ensaio no navegador |
-| Continuar uma conversa entre os canais | **Parcial** | Uma pergunta aberta no WhatsApp pode ser respondida no aplicativo (`api-v1.test.js`), e a conversa guardada para a IA fica no banco (`agent-memory.test.js`). O texto do que foi dito em um canal não aparece na tela do outro |
+| Continuar uma conversa entre os canais | Automático, **com limites** | O assistente relê no WhatsApp o que foi dito no aplicativo, e o aplicativo mostra o que foi dito no WhatsApp (`chat-history.test.js`, `api-v1.test.js`; testes da tela em `mobile/__tests__/`; ensaio no navegador com 21 verificações, usando um modelo de IA de mentira). Limites: só a conversa recente guardada (24 mensagens, 30 dias, uma linha por mensagem), só para quem aceitou a IA e tem a memória ligada, e sem atualização em tempo real |
 | A mesma mensagem duas vezes não duplica | Automático | `idempotency.test.js`, `everyday-conversation.test.js`, `api-v1.test.js`, `agent-conversation.test.js` |
 | Webhook bancário repetido não duplica | Automático, **para um provedor que ainda não lê dados** | `bank-webhook.test.js` (Banco MCP, parcial). Na Pluggy não há webhook: conferir de novo não duplica (`bank-sync.test.js`) |
 | Ninguém acessa a conexão bancária de outra pessoa | Automático | `bank-link.test.js`, `bank-providers.test.js` |
@@ -158,7 +164,7 @@ serviço de verdade.
 | Importar documentos com repetição e com erros | **Parcial** | Extrato e fatura em OFX e fatura em CSV (`statement-ofx.test.js`). Excel e PDF não existem |
 | Documento ou texto malicioso | Automático, no que existe | `statement-ofx.test.js`, `agent-conversation.test.js`, `investment-research.test.js`, `public-api.test.js` |
 | Recuperar depois de uma falha | Automático, **com uma brecha conhecida** | `failure-recovery.test.js`: o banco de dados cai antes, durante e depois de cada gravação de um gasto, no meio de uma confirmação e junto com o WhatsApp; a pessoa é avisada, nunca ouve que algo foi anotado sem ter sido, e no fim há um registro só. `idempotency.test.js` cobre a peça por trás disso. Reinício do servidor: `agent-memory.test.js`, `bank-webhook.test.js`, `corrections.test.js`. Banco conectado fora do ar: `card-bills.test.js`. Ensaio com o servidor e o PostgreSQL de verdade, desligando o banco no meio da conversa: 17 de 17 conferências. A brecha e o que não tem reenvio estão em [`arquitetura.md`](arquitetura.md#quando-algo-cai-no-meio) |
-| Preservar o que já funcionava | Automático | O conjunto inteiro: 1431 testes do servidor e 89 do aplicativo |
+| Preservar o que já funcionava | Automático | O conjunto inteiro: 1438 testes do servidor e 110 do aplicativo |
 | Qualidade da conversa | Automático com modelo de mentira; **nunca medido com modelo de verdade** | `eval-ia.test.js` e `npm run eval:ia` (12 conversas fictícias). Ver [`avaliacao-conversa.md`](avaliacao-conversa.md) |
 
 ## O que depende de você

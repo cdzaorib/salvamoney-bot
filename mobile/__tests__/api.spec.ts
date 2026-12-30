@@ -248,6 +248,52 @@ describe('cliente da API: dados', () => {
     expect(server.calls[0].body).toEqual({ clientMessageId: 'nova-12345', text: 'padaria 12' });
   });
 
+  test('conversa recente: fica só o que tem o formato esperado, no tamanho que a tela aguenta', async () => {
+    const { api, server } = setup();
+
+    server.on('GET /chat/messages', {
+      json: {
+        messages: [
+          { at: '2026-09-25T14:00:00.000Z', from: 'me', text: 'gastei 30 no mercado' },
+          { at: 'ontem', from: 'bot', text: 'x'.repeat(5000) },
+          { at: '2026-09-25T14:00:00.000Z', from: 'note', text: 'papel que o servidor não manda' },
+          { at: '2026-09-25T14:00:00.000Z', from: 'me', text: '   ' },
+          { at: '2026-09-25T14:00:00.000Z', from: 'bot', text: { $ne: '' } },
+          { at: '2026-09-25T14:00:00.000Z', from: 'bot' },
+          'texto solto', null, 7,
+        ],
+        stored: true,
+      },
+    });
+
+    const history = await api.chatHistory();
+
+    expect(history.stored).toBe(true);
+    expect(history.messages).toEqual([
+      { at: '2026-09-25T14:00:00.000Z', from: 'me', text: 'gastei 30 no mercado' },
+      { at: '', from: 'bot', text: 'x'.repeat(2000) },
+    ]);
+    expect(server.calls[0]).toMatchObject({ method: 'GET', path: '/chat/messages' });
+  });
+
+  test('conversa recente: resposta fora do formato vira conversa vazia e não guardada; só as últimas mensagens ficam', async () => {
+    const { api, server } = setup();
+
+    server.on('GET /chat/messages', { json: { messages: 'nenhuma', stored: 'sim' } });
+    expect(await api.chatHistory()).toEqual({ messages: [], stored: false });
+
+    server.on('GET /chat/messages', { json: { messages: Array.from({ length: 80 }, (_, index) => ({ at: '2026-09-25T14:00:00.000Z', from: 'me', text: `m${index}` })), stored: true } });
+
+    const { messages } = await api.chatHistory();
+
+    expect(messages).toHaveLength(60);
+    expect(messages[0].text).toBe('m20');
+    expect(messages[59].text).toBe('m79');
+
+    server.on('GET /chat/messages', { json: { error: { code: 'internal', message: 'x' } }, status: 500 });
+    expect((await failure(api.chatHistory())).code).toBe('internal');
+  });
+
   test('conversa: a tentativa anterior que não terminou é um erro para tentar depois, não uma mensagem já processada', async () => {
     const { api, server } = setup();
 

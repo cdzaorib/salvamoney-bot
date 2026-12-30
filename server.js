@@ -201,7 +201,7 @@ async function start() {
   if (config.groqApiKey) {
     console.log('✅ Groq AI ativado (texto + áudio + imagem)');
   } else {
-    console.log('⚠️ Groq AI desativado (só parser simples)');
+    console.log(config.ai.models.chat ? 'ℹ️ Groq sem chave: a conversa por texto usa os modelos de AI_MODELS.' : '⚠️ Groq AI desativado (só parser simples)');
   }
 
   // Somente o estado das flags (sem valores de configuração ou segredos).

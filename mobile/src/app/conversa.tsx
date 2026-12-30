@@ -2,15 +2,25 @@ import { useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Rich, Screen, Txt } from '@/components/ui';
-import { useChat, type ChatMessage } from '@/lib/chat';
+import { useChat, type ChatMessage, type HistoryState } from '@/lib/chat';
+import { useSession } from '@/lib/session';
 import { Space, useAppTheme } from '@/lib/theme';
 
 const MAX_TEXT = 2000;
+// O que a tela vazia diz sobre a conversa guardada, conforme o que o servidor respondeu.
+const EMPTY_NOTE: Record<HistoryState, string> = {
+  error: 'Não consegui buscar a conversa recente agora. Você pode escrever normalmente: os gastos e os números são os mesmos do WhatsApp.',
+  loading: 'Buscando a conversa recente…',
+  off: 'A conversa não fica guardada nesta conta, então o que foi dito antes (aqui ou no WhatsApp) não aparece. Os gastos e os números são os mesmos nos dois. O que você escrever aqui não é enviado ao seu WhatsApp.',
+  ready: 'Ainda não há conversa recente guardada. O que você escrever aqui não é enviado ao seu WhatsApp; os gastos e os números são os mesmos nos dois.',
+};
+const DEMO_NOTE = 'Esta é a demonstração: não há conta por trás, então nada do que você escrever aqui é anotado, respondido de verdade ou guardado.';
 
 // A conversa com o SalvaMoney: o mesmo assistente do WhatsApp, sobre os mesmos dados.
 export default function ChatScreen() {
   const { colors } = useAppTheme();
-  const { busy, messages, retry, send } = useChat();
+  const { busy, earlier, history, messages, retry, send } = useChat();
+  const { status } = useSession();
   const [text, setText] = useState('');
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const canSend = text.trim().length > 0 && !busy;
@@ -35,12 +45,18 @@ export default function ChatScreen() {
           {messages.length === 0 ? (
             <View style={{ gap: Space.sm }} testID="conversa-vazia">
               <Txt tone="muted">Escreva como você escreveria no WhatsApp. Por exemplo: padaria 12, quanto gastei este mês, ou quanto posso gastar hoje.</Txt>
+              <Txt size="small" tone="muted">{status === 'demo' ? DEMO_NOTE : EMPTY_NOTE[history]}</Txt>
+            </View>
+          ) : null}
+          {messages.slice(0, earlier).map((message) => <Bubble key={message.id} message={message} onRetry={() => retry(message.id)} retryDisabled={busy} />)}
+          {earlier > 0 ? (
+            <View style={[styles.note, { borderColor: colors.border }]} testID="conversa-anterior">
               <Txt size="small" tone="muted">
-                O que você escreve aqui não aparece no WhatsApp, e o de lá não aparece aqui. Os gastos e os números são os mesmos nos dois. Esta tela não guarda a conversa: ao fechar o aplicativo, ela some daqui.
+                Acima, a conversa recente que o SalvaMoney guarda para ter contexto, do WhatsApp e do aplicativo. É uma cópia resumida: sem quebras de linha, e com documentos, e-mails e números longos escondidos. Para apagá-la, escreva: apagar memória.
               </Txt>
             </View>
           ) : null}
-          {messages.map((message) => <Bubble key={message.id} message={message} onRetry={() => retry(message.id)} retryDisabled={busy} />)}
+          {messages.slice(earlier).map((message) => <Bubble key={message.id} message={message} onRetry={() => retry(message.id)} retryDisabled={busy} />)}
           {busy ? <Txt size="small" testID="respondendo" tone="muted">Respondendo…</Txt> : null}
         </ScrollView>
 

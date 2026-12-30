@@ -20,11 +20,43 @@ de aplicativo foi gerada.
 | **Entrar** | Gera um código, a pessoa manda o código para o SalvaMoney no próprio WhatsApp e responde *sim*. Não existe campo de telefone nem de senha. Botão para ver a demonstração |
 | **Início** | Casos para conferir (por exemplo, um gasto que parece repetido), com botões para resolver e para desfazer. Quanto está livre até o próximo pagamento. Previsão até o pagamento, com a natureza de cada número (visto no banco, informado por você, calculado, estimativa). Gastos do mês por categoria. Lugares sem categoria, com escolha da categoria. Parcelas a vencer. Gastos que se repetem. Metas |
 | **Gastos** | Lançamentos por mês (até 24 meses para trás), com o total que o servidor calculou. No navegador, baixa a planilha do mês em CSV |
-| **Conversa** | Mensagens de texto com o mesmo assistente do WhatsApp. Se a rede cair, a mensagem fica marcada e *Tentar de novo* não anota o gasto duas vezes. Se o servidor avisar que a tentativa anterior não terminou, a mensagem continua como não enviada, com o pedido de conferir em Gastos antes de repetir |
+| **Conversa** | Mensagens de texto com o mesmo assistente do WhatsApp. Ao abrir, mostra a **conversa recente** que o servidor guarda (o que foi dito no WhatsApp e no aplicativo), e a conversa continua dali. Se a rede cair, a mensagem fica marcada e *Tentar de novo* não anota o gasto duas vezes. Se o servidor avisar que a tentativa anterior não terminou, a mensagem continua como não enviada, com o pedido de conferir em Gastos antes de repetir |
 | **Conta** | Nome, final do número do WhatsApp, plano e uso do mês (só quando os planos estão ligados), aparelhos conectados com opção de remover, acesso de outros programas (só quando essa opção está ligada no servidor), atividade da conta, tema claro ou escuro, sair |
 
 Todas as telas têm estado de carregando, de vazio e de erro, tema claro e escuro, e funcionam em tela
 de celular e em tela larga.
+
+### A conversa entre o WhatsApp e o aplicativo
+
+A conta é uma só, e a conversa também. O servidor guarda a conversa recente para o assistente ter
+contexto (ver [arquitetura da conversa](arquitetura-conversa.md)), e o aplicativo passou a mostrá-la:
+
+- **Ao abrir**, a tela Conversa mostra o que foi dito por último, no WhatsApp ou no aplicativo, e um
+  aviso dizendo o que é aquilo e como apagar (*apagar memória*).
+- **Ao escrever no aplicativo**, a conversa continua dali, e o assistente relê tudo quando a pessoa
+  volta ao WhatsApp. Nada é enviado de um canal para o outro.
+- **Ao voltar para o aplicativo** (depois de usar o WhatsApp, por exemplo), ele busca a conversa de
+  novo. Se a pessoa não escreveu nada no aplicativo desde a última busca, a tela é atualizada na
+  hora. Se escreveu e ficou menos de cinco minutos fora, a tela fica como está, para as respostas
+  que ela acabou de receber não perderem o formato. Se ficou cinco minutos ou mais fora, a tela
+  passa a mostrar a conversa do servidor, com os dois canais. Enquanto uma mensagem está sendo
+  enviada ou espera nova tentativa, nada é trocado.
+- **Ao apagar ou desligar a memória** (pelo aplicativo ou pelo WhatsApp), a conversa guardada sai da
+  tela: na hora, se o pedido foi feito no aplicativo; na próxima volta ao aplicativo, se foi feito
+  no WhatsApp.
+
+Limites, para não prometer o que não existe:
+
+- É a conversa **recente**, não o histórico: últimas 24 mensagens dos últimos 30 dias.
+- É uma **cópia resumida**: cada mensagem em uma linha só, com até 600 caracteres, e com documentos,
+  e-mails e números longos escondidos. Um resumo de várias linhas aparece em uma linha só.
+- Só existe para quem aceitou a IA e está com a memória ligada, e só quando o assistente está ligado
+  no servidor. Fora disso, a tela diz que a conversa não fica guardada, e conversar funciona igual.
+- A tela não diz em qual canal cada mensagem foi dita: o servidor não guarda isso.
+- Com o aplicativo aberto na frente, o que for dito no WhatsApp só aparece quando a pessoa sair do
+  aplicativo e voltar. Não há atualização em tempo real nem aviso (push).
+- Se a pessoa escrever no aplicativo antes de a conversa recente chegar (rede lenta), ela não é
+  mostrada naquela hora, para a mensagem não aparecer duas vezes. Aparece na volta seguinte.
 
 ### Acesso de outros programas
 
@@ -77,7 +109,7 @@ no servidor, atendendo o WhatsApp) e depois da tela.
 | Assinatura | Só mostra o plano e o uso. Não há botão de compra, porque não existe cobrança | Não se aplica |
 | Editar ou apagar um lançamento na lista | Não feito | Pela conversa (*apagar último*, por exemplo) |
 | Áudio, foto e documento na conversa | Não feito. Só texto | Pelo WhatsApp |
-| Histórico da conversa | Não feito. A conversa some ao fechar o aplicativo, e o que foi dito em um canal não aparece no outro | Os **dados** aparecem nos dois canais; o texto da conversa, não |
+| Histórico completo da conversa | Parcial. O aplicativo mostra a conversa **recente** guardada pelo servidor (últimas 24 mensagens, 30 dias, cópia resumida). Não há histórico completo, busca nem conversa antiga | Não se aplica: o servidor não guarda mais do que isso, de propósito |
 | Resposta aparecendo aos poucos (streaming) | Não feito | Não se aplica |
 | Gráficos e simulações dentro da conversa | Não feito. O Início tem barras por categoria | Não se aplica |
 | Abrir o lançamento citado pelo assistente | Não feito | Não se aplica |
@@ -235,6 +267,7 @@ Valores das taxas não foram conferidos agora. Nada disso foi contratado.
 | Link do WhatsApp | Só vira botão se começar com `https://wa.me/` |
 | Dinheiro | Sempre em centavos inteiros, vindos do servidor. O aplicativo formata, mas não soma nem estima |
 | Conversa | Uma mensagem por vez. A nova tentativa reusa o mesmo identificador, e o servidor não processa duas vezes |
+| Conversa recente | Vem do servidor, só a da conta da sessão, já com documentos, e-mails e números longos escondidos. Fica só na tela: sai ao trocar de conta, ao sair e na demonstração. Mensagem antiga não tem *Tentar de novo* (reenviar repetiria o gasto) |
 | Ações do Início | Uma por vez. A tela mostra o painel que o servidor devolveu depois da ação |
 | Permissões no Android | Só internet e vibração. Leitura e gravação de arquivos e "sobrepor outros aplicativos" foram retiradas |
 | Cópia de segurança do Android | Desligada (`allowBackup: false`): nada do aplicativo vai para a nuvem do aparelho |
@@ -244,7 +277,8 @@ Valores das taxas não foram conferidos agora. Nada disso foi contratado.
 
 Limites conhecidos:
 
-- A conversa não é guardada no aparelho, mas fica na memória enquanto o aplicativo está aberto.
+- A conversa não é guardada no aparelho, mas fica na memória enquanto o aplicativo está aberto. A
+  conversa recente que aparece ao abrir vem do servidor, a cada vez, e também não é gravada no aparelho.
 - Não há bloqueio por biometria nem por senha do aparelho para abrir o aplicativo.
 - Não há fixação de certificado (certificate pinning).
 - A retirada da permissão "sobrepor outros aplicativos" foi conferida no projeto gerado, não em uma
@@ -273,8 +307,10 @@ Isto são controles técnicos. Não é garantia de ausência de falhas nem de co
 | O quê | Resultado |
 |---|---|
 | Tipos (`npm run typecheck`) | Sem erros |
-| Testes automáticos (`npm test`) | 89 de 89. Rodam também no GitHub a cada envio |
+| Testes automáticos (`npm test`) | 110 de 110. Rodam também no GitHub a cada envio |
 | Quebras propositais | 37 defeitos introduzidos de propósito, um por vez (dinheiro somado na tela, chave não apagada, endereço sem criptografia aceito, ação enviada duas vezes, aviso de demonstração sumindo, chave de acesso revogada no primeiro toque, segredo que não some e outros). Os testes pegaram os 37 |
+| Quebras propositais da conversa recente | 45 defeitos, um por vez, no servidor e no aplicativo (conversa de outra conta, conversa de quem não aceitou a IA, mensagem repetida na tela, mensagem antiga reenviada, conversa de uma sessão aparecendo na seguinte, conversa apagada que continua na tela e outros). Os testes pegaram os 45 |
+| Ensaio da conversa entre os canais no navegador | 21 de 21 verificações, com o servidor de verdade (PostgreSQL local), um WhatsApp de mentira e um **modelo de IA de mentira**, local, que responde sempre a mesma frase. Cobre: aceitar a IA, conversar no WhatsApp, ver a conversa no aplicativo com e-mail e documento escondidos, continuar no aplicativo, o modelo reler no WhatsApp o que foi dito no aplicativo, as voltas ao aplicativo (rápida e depois de seis minutos), memória desligada, religada e apagada, e o total do mês igual nos dois canais. Nenhum modelo de verdade foi chamado |
 | Ensaio do cartão de chaves no navegador | 19 de 19 verificações, com o servidor de verdade: criar pela tela, ler com a chave pela API e pelo servidor MCP, ver o uso na atividade, revogar e conferir que a chave parou de funcionar |
 | Ensaio no navegador | 45 de 45 verificações, com o servidor de verdade em modo de produção, PostgreSQL local e um WhatsApp de mentira. Cobre demonstração, entrada pelo WhatsApp, recusa, conversa, falha de rede e nova tentativa, gasto do WhatsApp aparecendo no aplicativo e o contrário, categoria escolhida no aplicativo valendo no WhatsApp, resolver e desfazer um caso, planilha, aparelhos, tema, sair e desconexão pelo WhatsApp |
 | Site | Montado e servido com os cabeçalhos de segurança, sem nenhum bloqueio |

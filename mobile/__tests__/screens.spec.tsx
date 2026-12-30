@@ -1,11 +1,12 @@
 import { act, render, renderHook, screen, userEvent, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
+import { AppState } from 'react-native';
 
 import ChatScreen from '@/app/conversa';
 import AccountScreen from '@/app/conta';
 import ExpensesScreen from '@/app/gastos';
 import HomeScreen from '@/app/index';
-import { useChat } from '@/lib/chat';
+import { REFRESH_AFTER_MS, useChat } from '@/lib/chat';
 import { useSession } from '@/lib/session';
 import type { Panel } from '@/lib/types';
 import { usePanelActions } from '@/lib/use-panel-actions';
@@ -426,10 +427,10 @@ describe('conversa', () => {
 
     expect(await screen.findByTestId('resposta')).toHaveTextContent('✅ Anotei: padaria — R$ 12,00');
     expect(screen.getByTestId('minha-mensagem')).toHaveTextContent('padaria 12');
-    expect(server.calls).toHaveLength(1);
-    expect(server.calls[0].body.text).toBe('padaria 12');
-    expect(server.calls[0].body.clientMessageId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
-    expect(server.calls[0].headers.Authorization).toBe('Bearer chave');
+    expect(server.to('POST /chat/messages')).toHaveLength(1);
+    expect(server.to('POST /chat/messages')[0].body.text).toBe('padaria 12');
+    expect(server.to('POST /chat/messages')[0].body.clientMessageId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(server.to('POST /chat/messages')[0].headers.Authorization).toBe('Bearer chave');
     expect(screen.getByLabelText('Mensagem para o SalvaMoney')).toHaveDisplayValue('');
   });
 
@@ -461,8 +462,8 @@ describe('conversa', () => {
     await user.press(screen.getByText('Tentar de novo'));
 
     expect(await screen.findByTestId('resposta')).toHaveTextContent('✅ Anotei: uber — R$ 20,00');
-    expect(server.calls).toHaveLength(2);
-    expect(server.calls[1].body).toEqual(server.calls[0].body);
+    expect(server.to('POST /chat/messages')).toHaveLength(2);
+    expect(server.to('POST /chat/messages')[1].body).toEqual(server.to('POST /chat/messages')[0].body);
     expect(screen.queryByText('Tentar de novo')).not.toBeOnTheScreen();
     // A mensagem da pessoa aparece uma vez só.
     expect(screen.getAllByTestId('minha-mensagem')).toHaveLength(1);
@@ -489,7 +490,7 @@ describe('conversa', () => {
     await user.press(screen.getByText('Tentar de novo'));
 
     expect(await screen.findByTestId('resposta')).toHaveTextContent('✅ Anotei: padaria — R$ 12,50');
-    expect(server.calls[1].body).toEqual(server.calls[0].body);
+    expect(server.to('POST /chat/messages')[1].body).toEqual(server.to('POST /chat/messages')[0].body);
     expect(screen.getAllByTestId('minha-mensagem')).toHaveLength(1);
   });
 
@@ -525,7 +526,7 @@ describe('conversa', () => {
     expect(await screen.findByText('Respondendo…')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled();
     await user.press(screen.getByRole('button', { name: 'Enviar' }));
-    expect(server.calls).toHaveLength(1);
+    expect(server.to('POST /chat/messages')).toHaveLength(1);
 
     await act(async () => {
       release?.();
@@ -554,7 +555,7 @@ describe('conversa', () => {
       await jest.advanceTimersByTimeAsync(0);
     });
 
-    expect(server.calls).toHaveLength(1);
+    expect(server.to('POST /chat/messages')).toHaveLength(1);
     expect(result.current.chat.messages.map(({ text }) => text)).toEqual(['primeira']);
 
     await act(async () => {
@@ -566,6 +567,506 @@ describe('conversa', () => {
     expect(result.current.chat.busy).toBe(false);
     // Uma mensagem respondida avisa as outras telas de que os números podem ter mudado.
     expect(result.current.dataVersion).toBe(1);
+  });
+
+  test('ao abrir, mostra a conversa recente da conta (do WhatsApp e do aplicativo) e continua a partir dela', async () => {
+    const user = userEvent.setup();
+    const server = createFakeServer();
+
+    server.on('GET /chat/messages', {
+      json: {
+        messages: [
+          { at: '2026-09-25T14:00:00.000Z', from: 'me', text: 'gastei 30 no mercado' },
+          { at: '2026-09-25T14:00:00.000Z', from: 'bot', text: '✅ Anotei: *mercado* — R$ 30,00 (Alimentação)' },
+        ],
+        stored: true,
+      },
+    });
+    server.on('POST /chat/messages', { json: { duplicate: false, reply: 'Até agora, R$ 30,00 neste mês.' } });
+    await render(<App fetchImpl={server.fetchImpl}><ChatScreen /></App>);
+
+    // O que foi dito antes (no WhatsApp) aparece, na ordem, com os destaques do texto.
+    expect(await screen.findByTestId('conversa-anterior')).toHaveTextContent('conversa recente', { exact: false });
+    expect(screen.getByTestId('minha-mensagem')).toHaveTextContent('gastei 30 no mercado');
+    expect(screen.getByTestId('resposta')).toHaveTextContent('✅ Anotei: mercado — R$ 30,00 (Alimentação)');
+    expect(screen.queryByTestId('conversa-vazia')).not.toBeOnTheScreen();
+    // Mensagem antiga não tem nova tentativa: ela não é enviada de novo.
+    expect(screen.queryByText('Tentar de novo')).not.toBeOnTheScreen();
+    expect(server.to('GET /chat/messages')).toHaveLength(1);
+    expect(server.to('GET /chat/messages')[0].headers.Authorization).toBe('Bearer chave');
+    expect(server.to('POST /chat/messages')).toHaveLength(0);
+
+    // A conversa continua daí: a mensagem nova entra depois do aviso, e a antiga não é reenviada.
+    await user.type(screen.getByLabelText('Mensagem para o SalvaMoney'), 'quanto gastei?');
+    await user.press(screen.getByRole('button', { name: 'Enviar' }));
+
+    await waitFor(() => expect(screen.getAllByTestId('resposta')).toHaveLength(2));
+    expect(screen.getAllByTestId('minha-mensagem').map((node) => node).length).toBe(2);
+    expect(screen.getAllByTestId('resposta')[1]).toHaveTextContent('Até agora, R$ 30,00 neste mês.');
+    expect(server.to('POST /chat/messages')).toHaveLength(1);
+    expect(server.to('POST /chat/messages')[0].body.text).toBe('quanto gastei?');
+    // Depois da resposta, o aplicativo confere se o servidor ainda guarda a conversa que está na tela.
+    // Ele guarda (a resposta é a mesma do começo): nada muda, e nenhuma mensagem aparece duas vezes.
+    await waitFor(() => expect(server.to('GET /chat/messages')).toHaveLength(2));
+    expect(screen.getAllByTestId('minha-mensagem')).toHaveLength(2);
+    expect(screen.getByTestId('conversa-anterior')).toBeOnTheScreen();
+  });
+
+  test('apagar a memória pelo aplicativo: a conversa guardada sai da tela logo depois da resposta', async () => {
+    const user = userEvent.setup();
+    const server = createFakeServer();
+
+    server.on('GET /chat/messages', { json: { messages: [{ at: '2026-09-25T14:00:00.000Z', from: 'me', text: 'gastei 30 no mercado' }, { at: '2026-09-25T14:00:01.000Z', from: 'bot', text: 'Anotei: mercado, R$ 30,00' }], stored: true } });
+    server.on('POST /chat/messages', () => {
+      // O servidor apagou a conversa guardada ao atender este pedido.
+      server.on('GET /chat/messages', { json: { messages: [], stored: true } });
+
+      return { json: { duplicate: false, reply: 'Memória apagada.' } };
+    });
+    await render(<App fetchImpl={server.fetchImpl}><ChatScreen /></App>);
+
+    expect(await screen.findByText('gastei 30 no mercado')).toBeOnTheScreen();
+    await user.type(screen.getByLabelText('Mensagem para o SalvaMoney'), 'apagar memória');
+    await user.press(screen.getByRole('button', { name: 'Enviar' }));
+
+    expect(await screen.findByText('Memória apagada.')).toBeOnTheScreen();
+    await waitFor(() => expect(screen.queryByText('gastei 30 no mercado')).not.toBeOnTheScreen());
+    expect(screen.queryByTestId('conversa-anterior')).not.toBeOnTheScreen();
+    // O que a pessoa acabou de escrever aqui continua na tela.
+    expect(screen.getByTestId('minha-mensagem')).toHaveTextContent('apagar memória');
+  });
+
+  test('desligar a memória pelo aplicativo: a conversa guardada sai da tela; sem conversa guardada na tela, não há o que conferir', async () => {
+    const user = userEvent.setup();
+    const server = createFakeServer();
+
+    server.on('GET /chat/messages', { json: { messages: [{ at: '2026-09-25T14:00:00.000Z', from: 'bot', text: 'conversa de antes' }], stored: true } });
+    server.on('POST /chat/messages', () => {
+      server.on('GET /chat/messages', { json: { messages: [], stored: false } });
+
+      return { json: { duplicate: false, reply: 'Memória desligada.' } };
+    });
+    await render(<App fetchImpl={server.fetchImpl}><ChatScreen /></App>);
+
+    expect(await screen.findByText('conversa de antes')).toBeOnTheScreen();
+    await user.type(screen.getByLabelText('Mensagem para o SalvaMoney'), 'desligar memória');
+    await user.press(screen.getByRole('button', { name: 'Enviar' }));
+
+    expect(await screen.findByText('Memória desligada.')).toBeOnTheScreen();
+    await waitFor(() => expect(screen.queryByText('conversa de antes')).not.toBeOnTheScreen());
+    expect(server.to('GET /chat/messages')).toHaveLength(2);
+
+    // Agora não há mais conversa guardada na tela: a mensagem seguinte não gera outra conferência.
+    server.on('POST /chat/messages', { json: { duplicate: false, reply: 'ok' } });
+    await user.type(screen.getByLabelText('Mensagem para o SalvaMoney'), 'oi');
+    await user.press(screen.getByRole('button', { name: 'Enviar' }));
+    expect(await screen.findByText('ok')).toBeOnTheScreen();
+    await tick(0);
+    expect(server.to('GET /chat/messages')).toHaveLength(2);
+  });
+
+  test('conversa recente: a ordem é a do servidor, com o aviso entre o que é antigo e o que é novo', async () => {
+    const server = createFakeServer();
+    let release: (() => void) | undefined;
+
+    server.on('GET /chat/messages', { json: { messages: [{ at: '2026-09-25T14:00:00.000Z', from: 'me', text: 'antiga' }, { at: '2026-09-25T14:00:01.000Z', from: 'bot', text: 'resposta antiga' }], stored: true } });
+    server.on('POST /chat/messages', () => new Promise((resolve) => {
+      release = () => resolve({ json: { duplicate: false, reply: 'resposta nova' } });
+    }));
+
+    const { result } = await renderHook(() => ({ chat: useChat(), status: useSession().status }), {
+      wrapper: ({ children }: { children: ReactNode }) => <Providers fetchImpl={server.fetchImpl}>{children}</Providers>,
+    });
+
+    await waitFor(() => expect(result.current.chat.history).toBe('ready'));
+    expect(result.current.chat.earlier).toBe(2);
+    expect(result.current.chat.messages.map(({ from, state, text }) => [from, state, text])).toEqual([['me', undefined, 'antiga'], ['bot', undefined, 'resposta antiga']]);
+
+    // A mensagem antiga não pode ser tentada de novo: reenviar repetiria um gasto que já existe.
+    await act(async () => {
+      result.current.chat.retry(result.current.chat.messages[0].id);
+      result.current.chat.retry(result.current.chat.messages[1].id);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(server.to('POST /chat/messages')).toHaveLength(0);
+    expect(result.current.chat.busy).toBe(false);
+
+    await act(async () => {
+      result.current.chat.send('nova');
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      release?.();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+
+    expect(result.current.chat.earlier).toBe(2);
+    expect(result.current.chat.messages.map(({ text }) => text)).toEqual(['antiga', 'resposta antiga', 'nova', 'resposta nova']);
+    expect(server.to('POST /chat/messages')).toHaveLength(1);
+  });
+
+  test('sem conta aberta, a conversa recente não é pedida ao servidor', async () => {
+    const server = createFakeServer();
+
+    mockVault.clear();
+    server.on('GET /chat/messages', { json: { messages: [{ at: '2026-09-25T14:00:00.000Z', from: 'me', text: 'de outra pessoa' }], stored: true } });
+
+    const { result } = await renderHook(() => ({ chat: useChat(), status: useSession().status }), {
+      wrapper: ({ children }: { children: ReactNode }) => <Providers fetchImpl={server.fetchImpl}>{children}</Providers>,
+    });
+
+    await waitFor(() => expect(result.current.status).toBe('signedOut'));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+
+    expect(result.current.chat.history).toBe('off');
+    expect(result.current.chat.messages).toEqual([]);
+    expect(server.calls).toHaveLength(0);
+  });
+
+  describe('ao voltar para o aplicativo', () => {
+    const OLD = [{ at: '2026-09-25T14:00:00.000Z', from: 'me', text: 'gastei 30 no mercado' }, { at: '2026-09-25T14:00:01.000Z', from: 'bot', text: 'Anotei: mercado, R$ 30,00' }];
+    const FROM_WHATSAPP = [...OLD, { at: '2026-09-25T15:00:00.000Z', from: 'me', text: 'uber 25 (dito no WhatsApp)' }, { at: '2026-09-25T15:00:01.000Z', from: 'bot', text: 'Anotei: uber, R$ 25,00' }];
+    const texts = (list: { text: string }[]) => list.map(({ text }) => text);
+
+    // O aplicativo foi para o fundo (a pessoa abriu o WhatsApp, por exemplo) e voltou depois de `ms`.
+    async function leaveAndReturn(ms: number) {
+      const calls = (AppState.addEventListener as jest.Mock).mock.calls.filter(([type]) => type === 'change');
+      const handler = calls[calls.length - 1][1] as (state: string) => void;
+
+      await act(async () => {
+        handler('inactive');
+        handler('background');
+        await jest.advanceTimersByTimeAsync(ms);
+        handler('active');
+        await jest.advanceTimersByTimeAsync(0);
+      });
+    }
+
+    async function open(server: ReturnType<typeof createFakeServer>) {
+      const { result } = await renderHook(() => useChat(), {
+        wrapper: ({ children }: { children: ReactNode }) => <Providers fetchImpl={server.fetchImpl}>{children}</Providers>,
+      });
+
+      await waitFor(() => expect(result.current.history).not.toBe('loading'));
+
+      return result;
+    }
+
+    async function write(result: Awaited<ReturnType<typeof open>>, text: string) {
+      await act(async () => {
+        result.current.send(text);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+    }
+
+    test('sem ter escrito nada aqui: a conversa é buscada de novo e mostra o que foi dito no WhatsApp nesse meio tempo', async () => {
+      const server = createFakeServer();
+
+      server.on('GET /chat/messages', { json: { messages: OLD, stored: true } });
+
+      const result = await open(server);
+
+      expect(texts(result.current.messages)).toEqual(texts(OLD));
+
+      server.on('GET /chat/messages', { json: { messages: FROM_WHATSAPP, stored: true } });
+      await leaveAndReturn(20 * 1000);
+
+      expect(server.to('GET /chat/messages')).toHaveLength(2);
+      expect(texts(result.current.messages)).toEqual(texts(FROM_WHATSAPP));
+      expect(result.current.earlier).toBe(4);
+    });
+
+    test('logo depois de ter escrito aqui: a conversa da tela fica como está, sem repetir mensagem', async () => {
+      const server = createFakeServer();
+
+      server.on('GET /chat/messages', { json: { messages: OLD, stored: true } });
+      server.on('POST /chat/messages', { json: { duplicate: false, reply: 'Resumo:\n• Mercado: R$ 30,00\n• Total: R$ 30,00' } });
+
+      const result = await open(server);
+
+      await write(result, 'resumo');
+      // O servidor guarda uma cópia resumida do que foi dito aqui: sem as quebras de linha.
+      server.on('GET /chat/messages', { json: { messages: [...OLD, { at: '2026-09-25T15:00:00.000Z', from: 'me', text: 'resumo' }, { at: '2026-09-25T15:00:01.000Z', from: 'bot', text: 'Resumo: • Mercado: R$ 30,00 • Total: R$ 30,00' }], stored: true } });
+      const before = server.to('GET /chat/messages').length;
+
+      await leaveAndReturn(4 * 60 * 1000);
+
+      expect(server.to('GET /chat/messages')).toHaveLength(before + 1);
+      expect(texts(result.current.messages)).toEqual([...texts(OLD), 'resumo', 'Resumo:\n• Mercado: R$ 30,00\n• Total: R$ 30,00']);
+      expect(result.current.earlier).toBe(2);
+    });
+
+    test('depois de mais de cinco minutos fora: a tela passa a mostrar a conversa do servidor, com o que foi dito nos dois canais', async () => {
+      const server = createFakeServer();
+
+      server.on('GET /chat/messages', { json: { messages: OLD, stored: true } });
+      server.on('POST /chat/messages', { json: { duplicate: false, reply: 'Até agora, R$ 30,00.' } });
+
+      const result = await open(server);
+
+      await write(result, 'quanto gastei?');
+
+      const everything = [...OLD, { at: '2026-09-25T15:00:00.000Z', from: 'me', text: 'quanto gastei?' }, { at: '2026-09-25T15:00:01.000Z', from: 'bot', text: 'Até agora, R$ 30,00.' },
+        { at: '2026-09-25T15:04:00.000Z', from: 'me', text: 'uber 25 (dito no WhatsApp)' }, { at: '2026-09-25T15:04:01.000Z', from: 'bot', text: 'Anotei: uber, R$ 25,00' }];
+
+      server.on('GET /chat/messages', { json: { messages: everything, stored: true } });
+      await leaveAndReturn(REFRESH_AFTER_MS);
+
+      // Cada mensagem uma vez só, na ordem do servidor.
+      expect(texts(result.current.messages)).toEqual(texts(everything));
+      expect(result.current.earlier).toBe(6);
+
+      // A partir daí, nada foi escrito aqui: uma volta rápida já traz o que foi dito no WhatsApp.
+      const more = [...everything, { at: '2026-09-25T15:20:00.000Z', from: 'me', text: 'farmácia 18 (dito no WhatsApp)' }];
+
+      server.on('GET /chat/messages', { json: { messages: more, stored: true } });
+      await leaveAndReturn(1000);
+      expect(texts(result.current.messages)).toEqual(texts(more));
+
+      // E depois de escrever aqui, uma volta rápida não troca mais nada.
+      await write(result, 'e hoje?');
+      await leaveAndReturn(1000);
+      expect(texts(result.current.messages)).toEqual([...texts(more), 'e hoje?', 'Até agora, R$ 30,00.']);
+    });
+
+    test('com uma mensagem esperando nova tentativa, nada é trocado: ela não some da tela', async () => {
+      const server = createFakeServer();
+
+      server.on('GET /chat/messages', { json: { messages: OLD, stored: true } });
+      server.on('POST /chat/messages', { json: { error: { code: 'internal', message: 'x' } }, status: 500 });
+
+      const result = await open(server);
+
+      await write(result, 'padaria 12');
+      expect(result.current.messages[2]).toMatchObject({ state: 'failed', text: 'padaria 12' });
+
+      server.on('GET /chat/messages', { json: { messages: FROM_WHATSAPP, stored: true } });
+      await leaveAndReturn(60 * 60 * 1000);
+
+      expect(texts(result.current.messages)).toEqual([...texts(OLD), 'padaria 12']);
+      expect(result.current.messages[2].state).toBe('failed');
+
+      // A nova tentativa continua valendo, com o mesmo identificador.
+      server.on('POST /chat/messages', { json: { duplicate: false, reply: 'Anotei: padaria, R$ 12,00' } });
+      await act(async () => {
+        result.current.retry(result.current.messages[2].id);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(server.to('POST /chat/messages')[1].body).toEqual(server.to('POST /chat/messages')[0].body);
+      expect(result.current.messages[2].state).toBe('sent');
+    });
+
+    test('enquanto uma resposta não chega, a volta ao aplicativo não troca a conversa nem perde a resposta', async () => {
+      const server = createFakeServer();
+      let release: (() => void) | undefined;
+
+      server.on('GET /chat/messages', { json: { messages: OLD, stored: true } });
+      server.on('POST /chat/messages', () => new Promise((resolve) => {
+        release = () => resolve({ json: { duplicate: false, reply: 'resposta que demorou' } });
+      }));
+
+      const result = await open(server);
+
+      await write(result, 'pergunta demorada');
+      server.on('GET /chat/messages', { json: { messages: FROM_WHATSAPP, stored: true } });
+      await leaveAndReturn(REFRESH_AFTER_MS * 2);
+
+      expect(texts(result.current.messages)).toEqual([...texts(OLD), 'pergunta demorada']);
+
+      await act(async () => {
+        release?.();
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(texts(result.current.messages)).toEqual([...texts(OLD), 'pergunta demorada', 'resposta que demorou']);
+      expect(result.current.busy).toBe(false);
+    });
+
+    test('o servidor deixou de guardar a conversa (a pessoa desligou a memória): o que veio dele sai da tela, o que foi escrito aqui fica', async () => {
+      const server = createFakeServer();
+
+      server.on('GET /chat/messages', { json: { messages: OLD, stored: true } });
+      server.on('POST /chat/messages', { json: { duplicate: false, reply: 'Memória desligada.' } });
+
+      const result = await open(server);
+
+      await write(result, 'desligar memória');
+      server.on('GET /chat/messages', { json: { messages: [], stored: false } });
+      await leaveAndReturn(1000);
+
+      expect(result.current.history).toBe('off');
+      expect(result.current.earlier).toBe(0);
+      expect(texts(result.current.messages)).toEqual(['desligar memória', 'Memória desligada.']);
+    });
+
+    test('a busca falha na volta: a tela fica como estava, sem aviso de erro', async () => {
+      const server = createFakeServer();
+
+      server.on('GET /chat/messages', { json: { messages: OLD, stored: true } });
+
+      const result = await open(server);
+
+      server.on('GET /chat/messages', { json: { error: { code: 'internal', message: 'x' } }, status: 500 });
+      await leaveAndReturn(REFRESH_AFTER_MS);
+
+      expect(result.current.history).toBe('ready');
+      expect(texts(result.current.messages)).toEqual(texts(OLD));
+
+      // E a busca seguinte volta a funcionar (uma falha não deixa a busca presa).
+      server.on('GET /chat/messages', { json: { messages: FROM_WHATSAPP, stored: true } });
+      await leaveAndReturn(1000);
+      expect(texts(result.current.messages)).toEqual(texts(FROM_WHATSAPP));
+    });
+
+    test('a conversa recente chega depois de a pessoa já ter escrito: não entra na tela, para a mensagem não aparecer duas vezes', async () => {
+      const server = createFakeServer();
+      let arrive: (() => void) | undefined;
+
+      server.on('GET /chat/messages', () => new Promise((resolve) => {
+        arrive = () => resolve({ json: { messages: [...OLD, { at: '2026-09-25T15:00:00.000Z', from: 'me', text: 'padaria 12' }, { at: '2026-09-25T15:00:01.000Z', from: 'bot', text: 'Anotei: padaria, R$ 12,00' }], stored: true } });
+      }));
+      server.on('POST /chat/messages', { json: { duplicate: false, reply: 'Anotei: padaria, R$ 12,00' } });
+
+      const { result } = await renderHook(() => ({ chat: useChat(), status: useSession().status }), {
+        wrapper: ({ children }: { children: ReactNode }) => <Providers fetchImpl={server.fetchImpl}>{children}</Providers>,
+      });
+
+      await waitFor(() => expect(result.current.status).toBe('signedIn'));
+      expect(result.current.chat.history).toBe('loading');
+
+      await act(async () => {
+        result.current.chat.send('padaria 12');
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      await act(async () => {
+        arrive?.();
+        await jest.advanceTimersByTimeAsync(0);
+      });
+
+      expect(result.current.chat.history).toBe('ready');
+      expect(result.current.chat.earlier).toBe(0);
+      expect(texts(result.current.chat.messages)).toEqual(['padaria 12', 'Anotei: padaria, R$ 12,00']);
+    });
+
+    test('a conversa pedida por uma sessão não entra na tela depois que a pessoa saiu dela', async () => {
+      const server = createFakeServer();
+      let arrive: (() => void) | undefined;
+
+      server.on('GET /chat/messages', () => new Promise((resolve) => {
+        arrive = () => resolve({ json: { messages: OLD, stored: true } });
+      }));
+
+      const { result } = await renderHook(() => ({ chat: useChat(), session: useSession() }), {
+        wrapper: ({ children }: { children: ReactNode }) => <Providers fetchImpl={server.fetchImpl}>{children}</Providers>,
+      });
+
+      await waitFor(() => expect(result.current.session.status).toBe('signedIn'));
+      await act(async () => {
+        result.current.session.enterDemo();
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      await act(async () => {
+        arrive?.();
+        await jest.advanceTimersByTimeAsync(0);
+      });
+
+      // A resposta chegou com a demonstração aberta: a conversa da conta não aparece nela.
+      expect(result.current.session.status).toBe('demo');
+      expect(result.current.chat.messages).toEqual([]);
+      expect(result.current.chat.history).toBe('off');
+    });
+
+    test('sair da conta: o aplicativo deixa de buscar a conversa ao voltar', async () => {
+      const server = createFakeServer();
+
+      server.on('GET /chat/messages', { json: { messages: OLD, stored: true } });
+
+      const { result } = await renderHook(() => ({ chat: useChat(), session: useSession() }), {
+        wrapper: ({ children }: { children: ReactNode }) => <Providers fetchImpl={server.fetchImpl}>{children}</Providers>,
+      });
+
+      await waitFor(() => expect(result.current.chat.history).toBe('ready'));
+      await act(async () => {
+        await result.current.session.signOut();
+      });
+
+      expect(result.current.session.status).toBe('signedOut');
+      expect(result.current.chat.messages).toEqual([]);
+
+      const listeners = (AppState.addEventListener as jest.Mock).mock.results;
+
+      // O aviso de "voltou ao aplicativo" da sessão encerrada foi desligado.
+      expect(listeners[listeners.length - 1].value.remove).toHaveBeenCalledTimes(1);
+      expect(server.to('GET /chat/messages')).toHaveLength(1);
+    });
+  });
+
+  test('o servidor não guarda a conversa desta conta: a tela diz isso, e conversar funciona igual', async () => {
+    const user = userEvent.setup();
+    const server = createFakeServer();
+
+    server.on('GET /chat/messages', { json: { messages: [], stored: false } });
+    server.on('POST /chat/messages', { json: { duplicate: false, reply: '✅ Anotei: *padaria* — R$ 12,00' } });
+    await render(<App fetchImpl={server.fetchImpl}><ChatScreen /></App>);
+
+    expect(await screen.findByText(/A conversa não fica guardada nesta conta/)).toBeOnTheScreen();
+    expect(screen.queryByTestId('conversa-anterior')).not.toBeOnTheScreen();
+
+    await user.type(screen.getByLabelText('Mensagem para o SalvaMoney'), 'padaria 12');
+    await user.press(screen.getByRole('button', { name: 'Enviar' }));
+    expect(await screen.findByTestId('resposta')).toHaveTextContent('✅ Anotei: padaria — R$ 12,00');
+  });
+
+  test('conversa guardada, mas ainda vazia: a tela não diz que ela não é guardada', async () => {
+    const server = createFakeServer();
+
+    server.on('GET /chat/messages', { json: { messages: [], stored: true } });
+    await render(<App fetchImpl={server.fetchImpl}><ChatScreen /></App>);
+
+    expect(await screen.findByText(/Ainda não há conversa recente guardada/)).toBeOnTheScreen();
+    expect(screen.queryByText(/não fica guardada/)).not.toBeOnTheScreen();
+  });
+
+  test('não deu para buscar a conversa recente: a tela avisa sem travar, e a mensagem nova sai', async () => {
+    const user = userEvent.setup();
+    const server = createFakeServer();
+
+    server.on('GET /chat/messages', { json: { error: { code: 'internal', message: 'x' } }, status: 500 });
+    server.on('POST /chat/messages', { json: { duplicate: false, reply: 'ok' } });
+    await render(<App fetchImpl={server.fetchImpl}><ChatScreen /></App>);
+
+    expect(await screen.findByText(/Não consegui buscar a conversa recente agora/)).toBeOnTheScreen();
+
+    await user.type(screen.getByLabelText('Mensagem para o SalvaMoney'), 'oi');
+    await user.press(screen.getByRole('button', { name: 'Enviar' }));
+    expect(await screen.findByTestId('resposta')).toHaveTextContent('ok');
+  });
+
+  test('a conversa recente de uma conta não aparece depois de sair, nem na demonstração', async () => {
+    const user = userEvent.setup();
+    const server = createFakeServer();
+
+    server.on('GET /chat/messages', { json: { messages: [{ at: '2026-09-25T14:00:00.000Z', from: 'me', text: 'segredo da conta anterior' }], stored: true } });
+    server.on('POST /chat/messages', { json: { error: { code: 'unauthorized', message: 'x' } }, status: 401 });
+    await render(<App fetchImpl={server.fetchImpl}><ChatScreen /></App>);
+
+    expect(await screen.findByText('segredo da conta anterior')).toBeOnTheScreen();
+
+    // A sessão é encerrada pelo servidor no meio da conversa.
+    await user.type(screen.getByLabelText('Mensagem para o SalvaMoney'), 'oi');
+    await user.press(screen.getByRole('button', { name: 'Enviar' }));
+    expect(await screen.findByText('Sua sessão foi encerrada. Entre de novo.')).toBeOnTheScreen();
+    expect(screen.queryByText('segredo da conta anterior')).not.toBeOnTheScreen();
+
+    await user.press(screen.getByRole('button', { name: 'Ver demonstração' }));
+    await tick(0);
+    expect(screen.queryByText('segredo da conta anterior')).not.toBeOnTheScreen();
+    // A tela vazia da demonstração diz que é demonstração, e não fala em conversa guardada na conta.
+    expect(screen.getByTestId('conversa-vazia')).toHaveTextContent('Esta é a demonstração: não há conta por trás', { exact: false });
+    expect(screen.queryByText(/não fica guardada nesta conta/)).not.toBeOnTheScreen();
+    // A demonstração não tem conta: não pede conversa nenhuma ao servidor.
+    expect(server.to('GET /chat/messages')).toHaveLength(1);
   });
 
   test('sessão encerrada no meio da conversa: volta para a entrada e a conversa não fica para o próximo', async () => {

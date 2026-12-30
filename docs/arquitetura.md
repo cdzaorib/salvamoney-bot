@@ -114,6 +114,14 @@ uso e chama o mesmo serviço, com o canal marcado como aplicativo. A resposta vo
 aplicativo: nada é reenviado ao WhatsApp. Um gasto anotado no aplicativo aparece no resumo pedido
 pelo WhatsApp, e o contrário também, porque os dois leem os mesmos dados.
 
+**A conversa entre os canais.** Com o assistente ligado e a IA aceita pela pessoa, a conversa recente
+fica guardada uma vez só, na memória da conta, qualquer que seja o canal. É por isso que o assistente
+lembra no WhatsApp do que foi dito no aplicativo. Para a pessoa **ver** essa conversa no aplicativo,
+`GET /api/v1/chat/messages` devolve a lista guardada (as últimas mensagens, já sem documentos,
+e-mails e números longos). O aplicativo a mostra ao abrir e a busca de novo quando a pessoa volta
+para ele; as regras de quando a tela é trocada estão em [`aplicativo.md`](aplicativo.md). Não há
+envio de mensagens de um canal para o outro, nem atualização em tempo real.
+
 ### Quando algo cai no meio
 
 O que cada falha faz com uma mensagem, e o que a pessoa fica sabendo:

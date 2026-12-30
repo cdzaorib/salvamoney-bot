@@ -156,6 +156,21 @@ export interface ChatReply {
   alreadyProcessed?: boolean;
 }
 
+// Uma mensagem da conversa recente que o servidor guarda: dita pela pessoa ou pelo SalvaMoney, em
+// qualquer canal (WhatsApp ou aplicativo).
+export interface HistoryMessage {
+  at: string;
+  from: 'me' | 'bot';
+  text: string;
+}
+
+// `stored: false`: o servidor não guarda a conversa desta conta (a IA está desligada, ou a pessoa
+// desligou a memória). Não é erro: só não há o que mostrar.
+export interface ChatHistory {
+  stored: boolean;
+  messages: HistoryMessage[];
+}
+
 // Uma chave que deixa outro programa LER parte dos dados da conta. O segredo não fica aqui: ele só
 // existe na resposta da criação, uma única vez.
 export interface AccessKey {
@@ -198,6 +213,7 @@ export interface Api {
   devices(): Promise<Device[]>;
   removeDevice(id: string): Promise<void>;
   activity(): Promise<ActivityEvent[]>;
+  chatHistory(): Promise<ChatHistory>;
   dashboard(): Promise<Panel>;
   act(action: PanelAction): Promise<ActionResult>;
   // Sem mês, o servidor devolve o mês atual pelo relógio dele (o do Brasil), que é o que vale.

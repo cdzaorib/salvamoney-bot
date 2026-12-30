@@ -1945,6 +1945,25 @@ function createBotService({
     platform: {
       accessKeys,
       audit,
+      // A conversa recente da pessoa, do jeito que o assistente a guarda para reler: as últimas
+      // mensagens, de qualquer canal, com prazo e com documentos, e-mails e números longos
+      // mascarados. `stored: false` quer dizer que nada é guardado: a IA está desligada no servidor,
+      // a pessoa não aceitou a IA ou desligou a memória.
+      conversation: async (tag) => {
+        const { consentService, memory } = assistantService;
+
+        if (!memory || !tag || (await consentService.aiState(tag)) !== 'aceito') {
+          return { messages: [], stored: false };
+        }
+
+        // Com a memória desligada pela pessoa, `load` já devolve a conversa vazia.
+        const { active, messages } = await memory.load(tag);
+
+        return {
+          messages: messages.map(({ at, role, text }) => ({ at, from: role === 'assistant' ? 'bot' : 'me', text })),
+          stored: active,
+        };
+      },
       // O mês atual no fuso do bot (AAAA-MM): é o que vale quando ninguém pede um mês.
       currentMonth: () => todayIso().slice(0, 7),
       devicePairing,

@@ -1,4 +1,4 @@
-import type { AccessKey, AccessKeyList, ActionResult, ActivityEvent, Api, ChatReply, Claim, Device, ExpenseMonth, Me, NewAccessKey, Pairing, Panel, PlanView } from './types';
+import type { AccessKey, AccessKeyList, ActionResult, ActivityEvent, Api, ChatHistory, ChatReply, Claim, Device, ExpenseMonth, HistoryMessage, Me, NewAccessKey, Pairing, Panel, PlanView } from './types';
 
 // Cliente da API v1. Não tem regra de negócio nem faz conta: pede, confere o formato mínimo e entrega.
 // Nenhuma chave de serviço mora aqui: só o endereço do servidor e a sessão do próprio aparelho.
@@ -9,6 +9,9 @@ const CHAT_TIMEOUT_MS = 60000;
 const BOM = '\uFEFF';
 // O formato de uma chave de acesso. Qualquer outra coisa na resposta da criação é erro do servidor.
 const ACCESS_KEY = /^smk_[\w-]{43}$/;
+// A conversa recente: quantas mensagens a tela mostra e o tamanho máximo de cada uma.
+const MAX_HISTORY = 60;
+const MAX_HISTORY_TEXT = 2000;
 
 const MESSAGES: Record<string, string> = {
   bad_request: 'Não consegui enviar esse pedido.',
@@ -268,6 +271,21 @@ export function createApi({ baseUrl, fetchImpl = fetch, getToken = () => null, o
       // O arquivo começa com uma marca que faz a planilha ler os acentos certos. Ao ler a resposta
       // como texto, o navegador some com ela; aqui ela volta para o começo.
       return text.startsWith(BOM) ? text : `${BOM}${text}`;
+    },
+
+    // A conversa recente, de qualquer canal. O servidor manda só a da conta desta sessão; aqui
+    // fica só o que tem o formato esperado, e nada além do que a tela aguenta mostrar.
+    async chatHistory() {
+      const data = record((await request('/chat/messages')).data);
+      const messages = listOf<unknown>(data.messages).flatMap((item) => {
+        if (!isRecord(item) || (item.from !== 'me' && item.from !== 'bot') || typeof item.text !== 'string' || !item.text.trim()) {
+          return [];
+        }
+
+        return [{ at: typeof item.at === 'string' && !Number.isNaN(Date.parse(item.at)) ? item.at : '', from: item.from, text: item.text.slice(0, MAX_HISTORY_TEXT) } satisfies HistoryMessage];
+      });
+
+      return { messages: messages.slice(-MAX_HISTORY), stored: data.stored === true } satisfies ChatHistory;
     },
 
     async sendMessage(text, clientMessageId) {

@@ -122,6 +122,9 @@ export function createDemoApi(now: () => Date = () => new Date()): Api {
     removeDevice: fail,
     revokeAccessKey: fail,
 
+    // Na demonstração não há conta: também não há conversa guardada para mostrar.
+    chatHistory: async () => ({ messages: [], stored: false }),
+
     // Na demonstração não há IA nem conta: a resposta diz isso em vez de fingir uma conversa.
     sendMessage: async () => ({
       duplicate: false,
