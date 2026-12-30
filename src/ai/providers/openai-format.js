@@ -8,8 +8,9 @@
 //   { role: 'assistant', content, toolCalls: [{ id, name, args }], raw }
 //   { role: 'tool', toolCallId, name, content, isError }
 // Ferramenta interna: { name, description, parameters } com `parameters` em JSON Schema.
-// Resposta interna: { text, toolCalls, stopReason, usage: { inputTokens, outputTokens }, raw }
-//   stopReason: 'end' | 'tool_calls' | 'length' | 'refusal' | 'other'
+// Resposta interna: { text, toolCalls, stopReason, usage: { inputTokens, outputTokens, cachedTokens? }, raw }
+//   stopReason: 'end' | 'tool_calls' | 'length' | 'refusal' | 'interrupted' | 'other'
+//   cachedTokens: a parte da entrada que o provedor já tinha guardada (ela também está em inputTokens).
 
 function toolsToOpenAi(tools = []) {
   return tools.map((tool) => ({
@@ -88,29 +89,42 @@ function toolCallsFromOpenAi(list) {
     });
 }
 
+// A DeepSeek usa estes dois quando a geração para no meio por um problema no servidor dela.
+const INTERRUPTED = new Set(['aborted', 'insufficient_system_resource']);
+
 function stopReasonFromOpenAi(finishReason, toolCalls) {
   if (finishReason === 'length') return 'length';
   if (finishReason === 'content_filter') return 'refusal';
+  if (INTERRUPTED.has(finishReason)) return 'interrupted';
   if (toolCalls.length) return 'tool_calls';
 
   return ['stop', 'tool_calls', 'function_call', null, undefined].includes(finishReason) ? 'end' : 'other';
+}
+
+// A DeepSeek informa o que veio do cache em `prompt_cache_hit_tokens`; os demais, em `prompt_tokens_details`.
+function usageFromOpenAi(usage) {
+  const inputTokens = Number(usage?.prompt_tokens || 0);
+  const cachedTokens = Math.min(inputTokens, Number(usage?.prompt_cache_hit_tokens ?? usage?.prompt_tokens_details?.cached_tokens) || 0);
+
+  return {
+    ...(cachedTokens > 0 ? { cachedTokens } : {}),
+    inputTokens,
+    outputTokens: Number(usage?.completion_tokens || 0),
+  };
 }
 
 function responseFromOpenAi(data = {}) {
   const choice = data.choices?.[0] || {};
   const message = choice.message || {};
   const stopped = choice.finish_reason;
-  // Resposta cortada pelo limite pode trazer uma chamada pela metade: nenhuma é aproveitada.
-  const toolCalls = stopped === 'length' ? [] : toolCallsFromOpenAi(message.tool_calls);
+  // Resposta que parou no meio pode trazer uma chamada pela metade: nenhuma é aproveitada.
+  const toolCalls = stopped === 'length' || INTERRUPTED.has(stopped) ? [] : toolCallsFromOpenAi(message.tool_calls);
 
   return {
     stopReason: stopReasonFromOpenAi(stopped, toolCalls),
     text: typeof message.content === 'string' ? message.content.trim() : '',
     toolCalls,
-    usage: {
-      inputTokens: Number(data.usage?.prompt_tokens || 0),
-      outputTokens: Number(data.usage?.completion_tokens || 0),
-    },
+    usage: usageFromOpenAi(data.usage),
   };
 }
 

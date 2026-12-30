@@ -3,7 +3,7 @@
 // Controle mensal de custos das chamadas externas (IA e pesquisa).
 // Nenhuma tarifa é fixada no código: preços e câmbio vêm da configuração.
 // Além dos provedores fixos abaixo, um modelo escolhido em AI_MODELS traz a própria tarifa
-// ("provedor:modelo@entrada/saida") e é contado pelo nome "provedor:modelo".
+// ("provedor:modelo@entrada/saida", com o preço do cache opcional) e é contado pelo nome "provedor:modelo".
 
 // Todos os provedores exigem tarifa configurada: sem preço, a chamada é bloqueada
 // (falha fechada), para que o teto mensal seja sempre rígido.
@@ -15,6 +15,7 @@ const PROVIDERS = {
   },
   deepseek: {
     bucket: 'deepseek',
+    cachedInputKey: 'deepseekCachedInputUsdPerMTok',
     inputKey: 'deepseekInputUsdPerMTok',
     outputKey: 'deepseekOutputUsdPerMTok',
     pricing: 'tokens',
@@ -65,9 +66,12 @@ function modelKey(provider) {
   return String(provider || '').replace(/[^A-Za-z0-9_-]/g, '_');
 }
 
+function hasPrice(value) {
+  return value !== null && value !== undefined && Number.isFinite(Number(value)) && Number(value) >= 0;
+}
+
 function validPrice(price) {
-  return Boolean(price) && [price.inputUsdPerMTok, price.outputUsdPerMTok]
-    .every((value) => value !== null && value !== undefined && Number.isFinite(Number(value)) && Number(value) >= 0);
+  return Boolean(price) && [price.inputUsdPerMTok, price.outputUsdPerMTok].every(hasPrice);
 }
 
 function round6(value) {
@@ -171,10 +175,11 @@ function createCostTracker({
     return validPrice(price) ? { bucket: 'texto', pricing: 'tokens' } : null;
   }
 
+  // Entrada, saída e a entrada lida do cache do provedor (esta é opcional).
   function tokenPrices(meta, price) {
     return meta.inputKey
-      ? [pricing[meta.inputKey], pricing[meta.outputKey]]
-      : [price?.inputUsdPerMTok, price?.outputUsdPerMTok];
+      ? [pricing[meta.inputKey], pricing[meta.outputKey], pricing[meta.cachedInputKey]]
+      : [price?.inputUsdPerMTok, price?.outputUsdPerMTok, price?.cachedInputUsdPerMTok];
   }
 
   function pricingConfigured(provider, price = null) {
@@ -185,7 +190,7 @@ function createCostTracker({
     }
 
     if (meta.pricing === 'tokens') {
-      return tokenPrices(meta, price).every((value) => value !== null && value !== undefined);
+      return tokenPrices(meta, price).slice(0, 2).every((value) => value !== null && value !== undefined);
     }
 
     return pricing[meta.priceKey] !== null && pricing[meta.priceKey] !== undefined;
@@ -202,8 +207,11 @@ function createCostTracker({
     const requests = Number(usage.requests ?? 1);
 
     if (meta.pricing === 'tokens') {
-      const [inputPrice, outputPrice] = tokenPrices(meta, price);
-      const inputCost = Number(usage.inputTokens || 0) * Number(inputPrice) / 1e6;
+      const [inputPrice, outputPrice, cachedPrice] = tokenPrices(meta, price);
+      const inputTokens = Number(usage.inputTokens || 0);
+      // Sem o preço do cache, tudo conta pelo preço cheio: a conta erra para cima, o lado seguro do teto.
+      const cachedTokens = hasPrice(cachedPrice) ? Math.min(inputTokens, Number(usage.cachedTokens || 0)) : 0;
+      const inputCost = ((inputTokens - cachedTokens) * Number(inputPrice) + cachedTokens * Number(cachedPrice || 0)) / 1e6;
       const outputCost = Number(usage.outputTokens || 0) * Number(outputPrice) / 1e6;
 
       return round6((inputCost + outputCost) * rate);
@@ -437,5 +445,6 @@ function createCostTracker({
 module.exports = {
   PROVIDERS,
   createCostTracker,
+  modelKey,
   normalizeLedger,
 };

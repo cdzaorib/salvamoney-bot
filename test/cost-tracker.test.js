@@ -205,3 +205,19 @@ test('custos: falha no controle de custos bloqueia a chamada (falha fechada)', a
 
   assert.deepEqual(await tracker.reserve('deepseek', { inputTokens: 10 }), { allowed: false, reason: 'controle_indisponivel' });
 });
+
+test('custos: a entrada lida do cache usa o preço dela; sem esse preço, conta pelo preço cheio', async () => {
+  const usage = { cachedTokens: 800_000, inputTokens: 1_000_000, outputTokens: 0, requests: 1 };
+  const withCache = createTracker({ pricing: { ...PRICED, deepseekCachedInputUsdPerMTok: 0.02 } });
+
+  // 200 mil a US$ 1 e 800 mil a US$ 0,02 por milhão, com o dólar a R$ 5.
+  assert.equal(await spend(withCache.tracker, 'deepseek', usage), 1.08);
+  assert.equal(await spend(createTracker().tracker, 'deepseek', usage), 5, 'a estimativa erra para cima, o lado seguro do teto');
+
+  const { firebase, tracker } = createTracker({ budget: { ...BUDGET, textBrl: 35 } });
+  const price = { cachedInputUsdPerMTok: 0.02, inputUsdPerMTok: 1, outputUsdPerMTok: 2 };
+  const { reservation } = await tracker.reserve('deepseek:deepseek-flash', usage, { price });
+
+  assert.equal(await tracker.settle(reservation, usage), 1.08);
+  assert.equal(firebase.getValue('sistema/custosIA/2026-09/total'), 1.08);
+});
