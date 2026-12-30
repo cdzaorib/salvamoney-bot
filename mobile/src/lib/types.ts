@@ -205,6 +205,7 @@ export interface NewAccessKey {
 // O que as telas usam. A API de verdade e a demonstração têm exatamente as mesmas operações.
 export interface Api {
   readonly isDemo: boolean;
+  loginPin(phone: string, pin: string, device: string): Promise<string | null>;
   startPairing(device: string): Promise<Pairing>;
   claimPairing(id: string, secret: string): Promise<Claim>;
   logout(): Promise<void>;
