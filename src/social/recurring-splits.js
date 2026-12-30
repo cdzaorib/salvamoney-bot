@@ -1,30 +1,34 @@
 'use strict';
 
-const { randomBytes } = require('node:crypto');
 const { userPath } = require('../bot/user-data');
+const { sameMerchant } = require('../bank/merchant');
 const { shareByWeight } = require('../bot/charge-list');
+const { toCents } = require('../bot/finance-utils');
+const { isCountableExpense, isShared } = require('../services/transaction-store');
+const { safeId } = require('./splits');
 
 // Uma conta que se divide todo mês com as mesmas pessoas: o aluguel, a internet, uma assinatura.
 //
-//   usuarios/{tag}/divisoesRecorrentes/{id}   { id, ativa, criadaEm, dia, modelo, ultimoMes }
+//   usuarios/{tag}/divisoesRecorrentes/{id}   { id, ativa, criadaEm, dia, modelo, ultimoMes, avisadoEm }
 //
-// `modelo` é o rascunho da divisão, e `ultimoMes` ('2026-09') o último mês já enviado ou pulado. Nada é cobrado
+// `modelo` é o rascunho da divisão, `ultimoMes` ('2026-09') o último mês já enviado ou pulado e `avisadoEm` o último
+// mês em que o bot perguntou. Nada é cobrado
 // sozinho: no dia, o bot pergunta a quem paga se já pode enviar, porque a conta de luz muda de valor e as pessoas mudam.
 const MAX_RULES = 30;
 
-function createRecurringSplits({ db, firebaseOps, now = () => new Date(), splits, todayIso, userData }) {
+function createRecurringSplits({ dateUtils, db, firebaseOps, now = () => new Date(), splits, todayIso, userData }) {
   const { ref, transaction, update } = firebaseOps;
   const pathOf = (tag, id) => `${userPath(tag)}/divisoesRecorrentes/${id}`;
   const monthOf = (iso) => iso.slice(0, 7);
   // O dia 31 cai no último dia dos meses mais curtos.
   const dateIn = (month, day) => `${month}-${String(Math.min(day, new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate())).padStart(2, '0')}`;
-  const nextMonth = (month) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 1)).toISOString().slice(0, 7);
+  const shiftMonth = (month, count) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + count, 1)).toISOString().slice(0, 7);
 
   function view(rule) {
-    const month = nextMonth(rule.ultimoMes);
+    const month = shiftMonth(rule.ultimoMes, 1);
     const next = dateIn(month, rule.dia);
 
-    return { ...rule, isDue: rule.ativa !== false && next <= todayIso(), modelo: { ...rule.modelo, participants: Object.values(rule.modelo?.participants || {}) }, month, next };
+    return { ...rule, isAsked: rule.avisadoEm === month, isDue: rule.ativa !== false && next <= todayIso(), modelo: { ...rule.modelo, participants: Object.values(rule.modelo?.participants || {}) }, month, next };
   }
 
   const list = async (tag) => Object.values((await userData.readChild(tag, 'divisoesRecorrentes')) || {}).filter((rule) => rule?.id && rule.ativa !== false)
@@ -39,8 +43,16 @@ function createRecurringSplits({ db, firebaseOps, now = () => new Date(), splits
   // As que chegaram no dia e esperam o "pode enviar" de quem paga.
   const waitingOn = async (tag) => (await list(tag)).filter(({ isDue }) => isDue);
 
-  // Guarda a repetição. O mês da primeira divisão já foi enviado por quem chamou.
-  async function create(me, { day, draft }) {
+  // Guarda a repetição de uma divisão que acabou de ser enviada (`draft.id`): a próxima é a do mês seguinte. Com `from`
+  // ('2027-01'), nada foi enviado ainda, e esse é o mês da primeira.
+  async function create(me, { day, draft, from = null }) {
+    const id = `rec_${safeId(draft.id)}`;
+    const known = await userData.readChild(me.tag, `divisoesRecorrentes/${id}`);
+
+    if (known) {
+      return { code: 'created_before', rule: view(known) };
+    }
+
     if (!Number.isInteger(day) || day < 1 || day > 31) {
       return { code: 'invalid_day' };
     }
@@ -50,8 +62,7 @@ function createRecurringSplits({ db, firebaseOps, now = () => new Date(), splits
     }
 
     const { date, expenseRef: _expenseRef, id: _id, installmentMode: _mode, installments: _count, recurring: _recurring, ...modelo } = draft;
-    const id = `rec_${now().getTime().toString(36)}${randomBytes(3).toString('hex')}`;
-    const rule = { ativa: true, criadaEm: now().toISOString(), dia: day, id, modelo: JSON.parse(JSON.stringify(modelo)), ultimoMes: monthOf(date || todayIso()) };
+    const rule = { ativa: true, criadaEm: now().toISOString(), dia: day, id, modelo: JSON.parse(JSON.stringify(modelo)), ultimoMes: from ? shiftMonth(from, -1) : monthOf(date || todayIso()) };
 
     await update(ref(db), { [pathOf(me.tag, id)]: rule });
 
@@ -83,7 +94,10 @@ function createRecurringSplits({ db, firebaseOps, now = () => new Date(), splits
       return { code: 'invalid_value', rule };
     }
 
-    const result = await splits.create(me, { ...draft, date: rule.next, id: `${rule.id}_${rule.month.replace('-', '')}`, installmentMode: 'unica', installments: null });
+    const noted = await alreadyNoted(me.tag, rule, draft);
+    const result = await splits.create(me, {
+      ...draft, date: rule.next, id: `${rule.id}_${rule.month.replace('-', '')}`, installmentMode: 'unica', installments: null, ...(noted ? { expenseRefs: [noted] } : {}),
+    });
 
     if (['created', 'created_before'].includes(result.code)) {
       await advance(me.tag, id, rule.month);
@@ -93,21 +107,46 @@ function createRecurringSplits({ db, firebaseOps, now = () => new Date(), splits
       }
     }
 
-    return { ...result, draft, rule };
+    return { ...result, draft, reused: Boolean(noted), rule };
+  }
+
+  // A conta deste mês que quem paga já tinha anotado inteira ("paguei 1500 de aluguel"). É ela que passa a mostrar só a
+  // parte da pessoa: sem isso, o mesmo aluguel entraria duas vezes nos gastos.
+  async function alreadyNoted(tag, rule, draft) {
+    if (draft.kind !== 'split') {
+      return null;
+    }
+
+    const monthKey = dateUtils.monthKey(new Date(`${rule.next}T12:00:00.000Z`));
+    const [found, another] = Object.entries((await userData.readChild(tag, `gastos/${monthKey}`)) || {}).filter(([, item]) => item && isCountableExpense(item) &&
+      !isShared(item) && !item.parcelaId && toCents(item.value) === draft.totalCents && sameMerchant(item.desc, draft.description));
+
+    return found && !another ? { id: found[0], monthKey } : null;
   }
 
   // O mesmo rateio com outro total: cada parte acompanha, e a soma continua exata.
   function resized(draft, totalCents) {
-    const parts = shareByWeight(totalCents, [draft.payerCents, ...draft.participants.map(({ cents }) => cents)]);
+    const own = draft.kind === 'split' ? [draft.payerCents] : [];
+    const parts = Number.isInteger(totalCents) && totalCents > 0 ? shareByWeight(totalCents, [...own, ...draft.participants.map(({ cents }) => cents)]) : [];
+    const theirs = parts.slice(own.length);
 
-    return !Number.isInteger(totalCents) || totalCents < parts.length || parts.slice(1).some((cents) => cents < 1) ? null : {
+    return !theirs.length || theirs.some((cents) => cents < 1) ? null : {
       ...draft,
+      participants: draft.participants.map((person, index) => ({ ...person, cents: theirs[index] })),
+      ...(own.length ? { payerCents: parts[0], totalCents } : {}),
       ...(draft.outsidersCents ? { outsidersCents: Math.round((draft.outsidersCents / Math.max(draft.payerCents, 1)) * parts[0]) } : {}),
-      participants: draft.participants.map((person, index) => ({ ...person, cents: parts[index + 1] })),
-      payerCents: parts[0],
-      totalCents,
     };
   }
+
+  const preview = async (tag, id, totalCents) => {
+    const rule = await get(tag, id);
+    const draft = rule && resized(rule.modelo, totalCents);
+
+    return { code: !rule ? 'not_found' : draft ? 'plan' : 'invalid_value', draft, rule };
+  };
+
+  // A pergunta do mês já foi feita: ela fica nas pendências, e não é repetida.
+  const markAsked = async (tag, { id, month }) => await update(ref(db), { [`${pathOf(tag, id)}/avisadoEm`]: month });
 
   async function skip(me, id) {
     const rule = await get(me.tag, id);
@@ -151,7 +190,10 @@ function createRecurringSplits({ db, firebaseOps, now = () => new Date(), splits
     return { code: 'changed', rule: await get(me.tag, id) };
   }
 
-  return { change, create, get, list, send, skip, stop, waitingOn };
+  // A data da próxima, para mostrar antes de gravar. Sem `from`, a de agora já é a primeira.
+  const firstAfter = ({ day, from }, date) => dateIn(from || shiftMonth(monthOf(date), 1), day);
+
+  return { change, create, firstAfter, get, list, markAsked, preview, send, skip, stop, waitingOn };
 }
 
 module.exports = { MAX_RULES, createRecurringSplits };

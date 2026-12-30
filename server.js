@@ -113,6 +113,7 @@ const proactiveScheduler = createProactiveScheduler({
   obligationService: botService.obligationService,
   quietHourStart: config.schedulers.quietHourStart,
   reminderHour: config.schedulers.reminderHour,
+  repeatService: botService.repeatService,
   timeZone: config.timeZone,
 });
 

@@ -1,7 +1,7 @@
 'use strict';
 
 const { isCountableExpense, isImported, isShared } = require('../services/transaction-store');
-const { amountText } = require('../social/charge-texts');
+const { amountText, shortDate } = require('../social/charge-texts');
 const { partsOf, safeId } = require('../social/splits');
 const { computeCycle } = require('./card-cycle');
 const { detectarCategoria } = require('./categories');
@@ -11,6 +11,7 @@ const { takeWhen } = require('./relative-date');
 const { emojiFor } = require('./spending-insights');
 const { adjustSplitDraft } = require('./split-adjust');
 const { parseSplitMessage, personReferences } = require('./split-parser');
+const { readStart, takeRepeat } = require('./split-repeat');
 const { sessionTag } = require('./user-data');
 
 // A conversa de dividir uma conta: entende o pedido, mostra como ficou e só envia depois do "sim". Quem grava e
@@ -25,6 +26,11 @@ const SEND = new RegExp(`^(?=.*\\b${SEND_VERB}\\b)(?:(?:${SEND_VERB}|sim|pode|ok
 // "Tá errado", "errei": a pessoa quer mudar a prévia, e ainda não disse o quê.
 const WRONG = /^(?:(?:nao|opa|eita|ih|ops)[ ,]+)*(?:(?:isso |ai )?(?:ta|esta|ficou|saiu) errad[oa]|(?:eu )?errei|errad[oa]|nao (?:e|eh|foi|era) (?:bem )?(?:isso|assim)(?: nao)?|(?:quero )?(?:corrigir|mudar|alterar|ajustar|editar))$/;
 const VALUE_ONLY = /^(?:(?:foi|e|eh|deu|deram|uns|so|a minha parte (?:foi|e|eh|deu)|minha parte (?:foi|e|eh|deu)|nao)[ ,]+)*(?:r\$ ?)?(\d[\d.,]*)(?: reais| conto| pila)?$/;
+
+// "Sem repetir", "só dessa vez": a divisão deixa de ser mensal.
+const NO_REPEAT = /^(?:(?:mas|e|ah|na verdade)[, ]+)*(?:(?:nao|sem)(?: (?:precisa|quero|e pra|e para|eh pra))?[, ]+(?:se )?(?:repetir|repete|repita|repeticao)(?: (?:todo mes|nao|mais))?|(?:e |eh )?(?:so )?uma vez(?: so)?|(?:e |eh )?so (?:(?:n|d)?ess[ae]|(?:n|d)?est[ae]) (?:vez|mes))$/;
+const FILLER = /^(?:(?:pode|quero|sim|ah|entao|por favor|pfv|isso|ela|e|mas|ok|a conta|essa conta|a divisao)(?: |$))+$/;
+const ONLY_MONTHLY = 'Por enquanto só repito uma vez por mês, então esta vai uma vez só. Se quiser mensal: *todo mês*.';
 
 // O id da ação pendente também identifica a divisão gravada.
 const splitIdOf = ({ id }) => safeId(id);
@@ -46,6 +52,9 @@ function createSplitService({
   features = {},
   friendService,
   now = () => new Date(),
+  recurring = null,
+  // Este servidor envia mensagens sozinho? Só então o bot diz que vai perguntar no dia.
+  reminds = false,
   splits,
   userData,
 }) {
@@ -107,10 +116,12 @@ function createSplitService({
   }
 
   // ─── O PEDIDO ─────────────────────────────────────────────
-  async function start(session, text) {
+  async function start(session, typed) {
     const tag = sessionTag(session);
     const known = { cards: await cardsFor(tag), friends: await friendService.activeFriends(tag) };
-    // "Dia 10" diz quando foi: não é o nome da compra nem a parte do amigo.
+    // "Todo mês dia 10" diz que a conta se repete, e "dia 10", sozinho, quando ela foi. Nenhum dos dois é o nome da
+    // compra nem a parte do amigo.
+    const { repeat, rest: text } = takeRepeat(typed, today());
     const when = takeWhen(text, today());
     const first = await parse(session, when.rest, known);
     const parsed = first?.needsLast ? await parse(session, when.rest, { ...known, lastExpense: await lastExpense(tag, known.cards) }) : first;
@@ -134,7 +145,15 @@ function createSplitService({
       return { message: parsed.error, template: `${parsed.template}${date === today() ? '' : ` dia ${formatDateBr(date).slice(0, 5)}`}` };
     }
 
-    return parsed.error || parsed.ambiguity || await nextStep(session, { ...parsed.draft, date: when.date ? date : parsed.draft.date || date });
+    if (parsed.error || parsed.ambiguity) {
+      return parsed.error || parsed.ambiguity;
+    }
+
+    const next = await nextStep(session, {
+      ...parsed.draft, date: when.date ? date : parsed.draft.date || date, ...(repeat && !repeat.unsupported ? { recurring: repeat } : {}),
+    });
+
+    return repeat?.unsupported && next.message ? { ...next, message: `${ONLY_MONTHLY}\n\n${next.message}` } : next;
   }
 
   // O que falta saber antes de mostrar como ficou. O resto a pessoa corrige na própria prévia ("foi no pix").
@@ -151,6 +170,7 @@ function createSplitService({
     }
 
     draft.installmentMode = draft.installments ? (draft.installmentMode === 'total' ? 'total' : 'parcela') : 'unica';
+    draft.recurring = repeatOf(draft);
 
     // Cada parcela vira uma cobrança, e nenhuma pode sair zerada.
     const small = draft.installmentMode === 'parcela' ? draft.participants.find(({ cents }) => cents < draft.installments) : null;
@@ -181,8 +201,33 @@ function createSplitService({
     return { message: await preview(session, draft), pendingAction: { draft, step: 'confirmar', tipo: 'split' } };
   }
 
+  // O dia de todo mês. Sem a pessoa dizer, é o dia desta compra. Uma compra parcelada já tem uma data para cada mês, e a
+  // que já está anotada não espera o mês que vem.
+  function repeatOf({ date, expenseRef, installments, recurring: wanted }) {
+    if (!wanted || installments || !recurring) {
+      return null;
+    }
+
+    const from = expenseRef?.length ? null : wanted.from || null;
+
+    return { day: wanted.day || (from ? 1 : Number(date.slice(8))), from };
+  }
+
   // ─── A PRÉVIA ─────────────────────────────────────────────
-  const askToSend = ({ participants }) => (participants.length > 1 ? 'Posso enviar as solicitações?' : 'Posso enviar a solicitação?');
+  const askToSend = ({ participants, recurring: repeats }) => (repeats?.from ? 'Posso deixar combinado?'
+    : participants.length > 1 ? 'Posso enviar as solicitações?' : 'Posso enviar a solicitação?');
+
+  // O que a repetição quer dizer, com a próxima data. Só promete perguntar no dia quando o servidor faz isso sozinho.
+  function repeatLines({ date, recurring: repeats }) {
+    if (!repeats) {
+      return [];
+    }
+
+    const next = shortDate(recurring.firstAfter(repeats, date));
+    const ask = reminds ? 'eu pergunto antes de enviar' : 'ela aparece em *pendências* para você confirmar';
+
+    return [`🔁 Todo mês, no dia ${repeats.day}.`, repeats.from ? `Agora não envio nada. A primeira é em ${next}, e ${ask}.` : `Esta vai agora. A próxima é em ${next}, e ${ask}.`, ''];
+  }
 
   async function preview(session, draft) {
     const tag = sessionTag(session);
@@ -192,7 +237,7 @@ function createSplitService({
     const lineOf = ({ apelido, mode }, index) => `${apelido}: ${amountText(owed[index])}${mode === 'restante' ? ' (o restante)' : ''}`;
 
     if (draft.kind === 'charge') {
-      return [title, '', ...draft.participants.map(lineOf), '', 'Nada entra nos seus gastos: é só a cobrança.', '', askToSend(draft)].join('\n');
+      return [title, '', ...draft.participants.map(lineOf), '', 'Nada entra nos seus gastos: é só a cobrança.', '', ...repeatLines(draft), askToSend(draft)].join('\n');
     }
 
     const [contact, cards] = await Promise.all([userData.getContact(tag), cardsFor(tag)]);
@@ -225,6 +270,7 @@ function createSplitService({
       `Você terá ${formatCents(toReceive)} a receber, caso ${draft.participants.length > 1 ? 'todos aceitem' : `${names} aceite`}.`,
       ...(!draft.payment.tipo && !draft.expenseRef?.length && cards.length ? ['Se foi no cartão, é só me dizer qual.'] : []),
       '',
+      ...repeatLines(draft),
       askToSend(draft),
     ].join('\n');
   }
@@ -308,6 +354,12 @@ function createSplitService({
   // Uma correção da prévia, com as palavras da pessoa. Se a conversa já passou por outro assunto, "foi no débito" pode
   // ser sobre ele: só vale o que muda as pessoas ou a parte de alguém.
   async function adjust(session, draft, text, { cards, justAsked }) {
+    const repeated = justAsked ? adjustRepeat(draft, text) : null;
+
+    if (repeated) {
+      return repeated.message ? repeated : await nextStep(session, repeated);
+    }
+
     const adjusted = adjustSplitDraft(draft, text, { cards, friends: await friendService.activeFriends(sessionTag(session)), todayIso: today() });
     const partsIn = ({ participants, payerCents }) => JSON.stringify([payerCents, participants.map(({ cents, tag }) => [tag, cents])]);
     const sameTotal = adjusted?.draft && adjusted.draft.totalCents === draft.totalCents;
@@ -316,7 +368,36 @@ function createSplitService({
       return null;
     }
 
-    return adjusted.draft ? await nextStep(session, adjusted.draft) : { message: adjusted.error };
+    if (!adjusted.draft) {
+      return { message: adjusted.error };
+    }
+
+    // "Todo dia 5" muda o dia, e não o mês em que a repetição começa.
+    const { recurring: wanted } = adjusted.draft;
+
+    return await nextStep(session, { ...adjusted.draft, ...(wanted ? { recurring: { ...draft.recurring, ...wanted, day: wanted.day || draft.recurring?.day || null } } : {}) });
+  }
+
+  // "Repete todo mês", "só essa vez", "a partir de janeiro". Null quando a correção é sobre outra coisa.
+  function adjustRepeat(draft, text) {
+    if (draft.recurring && NO_REPEAT.test(normalizedCommand(text))) {
+      return { ...draft, recurring: null };
+    }
+
+    const { repeat, rest } = takeRepeat(text, today());
+    const start = draft.recurring && !repeat ? readStart(text, today()) : null;
+    const isWhole = (left) => !normalizedCommand(left).replace(/[,.!]/g, '') || FILLER.test(normalizedCommand(left).replace(/[,.!]/g, ''));
+
+    if (start && isWhole(start.rest)) {
+      return { ...draft, recurring: { day: start.day || draft.recurring.day, from: start.month } };
+    }
+
+    if (!repeat || !isWhole(rest)) {
+      return null;
+    }
+
+    return repeat.unsupported ? { message: 'Por enquanto só repito uma vez por mês. Quer deixar *todo mês* ou enviar *só dessa vez*?' }
+      : { ...draft, recurring: { day: repeat.day || draft.recurring?.day || null, from: repeat.from || draft.recurring?.from || null } };
   }
 
   async function answerCard(session, draft, { command, justAsked, text, yes }) {
@@ -390,8 +471,16 @@ function createSplitService({
         : failed[code] || (code === 'not_friends' ? `A amizade com ${apelido} não está mais ativa. Nada foi gravado.` : 'Não consegui anotar essa conta. Nada foi gravado.');
     }
 
-    const { expenseRef, ...draft } = draftOf(pending);
+    const { expenseRef, recurring: repeats, ...draft } = draftOf(pending);
+
+    if (repeats?.from) {
+      return await keepRepeating(session, { draft: { ...draft, id }, repeats });
+    }
+
     const { code, people, told } = await splits.create(meOf(session), { ...draft, id, ...(expenseRef?.length ? { expenseRefs: expenseRef } : {}) });
+
+    // A repetição sai do mesmo código da divisão: confirmar de novo não cria outra, e recupera a que não chegou a ser gravada.
+    const again = repeats && ['created', 'created_before'].includes(code) ? await keepRepeating(session, { draft: { ...draft, id }, repeats }) : '';
 
     if (code !== 'created') {
       return failed[code] || (code === 'not_friends'
@@ -403,13 +492,31 @@ function createSplitService({
     const toReceive = draft.participants.reduce((total, { cents }) => total + cents, 0);
 
     return draft.kind === 'charge'
-      ? `Cobrança criada ✅ ${draft.participants.map(({ apelido, cents }) => `${apelido}: ${formatCents(cents)}`).join(' · ')}.\n\n${notice} Para acompanhar: *cobranças*`
+      ? [`Cobrança criada ✅ ${draft.participants.map(({ apelido, cents }) => `${apelido}: ${formatCents(cents)}`).join(' · ')}.`, `${notice} Para acompanhar: *cobranças*`, again].filter(Boolean).join('\n\n')
       : [
         `Divisão registrada ✅ ${draft.description === UNNAMED ? '' : `${draft.description} — `}${formatCents(draft.totalCents)}`,
         '',
         notice,
         `${draft.payerCents > 0 ? `O seu gasto ficou em ${formatCents(draft.payerCents)}` : 'Nada entrou nos seus gastos'}. Os ${formatCents(toReceive)} viram valor a receber ${draft.participants.length > 1 ? 'conforme cada um aceitar' : `quando ${draft.participants[0].apelido} aceitar`}. Para acompanhar: *cobranças*`,
+        ...(again ? ['', again] : []),
       ].join('\n');
+  }
+
+  // Deixa a divisão combinada para os próximos meses. Nada é cobrado sozinho: cada uma espera o "sim" de quem paga.
+  async function keepRepeating(session, { draft, repeats }) {
+    const { code, rule } = await recurring.create(meOf(session), { day: repeats.day, draft, from: repeats.from });
+
+    if (!rule) {
+      return code === 'limit' ? 'Você já tem muitas divisões mensais, então esta não vai se repetir. Para encerrar alguma: *divisões mensais*.' : 'Não consegui guardar a repetição.';
+    }
+
+    const next = shortDate(rule.next);
+
+    return [
+      repeats.from ? `Combinado ✅ *${draft.description}* todo mês, no dia ${rule.dia}. Nada foi enviado agora.` : `🔁 *${draft.description}* se repete todo mês, no dia ${rule.dia}.`,
+      reminds ? `Em ${next} eu pergunto se já posso enviar a ${repeats.from ? 'primeira' : 'próxima'}.` : `A ${repeats.from ? 'primeira' : 'próxima'}, de ${next}, vai aparecer em *pendências* para você confirmar.`,
+      'Para ver, mudar ou encerrar: *divisões mensais*',
+    ].join(' ');
   }
 
   return { execute, handleReply, preview, start };

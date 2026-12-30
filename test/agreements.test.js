@@ -320,7 +320,7 @@ test('lembretes: sem escolher nada, só o do dia; e quem pediu silêncio não re
 
 // ─── TODO MÊS ─────────────────────────────────────────────
 const rent = (extra = {}) => ({
-  date: '2026-12-10', description: 'Aluguel', includePayer: true, kind: 'split', participants: [{ apelido: 'Gabriel', cents: 50000, tag: tagOf('gabriel') }, { apelido: 'Bia', cents: 50000, tag: tagOf('bia') }],
+  date: '2026-12-10', description: 'Aluguel', id: 'aluguel1', includePayer: true, kind: 'split', participants: [{ apelido: 'Gabriel', cents: 50000, tag: tagOf('gabriel') }, { apelido: 'Bia', cents: 50000, tag: tagOf('bia') }],
   payerCents: 50000, payment: { tipo: 'pix' }, totalCents: 150000, ...extra,
 });
 
@@ -385,4 +385,25 @@ test('todo mês: dois toques em "enviar" ao mesmo tempo abrem uma divisão só',
   assert.equal(chargesOf(world, 'gabriel').length, 1);
   assert.equal(chargesOf(world, 'carlos', 'Enviadas').length, 2);
   assert.equal(world.takeMessages().length, 2);
+});
+
+test('todo mês: a conta que quem paga já tinha anotado passa a mostrar só a parte dele, sem entrar duas vezes', async () => {
+  const world = chargesWorld({ startsAt: '2026-12-10T15:00:00.000Z' });
+  const { rule } = await world.recurring.create(world.me('carlos'), { day: 10, draft: rent() });
+
+  world.clock.now = new Date('2027-01-10T15:00:00.000Z');
+  await world.firebase.ops.set(`grupos/SALVAMONEY/usuarios/${tagOf('carlos')}/gastos/2027_0/g1`, { cat: 'Moradia', date: '2027-01-08', desc: 'aluguel', user: tagOf('carlos'), value: 1500 });
+
+  const result = await world.recurring.send(world.me('carlos'), rule.id);
+
+  assert.deepEqual([result.code, result.reused], ['created', true]);
+  assert.deepEqual(activeExpenses(world, 'carlos').map(({ desc, value, valorBruto }) => [desc, value, valorBruto]), [['aluguel', 500, 1500]]);
+});
+
+test('todo mês: guardar a mesma repetição de novo não cria outra', async () => {
+  const world = chargesWorld({ startsAt: '2026-12-10T15:00:00.000Z' });
+
+  assert.equal((await world.recurring.create(world.me('carlos'), { day: 10, draft: rent() })).code, 'created');
+  assert.equal((await world.recurring.create(world.me('carlos'), { day: 10, draft: rent() })).code, 'created_before');
+  assert.equal((await world.recurring.list(tagOf('carlos'))).length, 1);
 });

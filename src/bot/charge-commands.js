@@ -31,6 +31,9 @@ const personOf = (name) => (PRONOUN.test(cleanName(name)) ? { name: null, pronou
 // "30 daqueles 100", "30 dos 100 que ele devia": quanto foi agora e de quanto a pessoa está falando.
 const PART_OF = `(?:\\s+(?:d(?:aqueles|esses|os|aquele|esse)|de um total de)\\s+(${MONEY})(?:\\s+reais)?(?:\\s+que\\s+.+)?)?`;
 
+// "O resto", "o que faltava": quanto falta quem sabe é a conta.
+const LEFT = /^(?:o )?(?:resto|restante|saldo|que (?:ainda )?(?:falta|faltava|faltou|sobrou))\b/;
+
 function parsePaymentForms(command, { bareVerbs, connectors, friendVerbs }) {
   let match = command.match(new RegExp(`^${bareVerbs}(?:\\s+(?:a\\s+)?cobranca)?$`));
 
@@ -65,7 +68,7 @@ function parsePaymentForms(command, { bareVerbs, connectors, friendVerbs }) {
 
   match = command.match(new RegExp(`^${friendVerbs}(?:\\s+(${MONEY})(?:\\s+reais)?)?${PART_OF}\\s+${connectors}\\s+(.+)$`));
 
-  if (match && !/\d/.test(match[3])) {
+  if (match && !/\d/.test(match[3]) && !LEFT.test(match[3])) {
     return { amount: amountOf(match[1]), index: null, ...personOf(match[3]), ...(match[2] ? { of: amountOf(match[2]) } : {}) };
   }
 
@@ -75,18 +78,20 @@ function parsePaymentForms(command, { bareVerbs, connectors, friendVerbs }) {
 // "Paguei o cinema pra Bia", "fiz o pix do almoço", "paguei 20 do almoço pra Ana", "quitei tudo com a Ana": a conta e
 // a pessoa vêm em qualquer ordem, e quem sabe se existe uma conta assim é o quadro. Marcas da leitura:
 //   about     o resto da frase, que precisa ser todo explicado por uma conta em aberto
-//   all       "tudo", "as contas"
+//   all       "tudo", "as contas", "o resto"
+//   left      "o resto", "o que faltava": fala de uma conta que já foi paga em parte
 //   sure      a frase só pode ser sobre um acerto ("cobrança", "minha parte", "pix"); sem isso, o bot confirma
 // Palavras que ligam a frase, sem dizer de qual conta ela fala.
-const LINKS = new Set(('a as ao aos cobranca cobrancas com conta contas da das de do dos em eu ja la minha minhas na no nas nos o os ontem ' +
-  'metade para parte pela pelo pix pra pras pro pros que devia devo hoje agora toda todas todo tudo').split(' '));
+const LINKS = new Set(('a as ao aos cobranca cobrancas com conta contas da das de do dos em eu falta faltava faltou ja la minha minhas na no nas nos o os ' +
+  'ontem metade para parte pela pelo pix pra pras pro pros que devia devo hoje agora restante resto saldo sobrou toda todas todo tudo').split(' '));
 const subjectWords = (text) => tokenize(text).filter((word) => !LINKS.has(word));
 const SETTLED = new RegExp(`^(?:eu\\s+)?(?:ja\\s+)?(paguei|quitei|acertei|zerei|devolvi|(?:fiz|mandei)\\s+(?:o|um)\\s+pix|transferi|mandei)\\s+(?:(?:de|os|uns)\\s+)?(?:(${MONEY})(?:\\s+reais)?\\s+)?(.+)$`);
 const GOT_FOR = new RegExp(`^(?:(?:ja\\s+)?recebi|(.+?)\\s+(?:ja\\s+)?me\\s+(?:pagou|transferiu|mandou|devolveu|acertou|fez (?:o|um) pix(?: de)?))\\s+(?:(?:os|uns)\\s+)?(?:(${MONEY})(?:\\s+reais)?\\s+)?(.+)$`);
 
 function readSettled(verb, amount, rest) {
   const isShare = /\bcobranca\b|\bminha parte\b/.test(rest);
-  const all = /^(?:tudo|todas?|as contas|as cobrancas|a conta toda)\b/.test(rest);
+  const left = LEFT.test(rest);
+  const all = left || /^(?:tudo|todas?|as contas|as cobrancas|a conta toda)\b/.test(rest);
 
   return {
     about: rest,
@@ -96,6 +101,7 @@ function readSettled(verb, amount, rest) {
     // "Paguei 50 de mercado" e "paguei 50 no mercado" são gastos: só "50 do mercado" fala de uma conta que já existe.
     sure: isShare || /pix|transferi|devolvi|zerei|quitei|acertei/.test(verb),
     ...(all ? { all: true } : {}),
+    ...(left ? { left: true } : {}),
     ...(amount && !/^d[oa]s?\b/.test(rest) ? { loose: true } : {}),
   };
 }
@@ -114,7 +120,38 @@ const LISTS = [
 const SPLITS = /^(?:(?:minhas |ver (?:as )?(?:minhas )?)?divisoes|(?:as )?contas (?:que (?:eu )?(?:ja )?dividi|divididas)|(?:o que|quais contas) (?:eu )?(?:ja )?dividi)$/;
 const HISTORY = /^(?:ver (?:o )?)?(?:meu )?historico (?:de pagamentos?|d[ae]s? cobrancas?|d[oe]s? (?:acertos|pagamentos))(?: (?:com|d[oae]) (?:o |a )?(\D+))?$|^(?:meus )?pagamentos (?:feitos|recebidos|confirmados)$/;
 
-function readList(command) {
+// "Quanto eu devo pro Carlos?", "o Carlos me deve algo?", "como estão as contas com o Carlos?". Sem uma palavra de
+// pergunta, "tô devendo pro Carlos" é o começo de uma conta nova, e só a interrogação diz que não.
+const I_OWE = '(?:ainda )?(?:devo|(?:estou|to|tou) devendo)(?: ainda)?';
+const OWES = '(?:ainda )?(?:me dev(?:e|em)|(?:est(?:a|ao)|t(?:a|ao)) me devendo)(?: ainda)?';
+const HOW_MUCH = '(?:quanto|algo|alguma coisa|algum dinheiro|alguma grana)';
+const TO_WHOM = '(?:para|pra|pro|ao|a|com)(?: [oa])?';
+const WITH_PERSON = [
+  ['devedor', new RegExp(`^(?:quanto|o que|oq)(?: e que| que)? (?:eu )?${I_OWE} ${TO_WHOM} (\\D+)$`)],
+  ['devedor', new RegExp(`^(?:sera que )?(?:eu )?${I_OWE} ${HOW_MUCH} ${TO_WHOM} (\\D+)$`)],
+  ['devedor', new RegExp(`^(?:sera que )?(?:eu )?${I_OWE} ${TO_WHOM} (\\D+?) ${HOW_MUCH}$`)],
+  ['devedor', new RegExp(`^(?:sera que )?(?:eu )?${I_OWE} ${TO_WHOM} (\\D+)$`), true],
+  ['devedor', new RegExp(`^(?:sera que )?(?:eu )?tenho (?:que pagar )?${HOW_MUCH} (?:para|pra) pagar ${TO_WHOM} (\\D+)$`)],
+  ['credor', new RegExp(`^(?:quanto|o que|oq)(?: e que| que)? (?:[oa] )?(\\D+?) ${OWES}$`)],
+  ['credor', new RegExp(`^(?:sera que )?(?:[oa] )?(\\D+?) ${OWES} ${HOW_MUCH}$`)],
+  ['credor', new RegExp(`^(?:sera que )?(?:[oa] )?(\\D+?) ${OWES}$`), true],
+  ['credor', /^(?:quanto|o que) (?:eu )?tenho (?:a|para|pra) receber d[oae] (\D+)$/],
+  [null, /^(?:como|quais|qual)(?: e que)?(?: (?:e|esta|estao|ta|tao|sao|ficou|ficaram|anda|andam))? (?:as |a |o )?(?:minhas? |nossas? |meu )?(?:contas?|situacao|saldo|acertos?|dividas?) (?:com|entre (?:eu|mim) e) (?:[oa] )?(\D+)$/],
+];
+// "Quanto eu devo pro banco?" não é com amigos: sem uma pessoa conhecida, a frase segue para quem entende de dívidas.
+function readWithPerson(command, isQuestion) {
+  for (const [role, pattern, needsMark] of WITH_PERSON) {
+    const [, name] = (!needsMark || isQuestion) && command.match(pattern) || [];
+
+    if (name && !/^(?:quem|alguem|voce|ninguem|ele|ela|eles|elas)$/.test(name) && !/^(?:os )?(?:meus )?amigos$/.test(name)) {
+      return { action: 'list_with', name: cleanName(name), ...(role ? { role } : {}), soft: true };
+    }
+  }
+
+  return null;
+}
+
+function readList(command, isQuestion = false) {
   if (PENDING.test(command)) {
     return { action: 'pending' };
   }
@@ -139,6 +176,12 @@ function readList(command) {
 
   if (withName) {
     return { action: 'list_with', name: cleanName(withName[1]) };
+  }
+
+  const person = readWithPerson(command, isQuestion);
+
+  if (person) {
+    return person;
   }
 
   const one = command.match(/^(?:(?:ver |mostrar |quero ver )?(?:os )?detalhes(?: d[ae])?|ver|abrir|mostrar|historico d[ae])\s+(?:a\s+)?cobranca\s+(\d{1,3})$|^cobranca\s+(\d{1,3})$|^detalhes\s+(\d{1,3})$/);
@@ -217,7 +260,7 @@ function readPromise(command) {
 function parseObligationCommand(text) {
   const original = String(text || '').trim();
   const command = normalizedCommand(original);
-  const list = readList(command);
+  const list = readList(command, /\?\s*$/.test(original));
   let match;
 
   if (list) {
@@ -248,11 +291,11 @@ function parseObligationCommand(text) {
     return { action: 'remind', index: null, name: match[1], soft: true };
   }
 
-  if (/^silenciar\s+lembretes?\b|^(?:parar|para) de (?:me )?lembrar\s+(?:d[ae]\s+)?cobranca\b/.test(command)) {
+  if (/^(?:silenciar|desligar|desativar|parar|tirar)\s+(?:os\s+|de\s+(?:mandar|enviar)\s+)?lembretes?\b|^(?:parar?|pare) de (?:me )?lembrar(?:\s+(?:d[ae]s?\s+)?cobrancas?\b.*)?$|^nao (?:quero|precisa)(?: (?:mais|receber|de))* lembretes?$/.test(command)) {
     return { action: 'silence', index: parseIndex(command), value: true };
   }
 
-  if (/^(reativar|ativar)\s+lembretes?\b/.test(command)) {
+  if (/^(?:reativar|ativar|ligar|religar)\s+(?:os\s+)?lembretes?\b/.test(command)) {
     return { action: 'silence', index: parseIndex(command), value: false };
   }
 
@@ -388,4 +431,7 @@ function parseObligationCommand(text) {
   return promise?.rest ? { action: 'promise', raw: original, soft: true } : null;
 }
 
-module.exports = { CHARGE_INDEX, MONEY, parseIndex, parseObligationCommand, readPromise, readValue, subjectWords };
+// A frase pergunta pelas contas com os amigos? Nesse caso, a resposta é a lista certa, e não a geral.
+const asksAboutBills = (text) => Boolean(readList(normalizedCommand(text), /\?\s*$/.test(String(text || ''))));
+
+module.exports = { CHARGE_INDEX, MONEY, asksAboutBills, parseIndex, parseObligationCommand, readPromise, readValue, subjectWords };

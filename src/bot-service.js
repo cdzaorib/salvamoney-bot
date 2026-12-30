@@ -1597,6 +1597,13 @@ function createBotService({
       return previa;
     }
 
+    // "Quanto eu devo pro Carlos?", "mudar o valor da divisão da internet": vem antes dos gastos, que têm palavras parecidas.
+    const comAmigos = mediaInfo?.type || options.understood ? null : await assistantService.answerBills(phone, sessionWithPhone(sessao, phone), typed);
+
+    if (comAmigos) {
+      return comAmigos;
+    }
+
     // Um desabafo sobre dinheiro: a resposta acolhe antes de mostrar os números da pessoa.
     if (talk && !openQuestion) {
       if (talk.reply) {
@@ -1976,6 +1983,8 @@ function createBotService({
     memory: assistantService.memory,
     obligationService: assistantService.obligationService,
     panel: copilot.panel,
+    // A pergunta das divisões de todo mês, que o servidor faz no dia combinado.
+    repeatService: assistantService.repeatService,
     // O que a API do aplicativo usa: as mesmas instâncias que atendem o WhatsApp.
     platform: {
       accessKeys,

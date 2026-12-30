@@ -416,6 +416,9 @@ function createSocialService({
     };
   }
 
+  // Um dos dois bloqueou o outro? Quem pergunta não fica sabendo qual.
+  const isBlocked = async (tag, other) => Object.keys((await friendships.between(tag, other))?.bloqueios || {}).length > 0;
+
   // Tudo o que as amizades guardam fora dos dados da pessoa, para apagar junto com a conta dela.
   async function deletionPaths(tag) {
     const waiting = Object.keys((await userData.readChild(tag, 'convitesNumero')) || {});
@@ -439,6 +442,7 @@ function createSocialService({
     ensurePin: async (tag) => await pins.ensure(tag),
     find,
     firstNameOf: async (tag) => firstName((await userData.getContact(tag))?.firstName) || '',
+    isBlocked,
     list,
     myPin,
     nameOf,

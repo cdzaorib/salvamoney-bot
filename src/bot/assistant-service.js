@@ -9,10 +9,16 @@ const { splitExpensesByPaymentStatus } = require('../services/transaction-store'
 const { createCharges } = require('../social/charges');
 const { createLocks } = require('../social/locks');
 const { createOutbox } = require('../social/outbox');
+const { createPaymentPlans } = require('../social/payment-plans');
+const { createRecurringSplits } = require('../social/recurring-splits');
+const { createSettlements } = require('../social/settlements');
 const { createSplits } = require('../social/splits');
 const { createAdvisorService } = require('./advisor-service');
+const { parseAgreementCommand, readRecurring } = require('./agreement-commands');
+const { createAgreementService } = require('./agreement-service');
 const { createBalanceReportService } = require('./balance-report-service');
 const { createCardService } = require('./card-service');
+const { asksAboutBills } = require('./charge-commands');
 const { createConsentService } = require('./consent-service');
 const { createConversationService } = require('./conversation-service');
 const { createFinanceData } = require('./finance-data');
@@ -23,10 +29,11 @@ const { createInvestmentResearchService } = require('./investment-research-servi
 const { monthGoal } = require('./month-goal');
 const { WHICH, createNoticeDesk } = require('./notice-desk');
 const { createNotifier } = require('./notifier');
-const { CHARGE_QUESTIONS, createObligationService } = require('./obligation-service');
+const { createObligationService } = require('./obligation-service');
 const { questionOf } = require('./open-question');
 const { DEFAULT_PERSONALITY, PERSONALITIES, containsForbiddenWord, createPersonalityService, economicoComment } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
+const { createRepeatService } = require('./repeat-service');
 const { ACTION_DONE: DUPLICATE_MESSAGE, UNFINISHED: UNFINISHED_MESSAGE } = require('./repeated-message');
 const { createSplitService, splitIdOf } = require('./split-service');
 const { createUserDataStore, hasOpenQuestion, hasValidAccessSession, sessionTag } = require('./user-data');
@@ -155,6 +162,22 @@ function createAssistantService({
     todayIso,
     userData,
   });
+  // Os combinados: juntar as contas dos dois lados, acertar uma dívida em parcelas e dividir a mesma conta todo mês.
+  const settlements = createSettlements({
+    charges,
+    db,
+    firebaseOps,
+    inbox: friendService.inbox,
+    isBlocked: friendService.social.isBlocked,
+    nicknamesOf: friendService.nicknamesOf,
+    notify,
+    now,
+    outbox,
+    todayIso,
+    userData,
+  });
+  const plans = createPaymentPlans({ charges, todayIso });
+  const recurring = createRecurringSplits({ dateUtils, db, firebaseOps, now, splits, todayIso, userData });
   const privacyDataService = createPrivacyDataService({
     audit,
     bankDeletion,
@@ -162,31 +185,49 @@ function createAssistantService({
     conversationContext,
     db,
     firebaseOps,
-    friendDeletion: async (tag) => ({ ...await friendService.social.deletionPaths(tag), ...await outbox.deletionPaths(tag) }),
+    friendDeletion: async (tag) => ({ ...await friendService.social.deletionPaths(tag), ...await outbox.deletionPaths(tag), ...await settlements.deletionPaths(tag) }),
+    friendNotices: async (tag) => (await outbox.list(tag, { limit: 500 })).items,
     hasMemory: Boolean(memory),
     now,
     saveSession,
     userData,
   });
+  // Os lembretes e a pergunta de todo mês só saem sozinhos com as mensagens automáticas ligadas.
+  const reminds = Boolean(features.proactive);
+  const openNotice = async (session, kind, id) => await noticeDesk.show(session, kind, id);
   const obligationService = createObligationService({
+    // O que os combinados mostram na lista de pendências e no perfil de cada amigo.
+    agreements: {
+      canNet: async (me, other) => await agreementService.canNet(me, other),
+      pending: async (tag) => {
+        const [agreed, monthly] = await Promise.all([agreementService.pending(tag), repeatService.pending(tag)]);
+
+        return { groups: [...agreed.groups, ...monthly.groups], waiting: [...agreed.waiting, ...monthly.waiting] };
+      },
+    },
     charges,
     dateUtils,
     db,
     firebaseOps,
     friendService,
     now,
-    openNotice: async (session, kind, id) => await noticeDesk.show(session, kind, id),
-    reminds: Boolean(features.proactive),
+    openNotice,
+    plans,
+    reminds,
     splits,
     userData,
   });
+  const agreementService = createAgreementService({ board: obligationService.board, charges, friendService, openNotice, plans, reminds, settlements });
+  const repeatService = createRepeatService({ friendService, inbox: friendService.inbox, recurring, reminds, userData });
+  // Quem cuida de cada pergunta sobre as contas com amigos.
+  const billServices = [obligationService, agreementService, repeatService];
   const noticeDesk = createNoticeDesk({
     // "Aceito" também responde ao aviso da IA, quando ele acabou de aparecer.
     consentAsked: (tag) => Boolean(features.conversationalAi && consentService.hasPrompt(tag)),
     inbox: friendService.inbox,
-    isForOpen: obligationService.isAnswerTo,
+    isForOpen: (pending, said) => billServices.some((service) => service.isAnswerTo(pending, said)),
     // Uma cobrança já enviada continua podendo ser respondida, mesmo com as divisões novas desligadas.
-    kinds: [...(features.friends ? [friendService.notice] : []), ...obligationService.notices],
+    kinds: [...(features.friends ? [friendService.notice] : []), ...billServices.flatMap(({ notices }) => notices)],
     now,
   });
   const cardService = createCardService({
@@ -207,6 +248,8 @@ function createAssistantService({
     features,
     friendService,
     now,
+    recurring,
+    reminds,
     splits,
     userData,
   });
@@ -512,8 +555,10 @@ function createAssistantService({
     }
 
     // As perguntas sobre as contas com amigos. A mesma resposta repetida não age duas vezes.
-    if (CHARGE_QUESTIONS.has(pending.tipo)) {
-      const result = await obligationService.answer(session, pending, said, (execute) => once(session, `pending:${pending.id}`, pending.tipo, execute));
+    const billService = billServices.find(({ questions: asked }) => asked.has(pending.tipo));
+
+    if (billService) {
+      const result = await billService.answer(session, pending, said, (execute) => once(session, `pending:${pending.id}`, pending.tipo, execute));
 
       // A primeira confirmação não terminou: a pergunta continua aberta para a nova tentativa.
       if (result === null || result === undefined || result === UNFINISHED_MESSAGE) {
@@ -596,6 +641,23 @@ function createAssistantService({
   // também são jeitos de falar de um gasto já anotado.
   async function answerSplit(phone, session, text) {
     return hasValidAccessSession(session) && session.pendingAction?.tipo === 'split' ? await handlePending(phone, session, text) : null;
+  }
+
+  // O que só pode ser sobre as contas com amigos. Null quando não é, ou quando a frase fala de quem não está na lista.
+  async function answerBills(phone, session, text) {
+    const command = normalizedCommand(text);
+    const isAboutFriends = features.friends && features.splits && hasValidAccessSession(session) &&
+      (parseAgreementCommand(command) || readRecurring(command) || asksAboutBills(text));
+
+    for (const service of isAboutFriends ? [agreementService, repeatService, obligationService] : []) {
+      const result = await service.process(session, text);
+
+      if (result !== null && result !== undefined) {
+        return await respond(phone, session, result);
+      }
+    }
+
+    return null;
   }
 
   // A resposta a um aviso de outra pessoa: um convite de amizade, uma cobrança. Null quando não é o caso.
@@ -838,6 +900,7 @@ function createAssistantService({
   return {
     activeFriends: async (session) => (features.friends ? await friendService.activeFriends(sessionTag(session)) : []),
     agent,
+    answerBills,
     answerNotice,
     answerSplit,
     anyEnabled,
@@ -858,11 +921,12 @@ function createAssistantService({
     process,
     processFallback,
     remindNotice: async (phone, session) => await respond(phone, session, await noticeDesk.remind(session)),
+    repeatService: features.friends && features.splits ? repeatService : null,
     requestContext,
     social: features.friends ? friendService.social : null,
     // As contas entre amigos, com as mesmas regras e avisos da conversa. Null com a parte de divisão desligada.
     // `outbox` guarda também os avisos que ainda não saíram: o servidor tenta de novo a cada minuto.
-    sharedBills: features.friends && features.splits ? { charges, outbox, splits } : null,
+    sharedBills: features.friends && features.splits ? { charges, outbox, plans, recurring, settlements, splits } : null,
   };
 }
 

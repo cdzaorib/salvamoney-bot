@@ -216,7 +216,7 @@ const PHRASES = [
     `(?:posso|da para|consigo) (?:sair|viajar|comer fora|jantar fora|almocar fora|beber|curtir|ir (?:a|ao|no|na|para) .{2,20}?|pedir (?:um |uma )?(?:ifood|pizza|lanche|delivery|comida|hamburguer|acai))${WHEN}`,
   ]],
   ['quanto eu devo?', [
-    `(?:quanto|o que) (?:estou devendo|devo)(?: ao todo| no total| de divida)?`,
+    '(?:quanto|o que)(?: e)?(?: que)?(?: eu)? (?:estou devendo|devo)(?: ao todo| no total| de divida| (?:para o|ao|no) (?:banco|cartao(?: de credito)?)| (?:do|de) (?:cartao|emprestimo|financiamento))?',
     'dividas?|(?:quais (?:sao )?)?(?:as )?minhas dividas|estou devendo(?: quanto| muito)?|tenho (?:alguma )?divida|ver dividas',
     'quanto (?:falta|preciso|resta)(?: para)? (?:quitar|pagar|acabar com|terminar de pagar)(?: o| as?)?(?: minhas?| meu| todas as)? ?(?:cartao|dividas?|emprestimo|financiamento|tudo)',
   ]],

@@ -5,7 +5,7 @@ const { detailsText, shortDate, statusText } = require('../social/charge-texts')
 const { groupBy, isInformed } = require('../social/charge-view');
 const { chargeTitle, confirmedPayments } = require('./charge-list');
 const { isPayable, saldoCents, wasAccepted } = require('./charge-state');
-const { firstName, formatCents, formatDateBr } = require('./finance-utils');
+const { firstName, formatCents, formatDateBr, joinNames } = require('./finance-utils');
 const { hasOpenQuestion } = require('./user-data');
 
 // O que a pessoa vê quando pergunta pelas contas com os amigos: a central de pendências, a lista de cobranças, o
@@ -43,7 +43,8 @@ const ROLES = {
   devedor: { empty: 'Você não deve nada para os amigos por aqui ✅', fits: isMine, heading: '💳 *O que você tem a pagar*' },
 };
 
-function createChargeLists({ board, dateOf, friendService, now, splits, userData }) {
+// `agreements` traz o que os combinados têm a mostrar: { canNet(eu, pessoa), pending(tag) → { groups, waiting } }.
+function createChargeLists({ agreements = null, board, dateOf, friendService, now, splits, userData }) {
   // A pergunta que fecha a lista. No meio de outra conversa a lista não toma o lugar da pergunta que já estava aberta.
   function asList(session, blocks) {
     const busy = hasOpenQuestion(session, now());
@@ -61,17 +62,23 @@ function createChargeLists({ board, dateOf, friendService, now, splits, userData
     const waiting = entries.flatMap(({ charges }) => charges.filter((charge) => !wasAccepted(charge) && isPayable(charge)));
     const [sure, unsure] = [sum(agreed, saldoCents), sum(waiting, saldoCents)];
 
-    return [
+    // Tudo já combinado: o total aparece no título da lista logo abaixo.
+    return !unsure ? '' : [
       sure ? `Já combinado: ${formatCents(sure)}.` : '',
       unsure ? (role === 'credor' ? `Esperando aceite: ${formatCents(unsure)}. Só conta como certo depois da resposta.` : `Falta a sua resposta: ${formatCents(unsure)}. Só vira dívida se você aceitar.`) : '',
     ].filter(Boolean).join(' ');
   }
 
-  async function list({ session, world }, { filter = null, name = null, role = null } = {}) {
+  // `soft`: a pergunta pode ser sobre outra dívida ("quanto eu devo pro banco?"), então só responde quando a pessoa existe.
+  async function list({ session, world }, { filter = null, name = null, role = null, soft = false } = {}) {
     const people = name ? board.findPeople(world, name).tags : null;
 
     if (people && !people.length) {
-      return `Não encontrei o amigo "${name}".`;
+      return soft ? null : `Não encontrei o amigo "${name}".`;
+    }
+
+    if (people && role) {
+      return await owed({ session, world }, people, role);
     }
 
     const chosen = FILTERS[filter] || ROLES[role] || null;
@@ -83,7 +90,33 @@ function createChargeLists({ board, dateOf, friendService, now, splits, userData
 
     const heading = people ? `📋 *Contas com ${entries[0].who}*` : chosen?.heading || '📋 *Cobranças em aberto*';
 
-    return asList(session, [[heading, role ? summary(entries, role) : people ? netLine(world, people) : ''].filter(Boolean).join('\n'), await board.show(world, entries)]);
+    return asList(session, [[heading, role ? summary(entries, role) : people ? await netLine(world, people) : ''].filter(Boolean).join('\n'), await board.show(world, entries)]);
+  }
+
+  // "Quanto eu devo pro Carlos?": o lado que a pessoa perguntou, e uma linha sobre o outro quando ele também existe.
+  async function owed({ session, world }, people, role) {
+    const [mine, theirs] = [world.entries.filter((entry) => people.includes(entry.view.other) && ROLES[role].fits(entry)),
+      world.entries.filter((entry) => people.includes(entry.view.other) && !ROLES[role].fits(entry))];
+    const nameOf = (tags) => joinNames(tags.map((tag) => world.names.get(tag) || firstName(world.entries.find(({ view }) => view.other === tag)?.who) || 'essa pessoa'));
+    const who = nameOf(people);
+    // Perguntando por duas pessoas, o outro lado pode ser só de uma delas.
+    const others = [...new Set(theirs.map(({ view }) => view.other))];
+    const { toPayCents, toReceiveCents } = between(world, people);
+    const verb = people.length > 1 ? 'devem' : 'deve';
+    const other = !others.length ? '' : role === 'devedor' ? toReceiveCents && `${nameOf(others)} te ${others.length > 1 ? 'devem' : 'deve'} ${formatCents(toReceiveCents)}`
+      : toPayCents && `você deve ${formatCents(toPayCents)} para ${nameOf(others)}`;
+
+    if (!mine.length) {
+      return [role === 'devedor' ? `Você não deve nada para ${who} por aqui ✅` : `${who} não te ${verb} nada por aqui.`,
+        other ? `Do outro lado, ${other}. Para ver: *contas com ${nameOf([others[0]])}*` : ''].filter(Boolean).join('\n');
+    }
+
+    const heading = role === 'devedor' ? `💳 *O que você deve para ${who}*` : `💸 *O que ${who} te ${verb}*`;
+
+    return asList(session, [
+      [heading, summary(mine, role), other ? `Do outro lado, ${other}. ${await netLine(world, people)}` : ''].filter(Boolean).join('\n'),
+      await board.show(world, mine),
+    ]);
   }
 
   // Só as contas entre as duas pessoas, vistas por quem perguntou.
@@ -92,33 +125,44 @@ function createChargeLists({ board, dateOf, friendService, now, splits, userData
     sent: world.lists.sent.filter((charge) => tags.includes(charge.tagDestino)),
   }, world.day);
 
-  function netLine(world, tags) {
+  async function netLine(world, tags) {
     const { netCents, toPayCents, toReceiveCents } = between(world, tags);
 
-    return toPayCents && toReceiveCents
-      ? netCents ? `No fim das contas, ${netCents > 0 ? 'você recebe' : 'você paga'} ${formatCents(Math.abs(netCents))}.` : 'No fim das contas, vocês estão quites.' : '';
+    if (!toPayCents || !toReceiveCents) {
+      return '';
+    }
+
+    return [
+      netCents ? `No fim das contas, ${netCents > 0 ? 'você recebe' : 'você paga'} ${formatCents(Math.abs(netCents))}.` : 'No fim das contas, vocês estão quites.',
+      tags.length === 1 ? await netHint(world, tags[0]) : '',
+    ].filter(Boolean).join(' ');
   }
+
+  // Vocês se devem: dá para fazer um pagamento só, se os dois quiserem.
+  const netHint = async (world, tag) => (await agreements?.canNet(world.me, tag)
+    ? `Dá para fazer um pagamento só: *juntar as contas com ${world.names.get(tag) || 'essa pessoa'}*` : '');
 
   // A central de pendências: os convites de amizade e as contas, em uma lista só.
   async function pending({ session, world }) {
-    const [contact, friends] = await Promise.all([userData.getContact(world.tag), friendService?.social.overview(world.me)]);
-    const invites = (friends?.received || []).map((friend) => ({ friend: friend.tag, line: `${friendService.withEnding(friend)} quer adicionar você` }));
+    const [contact, friends, others] = await Promise.all([userData.getContact(world.tag), friendService?.social.overview(world.me), agreements?.pending(world.tag)]);
+    const invites = (friends?.received || []).map((friend) => ({ line: `${friendService.withEnding(friend)} quer adicionar você`, ref: `amizade:${friend.tag}` }));
     const sent = (friends?.sent.length || 0) + (friends?.waiting.length || 0);
-    const count = world.entries.length + invites.length + sent;
+    const groups = [...(invites.length ? [{ heading: '👥 *Amizades*', items: invites }] : []), ...(others?.groups || [])];
+    const count = world.entries.length + groups.reduce((all, { items }) => all + items.length, 0) + sent + (others?.waiting.length || 0);
     const name = contact?.firstName && contact.firstName !== 'Alguém' ? contact.firstName : '';
 
     if (!count) {
       return 'Você não tem nada pendente ✅';
     }
 
-    const outside = sent ? `📨 ${plural(sent, 'convite seu espera', 'convites seus esperam')} resposta. Para ver: *meus convites*` : '';
+    const outside = [sent ? `📨 ${plural(sent, 'convite seu espera', 'convites seus esperam')} resposta. Para ver: *meus convites*` : '', ...(others?.waiting || [])].filter(Boolean).join('\n');
     const heading = `${name ? `${name}, você` : 'Você'} tem ${plural(count, 'pendência', 'pendências')}.`;
 
-    if (!world.entries.length && !invites.length) {
+    if (!world.entries.length && !groups.length) {
       return [heading, outside].join('\n\n');
     }
 
-    return asList(session, [heading, await board.show(world, world.entries, { invites }), outside]);
+    return asList(session, [heading, await board.show(world, world.entries, { groups }), outside]);
   }
 
   // Os pagamentos já confirmados, dos mais novos para os mais antigos. As parcelas pagas juntas viram uma linha.
@@ -212,7 +256,7 @@ function createChargeLists({ board, dateOf, friendService, now, splits, userData
   }
 
   // O que há entre duas pessoas, para o perfil da amizade. Nada do que cada uma tem fora dessas contas aparece aqui.
-  function profile(world, friendTag) {
+  async function profile(world, friendTag) {
     const { awaitingMeCents, awaitingThemCents, netCents, open, settled, toPayCents, toReceiveCents } = between(world, [friendTag]);
     const who = world.names.get(friendTag) || 'seu amigo';
 
@@ -224,6 +268,7 @@ function createChargeLists({ board, dateOf, friendService, now, splits, userData
       `⏳ Pendências: ${open}`,
       `✅ Contas resolvidas: ${settled}`,
       ...(toPayCents || toReceiveCents ? [netCents ? `Saldo líquido entre vocês: ${formatCents(Math.abs(netCents))} ${netCents > 0 ? 'a receber' : 'a pagar'}.` : 'Saldo líquido entre vocês: zerado.'] : []),
+      ...(toPayCents && toReceiveCents ? [await netHint(world, friendTag)].filter(Boolean) : []),
     ];
   }
 

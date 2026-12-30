@@ -316,14 +316,14 @@ function itemLine({ charges, day, kind, section }, view, who) {
 
   const remaining = sum(charges, saldoCents);
 
-  if (section === 'futuras') {
-    return `${who}: ${title}, ${charges.length === 1 ? formatCents(remaining) : `faltam ${charges.length} parcelas (${formatCents(remaining)})`}${whenText(first, day)}`;
-  }
-
   const plan = charges.length === 1 ? planOf(first) : null;
 
   if (plan) {
-    return `${who}: ${title}, parcela ${plan.number} de ${plan.count}: ${formatCents(plan.current.leftCents)}${whenText(first, day)} (faltam ${formatCents(remaining)} no total)`;
+    return `${who}: ${title}, parcela ${plan.number} de ${plan.count}: ${formatCents(plan.current.leftCents)}${whenText(first, day)} (${plan.current.leftCents < remaining ? `faltam ${formatCents(remaining)} no total` : 'a última'})`;
+  }
+
+  if (section === 'futuras') {
+    return `${who}: ${title}, ${charges.length === 1 ? formatCents(remaining) : `faltam ${charges.length} parcelas (${formatCents(remaining)})`}${whenText(first, day)}`;
   }
 
   return `${who}: ${title}, ${view.paidCents ? `faltam ${formatCents(remaining)} de ${formatCents(askedCents(charges))}` : formatCents(remaining)}${whenText(first, day)}`;
@@ -367,6 +367,7 @@ const WHAT_HAPPENED = {
   ajuste_pedido: (quem, valor) => `${quem} pediu para mudar para ${valor}`,
   ajuste_recusado: (quem) => `${quem} preferiu manter o valor`,
   compensada: (quem, valor) => `as contas de vocês se compensaram${valor ? ` em ${valor}` : ''}`,
+  plano_cancelado: (quem) => `${quem} desistiu da proposta de parcelar`,
   plano_combinado: (quem) => `${quem} concordou em parcelar`,
   plano_proposto: (quem) => `${quem} propôs parcelar`,
   plano_recusado: (quem) => `${quem} não concordou em parcelar`,

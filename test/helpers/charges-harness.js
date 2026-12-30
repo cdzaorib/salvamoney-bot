@@ -74,7 +74,7 @@ function chargesWorld({ cards = {}, delivers = () => true, optimistic = false, s
     });
 
     built = {
-      charges, inbox, outbox, plans: createPaymentPlans({ charges, todayIso }), recurring: createRecurringSplits({ db, firebaseOps, now, splits, todayIso, userData }),
+      charges, inbox, outbox, plans: createPaymentPlans({ charges, todayIso }), recurring: createRecurringSplits({ dateUtils, db, firebaseOps, now, splits, todayIso, userData }),
       settlements, splits, userData,
     };
   }

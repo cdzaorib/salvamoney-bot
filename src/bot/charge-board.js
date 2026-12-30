@@ -15,11 +15,11 @@ const { sessionTag, userPath } = require('./user-data');
 //   usuarios/{tag}/ultimaLista   { em, itens: [código, ...] }
 //
 // O número vale para a última lista mostrada: se uma conta fecha no meio do caminho, "cobrança 3" continua sendo a
-// mesma. O código é o da cobrança, o do pedido (várias parcelas), `amizade:{pessoa}` para um convite ou
-// `divisao:{código}` para uma conta que a pessoa dividiu.
+// mesma. O código é o da cobrança, o do pedido (várias parcelas) ou, para o que não é uma cobrança, o assunto e o
+// código dele: `amizade:{pessoa}`, `divisao:{código}`, `compensacao:{código}`, `prazo:{pedido}`, `recorrente:{código}`.
 const LIST_VALID_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_LINES = 30;
-const INVITE = 'amizade:';
+const OTHER_SUBJECT = /^(amizade|compensacao|divisao|prazo|recorrente):/;
 
 function refOf({ charges }) {
   return charges.length === 1 ? charges[0].id
@@ -41,6 +41,7 @@ const FITS = {
   manter: ({ kind }) => kind === 'contestacao',
   nao_recebi: ({ kind }) => kind === 'pagamento',
   paguei: (entry) => isMine(entry) && canPay(entry),
+  parcelar: ({ kind }) => ['acerto', 'cobranca', 'receber'].includes(kind),
   prometer: (entry) => isMine(entry) && canPay(entry),
   propor: ({ kind }) => ['contestacao', 'receber', 'recusa'].includes(kind),
   recebi: (entry) => entry.kind === 'pagamento' || (entry.kind === 'receber' && canPay(entry)),
@@ -49,7 +50,8 @@ const FITS = {
 };
 // De que lado a pessoa precisa estar para cada ação.
 const DEBTOR = new Set(['aceitar', 'contestar', 'paguei', 'prometer', 'recusar', 'silenciar']);
-const sideOf = (action) => (action === 'detalhes' ? null : DEBTOR.has(action) ? 'devedor' : 'credor');
+const ANY_SIDE = new Set(['detalhes', 'parcelar']);
+const sideOf = (action) => (ANY_SIDE.has(action) ? null : DEBTOR.has(action) ? 'devedor' : 'credor');
 
 function createChargeBoard({ charges, db, firebaseOps, nicknamesOf, now, numbers, todayIso, userData }) {
   const { ref, update } = firebaseOps;
@@ -88,8 +90,8 @@ function createChargeBoard({ charges, db, firebaseOps, nicknamesOf, now, numbers
     }
   }
 
-  // As linhas por seção, com os convites de amizade na frente quando a lista é a de pendências.
-  async function show(world, entries, { invites = [] } = {}) {
+  // As linhas por seção. `groups` são os outros assuntos que esperam a pessoa (convites, propostas), que vêm na frente.
+  async function show(world, entries, { groups = [] } = {}) {
     const ordered = SECTIONS.flatMap((section) => entries.filter((entry) => entry.section === section));
     const shown = ordered.slice(0, MAX_LINES);
     const lines = [];
@@ -99,10 +101,10 @@ function createChargeBoard({ charges, db, firebaseOps, nicknamesOf, now, numbers
       lines.push(`${refs.length}. ${line}`);
     };
 
-    if (invites.length) {
-      lines.push('👥 *Amizades*');
-      invites.forEach(({ friend, line }) => add(`${INVITE}${friend}`, line));
-    }
+    groups.forEach(({ heading, items }) => {
+      lines.push(...(lines.length ? [''] : []), heading);
+      items.forEach(({ line, ref }) => add(ref, line));
+    });
 
     SECTIONS.forEach((section) => {
       const items = shown.filter((entry) => entry.section === section);
@@ -149,8 +151,8 @@ function createChargeBoard({ charges, db, firebaseOps, nicknamesOf, now, numbers
       return { entries: [] };
     }
 
-    // Um convite de amizade ou uma divisão inteira: quem mostra é outra parte.
-    const [, other] = code.match(/^(amizade|divisao):/) || [];
+    // Um convite, uma proposta ou uma divisão inteira: quem mostra é outra parte.
+    const [, other] = code.match(OTHER_SUBJECT) || [];
 
     if (other) {
       return { entries: [], other: { id: code.slice(other.length + 1), kind: other } };
@@ -191,6 +193,14 @@ function createChargeBoard({ charges, db, firebaseOps, nicknamesOf, now, numbers
       return { about: '', tags: exact };
     }
 
+    // "A Bia e o Carlos": vale quando cada nome é de alguém conhecido.
+    const names = wanted.split(/ e (?:[oa] )?/);
+    const each = names.length > 1 ? names.map((one) => findPeople(world, one).tags) : [];
+
+    if (each.length && each.every((tags) => tags.length === 1)) {
+      return { about: '', tags: [...new Set(each.flat())] };
+    }
+
     const [, short, about] = wanted.match(/^(.+?) (?:d[oae]s?|n[oa]s?|pel[oa]s?) (.+)$/) || [];
 
     return short ? { about, tags: known.filter(([tag, names]) => names.has(short) || normalizeNickname(world.names.get(tag)) === short).map(([tag]) => tag) } : { about: '', tags: [] };
@@ -223,4 +233,4 @@ function createChargeBoard({ charges, db, firebaseOps, nicknamesOf, now, numbers
   return { balance, byNumber, byRef, closed, entryOf, explaining, findPeople, fitting, isAbout, load, numbered, remember, show };
 }
 
-module.exports = { INVITE, createChargeBoard, refOf, sideOf };
+module.exports = { createChargeBoard, refOf, sideOf };

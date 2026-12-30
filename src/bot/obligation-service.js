@@ -2,15 +2,17 @@
 
 const { getContext } = require('../ai/request-context');
 const { requestIdOf, sum } = require('../social/charge-ledger');
-const { PAY_OPTIONS, amountText, detailsText, informedCents, itemLine, named } = require('../social/charge-texts');
+const { planOf } = require('../social/charge-plan');
+const { PAY_OPTIONS, amountText, detailsText, informedCents, itemLine, named, parcelLines } = require('../social/charge-texts');
 const { isContested, isInformed } = require('../social/charge-view');
+const { numberOf, readPlan, readPlanAnswer } = require('./agreement-commands');
 const { computeCycle, isoFrom, parseIso } = require('./card-cycle');
 const { createChargeAnswers } = require('./charge-answers');
 const { createChargeBoard, sideOf } = require('./charge-board');
 const { MONEY, parseObligationCommand, readPromise } = require('./charge-commands');
 const { chargeTitle, createChargeNumbers } = require('./charge-list');
 const { createChargeLists } = require('./charge-lists');
-const { NOT_FOUND, replyTo } = require('./charge-replies');
+const { NOT_FOUND, planProblem, replyTo } = require('./charge-replies');
 const { ESTADOS, hasInvoice, isOpen, isPayable, saldoCents, storedEstado, valorCobradoCents, wasAccepted } = require('./charge-state');
 const { formatCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
@@ -21,7 +23,7 @@ const { hasOpenQuestion, sessionTag } = require('./user-data');
 // as palavras. As regras (quem pode o quê, o dinheiro, os avisos) ficam em src/social, que o painel web também usa.
 //
 // Nada que envolva dinheiro é adivinhado: com duas contas possíveis, o bot pergunta qual é.
-const QUESTIONS = new Set(['charge_choice', 'charge_confirm', 'charge_date', 'charge_open', 'charge_pick', 'charge_value']);
+const QUESTIONS = new Set(['charge_choice', 'charge_confirm', 'charge_count', 'charge_date', 'charge_open', 'charge_pick', 'charge_value']);
 // As perguntas de antes desta versão, que podem estar abertas durante uma atualização do servidor.
 const OLD_QUESTIONS = new Set(['approve_suggestion', 'cancel_charge', 'confirm_receipt', 'inform_payment']);
 const RECENT_MS = 48 * 60 * 60 * 1000;
@@ -43,6 +45,7 @@ const NOTHING_TO = {
   lembrar: 'Não encontrei cobrança em aberto com essa pessoa. Veja: *cobranças*',
   manter: 'Não há contestação esperando a sua resposta.',
   nao_recebi: 'Não há pagamento informado aguardando sua confirmação.',
+  parcelar: 'Não encontrei essa dívida entre as contas com os seus amigos. Veja: *cobranças*',
   paguei: 'Não encontrei cobrança em aberto para informar pagamento. Veja: *cobranças*',
   propor: 'Não encontrei essa cobrança entre as que você enviou. Veja: *cobranças*',
   recebi: 'Não encontrei cobrança em aberto para confirmar recebimento. Veja: *cobranças*',
@@ -61,9 +64,12 @@ const daysBefore = (iso, days) => new Date(Date.parse(`${iso}T12:00:00Z`) - days
 const numberedLines = (options) => options.map(({ label, nome }, index) => `${index + 1}. ${label || nome}`).join('\n');
 
 function createObligationService({
+  // As propostas e as divisões de todo mês que também entram na lista de pendências (ver charge-lists.js).
+  agreements = null,
   charges, dateUtils, db, firebaseOps, friendService, now = () => new Date(),
   // Mostra um convite de amizade com as opções dele. Quem sabe é a mesa de avisos.
   openNotice = async () => null,
+  plans = null,
   // Este servidor envia lembretes sozinho? Só então o bot diz "eu te lembro".
   reminds = false,
   splits, userData,
@@ -72,7 +78,7 @@ function createObligationService({
   const dateOf = (iso) => dateUtils.todayIso(new Date(iso));
   const numbers = createChargeNumbers({ db, firebaseOps, now, today });
   const board = createChargeBoard({ charges, db, firebaseOps, nicknamesOf: friendService.nicknamesOf, now, numbers, todayIso: today, userData });
-  const lists = createChargeLists({ board, dateOf, friendService, now, splits, userData });
+  const lists = createChargeLists({ agreements, board, dateOf, friendService, now, splits, userData });
   const answers = createChargeAnswers({ today });
   const { fitting } = board;
 
@@ -204,7 +210,7 @@ function createObligationService({
   // `explicit` diz que a pessoa apontou a conta (um aviso, um item aberto, um número); `sure`, que ela já confirmou.
   async function payment(ctx, action, found, data = {}) {
     const { day } = ctx.world;
-    const { all = false, explicit = false, half = false, sure = false, unsure = false } = data;
+    const { all = false, explicit = false, half = false, left = false, sure = false, unsure = false } = data;
     const core = action === 'paguei' ? charges.reportPayment : charges.confirmPayment;
     let { cents = null } = data;
     let entries = found;
@@ -214,6 +220,13 @@ function createObligationService({
       const worth = entries.filter(({ charges: list, view }) => [sum(list, valorCobradoCents), view.remainingCents, view.purchaseCents, ...list.map(valorCobradoCents)].includes(data.of));
 
       entries = worth.length ? worth : entries;
+    }
+
+    if (left) {
+      // "O resto" fala de uma conta que já começou a ser paga.
+      const started = entries.filter(({ view }) => view.paidCents > 0);
+
+      entries = started.length ? started : entries;
     }
 
     if (action === 'recebi') {
@@ -228,6 +241,10 @@ function createObligationService({
     if (entries.length > 1) {
       const isOnePerson = new Set(entries.map(({ view }) => view.other)).size === 1;
       const total = board.balance(entries);
+
+      if (left && cents === null) {
+        return await pick(ctx, action, entries, { lead: 'O resto de qual delas?' });
+      }
 
       if (all && cents === null && isOnePerson) {
         return confirmPayment(action, entries, total, day);
@@ -342,6 +359,48 @@ function createObligationService({
     return ['below_paid', 'invalid', 'same_value', 'too_high'].includes(result.code) ? askValue(entry, action, say(ctx, result)) : say(ctx, result, { why: reason });
   }
 
+  // Acertar uma dívida em parcelas. Quem recebe o pedido de uma conta também pode aceitar já dizendo em quantas vezes.
+  // Nada muda até a outra pessoa concordar.
+  async function inParcels(ctx, entry, { confirmed = false, count = null, first = null }) {
+    const { day, me } = ctx.world;
+    const { view, who } = entry;
+    const accepting = entry.kind === 'cobranca';
+    const alvo = entry.alvo ?? entry.ref;
+    const explain = (result) => planProblem({ day, result, view, who });
+
+    if (!count) {
+      return { message: `Em quantas vezes você quer acertar *${view.title}*? São ${formatCents(view.remainingCents)}, e a primeira fica para daqui a um mês, a não ser que você diga outro dia.`, pendingAction: { alvo, dados: { first }, tipo: 'charge_count' } };
+    }
+
+    const planned = await plans.preview(me, idOf(entry), { accepting, count, first });
+
+    if (planned.code !== 'plan') {
+      return ['invalid_count', 'invalid_date'].includes(planned.code)
+        ? { message: explain(planned), pendingAction: { alvo, dados: planned.code === 'invalid_count' ? { first } : { count }, tipo: 'charge_count' } } : explain(planned);
+    }
+
+    if (!confirmed) {
+      return confirm('parcelar', alvo, { count, first }, [
+        accepting ? `Aceitar *${view.title}*, de ${who}, e propor o acerto em ${planned.parcels.length} vezes:` : `Acertar ${named(view, who)} em ${planned.parcels.length} vezes:`,
+        ...parcelLines(planned.parcels),
+        '',
+        planOf(entry.charges[0]) ? `Esse combinado entra no lugar do que já existe, se ${who} concordar.` : `Só vale quando ${who} concordar.`,
+        'Posso mandar a proposta?',
+      ]);
+    }
+
+    const accepted = accepting ? await charges.accept(me, idOf(entry)) : null;
+
+    if (accepted && !['accepted', 'adjusted', 'recognized'].includes(accepted.code)) {
+      return say(ctx, accepted);
+    }
+
+    const result = await plans.propose(me, idOf(entry), { count, first });
+    const done = result.code === 'proposed' ? `Proposta enviada para ${who} ✅ Eu te conto a resposta. Até lá, a conta continua como está.` : explain(result);
+
+    return [accepted ? `Cobrança aceita ✅ ${named(view, who)}.` : '', result.notified === false ? 'O aviso não saiu agora: vou tentar de novo daqui a pouco.' : done].filter(Boolean).join('\n');
+  }
+
   const ACTIONS = {
     aceitar: async (ctx, entry) => say(ctx, await charges.accept(ctx.world.me, idOf(entry))),
 
@@ -390,6 +449,7 @@ function createObligationService({
     nao_recebi: async (ctx, entry) => say(ctx, await charges.denyPayment(ctx.world.me, idOf(entry))),
     outro_dia: async (ctx, entry) => askDate(entry),
     prometer: async (ctx, entry, { date }) => (date ? say(ctx, await charges.promise(ctx.world.me, idOf(entry), { date })) : askDate(entry)),
+    parcelar: async (ctx, entry, data) => await inParcels(ctx, entry, data),
     propor: async (ctx, entry, data) => await revalue(ctx, 'propor', entry, data),
     recusar: async (ctx, entry, { reason = null }) => say(ctx, await charges.refuse(ctx.world.me, idOf(entry), { reason }), { why: reason }),
 
@@ -520,7 +580,7 @@ function createObligationService({
 
   // ─── O QUE A PESSOA PEDIU ─────────────────────────────────
   async function process(session, text) {
-    const command = parseObligationCommand(text);
+    const command = (plans && readPlan(normalizedCommand(text), today())) || parseObligationCommand(text);
 
     if (!command) {
       return null;
@@ -536,9 +596,10 @@ function createObligationService({
     switch (command.action) {
       case 'history': return await lists.history(ctx, command.name);
       case 'list': return await lists.list(ctx, command);
-      case 'list_with': return await lists.list(ctx, { name: command.name });
+      case 'list_with': return await lists.list(ctx, command);
       case 'mark_paid_auto': return await markPaid(ctx, command);
       case 'pending': return await lists.pending(ctx);
+      case 'plan': return await planned(ctx, command);
       case 'splits': return await lists.shared(ctx);
       case 'accept': return command.all ? await acceptAll(ctx) : await decide(ctx, command);
       case 'confirm_receipt':
@@ -548,6 +609,15 @@ function createObligationService({
       case 'silence': return await silence(ctx, command);
       default: return ACTION_OF[command.action] ? await decide(ctx, command) : null;
     }
+  }
+
+  // "Parcelar a dívida com o Carlos em 3 vezes". A frase precisa falar de uma conta com um amigo: "parcelar a TV em 10x"
+  // é outro assunto.
+  async function planned(ctx, { about, count, first, index, soft }) {
+    const possible = fitting(ctx.world.entries, 'parcelar');
+    const found = index ? await find(ctx, { index }, 'parcelar') : { entries: about ? board.explaining(ctx.world, possible, about).entries : possible };
+
+    return found.reply || (found.entries?.length ? await perform(ctx, 'parcelar', found.entries, { count, first }) : soft ? null : NOTHING_TO.parcelar);
   }
 
   // "Minha parte era 50", sem nenhuma conta em que a pessoa deva alguma coisa.
@@ -571,8 +641,8 @@ function createObligationService({
     const found = await find(ctx, command, action);
 
     if (found.other) {
-      return found.other.kind === 'divisao' && action === 'detalhes' ? await lists.split(ctx, found.other.id)
-        : found.other.kind === 'amizade' ? await openNotice(session, 'amizade', found.other.id) || GONE : NOT_FOUND;
+      return found.other.kind !== 'divisao' ? await openNotice(session, found.other.kind, found.other.id) || GONE
+        : action === 'detalhes' ? await lists.split(ctx, found.other.id) : NOT_FOUND;
     }
 
     if (found.reply) {
@@ -643,11 +713,11 @@ function createObligationService({
 
   // "Paguei o cinema pra Bia", "fiz o pix do almoço": a conta é a que explica a frase inteira. Sem nenhuma, pode ser
   // um gasto ("paguei o mercado"), e a frase segue. Quando podia ser as duas coisas, o bot confirma antes.
-  async function settled(ctx, { about, all = false, amount, loose = false, onlyNamed = false, sure }, action) {
+  async function settled(ctx, { about, all = false, amount, left = false, loose = false, onlyNamed = false, sure }, action) {
     const { world } = ctx;
     const cents = amount ? toCents(amount) : null;
     const { bare, entries, named } = board.explaining(world, fitting(world.entries, action), about);
-    const isSure = sure || named;
+    const isSure = sure || named || (left && entries.length === 1 && entries[0].view.paidCents > 0);
 
     // "Paguei a conta", sem dizer qual: só "minha parte" e "tudo" falam das contas com os amigos.
     if ((bare && !all && !IS_SHARE.test(about) && !/\bmetade\b/.test(about)) || (onlyNamed && !named)) {
@@ -666,7 +736,7 @@ function createObligationService({
       return null;
     }
 
-    return await payment(ctx, action, entries, { all, cents, half: /\bmetade\b/.test(about), name: named, unsure: !isSure });
+    return await payment(ctx, action, entries, { all, cents, half: /\bmetade\b/.test(about), left, name: named, unsure: !isSure });
   }
 
   const amounts = ({ amount, half, of }) => ({ cents: amount ? toCents(amount) : null, half: Boolean(half), of: of ? toCents(of) : null });
@@ -751,7 +821,8 @@ function createObligationService({
       return found.reply || await ACTIONS.silenciar(ctx, found.entries[0], command);
     }
 
-    return fitting(ctx.world.entries, 'silenciar').length ? say(ctx, { code: (await charges.mute(ctx.world.me, null, command.value)).code }) : NOTHING_TO.silenciar;
+    // Sem o número, vale para todas, e também para as que ainda vão chegar.
+    return say(ctx, { code: (await charges.mute(ctx.world.me, null, command.value)).code });
   }
 
   // ─── A RESPOSTA A UM AVISO OU A UMA CONTA ABERTA ──────────
@@ -842,6 +913,7 @@ function createObligationService({
     switch (pending?.tipo) {
       case 'charge_choice': return Boolean(readChoice(pending, command));
       case 'charge_confirm': return said.yes || said.no || isEcho(pending, command);
+      case 'charge_count': return Boolean(readCount(command));
       case 'charge_date': return Boolean(readDate(command));
       case 'charge_open': return Boolean(answers.read(pending.assunto, said.text, said));
       case 'charge_pick': return Boolean(pickedNumber(command));
@@ -887,6 +959,13 @@ function createObligationService({
       return await answerValue(pending, command, said, act);
     }
 
+    if (pending.tipo === 'charge_count') {
+      const plan = readCount(command) || (pending.dados?.count && readDate(command) ? { first: readDate(command) } : null);
+
+      return plan ? await act((ctx) => again(ctx, { acao: 'parcelar' }, pending.alvo, { ...pending.dados, ...Object.fromEntries(Object.entries(plan).filter(([, value]) => value)) }))
+        : no ? NOTHING_CHANGED : null;
+    }
+
     if (pending.tipo === 'charge_date') {
       const date = readDate(command);
 
@@ -911,6 +990,14 @@ function createObligationService({
 
   // "Confirmar recebimento?" — "recebi". Repetir o verbo da pergunta também é um sim.
   const isEcho = ({ acao }, command) => ({ paguei: /^(?:sim )?(?:ja )?paguei(?: sim)?$/, recebi: /^(?:sim )?(?:ja )?recebi(?: sim)?$/ })[acao]?.test(command.replace(/,/g, '')) || false;
+
+  // "3", "em 3 vezes", "umas quatro", "3 a partir do dia 10".
+  function readCount(command) {
+    const [, alone] = command.match(/^(?:(?:em|umas?|uns|de|pode ser|acho que|quero|tipo) )*([a-z]+|\d{1,2})(?: vezes| parcelas)?$/) || [];
+    const count = alone ? numberOf(alone) || null : null;
+
+    return count ? { count } : readPlanAnswer(command.replace(/^(\d{1,2}) (?=a partir|comecando)/, 'em $1 vezes '), today());
+  }
 
   // "Sexta", "lá pro dia 10", "acho que amanhã".
   function readDate(command) {
@@ -943,7 +1030,7 @@ function createObligationService({
     }
 
     const ids = new Set([].concat(alvo));
-    const mine = sideOf(acao) === 'devedor' ? all.received : all.sent;
+    const mine = { credor: all.sent, devedor: all.received }[sideOf(acao)] || [...all.received, ...all.sent];
     const chosen = mine.filter((charge) => ids.has(charge.id) || ids.has(requestIdOf(charge)) || ids.has(charge.pagamentoInformado?.id));
 
     if (!chosen.length) {
@@ -1032,7 +1119,7 @@ function createObligationService({
     const { closed, entries, other } = await board.byNumber(ctx.world, number);
 
     if (other) {
-      return other.kind === 'divisao' ? await lists.split(ctx, other.id) : await openNotice(ctx.session, 'amizade', other.id) || 'Esse convite já foi respondido. 🙂';
+      return other.kind === 'divisao' ? await lists.split(ctx, other.id) : await openNotice(ctx.session, other.kind, other.id) || 'Isso já foi resolvido. 🙂';
     }
 
     if (closed) {
@@ -1152,7 +1239,7 @@ function createObligationService({
   async function relationship(tag, friendTag) {
     const world = await board.load({ tag });
 
-    return { lines: lists.profile(world, friendTag) };
+    return { lines: await lists.profile(world, friendTag) };
   }
 
   // O número do fluxo antigo só vale aqui para uma cobrança que já nasceu com as regras novas.
@@ -1165,6 +1252,7 @@ function createObligationService({
   return {
     actOn,
     answer,
+    board,
     closeCardCycle,
     forgetNumbers: numbers.forget,
     isAnswerTo,
@@ -1174,12 +1262,12 @@ function createObligationService({
     process,
     processClosingsFor: async (tag, { notifyParties = true } = {}) => await charges.closeInvoices(tag, { tellPeople: notifyParties }),
     processDueRemindersFor: charges.dueReminders,
+    questions: new Set([...QUESTIONS, ...OLD_QUESTIONS]),
     relationship,
   };
 }
 
 module.exports = {
-  CHARGE_QUESTIONS: new Set([...QUESTIONS, ...OLD_QUESTIONS]),
   createObligationService,
   parseObligationCommand,
 };

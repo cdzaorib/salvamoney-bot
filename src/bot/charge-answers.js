@@ -1,5 +1,6 @@
 'use strict';
 
+const { readPlanAnswer } = require('./agreement-commands');
 const { MONEY, parseObligationCommand, readPromise, subjectWords } = require('./charge-commands');
 const { normalizedCommand, parsePositiveMoney } = require('./finance-utils');
 const { takeNext } = require('./relative-date');
@@ -254,6 +255,8 @@ function createChargeAnswers({ today }) {
       return PATTERNS.cancel.test(command) ? loose('cancelar') : null;
     },
   };
+  // De quais assuntos dá para sair parcelando: um pedido que chegou, uma dívida ou uma conta a receber.
+  const CAN_SPLIT_UP = new Set(['acerto', 'cobranca', 'receber']);
   // Em que ação um valor solto se encaixa, para cada assunto.
   const VALUE_FOR = { acerto: 'contestar', cobranca: 'contestar', contestacao: 'propor', receber: 'propor', recusa: 'propor' };
 
@@ -269,6 +272,13 @@ function createChargeAnswers({ today }) {
 
     if (PATTERNS.details.test(command)) {
       return loose('detalhes');
+    }
+
+    // "Aceito, mas em 3 vezes", "posso parcelar?"
+    const plan = CAN_SPLIT_UP.has(kind) ? readPlanAnswer(command, today()) : null;
+
+    if (plan) {
+      return plan.accepts ? said('parcelar', plan) : loose('parcelar', plan);
     }
 
     const reading = READERS[kind]?.(text, command, answer);

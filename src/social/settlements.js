@@ -59,6 +59,8 @@ function createSettlements({ charges, db, firebaseOps, inbox, isBlocked = async 
   }
 
   const waitingOn = async (tag) => (await list(tag)).filter((record) => record.para === tag && isWaiting(record));
+  // As que esta pessoa propôs e ainda esperam a outra.
+  const sentBy = async (tag) => (await list(tag)).filter((record) => record.de === tag && isWaiting(record));
 
   // As cobranças dos dois lados, lidas de novo com as duas pessoas travadas.
   async function withBoth(me, other, ids, decide) {
@@ -256,7 +258,14 @@ function createSettlements({ charges, db, firebaseOps, inbox, isBlocked = async 
       : [`*${who}* preferiu não simplificar as contas agora. Nada mudou: cada conta continua como estava.`]).join('\n'));
   });
 
-  return { accept, decline, describe, find, list, preview, propose, waitingOn, withdraw: async (me, id) => await close(me, id, 'cancelado') };
+  // Quem apaga a conta não deixa uma proposta sem dono do outro lado. O que já foi compensado continua no histórico das contas.
+  async function deletionPaths(tag) {
+    const open = (await list(tag)).filter(({ estado }) => estado === 'proposto');
+
+    return Object.fromEntries(open.map(({ de, id, para }) => [pathOf(de === tag ? para : de, id), null]));
+  }
+
+  return { accept, decline, deletionPaths, describe, find, list, preview, propose, sentBy, waitingOn, withdraw: async (me, id) => await close(me, id, 'cancelado') };
 }
 
 module.exports = { SUBJECT, createSettlements };

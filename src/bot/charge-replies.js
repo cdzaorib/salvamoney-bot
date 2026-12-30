@@ -79,6 +79,20 @@ const invoiceLine = (view, day) => (hasInvoice(view.next) && String(view.next.fe
   ? `Você paga quando a fatura fechar, por volta de ${shortDate(view.next.fechamentoPrevisto)}.` : '');
 const reminderLine = ({ reminds }) => (reminds ? 'Eu te lembro nesse dia.' : '');
 
+// Por que uma dívida não pode ser acertada em parcelas agora. Null quando pode.
+function planProblem({ day, result, view, who }) {
+  switch (result.code) {
+    case 'alone': return `${who} não tem mais conta aqui, então não há com quem combinar as parcelas.`;
+    case 'closed': return `Essa conta já foi encerrada: ${which(view, who)}.`;
+    case 'in_installments': return `*${view.title}* já é uma compra em parcelas, cada uma com a sua data.`;
+    case 'invalid_count': return `Dá para combinar de 2 a ${result.max} parcelas, de pelo menos um centavo cada. Em quantas vezes?`;
+    case 'invalid_date': return 'A primeira parcela precisa ficar entre hoje e daqui a um ano. A partir de que dia?';
+    case 'invoice_open': return `A fatura dessa compra ainda não fechou${result.closesOn && result.closesOn > day ? ` (fecha por volta de ${shortDate(result.closesOn)})` : ''}. Depois disso, dá para combinar as parcelas.`;
+    case 'value_open': return `O valor de ${which(view, who)} ainda está em discussão. Resolvendo isso, dá para parcelar.`;
+    default: return whyNot({ result, view, who });
+  }
+}
+
 const REPLIES = {
   absorbed: ({ view, who }) => (view.splitId
     ? `Certo, essa parte de *${view.title}* fica com você: ${amountText(view.values)}.`
@@ -202,4 +216,4 @@ function replyTo(context) {
   return REPLIES[result.code]?.(context) ?? (view && valueProblem(context)) ?? whyNot(context);
 }
 
-module.exports = { NOT_FOUND, replyTo };
+module.exports = { NOT_FOUND, planProblem, replyTo };
