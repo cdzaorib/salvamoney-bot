@@ -125,9 +125,8 @@ Não feito:
   recursos funcionam pela conversa. A lista completa está em [`aplicativo.md`](aplicativo.md).
 - **Áudio, foto, documento, histórico completo e resposta aos poucos na conversa.**
 - **Notificações no celular.**
-- **Conversa em tempo real entre os canais.** O aplicativo mostra a conversa recente ao abrir e ao
-  voltar para ele, em cópia resumida (uma linha por mensagem). Com ele aberto na frente, o que for
-  dito no WhatsApp não aparece sozinho, e a tela não diz em qual canal cada mensagem foi dita.
+- **Conversa em tempo real na tela.** O servidor já avisa na hora o que mudou e identifica cada mensagem
+  (`GET /sync`, `GET /chat/messages?after=`). Falta a tela usar: hoje ela só busca a conversa ao abrir e ao voltar.
 
 ## Fase 7: leitura por outros programas
 
@@ -169,7 +168,8 @@ serviço de verdade.
 |---|---|---|
 | Gasto anotado no WhatsApp aparece no aplicativo | Automático | `api-v1.test.js`; ensaio no navegador |
 | Categoria corrigida no aplicativo vale no WhatsApp | Automático | `api-v1.test.js`, `panel.test.js`; ensaio no navegador |
-| Continuar uma conversa entre os canais | Automático, **com limites** | O assistente relê no WhatsApp o que foi dito no aplicativo, e o aplicativo mostra o que foi dito no WhatsApp (`chat-history.test.js`, `api-v1.test.js`; testes da tela em `mobile/__tests__/`; ensaio no navegador com 21 verificações, usando um modelo de IA de mentira). Limites: só a conversa recente guardada (24 mensagens, 30 dias, uma linha por mensagem), só para quem aceitou a IA e tem a memória ligada, e sem atualização em tempo real |
+| Continuar uma conversa entre os canais | Automático, **com limites** | O assistente relê no WhatsApp o que foi dito no aplicativo, e o aplicativo mostra o que foi dito no WhatsApp (`chat-history.test.js`, `api-v1.test.js`; testes da tela em `mobile/__tests__/`; ensaio no navegador com 21 verificações, usando um modelo de IA de mentira). Limites: só a conversa recente guardada (24 mensagens, 30 dias), só para quem aceitou a IA e tem a memória ligada |
+| O que acontece em um canal chega na hora à tela aberta no outro | Automático, **no servidor** | `live-sync.test.js`, `changes.test.js`: gasto, amizade, cobrança recusada, meta, conversa, dois aparelhos, reinício do servidor. Falta a tela do aplicativo usar |
 | A mesma mensagem duas vezes não duplica | Automático | `idempotency.test.js`, `everyday-conversation.test.js`, `api-v1.test.js`, `agent-conversation.test.js` |
 | Webhook bancário repetido não duplica | Automático, **para um provedor que ainda não lê dados** | `bank-webhook.test.js` (Banco MCP, parcial). Na Pluggy não há webhook: conferir de novo não duplica (`bank-sync.test.js`) |
 | Ninguém acessa a conexão bancária de outra pessoa | Automático | `bank-link.test.js`, `bank-providers.test.js` |

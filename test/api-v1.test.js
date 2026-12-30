@@ -173,7 +173,7 @@ test('api: com o assistente desligado no servidor, não há conversa guardada pa
     const history = await call('/chat/messages', { token });
 
     assert.equal(history.status, 200);
-    assert.deepEqual(history.json, { messages: [], stored: false });
+    assert.deepEqual(history.json, { cursor: null, gap: false, hasMore: false, messages: [], previousCursor: null, reset: false, stored: false });
   });
 });
 
@@ -251,7 +251,8 @@ test('api: o banco cai no meio de uma mensagem do aplicativo; a nova tentativa n
 
     const repeated = await call('/chat/messages', { body, token });
 
-    assert.deepEqual(repeated.json, { duplicate: true, reply: done.json.reply });
+    // `messages` vazio: com o assistente desligado, a conversa não fica guardada.
+    assert.deepEqual(repeated.json, { duplicate: true, messages: [], reply: done.json.reply });
     assert.equal(count(), 1);
   }, { faults });
 });

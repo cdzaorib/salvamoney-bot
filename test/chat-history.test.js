@@ -12,6 +12,8 @@ const { followsGuide } = require('./helpers/contract');
 
 const { ana, carlos } = USERS;
 
+const EMPTY = { cursor: null, gap: false, hasMore: false, messages: [], previousCursor: null, reset: false, stored: true };
+
 // O servidor de verdade em uma porta livre, com o bot inteiro e o assistente ligado (o modelo é um
 // roteiro). É com o assistente ligado que a conversa recente fica guardada.
 async function withApi(work, { script = [], tags = [ana.tag] } = {}) {
@@ -80,8 +82,8 @@ test('conversa recente: o que foi dito no WhatsApp aparece no aplicativo, e o qu
       ['bot', 'Pelo que anotei até agora, o mês está de'],
     ]);
     assert.ok(first.json.messages.every(({ at }) => at === '2026-09-25T15:00:00.000Z'));
-    // Só o que a tela precisa: quem falou, quando e o texto.
-    assert.deepEqual(Object.keys(first.json.messages[0]).sort(), ['at', 'from', 'text']);
+    // Só o que a tela precisa: quem falou, quando, por onde, o texto e o que serve para juntar com o que já está nela.
+    assert.deepEqual(Object.keys(first.json.messages[0]).sort(), ['at', 'channel', 'clientMessageId', 'from', 'id', 'replyTo', 'seq', 'text', 'truncated']);
     // O código de entrada do aplicativo e a confirmação dele não ficam na conversa guardada.
     assert.ok(!JSON.stringify(first.json).includes(code));
     assert.ok(!JSON.stringify(first.json).includes(ana.tag), 'o código interno da conta não sai');
@@ -157,23 +159,23 @@ test('conversa recente: desligar a memória, apagá-la ou desativar a IA esvazia
     assert.equal((await history(token)).messages.length, 2);
 
     await whatsapp(ana, 'apagar memória');
-    assert.deepEqual(await history(token), { messages: [], stored: true });
+    assert.deepEqual(await history(token), EMPTY);
 
     await whatsapp(ana, 'padaria 12');
     assert.equal((await history(token)).messages.length, 2);
 
     // Com a memória desligada, nada é guardado: o aplicativo é avisado para poder dizer isso.
     await whatsapp(ana, 'desligar memória');
-    assert.deepEqual(await history(token), { messages: [], stored: false });
+    assert.deepEqual(await history(token), { ...EMPTY, stored: false });
     await whatsapp(ana, 'uber 25');
-    assert.deepEqual(await history(token), { messages: [], stored: false });
+    assert.deepEqual(await history(token), { ...EMPTY, stored: false });
 
     await whatsapp(ana, 'ligar memória');
     await whatsapp(ana, 'farmácia 18');
     assert.equal((await history(token)).messages.length, 2);
 
     await whatsapp(ana, 'desativar IA');
-    assert.deepEqual(await history(token), { messages: [], stored: false });
+    assert.deepEqual(await history(token), { ...EMPTY, stored: false });
   });
 });
 
@@ -183,7 +185,7 @@ test('conversa recente: quem não aceitou a IA não tem conversa guardada, e men
     const { token: carlosToken } = await login(carlos);
 
     await whatsapp(carlos, 'cinema 60');
-    assert.deepEqual(await history(carlosToken), { messages: [], stored: false });
+    assert.deepEqual(await history(carlosToken), { ...EMPTY, stored: false });
 
     const { token } = await login(ana);
 
@@ -192,6 +194,6 @@ test('conversa recente: quem não aceitou a IA não tem conversa guardada, e men
 
     // Trinta e um dias depois, a mensagem passou do prazo de guarda e não é mais devolvida.
     clock.now = new Date(clock.now.getTime() + 31 * 24 * 60 * 60 * 1000);
-    assert.deepEqual(await history((await login(ana)).token), { messages: [], stored: true });
+    assert.deepEqual(await history((await login(ana)).token), EMPTY);
   });
 });

@@ -62,6 +62,8 @@ const welcome = require('./bot/welcome');
 const { couldBeAnAnswer, isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, pedidosJuntos, soundsLikeTalk } = require('./expense-parser');
 const { createAccessKeys } = require('./platform/access-keys');
 const { createAuditLog } = require('./platform/audit-log');
+const { createChangeFeed } = require('./platform/changes');
+const { createChatView } = require('./platform/chat-view');
 const { createEntitlements } = require('./platform/entitlements');
 const { createMetrics } = require('./platform/metrics');
 const { DEFAULT_PLANS, resolvePlans } = require('./platform/plans');
@@ -130,6 +132,8 @@ const PERSONAL_LIMIT = new Set(['limite_diario_usuario', 'limite_mensal_usuario'
 const DAILY_LIMIT_NOTICE = 'Por hoje a conversa livre chegou ao limite de uso. Ela volta amanhã.\nOs comandos continuam funcionando normalmente, como *gastei 30 no mercado* e *quanto posso gastar?* Para ver todos: *ajuda*';
 const MONTHLY_LIMIT_NOTICE = 'A conversa livre chegou ao limite de uso deste mês. Ela volta no mês que vem.\nOs comandos continuam funcionando normalmente, como *gastei 30 no mercado* e *quanto posso gastar?* Para ver todos: *ajuda*';
 const NOTHING_TO_CANCEL = 'Não há nenhuma pergunta em aberto para cancelar.\nPara voltar atrás no que você acabou de anotar, envie *desfazer*.';
+// Como um arquivo aparece na conversa guardada.
+const SENT_MEDIA = { contact: '[contato]', image: '[foto]', 'invoice-csv': '[arquivo]', 'statement-ofx': '[arquivo]' };
 const AI_DISABLED_MEDIA_MESSAGE = 'Você desativou a IA, e áudio/imagem precisam dela. Envie em texto (ex.: mercado 45,90) ou reative com: ativar IA';
 
 function defaultFirebaseOps() {
@@ -331,7 +335,9 @@ function createBotService({
   const panelLine = panelIsOn ? '🌐 Para ver tudo no navegador, envie *painel*' : '';
   const helpReply = createHelp({ features, seeMore: ({ hasAccount }) => siteLines || (hasAccount ? panelLine : '') });
   const { getSession, saveSession } = sessionStore;
-  const { ref, get, push, set, update, remove, transaction } = firebaseOps || defaultFirebaseOps();
+  // As operações do banco, que também anotam o que mudou em cada conta: é o que mantém em dia um painel aberto.
+  const changes = createChangeFeed({ db, firebaseOps: firebaseOps || defaultFirebaseOps(), monthIndexMode: config.monthIndexMode, now });
+  const { ref, get, push, set, update, remove, transaction } = changes.ops;
   const circuitBreaker = providedCircuitBreaker || createCircuitBreaker({
     cooldownMs: config.ai?.circuitCooldownMs,
     failureThreshold: config.ai?.circuitFailureThreshold,
@@ -1325,7 +1331,6 @@ function createBotService({
     }
 
     const sessao = sessionWithPhone(await getSession(phone), phone);
-    const tag = normalizeAccessTag(sessao?.tag || sessao?.user);
     const asked = sessao?.pendingAction || sessao?.pendingDelete || sessao?.signupStep;
     const opened = asked && JSON.stringify(sessao.pendingAction || null) !== JSON.stringify(antes || null);
     let said = null;
@@ -1339,11 +1344,23 @@ function createBotService({
       }
     }
 
-    // A conversa guardada acompanha também o que o motor de regras respondeu, para a IA entender um
-    // "e no mês passado?" depois.
-    await agent.remember(tag, typed, said || reply);
-
     return said || reply;
+  }
+
+  // O que fica guardado da conversa: a mensagem e a resposta como a pessoa as viu, venha a resposta do motor de regras ou
+  // da IA. É o que a IA relê para entender um "e no mês passado?" depois, e o que aparece no painel.
+  async function guardarConversa(phone, texto, mediaInfo, resposta) {
+    const dito = [SENT_MEDIA[mediaInfo?.type], String(texto || '').trim()].filter(Boolean).join(' ');
+
+    // Um áudio já foi guardado por dentro, com o texto dele. Códigos e respostas sobre a própria memória ficam de fora.
+    if (mediaInfo?.type === 'audio' || typeof resposta !== 'string' || !resposta || !dito || getContext()?.literal) {
+      return;
+    }
+
+    // A sessão de agora: esta mesma mensagem pode ter saído da conta ou apagado tudo.
+    const sessao = await getSession(phone);
+
+    await assistantService.agent.remember(normalizeAccessTag(sessao?.tag || sessao?.user), dito, resposta);
   }
 
   async function processarMensagem(phone, texto, mediaInfo = null, options = {}) {
@@ -1395,6 +1412,10 @@ function createBotService({
       const completa = acolhida && typeof interna === 'string' && interna && interna !== unknown() ? `${acolhida}\n\n${interna}` : interna;
       // O jeito de falar pode ter mudado nesta mesma mensagem: "pode usar emoji" já responde com emoji.
       const resposta = voice.finish(completa, tagAtual ? await voice.stateOf(tagAtual) : context.voice);
+
+      if (comAgente) {
+        await guardarConversa(phone, texto, mediaInfo, resposta);
+      }
 
       if (avisou && !anotados) {
         await remember(sessaoAtual, [], { isNew: true });
@@ -2019,25 +2040,12 @@ function createBotService({
       aiMetrics,
       audit,
       cardsOf: assistantService.cardsOf,
+      // O que mudou em cada conta, para o painel aberto recarregar só o que precisa.
+      changes: { read: changes.read, wait: changes.wait },
       // A conversa recente da pessoa, do jeito que o assistente a guarda para reler: as últimas
       // mensagens, de qualquer canal, com prazo e com documentos, e-mails e números longos
-      // mascarados. `stored: false` quer dizer que nada é guardado: a IA está desligada no servidor,
-      // a pessoa não aceitou a IA ou desligou a memória.
-      conversation: async (tag) => {
-        const { consentService, memory } = assistantService;
-
-        if (!memory || !tag || (await consentService.aiState(tag)) !== 'aceito') {
-          return { messages: [], stored: false };
-        }
-
-        // Com a memória desligada pela pessoa, `load` já devolve a conversa vazia.
-        const { active, messages } = await memory.load(tag);
-
-        return {
-          messages: messages.map(({ at, role, text }) => ({ at, from: role === 'assistant' ? 'bot' : 'me', text })),
-          stored: active,
-        };
-      },
+      // mascarados.
+      chat: createChatView({ consentService: assistantService.consentService, memory: assistantService.memory, publicIds }),
       // O mês atual no fuso do bot (AAAA-MM): é o que vale quando ninguém pede um mês.
       currentMonth: () => todayIso().slice(0, 7),
       dateUtils,

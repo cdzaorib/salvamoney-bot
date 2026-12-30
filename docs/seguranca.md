@@ -157,9 +157,12 @@ Detalhes em [`arquitetura-conversa.md`](arquitetura-conversa.md).
 | Desconectar o banco | `desconectar banco` |
 
 A leitura da conversa recente pelo aplicativo (`GET /api/v1/chat/messages`) exige a sessão do
-aparelho e não aceita parâmetro para escolher a conta. Ela devolve só quem falou, quando e o texto,
+aparelho e não aceita parâmetro para escolher a conta. Ela devolve só quem falou, quando, por onde e o texto,
 do jeito que está guardado: com documentos, e-mails e números longos já escondidos. Quem não aceitou
 a IA, ou desligou a memória, recebe a lista vazia. O aplicativo não grava essa conversa no aparelho.
+
+O aviso do que mudou (`GET /api/v1/sync`) também é só da conta da sessão. Ele diz o nome da parte que mudou
+("gastos de setembro"), nunca um valor, um texto ou de quem veio, e nada disso é gravado.
 
 Retenção: a conversa recente guardada para a IA é apagada depois de 30 dias. Lembranças têm origem,
 data e confiança, e só viram "fato" quando a pessoa disse. Os gastos ficam até a pessoa apagar.

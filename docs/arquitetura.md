@@ -142,13 +142,18 @@ pelo WhatsApp, e o contrário também, porque os dois leem os mesmos dados.
 fica guardada uma vez só, na memória da conta, qualquer que seja o canal. É por isso que o assistente
 lembra no WhatsApp do que foi dito no aplicativo. Para a pessoa **ver** essa conversa no aplicativo,
 `GET /api/v1/chat/messages` devolve a lista guardada (as últimas mensagens, já sem documentos,
-e-mails e números longos). O aplicativo a mostra ao abrir e a busca de novo quando a pessoa volta
-para ele; as regras de quando a tela é trocada estão em [`aplicativo.md`](aplicativo.md). Não há
-envio de mensagens de um canal para o outro, nem atualização em tempo real.
+e-mails e números longos). Cada mensagem tem um identificador e uma ordem que não mudam, e a tela
+pede só o que chegou depois do que já tem. Não há envio de mensagens de um canal para o outro.
+
+**O que mudou, na hora.** Toda gravação do bot passa por `src/platform/changes.js`, que anota **qual parte**
+da conta mudou (gastos, cobranças, metas…), venha ela do WhatsApp, do painel, de um amigo ou de uma tarefa
+agendada. Um painel aberto pergunta em `GET /api/v1/sync` e o servidor responde assim que houver novidade.
+Nenhum serviço precisa lembrar de avisar: o mapa de lugar do banco para parte da tela fica nesse arquivo, e
+um teste falha se um lugar novo não estiver nele.
 
 **Uma cobrança entre canais.** A pessoa aceita no painel; o WhatsApp já a trata como aceita na mensagem
 seguinte, e o amigo é avisado pelo WhatsApp. O contrário também vale: o que é resolvido na conversa some das
-pendências do painel. Não há cópia por canal para sincronizar.
+pendências do painel. Não há cópia por canal para sincronizar: `GET /api/v1/sync` só diz à tela quando reler.
 
 ### Quando algo cai no meio
 
@@ -213,6 +218,10 @@ registro de conclusão sejam gravados na mesma operação, o que ainda não foi 
 | Formato do banco decidido por um registro no banco | Variável de ambiente | Uma variável errada faria o bot gravar no formato antigo com o novo em uso, sem ninguém perceber |
 | Isolamento por conta no código, coluna de dono pronta | Regras de isolamento por linha no PostgreSQL agora | O servidor é um processo só, com recursos legítimos entre contas (dividir conta, metas em grupo). Sem um papel de banco por pessoa, a regra não protegeria nada |
 | Evolution continua padrão; API oficial opcional | Trocar já para a API oficial | Custo, número e aprovação de modelos dependem do dono. Trocar sem isso tiraria o bot do ar |
+| O painel espera a próxima mudança em um pedido parado (`GET /sync?wait=25`) | SSE (`EventSource`) | No navegador ele não manda o cabeçalho `Authorization`: a chave da sessão teria de ir no endereço, que fica em registros. O React Native não o tem pronto, e uma conexão eterna é cortada pelos proxies. O pedido parado chega no mesmo segundo, com as mesmas regras das outras rotas |
+| | WebSocket | Os mesmos problemas, mais um protocolo para manter, para uma informação que só vai em uma direção |
+| | Perguntar a cada poucos segundos | Centenas de pedidos por hora e por janela para, quase sempre, ouvir "nada mudou" |
+| O que mudou fica só na memória do servidor | Uma tabela de eventos | Cada gasto custaria mais uma gravação para uma informação que vale segundos. Depois de um reinício o painel recarrega uma vez. Com mais de um servidor, entra o `LISTEN/NOTIFY` do PostgreSQL |
 | Limite de uso em memória | Redis | Só é preciso com mais de um servidor. Fica registrado como limite conhecido |
 
 ### Fase 7: leitura por outros programas
@@ -273,8 +282,9 @@ registro só. `test/idempotency.test.js` cobre a peça que garante isso.
 ## Limites conhecidos
 
 - **Uma instância só.** O limite de uso (inclusive o das chaves de acesso), a lista de mensagens
-  repetidas e a memória de respostas da API vivem na memória do processo. Com dois servidores, cada um teria a sua. Antes de escalar para
-  mais de um, isso precisa ir para o banco.
+  repetidas, a memória de respostas da API e o aviso do que mudou (`GET /sync`) vivem na memória do processo. Com dois
+  servidores, cada um teria a sua, e um painel ligado a um não ficaria sabendo na hora do que o outro gravou. Antes de
+  escalar para mais de um, isso precisa ir para o banco.
 - **Entrar no aplicativo exige WhatsApp.** Criar conta só pelo aplicativo depende de outro meio de
   provar a identidade (e-mail ou SMS), que precisa de um provedor contratado.
 - **A rota antiga `/api/dashboard` usa uma chave única** (`DASHBOARD_TOKEN`), igual para todo mundo

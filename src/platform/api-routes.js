@@ -6,7 +6,7 @@ const { bearerToken } = require('../security');
 const { STALE_PROCESSING_MS } = require('../services/idempotency-store');
 const { DEFAULTS: KEY_DEFAULTS, SCOPES } = require('./access-keys');
 const { registerSharedRoutes } = require('./api');
-const { ApiError } = require('./api/kit');
+const { ApiError, PAGE, is, readQuery } = require('./api/kit');
 const { expensesCsv } = require('./csv-export');
 const { MONTH, createExpenseReader } = require('./expense-view');
 const { createRateLimiter } = require('./rate-limit');
@@ -22,6 +22,10 @@ const CLIENT_ID = /^[\w-]{8,64}$/;
 const REPLY_TTL_MS = 10 * 60 * 1000;
 const MAX_REPLIES = 1000;
 const MINUTE = 60 * 1000;
+// Quanto um pedido de /sync espera por uma mudança: menos do que os 30 segundos em que muitos proxies cortam a conexão.
+const MAX_WAIT_SECONDS = 25;
+// De quanto em quanto tempo perguntar quando o servidor não segura o pedido.
+const POLL_SECONDS = 15;
 // Quanto esperar antes de repetir uma mensagem cuja tentativa anterior não terminou: o tempo em
 // que o registro de "em andamento" vence.
 const UNFINISHED_RETRY_SECONDS = Math.ceil(STALE_PROCESSING_MS / 1000);
@@ -35,6 +39,7 @@ const LIMITS = {
   keys: { max: 10, windowMs: 10 * MINUTE },
   pairing: { max: 10, windowMs: 10 * MINUTE },
   session: { max: 240, windowMs: MINUTE },
+  sync: { max: 120, windowMs: MINUTE },
 };
 const MESSAGES = {
   bad_request: 'Pedido inválido.',
@@ -50,7 +55,7 @@ const MESSAGES = {
 };
 
 function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', limits = {}, logger = console, now = () => new Date(), unfinishedReply = '' }) {
-  const { accessKeys, audit, currentMonth, devicePairing, deviceSessions, entitlements, identity, listExpenses, metrics, nameOf, publicIds } = botService.platform;
+  const { accessKeys, audit, changes, chat, currentMonth, devicePairing, deviceSessions, entitlements, identity, listExpenses, metrics, nameOf, publicIds } = botService.platform;
   const expenses = createExpenseReader({ currentMonth, listExpenses, now, publicIds });
   const router = express.Router();
   const allowedOrigins = new Set(config.http?.allowedOrigins || []);
@@ -295,15 +300,32 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
     )));
   }
 
+  // ─── O QUE MUDOU ──────────────────────────────────────────
+  // O painel aberto pergunta o que mudou na conta, por qualquer canal, e recarrega só isso. Com `wait`, o pedido fica
+  // esperando: a mudança chega na tela em menos de um segundo, sem perguntar a cada segundo.
+  router.get('/sync', authed(async (req, res, { tag }) => {
+    const { cursor, wait } = readQuery(req, { cursor: is.text({ max: 60 }), wait: is.integer({ fallback: 0, max: MAX_WAIT_SECONDS }) });
+    const gone = new AbortController();
+
+    // A aba fechou ou a rede caiu: ninguém mais espera por esta resposta.
+    res.on('close', () => gone.abort());
+
+    const { cursor: next, events, held, reset } = await changes.wait(tag, cursor, { ms: wait * 1000, signal: gone.signal });
+
+    return gone.signal.aborted ? null : res.json({ cursor: next, events, pollAfterSeconds: wait && (held || reset || events.length) ? 0 : POLL_SECONDS, reset });
+  }, { limit: 'sync' }));
+
   // ─── CONVERSA ─────────────────────────────────────────────
   // A mesma conversa do WhatsApp: mesmo motor, mesma IA, mesma pergunta em aberto. A resposta volta
   // só para o aplicativo; nada do que é dito aqui é reenviado ao WhatsApp da pessoa.
   //
   // A conversa recente, de qualquer canal: as mesmas mensagens que o assistente guarda para reler.
   // É assim que o que foi dito no WhatsApp aparece no aplicativo. Só a da própria conta.
-  router.get('/chat/messages', authed(async (req, res, { tag }) => res.json(await botService.platform.conversation(tag))));
+  router.get('/chat/messages', authed(async (req, res, { tag }) => (
+    res.json(await chat.page(tag, readQuery(req, { after: is.text({ max: 60 }), before: is.text({ max: 60 }), limit: PAGE.limit })))
+  )));
 
-  router.post('/chat/messages', authed(async (req, res, { device, phone }) => {
+  router.post('/chat/messages', authed(async (req, res, { device, phone, tag }) => {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     const clientMessageId = String(req.body?.clientMessageId || '');
 
@@ -322,20 +344,28 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
 
     // O aplicativo repetiu o envio (rede caiu, tocou duas vezes): a mesma resposta, sem processar de novo.
     if (replies.has(key)) {
-      return res.json({ duplicate: true, reply: replies.get(key).reply });
+      return res.json({ ...replies.get(key).answer, duplicate: true });
     }
+
+    // A pergunta e a resposta como ficaram na conversa guardada, para a tela reconhecer as duas quando reler a conversa.
+    // Sem elas (nada é guardado, ou o banco falhou agora) a resposta vale do mesmo jeito: a mensagem já foi atendida.
+    const kept = async () => await chat.exchange(tag, clientMessageId).catch(() => []);
 
     const first = !running.has(key);
 
     if (first) {
-      running.set(key, botService.processarMensagem(phone, text, null, { channel: 'app', messageId: `app:${key}` }).finally(() => running.delete(key)));
+      running.set(key, botService.processarMensagem(phone, text, null, { channel: 'app', clientMessageId, messageId: `app:${key}` }).finally(() => running.delete(key)));
     }
 
     const reply = await running.get(key);
 
-    // Depois de um reinício, quem lembra é o banco: a mensagem não roda de novo, e a resposta antiga não existe mais.
+    // Depois de um reinício, quem lembra é o banco: a mensagem não roda de novo. A resposta é a que ficou na conversa
+    // guardada; quem não guarda a conversa só fica sabendo que a mensagem já foi atendida.
     if (duplicateReply && reply === duplicateReply) {
-      return fail(res, 409, 'duplicate');
+      const messages = await kept();
+      const answered = messages.find(({ from }) => from === 'bot');
+
+      return answered ? res.json({ duplicate: true, messages, reply: answered.text }) : fail(res, 409, 'duplicate');
     }
 
     // A tentativa anterior parou no meio (ou ainda roda em outro processo). Não é "já processada":
@@ -346,9 +376,11 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
       return fail(res, 503, 'in_progress');
     }
 
-    replies.set(key, { reply: reply || '', savedAt: at });
+    const answer = { messages: await kept(), reply: reply || '' };
 
-    return res.json({ duplicate: !first, reply: reply || '' });
+    replies.set(key, { answer, savedAt: at });
+
+    return res.json({ ...answer, duplicate: !first });
   }, { limit: 'chat' }));
 
   // ─── AMIGOS E CONTAS DIVIDIDAS ────────────────────────────

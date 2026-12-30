@@ -25,6 +25,7 @@ contrato mudam somando, e nunca trocando o que já está aqui: veja [Mudanças](
 | Resumo do mês, livre para gastar, metas, parcelas, assinaturas, revisão | Leitura pronta, em um objeto só | [11](#11-números-e-conversa) |
 | Gastos do mês e planilha | Leitura pronta. Criar, corrigir e apagar, por enquanto só pela conversa | [11](#11-números-e-conversa) |
 | Conversa com o assistente | Pronta, com a mesma memória do WhatsApp | [11](#11-números-e-conversa) |
+| Tela sempre em dia com o que acontece no WhatsApp, em outro aparelho e nas contas com amigos | Pronto | [12](#12-manter-a-tela-atualizada) |
 | Receitas, categorias, faturas, orçamentos, grupos, agentes, simulações, bancos | Ainda sem rota própria | [13](#13-o-que-ainda-não-existe) |
 
 ## 2. Testar no seu computador
@@ -192,6 +193,7 @@ filtros que aceitam vários valores usam vírgula: `?status=accepted,partially_p
 | Pedidos com sessão | 240 por minuto, por aparelho |
 | Criar algo que chega em outra pessoa: convites, divisões, cobranças, dívidas, pagamentos, compensações | 40 a cada 10 minutos, por aparelho |
 | Mensagens da conversa | 30 por minuto, por aparelho |
+| Perguntar o que mudou (`GET /sync`) | 120 por minuto, por aparelho |
 | Exportar planilha | 10 a cada 10 minutos, por aparelho |
 | Tentar o PIN de acesso ou pedir um código de pareamento | 10 a cada 10 minutos, por endereço de rede |
 | Consultar o pareamento | 300 a cada 10 minutos, por endereço de rede |
@@ -879,7 +881,17 @@ type Expense = {
   pending: boolean;                            // a parte de uma conta dividida que a pessoa aceitou e ainda não pagou
   createdAt: Instant | '';
 };
-type ChatMessage = { at: Instant; from: 'bot' | 'me'; text: string };
+type ChatMessage = {
+  id: Id;                                      // o mesmo em todos os aparelhos, e nunca se repete
+  seq: number;                                 // a ordem na conversa. Ordene por ele, e não por `at`
+  at: Instant;
+  from: 'bot' | 'me';
+  text: string;                                // com as quebras de linha, e com e-mails e documentos escondidos
+  truncated: boolean;                          // era maior do que os 2.000 caracteres que ficam guardados
+  channel: 'app' | 'whatsapp';                 // por onde foi dita
+  clientMessageId: string | null;              // o que o painel mandou em POST /chat/messages. É como você reconhece a sua
+  replyTo: Id | null;                          // na resposta do bot: a mensagem que ela responde
+};
 type AccessKey = { id: string; name: string; scopes: string[]; createdAt: Instant; expiresAt: Instant; lastUsedAt: Instant | null; expired: boolean };
 
 type DataRoutes = {
@@ -890,8 +902,22 @@ type DataRoutes = {
   };
   'GET /expenses': { query: { month?: Month }; response: { month: Month; totalCents: Cents; pendingCents: Cents; items: Expense[] } };
   'GET /expenses/export': { query: { month: Month }; response: null };                            // um arquivo CSV, e não JSON
-  'GET /chat/messages': { response: { stored: boolean; messages: ChatMessage[] } };
-  'POST /chat/messages': { body: { text: string; clientMessageId: string }; response: { reply: string; duplicate: boolean } };
+  'GET /chat/messages': {
+    query: { after?: string; before?: string; limit?: number };                                   // um ou outro. limit de 1 a 100; sem ele, 50
+    response: {
+      stored: boolean;                                                                             // falso: esta conta não guarda a conversa
+      messages: ChatMessage[];                                                                     // da mais antiga para a mais nova
+      cursor: string | null;                                                                       // mande em `after` para buscar só o que chegar depois
+      previousCursor: string | null;                                                               // mande em `before` para as mais antigas. null: não há
+      hasMore: boolean;                                                                            // com `after`: ainda há mais novas. Peça de novo com o `cursor` que veio
+      reset: boolean;                                                                              // a conversa foi apagada: tire da tela o que tinha vindo do servidor
+      gap: boolean;                                                                                // com `after`: algumas mensagens do meio já não estão guardadas
+    };
+  };
+  'POST /chat/messages': {
+    body: { text: string; clientMessageId: string };
+    response: { reply: string; duplicate: boolean; messages: ChatMessage[] };                      // messages: a pergunta e a resposta como ficaram guardadas
+  };
   'GET /access-keys': { response: { keys: AccessKey[]; scopes: { id: string; description: string }[]; max: number; defaultDays: number; maxDays: number } };
   'POST /access-keys': { body: { name?: string; scopes: string[]; days?: number }; response: { key: AccessKey; token: string } };
   'DELETE /access-keys/:id': { response: null };                                                  // 204, sem corpo
@@ -913,19 +939,158 @@ conversa responde em texto, e as rotas trazem os botões.
 
 ## 12. Manter a tela atualizada
 
-O que acontece no WhatsApp aparece no painel no pedido seguinte, e o contrário também: é a mesma conta e o mesmo banco.
-Ainda não há um fluxo de eventos. Por enquanto:
+É a mesma conta e o mesmo banco: o que a pessoa faz no WhatsApp, em outro aparelho, ou o que um amigo faz com ela, já
+aparece no pedido seguinte do painel. `GET /sync` diz **quando** pedir e **o que** pedir, sem recarregar tudo.
 
-1. **Depois de uma ação**, use o que voltou nela (`charge`, `payment`, `friend`…) e peça de novo `GET /pending/summary`.
-2. **Com a tela aberta**, a cada 30 segundos, `GET /notifications?after=<latestId>`. Se vier alguma, recarregue a lista
-   que a pessoa está vendo.
-3. **Quando a janela volta ao primeiro plano**, recarregue a tela. Isto também traz o que a própria pessoa fez pelo
-   WhatsApp, que não gera notificação.
-4. Um `409` já traz a versão nova ao lado do erro: troque na tela e diga que mudou.
+```ts
+type SyncArea =
+  | 'activity' | 'bank' | 'bills' | 'budgets' | 'cards' | 'categories' | 'charges' | 'chat' | 'dashboard' | 'devices' | 'expenses' | 'friends' | 'goals'
+  | 'memory' | 'notifications' | 'other' | 'pending' | 'plan' | 'profile' | 'settings' | 'splits';
+type SyncEvent = {
+  id: string;          // o mesmo id é a mesma mudança: receber duas vezes não faz mal
+  area: SyncArea;      // o que mudou. Várias mudanças da mesma parte chegam juntas, em um evento só
+  at: Instant;
+  months?: Month[];    // em 'expenses': os meses que mudaram. Sem este campo, pode ter sido qualquer um
+};
+
+type SyncRoutes = {
+  'GET /sync': {
+    query: { cursor?: string; wait?: number };                      // wait: por quantos segundos esperar uma mudança, de 0 a 25
+    response: {
+      cursor: string;                                               // guarde e devolva no próximo pedido
+      events: SyncEvent[];                                          // vazio: nada mudou
+      reset: boolean;                                               // recarregue tudo o que está na tela
+      pollAfterSeconds: number;                                     // quanto esperar antes de perguntar de novo
+    };
+  };
+};
+```
+
+**Como funciona.** O painel pede `/sync?wait=25&cursor=…`. Se já houve mudança, a resposta vem na hora; senão, o servidor
+segura o pedido, responde assim que algo mudar (em menos de um segundo) ou, sem novidade, depois dos 25 segundos. Aí o
+painel pergunta de novo. É um pedido parado, e não um a cada segundo: quase não custa para o servidor nem para a bateria.
+
+Só vai o nome da parte que mudou, e nunca o conteúdo. O conteúdo vem da rota dela, com a mesma permissão de sempre:
+
+| `area` | O que pedir de novo |
+|---|---|
+| `expenses` | `GET /expenses?month=`, se o mês da tela estiver em `months` |
+| `dashboard`, `bills`, `cards`, `goals`, `budgets`, `categories`, `bank` | `GET /dashboard` |
+| `pending` | `GET /pending/summary` e a lista de pendências da tela |
+| `charges`, `splits` | A cobrança ou a conta dividida que está aberta, e as listas delas |
+| `friends` | `GET /friends`, `GET /friend-requests` e `GET /friend-pin` |
+| `notifications` | `GET /notifications?after=` |
+| `chat` | `GET /chat/messages?after=` |
+| `profile` | `GET /me` e `GET /dashboard` |
+| `devices` | `GET /devices` |
+| `activity` | `GET /activity` |
+| `plan` | `GET /plan` |
+| `memory`, `settings` | Ainda sem rota própria: nada a fazer |
+| `other` e qualquer nome que o painel não conheça | Recarregue a tela aberta |
+
+Ignore as partes que não estão na tela: elas são pedidas quando a pessoa abrir. Uma ação feita no próprio painel também
+volta como evento; use logo o que veio na resposta dela, e o evento só confirma.
+
+**Um laço que funciona.** Este trecho roda nos testes contra o servidor de verdade (`test/live-sync.test.js`). `get` é a
+chamada do painel, que lança um erro com `status` e `retryAfterSeconds`; `load` recarrega o que estiver na tela.
+
+```js acompanhar
+// `load(null)`: recarregue tudo. `load(events)`: só o que mudou. Devolve a função que para de acompanhar.
+export function followAccount({ get, load, onSignedOut }) {
+  const stop = new AbortController();
+  const pause = (seconds) => new Promise((done) => {
+    const timer = setTimeout(done, seconds * 1000);
+
+    stop.signal.addEventListener('abort', () => {
+      clearTimeout(timer);
+      done();
+    }, { once: true });
+  });
+
+  async function follow() {
+    let cursor = null;
+    let failures = 0;
+
+    while (!stop.signal.aborted) {
+      try {
+        const news = await get(`/sync?wait=25${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { signal: stop.signal });
+
+        if (news.reset || news.events.length) {
+          await load(news.reset ? null : news.events);
+        }
+
+        // Só agora: se a recarga falhar, a próxima volta traz as mesmas mudanças de novo.
+        cursor = news.cursor;
+        failures = 0;
+        await pause(news.pollAfterSeconds);
+      } catch (error) {
+        if (error.status === 401) {
+          onSignedOut();
+
+          return;
+        }
+
+        failures += 1;
+        await pause(error.retryAfterSeconds ?? Math.min(30, 2 ** failures));
+      }
+    }
+  }
+
+  follow();
+
+  return () => stop.abort();
+}
+```
+
+- **Um laço por página**, e não um por tela. Pare quando a pessoa sair da conta e quando a janela ficar escondida;
+  comece de novo quando ela voltar. O primeiro pedido, sem `cursor`, vem com `reset`: é o que carrega a tela, e nada do
+  que mudou no meio do caminho se perde.
+- **O servidor reiniciou, ou a janela ficou horas parada:** o `cursor` antigo não vale mais, e a resposta vem com `reset`.
+- **Conexão que cai:** o laço tenta de novo sozinho, esperando cada vez mais, até 30 segundos.
+- Com `pollAfterSeconds` maior que zero, o servidor não segurou o pedido (muitas janelas abertas): espere esse tempo.
+- Um `409` já traz a versão nova ao lado do erro: troque na tela e diga que mudou.
+
+### A conversa em dois canais
+
+Quem começa no WhatsApp continua no painel, e o contrário também. Para juntar o que está na tela com o que chega, sem
+repetir nem perder nada, e **sem precisar esperar um tempo fora** para atualizar:
+
+```js juntar
+// As que só existem nesta tela (sendo enviadas, ou que o servidor não guarda) têm `local: true`, o `clientMessageId` da
+// pergunta e `after`, o `seq` da última mensagem que estava na tela quando nasceram.
+export function mergeMessages(shown, { messages, reset = false }) {
+  const arrived = new Set(messages.map(({ id }) => id));
+  const mine = new Set(messages.map(({ clientMessageId }) => clientMessageId).filter(Boolean));
+  const kept = shown.filter((message) => (message.local ? !mine.has(message.clientMessageId) : !reset && !arrived.has(message.id)));
+  const place = ({ after = 0, local, seq }) => (local ? after : seq);
+
+  return [...kept, ...messages].sort((a, b) => place(a) - place(b) || Number(Boolean(a.local)) - Number(Boolean(b.local)));
+}
+```
+
+1. **Ao abrir**, `GET /chat/messages`. Guarde o `cursor`.
+2. **Em um evento `chat`**, `GET /chat/messages?after=<cursor>`, junte com `mergeMessages` e guarde o `cursor` novo.
+   Enquanto vier `hasMore`, repita.
+3. **Ao enviar**, mostre a mensagem na hora como `local`. A resposta traz em `messages` a pergunta e a resposta já com
+   `id` e `seq`: junte do mesmo jeito, e a local dá lugar a elas. **Não mexa no `cursor` com isto**: entre ele e a sua
+   mensagem pode haver outra, dita no WhatsApp.
+4. **Com `messages` vazio**, a troca não ficou guardada (a memória está desligada, ou era um código). Mostre `reply` como
+   uma mensagem `local`, com o mesmo `clientMessageId`.
+5. **Com `reset`**, a pessoa apagou a conversa ou desligou a memória, em qualquer canal: o que tinha vindo do servidor sai
+   da tela. `mergeMessages` já faz isso.
+6. **Com `gap`**, a pessoa conversou bastante enquanto a janela esteve fora, e o meio já não está guardado: vale um traço
+   entre as mensagens.
+
+O servidor guarda as últimas mensagens (24, por padrão) por até 30 dias, e só de quem aceitou a IA e deixou a memória
+ligada. Com `stored: false`, a conversa funciona igual, mas o painel só tem o que foi dito nele. Nada do que é escrito
+no painel é enviado ao WhatsApp da pessoa.
+
+Repetir um envio com o mesmo `clientMessageId` devolve a mesma resposta, com `duplicate: true`, mesmo depois de um
+reinício do servidor. Se a resposta não estiver guardada, vem `409 duplicate`: a mensagem já valeu, e só a resposta se
+perdeu.
 
 ## 13. O que ainda não existe
 
-- Um fluxo de eventos ou uma sincronização incremental. Está planejado; até lá, [siga a seção 12](#12-manter-a-tela-atualizada).
 - Aviso no celular ou no navegador com o painel fechado. Quem avisa é o WhatsApp.
 - Rotas para criar, corrigir, apagar e recuperar gastos e receitas.
 - Rotas próprias de categorias, faturas, parcelamentos, assinaturas, metas, orçamentos, preferências e perfil. O que
@@ -943,6 +1108,7 @@ estado novo. Nada é renomeado ou removido em `/api/v1`.
 |---|---|
 | 2026-12-30 | Primeira versão: amigos, divisões, cobranças, pagamentos, pendências e notificações. O `id` de `GET /expenses` passou a ser um identificador público (`exp_…`), estável, e a lista separa o que ainda não foi pago (`pending`, `pendingCents`). O PIN de acesso passou a valer para o número digitado com ou sem o nono dígito |
 | 2026-12-30 | `POST /splits/:id/cancel` desiste da conta inteira, e `Split` ganhou `actions`. Em `POST /charges/:id/propose-value`, propor o mesmo valor que a pessoa sugeriu ao contestar agora fecha o acordo: `result` é `suggested_amount_approved`, e a cobrança já volta aceita |
+| 2026-12-30 | `GET /sync`: o que mudou na conta, na hora, por qualquer canal. As mensagens da conversa ganharam `id`, `seq`, `channel`, `clientMessageId`, `replyTo` e `truncated`; `GET /chat/messages` aceita `after`, `before` e `limit`; `POST /chat/messages` devolve em `messages` a pergunta e a resposta como ficaram guardadas |
 
 ## 15. Tabelas
 

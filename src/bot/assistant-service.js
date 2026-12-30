@@ -878,7 +878,10 @@ function createAssistantService({
       aiDisabled: false,
       // Por onde a mensagem chegou: "whatsapp" ou "app". A conta e os serviços são os mesmos.
       canal: options.channel === 'app' ? 'app' : 'whatsapp',
+      // O id que o aplicativo deu à mensagem: é como ele reconhece, na conversa guardada, a que ele mesmo mandou.
+      idNoAparelho: options.clientMessageId || null,
       messageId: options.messageId || null,
+      recebidaEm: now().toISOString(),
       tag: hasValidAccessSession(session) ? sessionTag(session) : null,
     };
 

@@ -1,6 +1,7 @@
 'use strict';
 
 const { redactSecrets, redactText, restorePlaceholders } = require('../ai/privacy');
+const { getContext } = require('../ai/request-context');
 const { factsMessage } = require('../bot/money-facts');
 const { sessionTag } = require('../bot/user-data');
 const { conceptIn } = require('./concepts');
@@ -224,8 +225,6 @@ function createAgent({
     const explained = talking ? null : await explain({ privacy, text, today });
 
     if (explained) {
-      await remember(tag, text, explained);
-
       return { asks: false, did: false, reason: null, source: 'modelo', text: explained };
     }
 
@@ -381,8 +380,6 @@ function createAgent({
       return { reason: failure, text: null };
     }
 
-    await remember(tag, text, state.final || candidate || answer);
-
     // `asks`: a resposta do modelo termina em pergunta, então a próxima mensagem da pessoa tende a ser a resposta a ela.
     return { asks: source === 'modelo' && /\?\s*$/.test(candidate), did: state.did, reason: failure, source, text: answer };
   }
@@ -437,9 +434,12 @@ function createAgent({
     return [written, kept].filter(Boolean).join('\n\n');
   }
 
+  // Guarda a mensagem e a resposta que a pessoa viu. Quem chama é o bot, no fim de cada mensagem.
   async function remember(tag, userText, assistantText) {
+    const { canal, idNoAparelho, recebidaEm } = getContext() || {};
+
     try {
-      await memory?.record(tag, userText, assistantText);
+      await memory?.record(tag, userText, assistantText, { channel: canal, clientId: idNoAparelho, receivedAt: recebidaEm });
     } catch {
       logger.warn?.('[agente] não consegui guardar a conversa.');
     }

@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { createBotService } = require('../../src/bot-service');
+const { describe } = require('../../src/platform/changes');
 const { createFakeFirebase } = require('./fake-firebase');
 
 const ALL_FEATURES = {
@@ -66,6 +67,26 @@ function sessionFor(user) {
   return { group: 'SALVAMONEY', name: user.name.split(' ')[0], tag: user.tag, user: user.tag };
 }
 
+// Um lugar novo nos dados da pessoa precisa dizer que parte do painel ele muda (AREAS, em src/platform/changes.js), ou que
+// não muda nenhuma (SILENT). Sem isso, o painel aberto ficaria com um número velho, e nenhum outro teste perceberia.
+function withDecisions(ops) {
+  const check = (path) => assert.ok(!describe(path)?.areas.includes('other'), `"${path}" não está no mapa de src/platform/changes.js`);
+  const checked = (name, pathsOf = (path) => [path]) => async (path, ...args) => {
+    pathsOf(path, ...args).forEach(check);
+
+    return await ops[name](path, ...args);
+  };
+
+  return {
+    ...ops,
+    push: checked('push'),
+    remove: checked('remove'),
+    set: checked('set'),
+    transaction: checked('transaction'),
+    update: checked('update', (path, values) => Object.keys(values || {}).map((key) => `${path}/${key}`)),
+  };
+}
+
 function createHarness({
   aiGateway = null,
   braveClient = null,
@@ -104,7 +125,7 @@ function createHarness({
     db: {},
     env,
     fetchImpl,
-    firebaseOps: { ...firebase.ops, ...firebaseOpsOverrides },
+    firebaseOps: { ...withDecisions(firebase.ops), ...firebaseOpsOverrides },
     groq,
     logger,
     notificationSender: async (phone, message, extra) => {

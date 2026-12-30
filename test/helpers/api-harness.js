@@ -11,7 +11,8 @@ const { followsGuide } = require('./contract');
 // Um servidor de verdade, em uma porta livre (ou na que for pedida), com o bot inteiro por trás e o banco de mentira.
 // `faults` deixa o teste derrubar o banco: `dieOn` é a operação em que ele cai, `down` é ele fora do ar.
 // `harness` são as opções do bot (test/helpers/assistant-harness.js): os dados do começo, a hora, o WhatsApp que falha.
-async function withApi(work, { config = {}, faults = null, features = {}, harness: options = {}, limits = {}, port = 0 } = {}) {
+// `create` troca o bot por outro com a mesma forma, como o do assistente ligado (test/helpers/agent-harness.js).
+async function withApi(work, { config = {}, create = createHarness, faults = null, features = {}, harness: options = {}, limits = {}, port = 0 } = {}) {
   let harness = null;
   const guarded = (name) => (...args) => {
     if (faults.dieOn === name) {
@@ -21,7 +22,7 @@ async function withApi(work, { config = {}, faults = null, features = {}, harnes
     return faults.down ? Promise.reject(Object.assign(new Error('banco fora do ar'), { code: 'ECONNRESET' })) : harness.firebase.ops[name](...args);
   };
 
-  harness = createHarness({
+  harness = create({
     features: { ...ALL_FEATURES, appApi: true, ...features },
     firebaseOpsOverrides: faults ? Object.fromEntries(['get', 'push', 'remove', 'set', 'transaction', 'update'].map((name) => [name, guarded(name)])) : {},
     ...options,

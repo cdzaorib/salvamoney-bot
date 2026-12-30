@@ -26,6 +26,7 @@ function idsWith(salt) {
     // Estes mudam para cada um que olha (o primeiro parâmetro): comparando o que veem, dois amigos não descobrem que
     // conhecem a mesma pessoa.
     expense: make('exp'),
+    message: make('msg'),
     pending: make('pnd'),
     person: make('per'),
     request: make('frq'),

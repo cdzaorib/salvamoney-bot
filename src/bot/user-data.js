@@ -27,7 +27,7 @@ function hasOpenQuestion(session, date) {
 
 // Acesso a dados de usuário por tag, sem expor telefone em mensagens ou logs.
 function createUserDataStore({ db, firebaseOps }) {
-  const { get, ref, update } = firebaseOps;
+  const { get, ref, transaction, update } = firebaseOps;
 
   async function read(path) {
     const snap = await get(ref(db, path));
@@ -47,6 +47,11 @@ function createUserDataStore({ db, firebaseOps }) {
 
   async function updateChild(tag, child, fields) {
     await update(ref(db, `${userPath(tag)}/${child}`), fields);
+  }
+
+  // Lê e grava em um passo só: duas mudanças ao mesmo tempo no mesmo lugar não se perdem.
+  async function changeChild(tag, child, change) {
+    return await transaction(ref(db, `${userPath(tag)}/${child}`), change);
   }
 
   async function getContact(tag) {
@@ -103,6 +108,7 @@ function createUserDataStore({ db, firebaseOps }) {
   }
 
   return {
+    changeChild,
     getContact,
     getContactByPhone,
     getUserRecord,

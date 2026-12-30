@@ -39,7 +39,7 @@ vem sempre da sessão. Um id que pertence a outra conta responde 404, como se n�
 | 401 | `unauthorized` | Sem sessão, sessão vencida ou desligada, ou PIN de acesso recusado |
 | 403 | `plan_limit` | A cota do plano acabou ([planos](planos.md)) |
 | 404 | `not_found` | Rota ou item que não existe para esta conta |
-| 409 | `duplicate` | Mensagem já processada antes de um reinício do servidor |
+| 409 | `duplicate` | Mensagem já processada antes de um reinício do servidor, e a resposta não está guardada |
 | 409 | `key_limit` | A conta já tem o máximo de chaves de acesso valendo |
 | 413 | `bad_request` | Corpo maior do que 64 kB |
 | 429 | `too_many_requests` | Limite de uso; o cabeçalho `Retry-After` diz quantos segundos esperar |
@@ -59,6 +59,7 @@ As rotas de amigos e de contas divididas têm outros códigos:
 | Chamadas sem sessão válida | 30 a cada 10 minutos | Endereço de rede |
 | Chamadas com sessão | 240 por minuto | Aparelho |
 | Mensagens da conversa | 30 por minuto | Aparelho |
+| Perguntar o que mudou (`GET /sync`) | 120 por minuto | Aparelho |
 | Convites, divisões, cobranças, pagamentos e compensações | 40 a cada 10 minutos | Aparelho |
 | Exportar planilha | 10 a cada 10 minutos | Aparelho |
 | Criar chave de acesso | 10 a cada 10 minutos | Aparelho |
@@ -304,6 +305,27 @@ para a tela não mostrar estimativa como se fosse saldo:
 Sem histórico suficiente, `gastoAtePagamento` e `sobraNoPagamento` vêm `null`: não há previsão
 inventada. Sem renda ou dia de pagamento, `previsao` vem `null`.
 
+## O que mudou
+
+### `GET /sync?cursor=…&wait=25`
+
+Diz quais partes da conta mudaram desde o `cursor`, por qualquer canal, para a tela aberta recarregar só
+elas. Com `wait` (até 25 segundos), o servidor segura o pedido até algo mudar: a novidade chega em menos
+de um segundo.
+
+```json
+{
+  "cursor": "k3J9xQ2a.42",
+  "events": [{ "id": "k3J9xQ2a.42.expenses", "area": "expenses", "at": "2026-09-25T15:00:01.000Z", "months": ["2026-09"] }],
+  "reset": false,
+  "pollAfterSeconds": 0
+}
+```
+
+- Só vai o nome da parte, e nunca o conteúdo. O que pedir em cada caso, o laço pronto e as regras de
+  reconexão estão no [guia do painel](web-integration.md#12-manter-a-tela-atualizada).
+- `reset: true` manda recarregar tudo: é a primeira pergunta, ou o servidor reiniciou.
+
 ## Conversa
 
 ### `GET /chat/messages`
@@ -319,24 +341,33 @@ Resposta `200`:
 {
   "stored": true,
   "messages": [
-    { "at": "2026-09-25T15:00:00.000Z", "from": "me", "text": "gastei 30 no mercado" },
-    { "at": "2026-09-25T15:00:01.000Z", "from": "bot", "text": "✅ Anotei: *mercado* — R$ 30,00 (Alimentação)" }
-  ]
+    { "id": "msg_4kQ0…", "seq": 1790348400000, "at": "2026-09-25T15:00:00.000Z", "from": "me", "channel": "whatsapp", "text": "gastei 30 no mercado", "truncated": false, "clientMessageId": null, "replyTo": null },
+    { "id": "msg_9aZt…", "seq": 1790348400001, "at": "2026-09-25T15:00:01.000Z", "from": "bot", "channel": "whatsapp", "text": "✅ Anotei: *mercado* — R$ 30,00 (Alimentação)", "truncated": false, "clientMessageId": null, "replyTo": "msg_4kQ0…" }
+  ],
+  "cursor": "Zt81kQvm.1790348400001",
+  "previousCursor": null,
+  "hasMore": false,
+  "reset": false,
+  "gap": false
 }
 ```
 
-- `from`: `me` (a pessoa) ou `bot` (o SalvaMoney). Não há indicação de em qual canal a mensagem foi
-  dita: o servidor não guarda isso.
+- `from`: `me` (a pessoa) ou `bot` (o SalvaMoney). `channel`: por onde foi dita. As guardadas antes de
+  30 de dezembro de 2026 aparecem todas como `whatsapp`.
+- `id` e `seq` não mudam e são os mesmos em todos os aparelhos. A ordem é a de `seq`.
+- `?after=<cursor>` traz só o que chegou depois; `?before=<previousCursor>`, a página anterior; `limit`,
+  de 1 a 100. As regras para juntar com o que já está na tela estão no
+  [guia do painel](web-integration.md#a-conversa-em-dois-canais).
 - `stored: false`, com a lista vazia, quando o servidor **não guarda** a conversa desta conta: o
   assistente está desligado no servidor, a pessoa não aceitou a IA, ou ela desligou a memória. Não é
   erro.
 - `stored: true` com a lista vazia: a conversa é guardada, mas não há nada (conta nova, memória
   apagada ou mensagens fora do prazo).
 
-O que vem é uma **cópia resumida**, não o histórico completo:
+O que vem é a conversa **recente**, não o histórico completo:
 
-- só as últimas mensagens (24 por padrão) dos últimos 30 dias, com até 600 caracteres cada, sem
-  quebras de linha;
+- só as últimas mensagens (24 por padrão) dos últimos 30 dias, com até 2.000 caracteres cada
+  (`truncated: true` quando a mensagem era maior);
 - e-mails, documentos e números longos saem escondidos (`[email]`, `[documento]`, `[numero]`), do
   jeito que ficam guardados;
 - respostas literais, como o código de entrada do aplicativo, não entram;
@@ -362,16 +393,20 @@ Pedido:
 Resposta `200`:
 
 ```json
-{ "reply": "…", "duplicate": false }
+{ "reply": "…", "duplicate": false, "messages": [{ "id": "msg_…", "from": "me", "…": "…" }, { "id": "msg_…", "from": "bot", "…": "…" }] }
 ```
+
+`messages` traz a pergunta e a resposta como ficaram na conversa guardada, no formato de
+`GET /chat/messages`. Vem vazio quando a troca não fica guardada.
 
 Repetição:
 
 - Repetir o mesmo `clientMessageId` em até 10 minutos devolve a mesma resposta, com
   `"duplicate": true`, sem processar de novo. Vale também para dois envios ao mesmo tempo.
-- Depois de um reinício do servidor, a resposta antiga não existe mais, mas o banco lembra que a
-  mensagem já foi processada: a resposta é `409 duplicate`. O aplicativo deve tratar como "já foi" e
-  atualizar a tela pelos dados (`GET /expenses`, `GET /dashboard`).
+- Depois de um reinício do servidor, ou passados os 10 minutos, a mensagem também não roda de novo: o
+  banco lembra dela. A resposta vem da conversa guardada, com `"duplicate": true`. Se a conversa não é
+  guardada, vem `409 duplicate`: o aplicativo deve tratar como "já foi" e atualizar a tela pelos dados
+  (`GET /expenses`, `GET /dashboard`).
 - Se a tentativa anterior **parou no meio** (o banco de dados caiu, o servidor reiniciou durante o
   processamento), a resposta é `503 in_progress`, com `Retry-After` (120 segundos). Não quer dizer
   que a mensagem entrou, nem que não entrou: o aplicativo mantém a mensagem como não enviada e pode
@@ -391,8 +426,8 @@ mandada de um canal para o outro. O que existe é a leitura da conversa recente 
 - Avisos com o aplicativo fechado. Os avisos de dentro do painel existem: `GET /notifications`.
 - Criar conta sem WhatsApp.
 - Editar e apagar um gasto por rota própria. Hoje isso é feito pela conversa.
-- Paginação nas rotas deste documento, que são de um mês ou dos 50 itens mais recentes. As de
-  [`web-integration.md`](web-integration.md) já têm páginas.
+- Paginação em `/expenses` (um mês por vez) e `/activity` (os 50 itens mais recentes). As outras listas
+  têm páginas.
 
 A lista completa do que falta para o painel está
 [no guia de integração](web-integration.md#13-o-que-ainda-não-existe).
