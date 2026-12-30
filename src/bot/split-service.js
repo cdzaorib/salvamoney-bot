@@ -4,9 +4,10 @@ const { amountText, shortDate } = require('../social/charge-texts');
 const { partsOf, safeId, settleDraft } = require('../social/splits');
 const { computeCycle } = require('./card-cycle');
 const { detectarCategoria } = require('./categories');
+const { wasAccepted } = require('./charge-state');
 const { firstName, formatCents, formatDateBr, joinNames, normalizedCommand, parsePositiveMoney, plainValue, fromCents, toCents } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
-const { takeWhen } = require('./relative-date');
+const { takeNext, takeWhen } = require('./relative-date');
 const { emojiFor } = require('./spending-insights');
 const { adjustSplitDraft } = require('./split-adjust');
 const { parseSplitMessage, personReferences } = require('./split-parser');
@@ -16,8 +17,13 @@ const { sessionTag } = require('./user-data');
 // A conversa de dividir uma conta: entende o pedido, mostra como ficou e só envia depois do "sim". Quem grava e
 // avisa é src/social/splits.js, que o painel web também usa.
 const ALREADY_SPLIT = /\b(?:dividi|dividimos|rachei|rachamos|cobrei|paguei|pagamos|gastei|gastamos|comprei|foi|deu)\b/i;
+// "Devo 40", "tô devendo 30", "fiquei devendo 20".
+const SAYS_I_OWE = /\b(?:devo|devendo)\b/;
 // O nome que a conta recebe quando a pessoa não diz o que foi.
 const UNNAMED = 'Divisão';
+const UNNAMED_DEBT = 'Acerto';
+// "Dia 10", e não "do dia 10".
+const PLAIN_DAY = /(?<!\bd[eo] )\bdia \d/;
 const METHODS = { debito: 'no débito', pix: 'no Pix' };
 // "Manda", "pode enviar", "avisa eles": o sim de "Posso enviar as solicitações?".
 const SEND_VERB = '(?:mand|envi|avis|cobr|solicit)[ae]r?';
@@ -90,7 +96,7 @@ function createSplitService({
   }
 
   // ─── O PEDIDO ─────────────────────────────────────────────
-  async function start(session, typed) {
+  async function read(session, typed) {
     const tag = sessionTag(session);
     const known = { cards: await cardsFor(tag), friends: await friendService.activeFriends(tag) };
     // "Todo mês dia 10" diz que a conta se repete, e "dia 10", sozinho, quando ela foi. Nenhum dos dois é o nome da
@@ -100,7 +106,25 @@ function createSplitService({
     const first = await parse(session, when.rest, known);
     const parsed = first?.needsLast ? await parse(session, when.rest, { ...known, lastExpense: await lastExpense(tag, known.cards) }) : first;
 
-    if (!parsed || parsed.needsLast) {
+    return { parsed: parsed?.needsLast ? null : parsed, repeat, text, when };
+  }
+
+  // "Devo 40 pro Carlos do uber" é com o Carlos, e não uma conta para separar o dinheiro: por isso é lido antes delas.
+  // Null quando a frase é outra ou quando a pessoa não está na lista de amigos.
+  async function declared(session, typed) {
+    if (!SAYS_I_OWE.test(normalizedCommand(typed))) {
+      return null;
+    }
+
+    const { parsed, repeat, text, when } = await read(session, typed);
+
+    return parsed?.owe ? await declare(session, parsed.owe, { repeat, text, when }) : null;
+  }
+
+  async function start(session, typed) {
+    const { parsed, repeat, text, when } = await read(session, typed);
+
+    if (!parsed) {
       return null;
     }
 
@@ -108,7 +132,7 @@ function createSplitService({
     const date = when.date && (!when.ahead || ALREADY_SPLIT.test(text)) ? when.date : today();
 
     if (parsed.owe) {
-      return askDebt({ ...parsed.owe, date });
+      return await declare(session, parsed.owe, { repeat, text, when });
     }
 
     if (parsed.paidBy) {
@@ -190,6 +214,13 @@ function createSplitService({
     return [`🔁 Todo mês, no dia ${repeats.day}.`, repeats.from ? `Agora não envio nada. A primeira é em ${next}, e ${ask}.` : `Esta vai agora. A próxima é em ${next}, e ${ask}.`, ''];
   }
 
+  // A mesma conta, já dividida hoje: a pessoa decide se é outra.
+  async function repeatedLines(tag, draft) {
+    const twin = await splits.sameSplit({ tag }, draft);
+
+    return twin ? [`⚠️ Você já enviou uma conta igual a esta para ${joinNames(draft.participants.map(({ apelido }) => apelido))}. Se for a mesma, responda *cancelar*.`, ''] : [];
+  }
+
   async function preview(session, draft) {
     const tag = sessionTag(session);
     const { count, owed, own } = partsOf(draft);
@@ -198,7 +229,10 @@ function createSplitService({
     const lineOf = ({ apelido, mode }, index) => `${apelido}: ${amountText(owed[index])}${mode === 'restante' ? ' (o restante)' : ''}`;
 
     if (draft.kind === 'charge') {
-      return [title, '', ...draft.participants.map(lineOf), '', 'Nada entra nos seus gastos: é só a cobrança.', '', ...repeatLines(draft), askToSend(draft)].join('\n');
+      return [
+        title, '', ...draft.participants.map(lineOf), '', 'Nada entra nos seus gastos: é só a cobrança.', '',
+        ...repeatLines(draft), ...await repeatedLines(tag, draft), askToSend(draft),
+      ].join('\n');
     }
 
     const [contact, cards] = await Promise.all([userData.getContact(tag), cardsFor(tag)]);
@@ -232,27 +266,91 @@ function createSplitService({
       ...(!draft.payment.tipo && !draft.expenseRef?.length && cards.length ? ['Se foi no cartão, é só me dizer qual.'] : []),
       '',
       ...repeatLines(draft),
+      ...await repeatedLines(tag, draft),
       askToSend(draft),
     ].join('\n');
   }
 
   // ─── A CONTA QUE UM AMIGO PAGOU ───────────────────────────
   // "O João pagou, eu devo 45 para ele": quem deve anota a própria dívida, e o João fica sabendo.
-  const askDebt = (owe) => ({
+  const askDebt = (owe, note = '') => ({
     message: [
-      `Anotar que você deve *${formatCents(owe.cents)}* para ${owe.apelido}${owe.description ? `, de *${owe.description}*` : ''}?`,
+      [
+        `Anotar que você deve *${formatCents(owe.cents)}* para ${owe.apelido}`, owe.description ? `, de *${owe.description}*` : '',
+        !owe.date || owe.date === today() ? '' : ` do dia ${shortDate(owe.date)}`, owe.promised ? `, para pagar em ${shortDate(owe.promised)}` : '', '?', note && ` ${note}`,
+      ].join(''),
       '',
       `${owe.apelido} vai receber um aviso. Responda SIM para confirmar ou CANCELAR.`,
     ].join('\n'),
     pendingAction: { owe, step: 'divida', tipo: 'split' },
   });
 
+  // "Devo 40 pro Carlos dia 10" diz quando pretende pagar; "devo 40 pro Carlos de ontem" e "do almoço dia 20", quando foi.
+  function debtDates({ description }, { text, when }) {
+    const promised = when.ahead && when.hasDay ? when.due : !description && PLAIN_DAY.test(normalizedCommand(text)) ? takeNext(text, today()).due : null;
+
+    return { date: when.date && !when.ahead && !promised ? when.date : today(), promised };
+  }
+
+  async function declare(session, owe, said) {
+    const wanted = { ...owe, ...debtDates(owe, said) };
+    const { note = '', question } = await alreadyCharged(session, wanted);
+    // Quem repete uma cobrança é quem recebe. A de agora é anotada do mesmo jeito.
+    const monthly = said.repeat ? `Anoto só a de agora: para repetir todo mês, ${wanted.apelido} é quem cria, enviando a cobrança com *todo mês* no final.` : '';
+
+    return question || askDebt(wanted, [note, monthly].filter(Boolean).join(' '));
+  }
+
+  // O amigo já cobrou esse mesmo valor? Então pode ser a mesma conta, e anotar de novo criaria uma dívida em dobro.
+  async function alreadyCharged(session, wanted) {
+    const [same] = await splits.sameDebt(meOf(session), { cents: wanted.cents, to: wanted.tag }) || [];
+    const value = formatCents(wanted.cents);
+
+    if (!same) {
+      return {};
+    }
+
+    // Outra coisa, com outro nome: não é a mesma conta, mas a pessoa fica sabendo que já existe uma desse valor.
+    if (wanted.description && detectarCategoria(wanted.description) !== detectarCategoria(same.descricao)) {
+      return { note: `Essa é além dos ${value} de *${same.descricao}*, que já ${wasAccepted(same) ? 'estão em aberto' : 'esperam a sua resposta'}.` };
+    }
+
+    const question = {
+      message: [
+        wasAccepted(same) ? `Você já tem ${value} em aberto com ${wanted.apelido}, de *${same.descricao}*. É essa conta?`
+          : `${wanted.apelido} já te cobrou ${value}, de *${same.descricao}*, e falta a sua resposta. É a mesma conta?`,
+        '',
+        '1. É a mesma',
+        '2. É outra',
+      ].join('\n'),
+      pendingAction: { chargeId: same.id, owe: wanted, step: 'mesma', tipo: 'split', valendo: wasAccepted(same) },
+    };
+
+    return { question };
+  }
+
+  // "É a mesma" responde a cobrança que já existe. Só "é outra" cria uma dívida nova.
+  function answerSame({ chargeId, owe, valendo }, { command, no, yes }) {
+    if (/^(?:cancela(?:r)?|deixa(?: pra la| para la)?|esquece)$/.test(command)) {
+      return { clearPending: true, message: 'Tudo bem, não anotei nada.' };
+    }
+
+    if (yes || /^(?:1|(?:e |eh )?(?:a |ess[ae] )?mesm[ao](?: conta)?|(?:e|eh) ess[ae](?: mesm[ao])?)$/.test(command)) {
+      return valendo ? { clearPending: true, message: 'Então já está anotado, e não criei nada de novo. Quando pagar, é só me dizer *já paguei*.' } : { accept: chargeId };
+    }
+
+    return /^(?:2|(?:e |eh )?(?:uma )?outra(?: conta)?|(?:nao|n)[, ]+(?:e |eh )?(?:uma )?outra(?: conta)?)$/.test(command) || no ? askDebt(owe) : null;
+  }
+
   async function friendPaid(session, { apelido, date, description, others, shareCents, tag, totalCents }) {
     if (shareCents) {
-      return {
-        ...askDebt({ apelido, cents: shareCents, date, description, tag }),
+      const wanted = { apelido, cents: shareCents, date, description, tag };
+      const { note, question } = await alreadyCharged(session, wanted);
+
+      return question || {
+        ...askDebt(wanted),
         message: [
-          `${apelido} pagou ${formatCents(totalCents)}${description ? ` (*${description}*)` : ''}, e a sua parte fica em *${formatCents(shareCents)}*.`,
+          `${apelido} pagou ${formatCents(totalCents)}${description ? ` (*${description}*)` : ''}, e a sua parte fica em *${formatCents(shareCents)}*.${note ? ` ${note}` : ''}`,
           '',
           `Quer que eu anote que você deve esse valor para ${apelido}? ${apelido} vai receber um aviso.`,
         ].join('\n'),
@@ -282,6 +380,10 @@ function createSplitService({
   async function handleReply(session, pending, { justAsked = true, no, text, yes }) {
     const command = normalizedCommand(text);
     const tag = sessionTag(session);
+
+    if (pending.step === 'mesma') {
+      return answerSame(pending, { command, no, yes });
+    }
 
     if (pending.step === 'divida' || pending.step === 'parte') {
       return await answerDebt(session, pending, { command, no, yes });
@@ -420,8 +522,8 @@ function createSplitService({
     const id = splitIdOf(pending);
 
     if (pending.step === 'divida') {
-      const { apelido, cents, date, description, tag } = pending.owe;
-      const { code, told } = await splits.declareDebt(meOf(session), { cents, date, description: description || 'Conta dividida', id, to: tag });
+      const { apelido, cents, date, description, promised = null, tag } = pending.owe;
+      const { code, told } = await splits.declareDebt(meOf(session), { cents, date, description: description || UNNAMED_DEBT, id, promised, to: tag });
 
       return code === 'created'
         ? [
@@ -480,7 +582,7 @@ function createSplitService({
     ].join(' ');
   }
 
-  return { execute, handleReply, preview, start };
+  return { declared, execute, handleReply, preview, start };
 }
 
 module.exports = { createSplitService, splitIdOf };

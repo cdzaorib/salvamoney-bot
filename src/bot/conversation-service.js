@@ -3,6 +3,7 @@
 const { foldText, redactText, restorePlaceholders } = require('../ai/privacy');
 const { validateSchema } = require('../ai/schema');
 const { parsearGasto } = require('../expense-parser');
+const { onlyPaid } = require('../services/transaction-store');
 const { ACTION_INTENTS, HELP_TOPICS, actionLines, resolveAction, spokenName } = require('./ai-actions');
 const { hasAmount } = require('./amount-text');
 const { categoriaFinal, validCategories } = require('./categories');
@@ -197,7 +198,7 @@ function createConversationService({
     const profile = savedProfile || {};
     const byCategory = {};
 
-    expenses.forEach((expense) => {
+    onlyPaid(expenses).forEach((expense) => {
       const category = safeCategory(expense.cat || 'Outros');
 
       byCategory[category] = (byCategory[category] || 0) + Number(expense.value || 0);

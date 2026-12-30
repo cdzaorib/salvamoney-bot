@@ -150,7 +150,7 @@ function registerPendingRoutes({ bills, outbox, route }) {
     const { read: count } = await outbox.markRead(me.tag, all ? null : ids);
     const { items } = await outbox.list(me.tag, { limit: MAX_NOTICES });
 
-    return { changed: count > 0, result: 'read', readCount: count, unreadCount: items.filter(({ lidaEm }) => !lidaEm).length };
+    return { changed: count > 0, result: 'read', notified: null, readCount: count, unreadCount: items.filter(({ lidaEm }) => !lidaEm).length };
   });
 }
 

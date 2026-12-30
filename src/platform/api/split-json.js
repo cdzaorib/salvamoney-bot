@@ -15,9 +15,12 @@ function splitJson(world, split, { detail = false } = {}) {
   const charges = split.requests.map((list) => world.chargeJson(list));
   const shares = Object.entries(split.participantes || {});
   const outside = Number(split.pessoas) - shares.length - Number(Boolean(split.pagadorParticipa));
+  const id = world.ids.split(split.id);
+  // Ainda há alguém para deixar de cobrar, ou uma parte recusada esperando a decisão de quem pagou.
+  const canCancel = charges.some(({ actions }) => actions.some(({ action }) => action === 'absorb' || action === 'cancel'));
 
   return {
-    id: world.ids.split(split.id),
+    id,
     description: split.descricao,
     date: split.data,
     totalCents,
@@ -39,6 +42,7 @@ function splitJson(world, split, { detail = false } = {}) {
       };
     }),
     createdAt: split.criadoEm || null,
+    actions: canCancel ? [{ action: 'cancel', method: 'POST', path: `/splits/${id}/cancel` }] : [],
     ...(detail ? { charges } : {}),
   };
 }

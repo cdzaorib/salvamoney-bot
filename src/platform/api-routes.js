@@ -361,4 +361,4 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
   app.use('/api/v1', router);
 }
 
-module.exports = { BODY_LIMIT, LIMITS, registerApiRoutes };
+module.exports = { BODY_LIMIT, LIMITS, MESSAGES, registerApiRoutes };

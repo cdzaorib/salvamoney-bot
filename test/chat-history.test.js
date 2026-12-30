@@ -8,6 +8,7 @@ const { DUPLICATE_MESSAGE_REPLY, UNFINISHED_MESSAGE_REPLY } = require('../src/bo
 const { registerApiRoutes } = require('../src/platform/api-routes');
 const { AGENT_FEATURES, consented, createAgentHarness, say } = require('./helpers/agent-harness');
 const { USERS, friendsSeed } = require('./helpers/assistant-harness');
+const { followsGuide } = require('./helpers/contract');
 
 const { ana, carlos } = USERS;
 
@@ -31,15 +32,18 @@ async function withApi(work, { script = [], tags = [ana.tag] } = {}) {
 
   await once(server, 'listening');
 
-  const call = async (path, { body, token } = {}) => {
+  const call = async (path, { body, extras = false, token } = {}) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`, {
       body: body && JSON.stringify(body),
       headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       method: body ? 'POST' : 'GET',
     });
     const text = await response.text();
+    const json = text && /json/.test(response.headers.get('content-type') || '') ? JSON.parse(text) : null;
 
-    return { headers: response.headers, json: text && /json/.test(response.headers.get('content-type') || '') ? JSON.parse(text) : null, status: response.status };
+    followsGuide({ body, extras, json, path, status: response.status });
+
+    return { headers: response.headers, json, status: response.status };
   };
   const login = async (user) => {
     const { json: pairing } = await call('/auth/pairing', { body: { device: 'Aparelho de Teste' } });
@@ -121,7 +125,7 @@ test('conversa recente: cada sessão só lê a conversa da própria conta', asyn
     assert.deepEqual(his.messages.map(({ text }) => text.slice(0, 20)), ['cinema 60', '✅ Anotei: *cinema* —']);
     // Nenhum parâmetro escolhe a conta: o que vale é a sessão do aparelho.
     for (const path of [`/chat/messages?tag=${ana.tag}`, `/chat/messages?user=${ana.tag}&phone=${ana.phone}`, `/chat/messages/${ana.tag}`]) {
-      const response = await call(path, { token: carlosApp.token });
+      const response = await call(path, { extras: true, token: carlosApp.token });
 
       assert.ok(response.status === 404 || !JSON.stringify(response.json).includes('mercado'), path);
     }

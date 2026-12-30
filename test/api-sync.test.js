@@ -235,7 +235,7 @@ test('notificações: da mais nova para a mais antiga, só as novas quando o pai
 
     assert.equal(page.nextCursor, page.items[0].id);
     assert.deepEqual(typesOf(await ana.get(`/notifications?limit=1&cursor=${page.nextCursor}`)), ['charge_accepted']);
-    assert.deepEqual(await ana.post('/notifications/read', { ids: [first.latestId] }), { changed: true, readCount: 1, result: 'read', unreadCount: 1 });
+    assert.deepEqual(await ana.post('/notifications/read', { ids: [first.latestId] }), { changed: true, notified: null, readCount: 1, result: 'read', unreadCount: 1 });
     assert.equal((await ana.post('/notifications/read', { ids: [first.latestId] })).changed, false);
     assert.deepEqual(typesOf(await ana.get('/notifications?unread=true')), ['payment_reported']);
     assert.ok((await ana.get('/notifications')).items.at(-1).readAt);

@@ -739,21 +739,11 @@ function createChargeService({
     };
 
     if (status === 'paga') {
-      fields.desc = `Pagamento cobrança - ${chargeTitle(charge)}`;
+      fields.desc = chargeTitle(charge);
       fields.paidAt = charge.paidAt || timestamp;
     }
 
     return fields;
-  }
-
-  function linkedExpenseDescription(charge, status) {
-    if (status === 'paga') {
-      return `Pagamento cobrança - ${chargeTitle(charge)}`;
-    }
-
-    return status === 'aceita'
-      ? `Cobrança aceita - ${chargeTitle(charge)}`
-      : `Cobrança pendente - ${chargeTitle(charge)}`;
   }
 
   // Na cobrança com andamento novo, o gasto guarda só o que falta pagar (ou o último pagamento, se ela já
@@ -774,7 +764,7 @@ function createChargeService({
 
   function newLinkedExpense(charge, status, date, timestamp) {
     return {
-      desc: linkedExpenseDescription(charge, status),
+      desc: chargeTitle(charge),
       value: linkedExpenseValue(charge, status),
       cat: 'Outros',
       date: dateUtils.todayIso(date),

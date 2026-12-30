@@ -8,7 +8,7 @@
 // é aberto em uma planilha. A descrição de um gasto vem de fora (banco, fatura, mensagem), então
 // toda célula de texto assim recebe um apóstrofo na frente e é lida como texto.
 const FORMULA = /^[=+\-@\t\r]/;
-const HEADER = ['data', 'descricao', 'categoria', 'valor', 'origem'];
+const HEADER = ['data', 'descricao', 'categoria', 'valor', 'origem', 'situacao'];
 const SOURCES = { banco: 'banco', fatura_csv: 'fatura' };
 
 function textCell(value) {
@@ -31,10 +31,10 @@ function dateCell(iso) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : '';
 }
 
-// items: [{ category, cents, date, description, source }]
+// items: [{ category, cents, date, description, pending, source }]
 function expensesCsv(items) {
-  const lines = items.map(({ category, cents, date, description, source }) => [
-    dateCell(date), textCell(description), textCell(category), moneyCell(cents), textCell(SOURCES[source] || 'anotado'),
+  const lines = items.map(({ category, cents, date, description, pending, source }) => [
+    dateCell(date), textCell(description), textCell(category), moneyCell(cents), textCell(SOURCES[source] || 'anotado'), pending ? 'a pagar' : 'pago',
   ].join(';'));
 
   return `\uFEFF${[HEADER.join(';'), ...lines].join('\r\n')}\r\n`;

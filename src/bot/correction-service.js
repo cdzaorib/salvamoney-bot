@@ -75,6 +75,8 @@ function ownCommand({ name, value }) {
 // veio 350". Sem isto, essas frases virariam gastos novos. Também responde a quem conta o que não pagou.
 function createCorrectionService({
   balanceLine = async () => '', categories, dateUtils, financeData, findOpenBill, lastSaved = async () => null, now = () => new Date(), runCommand,
+  // Por que o valor de um gasto não muda por aqui: ele é parte de uma conta dividida.
+  whyFixed = async () => null,
 }) {
   const isFresh = (at) => now().getTime() - Date.parse(at) <= JUST_NOW_MS;
 
@@ -162,6 +164,11 @@ function createCorrectionService({
     const found = await findExpense(session, { name });
     const { expense } = found || {};
     const other = expense && isFresh(expense.createdAt) && toCents(expense.value) !== toCents(value) && parsearGasto(text, dateUtils.todayIso(now()));
+    const reason = other ? await whyFixed(sessionTag(session), expense) : null;
+
+    if (reason) {
+      return `${reason}\nSe foi outra compra, é só me dizer o valor primeiro, como *${plainValue(value)} de ${asTyped(text, name)}*.`;
+    }
 
     return other ? {
       message: [
@@ -242,6 +249,12 @@ function createCorrectionService({
       const typed = asTyped(text, name);
 
       return `Não achei *${typed}* nas suas contas. Para cadastrar, envie com o valor e o dia: *${typed} 900 todo dia 10*.`;
+    }
+
+    const reason = found?.expense && !another ? await whyFixed(sessionTag(session), found.expense) : null;
+
+    if (reason) {
+      return reason;
     }
 
     return found && !another ? {

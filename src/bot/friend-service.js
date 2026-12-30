@@ -308,6 +308,15 @@ function createFriendService({
     const friends = all.filter((friend) => (state ? friend.estado === state : friend.estado !== 'bloqueada'));
     const matches = pick(friends, who);
 
+    // Bloquear quem já está bloqueado, ou desbloquear quem não está: já é assim.
+    if (!matches.length && ['block', 'unblock'].includes(action)) {
+      const [settled, ...others] = pick(all, who);
+
+      if (settled && !others.length) {
+        return action === 'block' ? `${nameOf(settled)} já está na sua lista de bloqueio. Para desfazer: *desbloquear ${nameOf(settled)}*` : `${nameOf(settled)} não está na sua lista de bloqueio.`;
+      }
+    }
+
     // "Aceitar Fulano" e "bloquear Fulano" só são comigo quando existe essa pessoa.
     if (loose && !matches.length) {
       return null;

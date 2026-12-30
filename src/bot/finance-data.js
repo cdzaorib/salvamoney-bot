@@ -1,7 +1,7 @@
 'use strict';
 
 const { getContext } = require('../ai/request-context');
-const { isCountableExpense } = require('../services/transaction-store');
+const { isCountableExpense, withPlainName } = require('../services/transaction-store');
 const { addMonthsIso } = require('./card-cycle');
 const { userPath } = require('./user-data');
 
@@ -50,7 +50,7 @@ function createFinanceData({ dateUtils, db, firebaseOps, now = () => new Date() 
 
     return months.flatMap((month, index) => Object.entries(month || {})
       .filter(([, item]) => isCountableExpense(item))
-      .map(([id, item]) => ({ ...item, id, monthKey: keys[index], path: `gastos/${keys[index]}/${id}` })));
+      .map(([id, item]) => ({ ...withPlainName(item), id, monthKey: keys[index], path: `gastos/${keys[index]}/${id}` })));
   }
 
   function valueAt(node, path) {

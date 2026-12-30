@@ -374,6 +374,11 @@ function createBotService({
   const todayIso = (date = now()) => dateUtils.todayIso(date);
   const remember = async (session, paths, options) => await copilot.remember(session, paths, options);
   const watchlistService = createWatchlistService({ db, firebaseOps: { get, ref, remove, set }, now, remember });
+  // O gasto de uma conta dividida só muda junto com a cobrança. As contas com amigos são montadas mais abaixo.
+  const sharedExpense = {
+    whyFixed: async (tag, expense) => await assistantService.sharedExpense.whyFixed(tag, expense),
+    whyKeep: async (tag, expenses) => await assistantService.sharedExpense.whyKeep(tag, expenses),
+  };
   const expenseService = createExpenseService({
     dateUtils,
     db,
@@ -384,6 +389,7 @@ function createBotService({
     onSaved: async (session, path) => await copilot.onExpenseSaved(session, path),
     remember,
     seeMore: siteFollowsBot ? `🌐 Ver no site:\n${SITE_URL}` : panelLine,
+    whyKeep: sharedExpense.whyKeep,
   });
   const {
     apagarGastoPorId,
@@ -564,6 +570,7 @@ function createBotService({
     runElsewhere: async (session, command) => await financialProfileService.processarPerfilFinanceiro(session, command) ||
       await fixedExpenseService.processarComandoFixo(session, command) || await alertService.processarComandoAlerta(session, command),
     saveSession,
+    sharedExpense,
   });
   const expenseServiceWithAlerts = {
     ...expenseService,

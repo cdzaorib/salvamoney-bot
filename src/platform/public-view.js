@@ -105,13 +105,16 @@ function summaryView(painel = {}) {
   };
 }
 
-function expensesView({ items = [], month, totalCents }) {
+// `pending` e `pendingTotal`: partes de contas divididas que a pessoa aceitou e ainda não pagou. Não entram em `total`.
+function expensesView({ items = [], month, pendingCents = 0, totalCents }) {
   return {
     count: items.length,
-    items: items.map(({ category, cents, date, description, id, source }) => ({
-      ...money(cents), category: cleanText(category, 40), date: when(date), description: cleanText(description), id: cleanText(id, 64), source: cleanText(source, 20),
+    items: items.map(({ category, cents, date, description, id, pending, source }) => ({
+      ...money(cents), category: cleanText(category, 40), date: when(date), description: cleanText(description), id: cleanText(id, 64), pending: pending === true,
+      source: cleanText(source, 20),
     })),
     month: when(month),
+    pendingTotal: money(pendingCents),
     total: money(totalCents),
   };
 }

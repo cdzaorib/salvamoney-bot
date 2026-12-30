@@ -192,6 +192,32 @@ test('resolver uma compra repetida pelo painel vale no WhatsApp e dá para desfa
   assert.deepEqual([undone.painel.revisar.length, count()], [1, 2]);
 });
 
+test('resolver pelo painel não tira o gasto de uma conta dividida em aberto, e diz o que fazer', async () => {
+  const { clock, open, panel, say, userValue } = panelHarness({ now: undefined, seed: friendsSeed() });
+  const tell = async (user, text) => {
+    clock.now = new Date(clock.now.getTime() + 60000);
+
+    return await say(user, text);
+  };
+
+  // Com compras do cartão anotadas, a fatura dividida parece somar tudo de novo.
+  await tell(ana, 'dividir 200 da fatura nubank no pix com Carlos');
+  await tell(ana, 'sim');
+  await tell(USERS.carlos, 'aceito');
+  await tell(ana, 'mercado 500 no nubank');
+
+  const session = await open();
+  const before = userValue(ana, 'gastos');
+  const [issue] = (await panel.snapshot(session, ana.phone)).revisar;
+  const [remove] = issue.opcoes;
+  const kept = await panel.act(session, ana.phone, { acao: remove.acao, id: issue.id, tipo: 'revisar' });
+
+  assert.equal(issue.titulo, 'Isso é o pagamento da fatura?');
+  assert.deepEqual([kept.desfazer, kept.painel.revisar.length], [undefined, 1], 'nada mudou: não há o que desfazer, e o caso continua na lista');
+  assert.match(kept.mensagem, /uma conta que você dividiu com Carlos[^]*cancelar a divisão de Fatura nubank/);
+  assert.deepEqual(userValue(ana, 'gastos'), before);
+});
+
 test('escolher a categoria no painel ensina o bot, cria categoria nova e dá para desfazer', async () => {
   const { open, panel, say, userValue } = panelHarness();
   const session = await open();

@@ -151,7 +151,7 @@ function createPanelService({
     async revisar(tag, { acao, alvo, id }) {
       const result = await review.resolve(tag, String(id || ''), String(acao || ''), alvo ? String(alvo) : undefined);
 
-      return result ? { desfazer: 'revisar', mensagem: result.message } : { mensagem: 'Esse caso já tinha sido resolvido.' };
+      return result ? { ...(result.kept ? {} : { desfazer: 'revisar' }), mensagem: result.message } : { mensagem: 'Esse caso já tinha sido resolvido.' };
     },
   };
 

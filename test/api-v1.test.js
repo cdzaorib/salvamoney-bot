@@ -91,7 +91,7 @@ test('api: cada pessoa só enxerga a própria conta', async () => {
     assert.ok(!everything.includes('segredo do carlos') && !everything.includes('Carlos') && !everything.includes('Android'), 'nada do Carlos aparece para a Ana');
 
     // Nenhum parâmetro troca a conta: telefone, código e id de outra pessoa são ignorados.
-    const forced = await call(`/expenses?month=2026-09&phone=${carlos.phone}&tag=${carlos.tag}&user=${carlos.tag}`, { token: anaApp.token });
+    const forced = await call(`/expenses?month=2026-09&phone=${carlos.phone}&tag=${carlos.tag}&user=${carlos.tag}`, { extras: true, token: anaApp.token });
 
     assert.equal(forced.json.totalCents, 33975);
 
@@ -352,16 +352,18 @@ test('exportação: o arquivo abre em planilha e pode ser importado de volta com
   const csv = expensesCsv([
     { category: 'Alimentação', cents: 31245, date: '2026-09-10', description: 'mercado', source: null },
     { category: 'Outros', cents: 1990, date: '2026-09-11', description: '=1+1; "teste"', source: 'banco' },
+    { category: 'Alimentação', cents: 5000, date: '2026-09-12', description: 'Almoço', pending: true, source: 'cobranca' },
   ]);
 
-  assert.ok(csv.startsWith('\uFEFFdata;descricao;categoria;valor;origem\r\n'));
-  assert.match(csv, /10\/09\/2026;mercado;Alimentação;312,45;anotado\r\n/);
-  assert.match(csv, /11\/09\/2026;"'=1\+1; ""teste""";Outros;19,90;banco\r\n/);
+  assert.ok(csv.startsWith('\uFEFFdata;descricao;categoria;valor;origem;situacao\r\n'));
+  assert.match(csv, /10\/09\/2026;mercado;Alimentação;312,45;anotado;pago\r\n/);
+  assert.match(csv, /11\/09\/2026;"'=1\+1; ""teste""";Outros;19,90;banco;pago\r\n/);
+  assert.match(csv, /12\/09\/2026;Almoço;Alimentação;50,00;anotado;a pagar\r\n/);
 
   const back = parseInvoiceCsv(csv);
 
   assert.deepEqual(back.rows.map(({ cents, date }) => [date, cents]), [['2026-09-10', 31245], ['2026-09-11', 1990]]);
-  assert.equal(back.invalid, 0);
+  assert.deepEqual([back.excluded, back.invalid], [1, 0], 'o que ainda falta pagar não volta como gasto');
 });
 
 test('api: exportar em CSV entrega só os gastos da própria conta e fica registrado na atividade', async () => {
@@ -374,12 +376,12 @@ test('api: exportar em CSV entrega só os gastos da própria conta e fica regist
     assert.equal(file.headers.get('content-disposition'), 'attachment; filename="salvamoney-2026-09.csv"');
     assert.equal(file.headers.get('cache-control'), 'no-store');
     assert.deepEqual(file.text.replace(/^\uFEFF/, '').trim().split('\r\n'), [
-      'data;descricao;categoria;valor;origem', '10/09/2026;mercado;Alimentação;312,45;anotado', '12/09/2026;uber;Transporte;27,30;anotado',
+      'data;descricao;categoria;valor;origem;situacao', '10/09/2026;mercado;Alimentação;312,45;anotado;pago', '12/09/2026;uber;Transporte;27,30;anotado;pago',
     ]);
     assert.doesNotMatch(file.text, /segredo do carlos|999,99/);
 
     // Parâmetro nenhum troca a conta, e mês malformado não vira caminho de arquivo.
-    assert.doesNotMatch((await call(`/expenses/export?month=2026-09&tag=${carlos.tag}&phone=${carlos.phone}`, { token: anaApp.token })).text, /segredo do carlos/);
+    assert.doesNotMatch((await call(`/expenses/export?month=2026-09&tag=${carlos.tag}&phone=${carlos.phone}`, { extras: true, token: anaApp.token })).text, /segredo do carlos/);
     assert.equal((await call('/expenses/export', { token: anaApp.token })).status, 400);
     assert.equal((await call('/expenses/export?month=../../etc', { token: anaApp.token })).status, 400);
     assert.equal((await call('/expenses/export?month=2026-09')).status, 401);
@@ -420,7 +422,7 @@ test('api: o mês atual é o do fuso do bot, mesmo quando o relógio do servidor
     assert.equal(late.json.totalCents, 33975);
 
     clock.now = new Date('2026-10-01T03:00:00.000Z');
-    assert.deepEqual((await call('/expenses', { token })).json, { items: [], month: '2026-10', totalCents: 0 });
+    assert.deepEqual((await call('/expenses', { token })).json, { items: [], month: '2026-10', pendingCents: 0, totalCents: 0 });
   });
 });
 

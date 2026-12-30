@@ -228,6 +228,16 @@ test('cobrar sem dividir e anotar uma dívida: nada entra nos gastos de quem cob
     assert.deepEqual([debt.charge.kind, debt.charge.role, debt.charge.status, debt.charge.person.name], ['debt', 'debtor', 'accepted', 'Ana']);
     assert.equal((await ana.get('/charges/summary')).toReceive.amountCents, 2500);
     assert.equal(takeSent().length, 1);
+
+    // Com o dia em que pretende pagar: vai no mesmo aviso e aparece na cobrança.
+    const late = { amountCents: 900, description: 'Pão', personId: anaForCarlos };
+
+    assert.deepEqual((await carlos.post('/debts', { ...late, promisedDate: '2026-09-24' }, { key: key(), status: 400 })).error.fields, { promisedDate: 'too_small' });
+
+    const promised = await carlos.post('/debts', { ...late, promisedDate: '2026-10-05' }, { key: key(), status: 201 });
+
+    assert.deepEqual([promised.charge.promisedDate, promised.charge.history.map(({ type }) => type)], ['2026-10-05', ['debt_recorded', 'payment_promised']]);
+    assert.match(takeSent().map(({ message }) => message).join('\n'), /Disse que paga em 05\/10/);
   });
 });
 
@@ -368,5 +378,135 @@ test('começar uma divisão mensal no futuro não cobra nada agora', async () =>
     const mensal = await ana.post('/charges', { description: 'Streaming', participants: [{ amountCents: 1500, personId: who.bia }], repeat: { dayOfMonth: 25 } }, { key: key(), status: 201 });
 
     assert.deepEqual([mensal.recurring.kind, mensal.recurring.totalCents, mensal.recurring.yourShareCents, mensal.charges.length], ['charge', 1500, 0, 1]);
+  });
+});
+
+test('gastos no painel: a parte aceita e ainda não paga vem marcada, fora do total, também na planilha', async () => {
+  await world(async ({ ana, call, carlos, who }) => {
+    await ana.post('/splits', { description: 'Mercado', participants: [{ personId: who.carlos }], payment: { method: 'pix' }, totalCents: 20000 }, { key: key(), status: 201 });
+
+    const shown = async () => {
+      const { items, pendingCents, totalCents } = await carlos.get('/expenses');
+
+      return { items: items.map(({ cents, description, pending }) => [description, cents, pending]), pendingCents, totalCents };
+    };
+    const { id } = await chargeOf(carlos);
+
+    assert.deepEqual(await shown(), { items: [], pendingCents: 0, totalCents: 0 }, 'sem a resposta, não há gasto nem dívida');
+    await carlos.post(`/charges/${id}/accept`, { amountCents: 10000 });
+    assert.deepEqual(await shown(), { items: [['Mercado', 10000, true]], pendingCents: 10000, totalCents: 0 });
+
+    const sheet = async () => (await call('/expenses/export?month=2026-09', { token: carlos.token })).text.trim().split('\r\n').slice(1);
+
+    assert.deepEqual(await sheet(), ['25/09/2026;Mercado;Alimentação;100,00;anotado;a pagar']);
+    await carlos.post(`/charges/${id}/payments`, { amountCents: 4000 }, { key: key() });
+    assert.deepEqual((await shown()).totalCents, 0, 'dizer que pagou ainda não é pagamento confirmado');
+
+    const [payment] = (await ana.get(`/charges/${id}`)).charge.reportedPayments;
+
+    await ana.post(`/payments/${payment.id}/confirm`);
+
+    const after = await shown();
+
+    assert.deepEqual([after.totalCents, after.pendingCents], [4000, 6000]);
+    assert.deepEqual(after.items.map(([, cents, pending]) => [cents, pending]).sort(([a], [b]) => a - b), [[4000, false], [6000, true]]);
+    assert.deepEqual((await sheet()).map((line) => line.split(';').slice(3)).sort(), [['40,00', 'anotado', 'pago'], ['60,00', 'anotado', 'a pagar']]);
+    assert.deepEqual((({ pendingCents, totalCents }) => [totalCents, pendingCents])(await ana.get('/expenses')), [10000, 0], 'quem pagou a conta gastou só a própria parte');
+  });
+});
+
+test('prévia: a mesma conta já enviada aparece em sameAs, com a divisão que já existe', async () => {
+  await world(async ({ ana, clock, who }) => {
+    const body = { description: 'Mercado', participants: [{ personId: who.carlos }], payment: { method: 'pix' }, totalCents: 20000 };
+    const sameAs = async (extra = {}) => (await ana.post('/splits/preview', { ...body, ...extra })).preview.sameAs;
+
+    assert.equal(await sameAs(), null);
+
+    const at = clock.now.toISOString();
+    const { split } = await ana.post('/splits', body, { key: key(), status: 201 });
+
+    clock.now = new Date(clock.now.getTime() + 60000);
+    assert.deepEqual(await sameAs(), { createdAt: at, splitId: split.id });
+    assert.deepEqual(await sameAs({ description: 'mercado' }), { createdAt: at, splitId: split.id });
+
+    // Mudou a pessoa, o valor, o nome ou o dia: é outra conta.
+    for (const extra of [{ participants: [{ personId: who.bia }] }, { totalCents: 21000 }, { description: 'Farmácia' }, { date: '2026-09-20' }]) {
+      assert.equal(await sameAs(extra), null, JSON.stringify(extra));
+    }
+
+    await ana.post(`/splits/${split.id}/cancel`);
+    assert.equal(await sameAs(), null, 'a divisão cancelada não conta como já enviada');
+  });
+});
+
+test('desistir da conta inteira pelo painel: cancela o que está em aberto, guarda o que já foi pago e avisa cada um uma vez', async () => {
+  await world(async ({ ana, bia, carlos, clock, takeSent, userValue, who }) => {
+    const { split } = await ana.post('/splits', {
+      description: 'Hotel', participants: [{ personId: who.carlos }, { personId: who.bia }], payment: { method: 'pix' }, totalCents: 30000,
+    }, { key: key(), status: 201 });
+    const path = `/splits/${split.id}/cancel`;
+
+    assert.deepEqual(split.actions, [{ action: 'cancel', method: 'POST', path }]);
+
+    const mine = await chargeOf(carlos);
+
+    await carlos.post(`/charges/${mine.id}/accept`, { amountCents: 10000 });
+    await carlos.post(`/charges/${mine.id}/payments`, { amountCents: 4000 }, { key: key() });
+
+    const [payment] = (await ana.get(`/charges/${mine.id}`)).charge.reportedPayments;
+
+    await ana.post(`/payments/${payment.id}/confirm`);
+    clock.now = new Date(clock.now.getTime() + 60000);
+    takeSent();
+
+    // Quem deve não cancela, nem descobre que a divisão existe.
+    await carlos.post(path, {}, { status: 404 });
+
+    const cancelled = await ana.post(path);
+
+    assert.deepEqual([cancelled.changed, cancelled.result, cancelled.notified], [true, 'cancelled', true]);
+    assert.deepEqual(cancelled.split.ledger, { awaitingAnswerCents: 0, receivedCents: 4000, returnedCents: 16000, toReceiveCents: 0, totalCents: 30000, yoursCents: 26000 });
+    assert.deepEqual([statusOf(cancelled.split), cancelled.split.actions], [{ Bia: 'cancelled', Carlos: 'cancelled' }, []]);
+    assert.deepEqual(takeSent().map(({ phone }) => phone).sort(), [USERS.bia.phone, USERS.carlos.phone].sort());
+    assert.deepEqual(expensesOf(userValue, USERS.ana).map(({ value }) => value), [260]);
+    assert.deepEqual(expensesOf(userValue, USERS.carlos).filter(({ cancelado }) => !cancelado).map(({ pendente, value }) => [value, Boolean(pendente)]), [[40, false]]);
+    assert.deepEqual((await bia.get('/pending')).items, []);
+
+    // De novo, com ou sem a mesma chave: nada muda e ninguém recebe outro aviso.
+    const once = key();
+
+    for (const options of [{}, { key: once }, { key: once }]) {
+      const again = await ana.post(path, {}, options);
+
+      assert.deepEqual([again.changed, again.result, again.split.ledger.yoursCents], [false, 'already_cancelled', 26000]);
+    }
+
+    assert.deepEqual(takeSent(), []);
+  });
+});
+
+test('desistir da conta inteira: a parte recusada fica com quem pagou, e uma conta já paga não tem o que cancelar', async () => {
+  await world(async ({ ana, bia, carlos, who }) => {
+    const divide = async (description, people) => (await ana.post('/splits', {
+      description, participants: people.map((personId) => ({ personId })), payment: { method: 'pix' }, totalCents: 6000,
+    }, { key: key(), status: 201 })).split;
+    const refused = await divide('Pizza', [who.carlos, who.bia]);
+
+    await bia.post(`/charges/${(await chargeOf(bia, 'Pizza')).id}/refuse`);
+
+    const { split } = await ana.post(`/splits/${refused.id}/cancel`);
+
+    assert.deepEqual([statusOf(split), split.ledger.yoursCents, split.actions], [{ Bia: 'refused', Carlos: 'cancelled' }, 6000, []]);
+    assert.deepEqual((await ana.get('/pending')).items, [], 'a parte recusada não fica esperando uma decisão');
+
+    const paid = await divide('Uber', [who.carlos]);
+    const { id } = await chargeOf(carlos, 'Uber');
+
+    await carlos.post(`/charges/${id}/accept`, { amountCents: 3000 });
+    await carlos.post(`/charges/${id}/payments`, { amountCents: 3000 }, { key: key() });
+    await ana.post(`/payments/${(await ana.get(`/charges/${id}`)).charge.reportedPayments[0].id}/confirm`);
+    assert.deepEqual((await ana.get(`/splits/${paid.id}`)).split.actions, []);
+    assert.equal((await ana.post(`/splits/${paid.id}/cancel`, {}, { status: 409 })).error.code, 'already_paid');
+    await ana.post('/splits/spl_nao-existe/cancel', {}, { status: 404 });
   });
 });

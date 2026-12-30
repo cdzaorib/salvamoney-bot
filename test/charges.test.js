@@ -90,7 +90,7 @@ test('aceitar coloca a parte nos gastos de quem aceitou, uma vez só', async () 
 
   assert.equal(expense.value, 60);
   assert.equal(expense.pendente, true);
-  assert.equal(expense.desc, 'Cobrança aceita - Restaurante');
+  assert.equal(expense.desc, 'Restaurante', 'o nome é o que a pessoa diz: a situação fica nos campos');
   assert.deepEqual(world.ledger('carlos', 'd1'), { confirmedCents: 6000, ownCents: 6000, pendingCents: 6000, receivedCents: 0, returnedCents: 0, totalCents: 18000 });
   assert.deepEqual(world.takeMessages().map(({ text, to }) => [to, text]), [['carlos', '✅ *Gabriel* aceitou *Restaurante*: R$ 60,00.']]);
 

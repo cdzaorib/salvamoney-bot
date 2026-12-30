@@ -13,6 +13,7 @@ const { createMetrics } = require('../src/platform/metrics');
 const { DEFAULT_PLANS, ENFORCED, resolvePlans } = require('../src/platform/plans');
 const { call, consented, createAgentHarness, say } = require('./helpers/agent-harness');
 const { ALL_FEATURES, USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
+const { followsGuide } = require('./helpers/contract');
 const { createFakeFirebase } = require('./helpers/fake-firebase');
 const { DATABASE_URL, createSchema } = require('./helpers/pg-schema');
 
@@ -62,8 +63,13 @@ async function withServer(work, { adminToken = ADMIN, config = PLANS_ON, harness
       method,
     });
     const text = await response.text();
+    const json = /json/.test(response.headers.get('content-type') || '') ? JSON.parse(text) : null;
 
-    return { headers: response.headers, json: /json/.test(response.headers.get('content-type') || '') ? JSON.parse(text) : null, status: response.status, text };
+    if (path.startsWith('/api/v1/')) {
+      followsGuide({ body, json, method, path: path.slice('/api/v1'.length), status: response.status });
+    }
+
+    return { headers: response.headers, json, status: response.status, text };
   };
   const login = async (user) => {
     const { json: pairing } = await request('/api/v1/auth/pairing', { body: { device: 'Aparelho de Teste' } });

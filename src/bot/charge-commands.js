@@ -106,6 +106,60 @@ function readSettled(verb, amount, rest) {
   };
 }
 
+// ─── A CONTA DITA PELO NOME ───────────────────────────────
+// "Contestar o mercado, foi 60", "recusar a do Carlos porque não fui": o nome da conta vem antes do valor e do motivo.
+const REASON_TAIL = /(?:,|\s(?:motivo|porque|por que|pq|pois|ja que|valor|na verdade|o certo|minha parte)\b).*$/;
+const VALUE_TAIL = /(?:\s(?:o|certo|era|eram|foi|seria|deu|e|eh|sao|para|pra|por|so|de|uns|r\$))*\s(?:r\$ ?)?\d.*$/;
+const THIS_ONE = /^(?:(?:ess[ae]|est[ae]|aquel[ae]|isso|isto|aqui|ai|sim|mesmo|[ao]|cobranca|conta|divida)(?: |$))+/;
+
+function topicOf(text) {
+  const topic = ` ${text}`.replace(/^(?: o)? valor d[aeo]s? /, ' ').replace(REASON_TAIL, '').replace(VALUE_TAIL, '').trim().replace(THIS_ONE, '');
+
+  return subjectWords(topic).length ? topic : '';
+}
+
+// A frase cita uma conta: é esta? `label` é o nome dela com o de quem está do outro lado.
+function speaksOf(label, about) {
+  const names = new Set(tokenize(label));
+
+  return subjectWords(about).every((word) => names.has(word));
+}
+
+// ─── DESISTIR DE UMA COBRANÇA ─────────────────────────────
+// "Cancela a cobrança do uber", "desfazer a divisão da pizza", "não quero mais cobrar o Carlos". Só vale quando a frase fala de cobrança,
+// divisão ou dívida: "cancelar mercado" é um gasto, e "cancelar Netflix", uma assinatura. Marcas da leitura:
+//   all       a conta inteira, com todo mundo ("as cobranças da pizza", "a divisão")
+//   isSplit   a frase disse "divisão": sem nome, é a última que a pessoa fez
+const GIVE_UP = '(?:cancel(?:ar?|e)|apag(?:ar?|ue)|exclu(?:ir?|a)|remov(?:er?|a)|retir(?:ar?|e)|tir(?:ar?|e)|desfa(?:zer|z|ca)|esque(?:cer?|ca)|perdo(?:ar?|e)|anul(?:ar?|e))';
+const CANCEL = new RegExp(`^(?:(?:eu )?(?:quero|queria|preciso|pode|vou|gostaria de|da pra|da para|tem como) )?${GIVE_UP} ` +
+  '((?:(?:todas?|todos|as?|os?|ess[ae]s?|aquelas?|minhas?|meus?) )*)(cobrancas?|dividas?|divis(?:ao|oes)|rateios?)(?: (.+))?$');
+const NOT_CHARGING = /^(?:eu )?nao (?:quero|vou|preciso)(?: mais)? cobrar(?: mais)?(?: nada)?(?: (.+?))?(?: mais)?$/;
+const NO_NEED = /^(?:o |a )?(.+?) nao (?:precisa|vai precisar)(?: mais)?(?: me)? pagar(?: mais)?(?: (?:o |a |por |pel[oa] )?(.+))?$/;
+
+function readCancel(command) {
+  const [asked, before, thing, rest] = command.match(CANCEL) || [];
+
+  if (asked) {
+    const about = (rest || '').trim();
+    const [index] = thing === 'cobranca' && about.match(/^\d{1,3}$/) || [];
+    const isSplit = /^(?:divis|rateio)/.test(thing);
+
+    return {
+      about: index ? '' : about, action: 'cancel', index: index ? Number(index) : null,
+      ...(isSplit || /s$/.test(thing) || /\btod[ao]s\b/.test(before) ? { all: true } : {}),
+      ...(isSplit ? { isSplit } : {}),
+      // "Apagar a dívida do cartão" fala das dívidas da própria pessoa.
+      ...(/^divida/.test(thing) ? { soft: true } : {}),
+    };
+  }
+
+  const [waived, who, about] = command.match(NO_NEED) || [];
+  const [stopped, whom] = command.match(NOT_CHARGING) || [];
+
+  return waived ? { about: about || '', action: 'cancel', all: true, index: null, ...personOf(who), soft: true }
+    : stopped ? { about: '', action: 'cancel', all: true, index: null, ...(whom ? personOf(whom.replace(/^(?:d[oa]s?|o|a|para|pra|pro) /, '')) : { name: null, pronoun: true }), soft: true } : null;
+}
+
 // ─── VER ──────────────────────────────────────────────────
 const PENDING = /^(?:(?:ver |mostrar |quais (?:sao )?)?(?:as )?(?:minhas )?pendencias|pendentes?|(?:eu )?tenho (?:alguma |algo |alguma coisa |alguma conta |alguma cobranca )?pendentes?|(?:eu )?tenho (?:alguma )?pendencias?|o que (?:e que )?(?:eu )?tenho (?:de )?pendente|o que (?:esta|ta|ficou) pendente|central de pendencias|tem (?:algo|alguma coisa) (?:pendente|esperando)(?: (?:pra|para) mim)?)$/;
 const LISTS = [
@@ -220,19 +274,25 @@ function readValue(command) {
   return match ? { amount: amountOf(match[1]), per: perOf(match[2]) } : { amount: null, per: null };
 }
 
-function readContest(command, original) {
-  const match = command.match(/^(?:quero\s+)?contest(ar|o)\b,?(?:\s+(?:a\s+)?cobranca\s+(\d{1,3}))?/);
+const CONTEST = /^(?:(?:eu )?(?:quero|queria|vou|preciso) )?contest(ar|o)\b,?(?: (?:a )?cobranca (\d{1,3})\b| (\d{1,3})\b(?![.,]\d| reais))?(.*)$/;
 
-  if (match) {
-    const { amount, per } = readValue(command.replace(/\b(?:motivo|porque|pois)\b.*$/, ''));
+function readContest(command, original) {
+  const [asked, ending, index, bare, rest] = command.match(CONTEST) || [];
+
+  if (asked) {
+    const { amount, per } = readValue(rest.replace(/\b(?:motivo|porque|pois)\b.*$/, ''));
+    const about = index || bare ? '' : topicOf(rest.trim());
 
     return {
+      ...(about ? { about } : {}),
       action: 'contest',
-      index: match[2] ? Number(match[2]) : null,
+      // "Contestar 1" é o número da lista. Sem esse número na lista, é o valor.
+      ...(bare && !amount ? { ambiguousNumber: true } : {}),
+      index: index || bare ? Number(index || bare) : null,
       reason: parseReason(original),
       suggested: amount,
       ...(per ? { per } : {}),
-      ...(match[1] === 'o' ? { soft: true } : {}),
+      ...(ending === 'o' ? { soft: true } : {}),
     };
   }
 
@@ -265,7 +325,7 @@ function readProposal(command, original) {
 }
 
 // "Vou pagar o Carlos amanhã". Sem o nome, só vale logo depois do aviso, e quem lê é a mesa de avisos.
-const PROMISE = /^(?:eu )?(?:(?:so )?vou (?:te )?(?:pagar|acertar|transferir|mandar(?: o pix)?|fazer o pix)|(?:so )?(?:te )?pago|acerto|pagarei|faco o pix|mando o pix|consigo (?:te )?pagar|posso (?:te )?pagar)\b\s*(.*)$/;
+const PROMISE = /^(?:eu )?(?:so )?(?:vou (?:conseguir )?(?:te )?(?:pagar|acertar|transferir|mandar(?: o pix)?|fazer o pix)|(?:te )?pago|acerto|pagarei|faco o pix|mando o pix|(?:consigo|posso) (?:te )?pagar)\b\s*(.*)$/;
 
 function readPromise(command) {
   const match = command.match(PROMISE);
@@ -352,11 +412,18 @@ function parseObligationCommand(text) {
     return { action: 'refuse', index: match[2] ? Number(match[2]) : null, reason: parseReason(original) };
   }
 
-  // "Aceitar a do Carlos", "recusar o cinema", "aceito a cobrança do Carlos".
-  match = command.match(/^(aceitar|aceito|recusar|recuso)\s+(?:a|o)\s+(?:cobranca\s+|conta\s+)?(?:(d[oae]s?)\s+)?(\D{2,40})$/);
+  // "Aceitar a do Carlos", "recusar o cinema porque não fui", "aceito a cobrança do Carlos". Sem o artigo, "aceitar Carlos" também pode
+  // ser um convite de amizade: aí só vale o nome da conta ("aceitar mercado").
+  match = command.match(/^(?:(?:eu )?(?:quero|queria|vou|pode) )?(aceitar|aceito|recusar|recuso) ((?:[ao]|ess[ae]) )?((?:cobranca |conta )?)(.+)$/);
 
-  if (match && !/^(?:amigo|amizade|convite|termos|sugestao|ia|valor|privacidade)/.test(match[3])) {
-    return { about: `${match[2] ? `${match[2]} ` : ''}${match[3]}`, action: match[1].startsWith('aceit') ? 'accept' : 'refuse', index: null, reason: '', soft: true };
+  if (match && !/^(?:motivo|porque|pois)\b/.test(match[4])) {
+    const about = topicOf(match[4]);
+
+    if (about && !/^(?:(?:[oa]s?|d[oae]s?) )*(?:amig|amizade|convite|termo|sugest|ia\b|valor|privacidade)/.test(about)) {
+      const verb = match[1].startsWith('aceit') ? 'accept' : 'refuse';
+
+      return { about, action: verb, index: null, reason: verb === 'refuse' ? parseReason(original) : '', soft: true, ...(match[2] || match[3] ? {} : { titled: true }) };
+    }
   }
 
   // Respostas do jeito que a pessoa fala, sem o número (`natural`): só valem quando dá para saber de qual
@@ -375,13 +442,10 @@ function parseObligationCommand(text) {
     return value;
   }
 
-  // Cancelar, apagar ou excluir a cobrança: pelo número, pelo nome dela ou pelo nome do amigo.
-  match = command.match(/^(?:cancelar|apagar|excluir|remover)\s+(?:a\s+)?cobranca(?:\s+(.+))?$/);
+  const given = readCancel(command);
 
-  if (match) {
-    const byNumber = /^\d{1,3}$/.test(match[1] || '');
-
-    return { about: byNumber ? '' : (match[1] || '').trim(), action: 'cancel', index: byNumber ? Number(match[1]) : null };
+  if (given) {
+    return given;
   }
 
   // Devedor informa pagamento (formas explícitas para não confundir com gastos).
@@ -453,7 +517,11 @@ function parseObligationCommand(text) {
   return promise?.rest ? { action: 'promise', raw: original, soft: true } : null;
 }
 
-// A frase pergunta pelas contas com os amigos? Nesse caso, a resposta é a lista certa, e não a geral.
-const asksAboutBills = (text) => Boolean(readList(normalizedCommand(text), /\?\s*$/.test(String(text || ''))));
+// A frase só pode ser sobre as contas com os amigos? Nesse caso, a resposta é a delas, e não a geral.
+function asksAboutBills(text) {
+  const command = normalizedCommand(text);
 
-module.exports = { CHARGE_INDEX, MONEY, asksAboutBills, parseIndex, parseObligationCommand, readPromise, readValue, subjectWords };
+  return Boolean(readList(command, /\?\s*$/.test(String(text || ''))) || readCancel(command));
+}
+
+module.exports = { CHARGE_INDEX, MONEY, asksAboutBills, parseIndex, parseObligationCommand, readPromise, readValue, speaksOf, subjectWords };

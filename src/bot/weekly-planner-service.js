@@ -1,6 +1,6 @@
 'use strict';
 
-const { createTransactionStore } = require('../services/transaction-store');
+const { createTransactionStore, onlyPaid } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { fromCents } = require('./finance-utils');
 const { goalGapCents, headline } = require('./free-balance-service');
@@ -306,7 +306,7 @@ function createWeeklyPlannerService({
       alerts,
       balance,
       dateUtils,
-      expenses,
+      expenses: onlyPaid(expenses),
       fixedExpenses,
       goal: monthGoal(profile, goal),
       profile,

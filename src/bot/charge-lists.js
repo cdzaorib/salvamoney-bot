@@ -55,9 +55,13 @@ const ROLES = {
 // `agreements` traz o que os combinados têm a mostrar: { canNet(eu, pessoa), pending(tag) → { groups, waiting } }.
 // `center` é a central de pendências que o painel também usa: a conta do que está pendente sai sempre dela.
 function createChargeLists({ agreements = null, board, center, dateOf, friendService, now, splits, userData }) {
-  // A pergunta que fecha a lista. No meio de outra conversa a lista não toma o lugar da pergunta que já estava aberta.
+  // No meio de outra conversa a lista não toma o lugar da pergunta que já estava aberta. A pergunta de outra lista, sim:
+  // "1" fala sempre da última que apareceu.
+  const isBusy = (session) => hasOpenQuestion(session, now()) && session.pendingAction?.acao !== 'abrir';
+
+  // A pergunta que fecha a lista.
   function asList(session, blocks) {
-    const busy = hasOpenQuestion(session, now());
+    const busy = isBusy(session);
     const question = busy ? 'Para ver uma delas, envie *cobrança* e o número.' : 'Qual delas você quer resolver? Responda com o número.';
 
     return {
@@ -287,7 +291,7 @@ function createChargeLists({ agreements = null, board, center, dateOf, friendSer
 
     await board.remember(world, all.slice(0, MAX_SPLITS).map(({ id }) => `${SPLIT}${id}`));
 
-    const busy = hasOpenQuestion(session, now());
+    const busy = isBusy(session);
 
     return {
       message: [titled('🧾 *Contas que você dividiu*', period), '', ...lines, '', busy ? '' : 'Quer ver alguma de perto? Responda com o número.'].join('\n').trim(),

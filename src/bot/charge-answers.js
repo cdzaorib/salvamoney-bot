@@ -7,7 +7,8 @@ const { takeNext } = require('./relative-date');
 
 // Como a pessoa responde a uma conta que está na frente dela: um aviso que chegou ou um item que ela abriu na lista.
 // `read` devolve { action, strength, ... } ou null, quando a frase não responde àquele assunto. A força da frase
-// (bare, loose, said) é explicada em notice-desk.js. Um valor dito junto vem em `amount`, e um dia, em `date`.
+// (bare, loose, said) é explicada em notice-desk.js. Um valor dito junto vem em `amount`, um dia, em `date`, e a conta citada
+// pelo nome ("contestar o mercado"), em `about`: a resposta só vale para ela.
 const bare = (action, extra) => ({ action, strength: 'bare', ...extra });
 const loose = (action, extra) => ({ action, strength: 'loose', ...extra });
 const said = (action, extra) => ({ action, strength: 'said', ...extra });
@@ -81,8 +82,14 @@ function createChargeAnswers({ today }) {
   function readRightValue(text) {
     const command = parseObligationCommand(text);
 
-    return command?.action === 'contest' && !command.index
-      ? { amount: command.suggested, per: command.per || null, reason: command.reason || null } : null;
+    // "Contestar 2" é o número da lista, e "contesto 50", o valor.
+    if (command?.action !== 'contest' || (command.index && !(command.ambiguousNumber && command.index >= 10))) {
+      return null;
+    }
+
+    return {
+      ...(command.about ? { about: command.about } : {}), amount: command.ambiguousNumber ? command.index : command.suggested, per: command.per || null, reason: command.reason || null,
+    };
   }
 
   const reasonIn = (text) => String(text).match(/\b(?:motivo|porque|pois)\s*:?\s*(.+)$/i)?.[1] || null;

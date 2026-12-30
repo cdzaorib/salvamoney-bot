@@ -60,13 +60,44 @@ test('leitura: aceitar, recusar e contestar', () => {
     ['recusar 2 motivo não fui', { action: 'refuse', index: 2, reason: 'não fui' }],
     ['recuso', { action: 'refuse', natural: true }],
     ['não aceito', { action: 'refuse', natural: true }],
-    ['contestar 1 era 40', { action: 'contest', suggested: 40 }],
+    ['contestar 1 era 40', { action: 'contest', index: 1, suggested: 40 }],
+    ['contestar cobrança 3 valor 20', { action: 'contest', index: 3, suggested: 20 }],
     ['contesto, o certo é 40', { action: 'contest', soft: true, suggested: 40 }],
     ['minha parte era 50', { action: 'contest', own: true, suggested: 50 }],
     ['não, a minha parte era 50', { action: 'contest', own: true, suggested: 50 }],
     ['minha parte é 50 por mês', { action: 'contest', per: 'parcela', suggested: 50 }],
     ['minha parte era 150 no total', { action: 'contest', per: 'total', suggested: 150 }],
   ]);
+});
+
+test('leitura: a conta dita pelo nome, com o valor e o motivo separados dela', () => {
+  readsAs([
+    ['contestar mercado', { about: 'mercado', action: 'contest', reason: '', suggested: null }],
+    ['contestar o mercado, foi 60', { about: 'mercado', action: 'contest', suggested: 60 }],
+    ['contestar o valor do mercado', { about: 'mercado', action: 'contest', suggested: null }],
+    ['contestar mercado valor 60 motivo desconto', { about: 'mercado', action: 'contest', reason: 'desconto', suggested: 60 }],
+    ['recusar mercado porque não comi', { about: 'mercado', action: 'refuse', reason: 'não comi', titled: true }],
+    ['recusar a pizza', { about: 'pizza', action: 'refuse', soft: true }],
+    ['aceitar mercado', { about: 'mercado', action: 'accept', titled: true }],
+    // Sem um número já dito na lista, "50" tanto pode ser a cobrança 50 quanto o valor certo.
+    ['contestar 50', { action: 'contest', ambiguousNumber: true, index: 50, suggested: null }],
+  ]);
+  assert.equal(parseObligationCommand('contestar essa cobrança').about, undefined, 'sem nome nenhum, é a conta de que se está falando');
+});
+
+test('leitura: desistir de uma conta, de uma pessoa ou de tudo', () => {
+  readsAs([
+    ['cancelar a divisão da pizza', { about: 'da pizza', action: 'cancel', all: true, isSplit: true }],
+    ['cancelar todas as cobranças do Carlos', { about: 'do carlos', action: 'cancel', all: true }],
+    ['não quero mais cobrar o Carlos', { action: 'cancel', all: true, name: 'carlos', soft: true }],
+    ['o Carlos não precisa mais pagar o uber', { about: 'uber', action: 'cancel', all: true, name: 'carlos' }],
+    ['cancelar cobrança 2', { action: 'cancel', index: 2 }],
+  ]);
+
+  // Assinatura, meta, conta da casa e pergunta aberta: nada disso é cobrança.
+  for (const text of ['cancelar', 'cancelar netflix', 'cancelar meta viagem', 'cancelar o aluguel', 'cancela']) {
+    assert.equal(parseObligationCommand(text), null, text);
+  }
 });
 
 test('leitura: quem cobrou muda, mantém, cancela ou lembra', () => {

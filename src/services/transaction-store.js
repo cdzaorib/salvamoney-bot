@@ -15,6 +15,11 @@ function isCountableExpense(item) {
     !isNotMine;
 }
 
+// O gasto de uma cobrança já se chamou "Cobrança aceita - Almoço" e "Pagamento cobrança - Almoço". A situação está nos campos dele, e o
+// nome é só "Almoço", como a pessoa diz. Os antigos continuam gravados como estavam.
+const OLD_NAME = /^(?:Cobrança (?:aceita|pendente)|Pagamento cobrança) - (?=\S)/;
+const withPlainName = (item) => (item?.origem === 'cobranca' && OLD_NAME.test(item.desc) ? { ...item, desc: item.desc.replace(OLD_NAME, '') } : item);
+
 // Aceita e ainda não paga: já é um compromisso, mas o dinheiro não saiu.
 function isPendingChargeCommitment(item) {
   return item?.origem === 'cobranca' &&
@@ -51,6 +56,9 @@ function splitExpensesByPaymentStatus(expenses = []) {
     pendingCommitments: [],
   });
 }
+
+// O que já saiu do bolso. A parte de uma conta dividida que a pessoa aceitou e ainda não pagou não entra em nenhum total de gastos.
+const onlyPaid = (expenses) => splitExpensesByPaymentStatus(expenses).paidExpenses;
 
 function createTransactionStore({
   db,
@@ -99,7 +107,7 @@ function createTransactionStore({
     const snap = await get(ref(db, legacyMonthlyExpensesPath(group, user, date)));
 
     return Object.entries(snap.val() || {})
-      .map(([id, item]) => ({ id, ...item }))
+      .map(([id, item]) => ({ id, ...withPlainName(item) }))
       .filter(isCountableExpense);
   }
 
@@ -139,7 +147,7 @@ function createTransactionStore({
           expenses.push({
             id,
             monthKey: expenseMonthKey,
-            ...item,
+            ...withPlainName(item),
           });
         }
       });
@@ -282,9 +290,11 @@ function createTransactionStore({
 module.exports = {
   createTransactionStore,
   isCardPurchase,
-  isImported,
   isCountableExpense,
+  isImported,
   isPendingChargeCommitment,
   isShared,
+  onlyPaid,
   splitExpensesByPaymentStatus,
+  withPlainName,
 };

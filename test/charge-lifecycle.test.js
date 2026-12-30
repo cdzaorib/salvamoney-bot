@@ -126,7 +126,7 @@ test('comandos curtos: cancelar sem dizer qual, com mais de uma cobrança enviad
 
   const choose = await harness.say(ana, 'cancelar cobrança');
 
-  assert.match(choose, /Qual delas\?\n\n1\. Carlos ainda não respondeu: Almoço, R\$ 75,00\n2\. Bia ainda não respondeu: Cinema, R\$ 30,00$/);
+  assert.match(choose, /Qual delas\?\n\n1\. Carlos ainda não respondeu: Almoço, R\$ 75,00\n2\. Bia ainda não respondeu: Cinema, R\$ 30,00\n3\. Todas: R\$ 105,00$/);
   assert.match(await harness.say(ana, '2'), /Cancelar a cobrança \*Cinema\* — de Bia[^]*Responda SIM/);
   assert.match(await harness.say(ana, 'não'), /./);
   assert.match(await harness.say(ana, 'cancelar cobrança da Bia'), /Cancelar a cobrança \*Cinema\* — de Bia/);
@@ -518,7 +518,7 @@ test('volta para quem pagou: cancelar depois de um pagamento parcial devolve só
 
   const paid = expensesOf(harness, carlos).find(({ pendente, cancelado }) => !pendente && !cancelado);
 
-  assert.equal(paid.desc, 'Pagamento cobrança - Almoço');
+  assert.equal(paid.desc, 'Almoço');
   assert.equal(paid.cobrancaStatus, 'paga');
   assert.equal(paid.cobrancaId, sentCharges(harness)[0].id);
   assert.match(await harness.say(carlos, 'resumo'), /pagos: R\$ 20,00/);
@@ -663,7 +663,7 @@ test('pagamento parcial: cobrança de antes desta regra, com o gasto ainda intei
 
 test('pagamento parcial: o resumo não desfaz a conta nem perde o número da parcela', async () => {
   const harness = createHarness({ now: new Date('2026-10-05T15:00:00.000Z') });
-  const first = () => expensesOf(harness, carlos).filter(({ desc }) => /1\/3/.test(desc)).map(({ desc, value }) => [desc, value])
+  const first = () => expensesOf(harness, carlos).filter(({ desc }) => /1\/3/.test(desc)).map(({ desc, pendente, value }) => [desc, value, pendente ? 'pendente' : 'pago'])
     .sort(([, a], [, b]) => b - a);
   // O gasto que acompanha a parcela 1 some dos gastos do Carlos: o resumo traz de volta.
   const lose = (isLost) => Object.values(userNode(harness, carlos).gastos).forEach((month) => Object.keys(month)
@@ -673,20 +673,20 @@ test('pagamento parcial: o resumo não desfaz a conta nem perde o número da par
   await split(harness, 'por parcela');
   await partialPayment(harness);
   await harness.say(carlos, 'resumo');
-  assert.deepEqual(first(), [['Cobrança aceita - Sofá (1/3)', 30], ['Pagamento cobrança - Sofá (1/3)', 20]]);
+  assert.deepEqual(first(), [['Sofá (1/3)', 30, 'pendente'], ['Sofá (1/3)', 20, 'pago']]);
 
   lose(({ pendente }) => pendente);
-  assert.deepEqual(first(), [['Pagamento cobrança - Sofá (1/3)', 20]]);
+  assert.deepEqual(first(), [['Sofá (1/3)', 20, 'pago']]);
   await harness.say(carlos, 'resumo');
-  assert.deepEqual(first(), [['Cobrança aceita - Sofá (1/3)', 30], ['Pagamento cobrança - Sofá (1/3)', 20]], 'volta só com o que falta pagar');
+  assert.deepEqual(first(), [['Sofá (1/3)', 30, 'pendente'], ['Sofá (1/3)', 20, 'pago']], 'volta só com o que falta pagar');
 
   await partialPayment(harness, 30);
   await harness.say(carlos, 'resumo');
-  assert.deepEqual(first(), [['Pagamento cobrança - Sofá (1/3)', 30], ['Pagamento cobrança - Sofá (1/3)', 20]]);
+  assert.deepEqual(first(), [['Sofá (1/3)', 30, 'pago'], ['Sofá (1/3)', 20, 'pago']]);
 
   lose(({ value }) => value === 30);
   await harness.say(carlos, 'resumo');
-  assert.deepEqual(first(), [['Pagamento cobrança - Sofá (1/3)', 30], ['Pagamento cobrança - Sofá (1/3)', 20]],
+  assert.deepEqual(first(), [['Sofá (1/3)', 30, 'pago'], ['Sofá (1/3)', 20, 'pago']],
     'volta com o último pagamento, e não com a parcela inteira');
 });
 

@@ -12,6 +12,7 @@ const HEADERS = {
   date: ['data', 'date', 'data da compra'],
   description: ['descricao', 'description', 'title', 'lancamento'],
   amount: ['valor', 'amount', 'valor brl'],
+  status: ['situacao'],
   type: ['tipo', 'type'],
 };
 const BILL_PAYMENT = /^(?:pagamento (?:da |de )?fatura|pagamento recebido|recebemos seu pagamento)/;
@@ -116,11 +117,13 @@ function parseInvoiceCsv(source) {
     const isPayment = BILL_PAYMENT.test(label) || /^(?:pagamento|transferencia|payment)$/.test(type);
     const isCredit = amount.startsWith('-') || CREDIT.test(label) || /^(?:credito|estorno|refund|credit)$/.test(type);
     const knownType = !type || /^(?:compra|debito|despesa|purchase|debit)$/.test(type);
+    // Na planilha exportada pelo próprio bot, a parte de uma conta dividida que ainda não foi paga não é um gasto.
+    const isUnpaid = normalizeText(fields[cols.status] || '') === 'a pagar';
     const absolute = amount.replace(/^-\s*/, '');
     const cents = parseBrlCents(/^\d+\.\d{1,2}$/.test(absolute) ? absolute.replace('.', ',') : absolute);
-    if (isPayment || isCredit) {
+    if (isPayment || isCredit || isUnpaid) {
       excluded += 1;
-      if (!isPayment && date && description && cents) {
+      if (!isPayment && !isUnpaid && date && description && cents) {
         credits.push({ date, description, cents, named: isRefundDescription(description) || /^(?:estorno|refund)$/.test(type) });
       }
       continue;

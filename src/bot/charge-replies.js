@@ -3,7 +3,7 @@
 const { requestIdOf } = require('../social/charge-ledger');
 const { amountText, named, shortDate } = require('../social/charge-texts');
 const { formatCents, formatDateBr } = require('./finance-utils');
-const { hasInvoice } = require('./charge-state');
+const { ESTADOS, hasInvoice } = require('./charge-state');
 
 // O que a pessoa lê depois de mexer em uma cobrança. Cada resultado das regras (src/social/charges.js) vira uma
 // resposta que diz de qual conta se trata, com quem ela é e o que mudou de verdade. Nada aqui lê ou grava no banco.
@@ -52,10 +52,10 @@ function whyNot({ result, view, who }) {
       ? `Você contestou o valor de ${name}. Falta ${who} responder.`
       : `${who} contestou o valor de *${view.title}*. Resolva isso primeiro em *pendências*.`;
     case 'accepted_before': return mine
-      ? `Você já aceitou essa cobrança: ${name}. Se o valor estiver errado, envie *contestar cobrança*.`
+      ? `Você já aceitou essa cobrança: ${name}. Se o valor estiver errado, envie *contestar ${view.description}*.`
       : `${who} já aceitou essa cobrança: ${name}.`;
     case 'awaiting_answer': return mine
-      ? `Essa cobrança ainda espera a sua resposta: ${name}. Envie *aceitar cobrança*, *recusar cobrança* ou *contestar cobrança*.`
+      ? `Essa cobrança ainda espera a sua resposta: ${name}. Envie *aceitar ${view.description}*, *recusar ${view.description}* ou *contestar ${view.description}*.`
       : `${who} ainda não respondeu a essa cobrança: ${name}.`;
     default: return NOT_FOUND;
   }
@@ -68,7 +68,7 @@ function valueProblem({ result, view, who }) {
       ? `O saldo ${view.charges.length > 1 ? 'dessas contas' : 'dessa cobrança'} é ${formatCents(result.balanceCents)}. Informe um valor até esse limite.`
       : `A conta toda foi ${formatCents(result.limitCents)}, então essa parte não pode passar disso.`;
     case 'same_value': return view.role === 'devedor'
-      ? `${formatCents(total(view))} já é o valor da sua parte. Se está certo, é só responder *aceito*.`
+      ? `${formatCents(total(view))} já é o valor da sua parte.${view.charges.some(({ estado }) => estado === ESTADOS.AGUARDANDO_ACEITE) ? ' Se está certo, é só responder *aceito*.' : ''}`
       : `${formatCents(total(view))} já é o valor que está valendo para ${who}.`;
     case 'below_paid': return `Já foram pagos ${formatCents(result.paidCents)} dessa conta, então o valor não pode ficar abaixo disso.`;
     case 'invalid': return 'Não entendi esse valor. Mande só o número, como *50* ou *49,90*.';

@@ -1,9 +1,10 @@
 'use strict';
 
+const { sameMerchant } = require('../bank/merchant');
 const { addMonthsIso, computeCycle } = require('../bot/card-cycle');
 const { detectarCategoria } = require('../bot/categories');
 const { shareByWeight, shareInInstallments, shareOut } = require('../bot/charge-list');
-const { ESTADOS, legacyStatusFor } = require('../bot/charge-state');
+const { ESTADOS, isOpen, legacyStatusFor, saldoCents, storedEstado, valorCobradoCents } = require('../bot/charge-state');
 const { fromCents, toCents } = require('../bot/finance-utils');
 const { userPath } = require('../bot/user-data');
 const { requestIdOf, splitLedger, sum } = require('./charge-ledger');
@@ -265,8 +266,8 @@ function createSplits({ cardOf = async () => null, categoryFor = async (me, text
   }
 
   // "O João pagou, eu devo 45 para ele": quem deve anota a própria dívida, então ela já nasce aceita. Para o
-  // João é um valor a receber, e ele pode cancelar se não for isso.
-  async function declareDebt(me, { cents, date = todayIso(), description, id, to }) {
+  // João é um valor a receber, e ele pode cancelar se não for isso. `promised` é o dia em que ela pretende pagar.
+  async function declareDebt(me, { cents, date = todayIso(), description, id, promised = null, to }) {
     const splitId = safeId(id);
 
     if (!splitId || !Number.isInteger(cents) || cents <= 0 || to === me.tag) {
@@ -294,15 +295,39 @@ function createSplits({ cardOf = async () => null, categoryFor = async (me, text
         aceitaEm: work.at,
         criadaPor: me.tag,
         estado: ESTADOS.ACEITA,
-        historico: { h001: { em: work.at, por: me.tag, tipo: 'divida_anotada', valor: base.valorCobrado } },
+        historico: {
+          h001: { em: work.at, por: me.tag, tipo: 'divida_anotada', valor: base.valorCobrado },
+          ...(promised ? { h002: { data: promised, em: work.at, por: me.tag, tipo: 'promessa' } } : {}),
+        },
         origem: 'divida_anotada',
+        ...(promised ? { promessa: { data: promised, em: work.at } } : {}),
         respondedAt: work.at,
         status: legacyStatusFor(ESTADOS.ACEITA),
       });
-      tell({ dados: { lado: 'credor' }, de: me.tag, para: to, pedido: base.pedidoId, tipo: 'divida_anotada', valor: base.valorCobrado });
+      tell({ dados: { lado: 'credor', ...(promised ? { promessa: promised } : {}) }, de: me.tag, para: to, pedido: base.pedidoId, tipo: 'divida_anotada', valor: base.valorCobrado });
 
       return { code: 'created' };
     });
+  }
+
+  // A mesma conta pode já existir: o João cobrou os 45, e agora quem deve conta de novo, com as palavras dele.
+  async function sameDebt(me, { cents, to }) {
+    const { received } = await charges.listOf(me.tag);
+    const requests = groupBy(received.filter((charge) => charge.tagOrigem === to && isOpen(charge, todayIso())), requestIdOf);
+
+    return [...requests.values()].filter((list) => sum(list, saldoCents) === cents).at(-1) || null;
+  }
+
+  // A pessoa já dividiu esta mesma conta hoje, com as mesmas pessoas e os mesmos valores? Pode ser outra compra igual, mas quase sempre é
+  // um pedido repetido: quem mostra a prévia avisa antes. O que já foi cancelado ou recusado não conta.
+  async function sameSplit(me, { date, description, participants }) {
+    const { sent } = await charges.listOf(me.tag);
+    const isAlive = (charge) => isOpen(charge, todayIso()) || storedEstado(charge) === ESTADOS.PAGA;
+    const requests = [...groupBy(sent.filter((charge) => charge.data === date && isAlive(charge)), requestIdOf).values()];
+    const same = participants.map(({ cents, tag }) => requests.find((list) => list[0].tagDestino === tag && sum(list, valorCobradoCents) === cents &&
+      sameMerchant(list[0].descricao, description)));
+
+    return participants.length && same.every(Boolean) ? { at: same[0][0].createdAt, splitId: same[0][0].divisaoId || null } : null;
   }
 
   // Uma divisão da pessoa, com a conta de cada um e para onde foi cada centavo.
@@ -336,7 +361,7 @@ function createSplits({ cardOf = async () => null, categoryFor = async (me, text
       .sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')) || b.id.localeCompare(a.id));
   }
 
-  return { create, declareDebt, get, list };
+  return { create, declareDebt, get, list, sameDebt, sameSplit };
 }
 
 module.exports = { MAX_INSTALLMENTS, MAX_PEOPLE, createSplits, partsOf, safeId, settleDraft };

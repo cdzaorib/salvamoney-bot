@@ -302,4 +302,4 @@ function registerChargeRoutes({ bills, dayOf, nowMs, once, route }) {
   return { freshCharge, installmentOf, refusal };
 }
 
-module.exports = { PERIOD, newestFirst, registerChargeRoutes };
+module.exports = { PERIOD, checkPromise, newestFirst, registerChargeRoutes };

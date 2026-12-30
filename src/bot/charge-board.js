@@ -230,7 +230,21 @@ function createChargeBoard({ charges, db, firebaseOps, nicknamesOf, now, numbers
     return { bare: !words.length, entries: (byName.length ? byName : found).map(({ entry }) => entry), named: byName.length > 0 };
   }
 
-  return { balance, byNumber, byRef, closed, entryOf, explaining, findPeople, fitting, isAbout, load, numbered, remember, show };
+  // "O mercado", "o mercado do Carlos": pelo nome da conta ou de quem está do outro lado, ou pelos dois na mesma frase.
+  function matching(world, entries, about) {
+    const named = entries.filter((entry) => isAbout(entry, about));
+
+    return named.length || !subjectWords(about).length ? named : explaining(world, entries, about).entries;
+  }
+
+  // Só pelo nome da conta: "aceitar mercado". O nome da pessoa não basta ("aceitar Carlos" pode ser um convite de amizade).
+  function titled(entries, about) {
+    const words = subjectWords(about);
+
+    return words.length ? entries.filter(({ view }) => words.every((word) => tokenize(view.title).includes(word))) : [];
+  }
+
+  return { balance, byNumber, byRef, closed, entryOf, explaining, findPeople, fitting, isAbout, load, matching, numbered, remember, show, titled };
 }
 
 module.exports = { createChargeBoard, refOf, sideOf };

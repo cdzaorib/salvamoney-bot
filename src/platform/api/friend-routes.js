@@ -60,7 +60,7 @@ function registerFriendRoutes({ hasBills, nowMs, route, social }) {
       throw new ApiError(429, 'daily_limit');
     }
 
-    return { changed: true, result: 'regenerated', ...pinJson(own) };
+    return { changed: true, result: 'regenerated', notified: null, ...pinJson(own) };
   });
 
   // ─── A LISTA ──────────────────────────────────────────────
@@ -114,7 +114,7 @@ function registerFriendRoutes({ hasBills, nowMs, route, social }) {
       throw new ApiError(code === 'taken' ? 409 : 404, code === 'taken' ? 'nickname_taken' : 'person_not_found');
     }
 
-    return { changed: true, result: 'renamed', friend: await fresh(see, tag) };
+    return { changed: true, result: 'renamed', notified: null, friend: await fresh(see, tag) };
   });
 
   // Desfazer a amizade não apaga nenhuma conta: `balance` mostra o que continua em aberto entre os dois.
@@ -126,7 +126,7 @@ function registerFriendRoutes({ hasBills, nowMs, route, social }) {
       throw new ApiError(404, 'person_not_found');
     }
 
-    return { changed: code === 'removed', result: 'removed', ...(hasBills ? { balance: balanceJson(await see(), tag) } : {}) };
+    return { changed: code === 'removed', result: 'removed', notified: null, ...(hasBills ? { balance: balanceJson(await see(), tag) } : {}) };
   });
 
   // Quem é bloqueado não fica sabendo.
@@ -138,14 +138,14 @@ function registerFriendRoutes({ hasBills, nowMs, route, social }) {
       throw new ApiError(404, 'person_not_found');
     }
 
-    return { changed: code === 'blocked', result: 'blocked', friend: await fresh(see, tag) };
+    return { changed: code === 'blocked', result: 'blocked', notified: null, friend: await fresh(see, tag) };
   });
 
   route('delete', '/friends/:id/block', async ({ me, params, see }) => {
     const { tag } = await friendOf(see, params.id);
     const { code } = await social.unblock(me, tag);
 
-    return { changed: code === 'unblocked', result: 'unblocked', friend: await fresh(see, tag) };
+    return { changed: code === 'unblocked', result: 'unblocked', notified: null, friend: await fresh(see, tag) };
   });
 
   // ─── CONVIDAR ─────────────────────────────────────────────

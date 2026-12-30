@@ -196,7 +196,8 @@ function keepScore(expense) {
     (expense.bancoId ? 10 : 0) + (expense.previsto ? -5 : 0);
 }
 
-function createReviewService({ dateUtils, financeData, now = () => new Date(), rules }) {
+// `whyKeep` diz por que um gasto não pode sair: ele é parte de uma conta dividida que ainda está em aberto.
+function createReviewService({ dateUtils, financeData, now = () => new Date(), rules, whyKeep = async () => null }) {
   const today = () => dateUtils.todayIso(now());
 
   async function loadContext(tag) {
@@ -516,6 +517,14 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
     const { changes, message, removed = 0 } = issue.item
       ? await resolvePending(tag, issue, action, target, context.expenses)
       : await resolveLocal(tag, issue, action);
+    // A parte de uma conta dividida pode ser trocada pelas parcelas do banco, com a mesma divisão. Sumir, não.
+    const written = Object.values(changes).filter(Boolean);
+    const isReplaced = ({ divisaoId }) => divisaoId && written.some((value) => value.divisaoId === divisaoId);
+    const reason = await whyKeep(tag, context.expenses.filter((expense) => changes[expense.path] === null && !isReplaced(expense)));
+
+    if (reason) {
+      return { kept: true, message: reason, removed: 0 };
+    }
 
     await financeData.commit(tag, changes, { undoInfo: { resumo: issue.titulo }, undoPath: UNDO_PATH });
 
@@ -599,9 +608,9 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
       return { clear: true, message: issue ? 'Ok, deixei para depois. Envie *revisar* quando quiser.' : 'Esse caso já tinha sido resolvido.' };
     }
 
-    const { message } = await resolve(tag, issue.id, option.acao, option.alvo);
+    const { kept, message } = await resolve(tag, issue.id, option.acao, option.alvo);
 
-    return { clear: true, message: `${message}\nSe mudar de ideia: *desfazer revisão*.` };
+    return { clear: true, message: kept ? message : `${message}\nSe mudar de ideia: *desfazer revisão*.` };
   }
 
   async function reply(session, pending, answer) {
@@ -639,8 +648,13 @@ function createReviewService({ dateUtils, financeData, now = () => new Date(), r
       const result = await resolve(tag, issue.id, option.acao, option.alvo);
 
       message = result?.message || 'Esse caso já tinha sido resolvido.';
-      state.done += 1;
-      state.removed += result?.removed || 0;
+
+      if (result?.kept) {
+        state.skipped.push(issue.id);
+      } else {
+        state.done += 1;
+        state.removed += result?.removed || 0;
+      }
     }
 
     const next = ask(await list(tag), state);

@@ -3630,7 +3630,7 @@ test('syncing legacy accepted charges creates the destination commitment in the 
 
   assert.equal(resposta, 'Sincronização concluída ✅ 1 cobrança(s) adicionada(s) aos gastos.');
   assert.deepEqual(expense, {
-    desc: 'Cobrança aceita - Hambúrguer',
+    desc: 'Hambúrguer',
     value: 80,
     cat: 'Outros',
     date,
@@ -3704,7 +3704,7 @@ test('syncing legacy paid charges creates a paid commitment and payment link', a
   await service.processarMensagem('5511888888888', 'atualizar cobranças nos gastos');
   const expense = firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1`);
 
-  assert.equal(expense.desc, 'Pagamento cobrança - Cinema');
+  assert.equal(expense.desc, 'Cinema');
   assert.equal(expense.cobrancaStatus, 'paga');
   assert.equal(expense.pendente, false);
   assert.equal(expense.paidAt, charge.paidAt);
@@ -3831,8 +3831,8 @@ test('short summary automatically syncs accepted legacy charges', async () => {
   assert.match(resposta, /Gastos pagos: R\$ 0,00/);
   assert.match(resposta, /Cobranças pendentes: R\$ 105,00/);
   assert.match(resposta, /Total comprometido: R\$ 105,00/);
-  assert.match(resposta, /Cobrança aceita - Hambúrguer/);
-  assert.match(resposta, /Cobrança aceita - Sorvete/);
+  // Os gastos gravados com o nome de antes ("Cobrança aceita - Hambúrguer") também aparecem só com o nome da conta.
+  assert.match(resposta, /Pendências:\*\n {2}1\. Sorvete — R\$ 25,00\n {2}2\. Hambúrguer — R\$ 80,00\n/);
   assert.deepEqual(Object.keys(expenses).sort(), ['cob_c1', 'cob_c2']);
   assert.equal(expenses.cob_c1.cobrancaStatus, 'aceita');
   assert.equal(expenses.cob_c2.cobrancaStatus, 'aceita');
@@ -3884,7 +3884,7 @@ test('creates a direct charge and notifies the destination phone', async () => {
   assert.deepEqual(
     firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_${id}`),
     {
-      desc: 'Cobrança pendente - Almoço',
+      desc: 'Almoço',
       value: 80,
       cat: 'Outros',
       date: todayIso(),
@@ -4439,7 +4439,7 @@ test('marking an accepted received charge as paid updates both copies and notifi
   assert.deepEqual(
     firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1`),
     {
-      desc: 'Pagamento cobrança - Almoço',
+      desc: 'Almoço',
       value: 80,
       cat: 'Outros',
       date: todayIso(),
@@ -4573,7 +4573,7 @@ test('paying a linked pending charge updates the same destination commitment wit
   const expenses = firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}`);
 
   assert.deepEqual(Object.keys(expenses), ['cob_c1']);
-  assert.equal(expenses.cob_c1.desc, 'Pagamento cobrança - Almoço');
+  assert.equal(expenses.cob_c1.desc, 'Almoço');
   assert.equal(expenses.cob_c1.cobrancaStatus, 'paga');
   assert.equal(expenses.cob_c1.pendente, false);
   assert.equal(

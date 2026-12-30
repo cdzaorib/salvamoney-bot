@@ -3,7 +3,7 @@
 const { computeShares } = require('../../bot/split-parser');
 const { MAX_RULES } = require('../../social/recurring-splits');
 const { MAX_INSTALLMENTS, MAX_PEOPLE, settleDraft } = require('../../social/splits');
-const { newestFirst } = require('./charge-routes');
+const { checkPromise, newestFirst } = require('./charge-routes');
 const { ApiError, PAGE, idempotencyKey, is, paginate, read, readChanges, readQuery } = require('./kit');
 const { problemOf } = require('./problems');
 const { PUBLIC_ID } = require('./public-ids');
@@ -37,7 +37,7 @@ const SPLIT = {
 };
 
 function registerSplitRoutes({ bills, cardsOf, once, route, todayIso }) {
-  const { recurring, source, splits } = bills;
+  const { charges, recurring, source, splits } = bills;
   const wrong = (fields) => new ApiError(400, 'invalid_fields', { fields });
 
   // ─── CARTÕES ──────────────────────────────────────────────
@@ -198,11 +198,18 @@ function registerSplitRoutes({ bills, cardsOf, once, route, todayIso }) {
   // ─── DIVIDIR ──────────────────────────────────────────────
   const firstDateOf = (repeats, draft) => (repeats ? recurring.firstAfter({ day: repeats.dayOfMonth, from: repeats.from }, draft.date) : null);
 
-  // Como ficaria. Nada é gravado nem enviado.
+  // Como ficaria. Nada é gravado nem enviado. `sameAs` é a mesma conta, já enviada: quase sempre um pedido repetido.
   route('post', '/splits/preview', async (context) => {
     const { draft, repeats, world } = await draftFrom(context);
+    const twin = await splits.sameSplit(context.me, draft);
 
-    return { preview: { ...draftJson(world, draft), repeat: repeats ? { ...repeats, nextDate: firstDateOf(repeats, draft) } : null } };
+    return {
+      preview: {
+        ...draftJson(world, draft),
+        repeat: repeats ? { ...repeats, nextDate: firstDateOf(repeats, draft) } : null,
+        sameAs: twin ? { createdAt: twin.at, splitId: twin.splitId ? world.ids.split(twin.splitId) : null } : null,
+      },
+    };
   });
 
   // Grava, avisa e, se for o caso, combina a repetição. O código interno sai da chave de repetição do pedido: enviar o
@@ -256,7 +263,7 @@ function registerSplitRoutes({ bills, cardsOf, once, route, todayIso }) {
     return newestFirst(items, page);
   });
 
-  route('get', '/splits/:id', async ({ me, params, see }) => {
+  async function splitBy({ me, params, see }) {
     const world = await see();
     const split = (await splits.list(me)).find(({ id }) => world.ids.split(id) === params.id);
 
@@ -264,7 +271,34 @@ function registerSplitRoutes({ bills, cardsOf, once, route, todayIso }) {
       throw new ApiError(404, 'not_found');
     }
 
+    return { split, world };
+  }
+
+  route('get', '/splits/:id', async (context) => {
+    const { split, world } = await splitBy(context);
+
     return { split: splitJson(world, split, { detail: true }) };
+  });
+
+  // Desistir da conta inteira: ninguém mais deve nada dela. O que já foi pago continua valendo e no histórico.
+  route('post', '/splits/:id/cancel', async (context) => {
+    const { me, params, req } = context;
+    const { split } = await splitBy(context);
+    const { repeated, result } = await once(req, { route: `splits/${params.id}/cancel`, tag: me.tag }, async () => {
+      const answers = await charges.cancelEach(me, split.requests);
+      const told = answers.map(({ notified }) => notified).filter((notified) => notified !== undefined);
+
+      // Todo mundo já pagou: não há o que cancelar.
+      if (answers.length && answers.every(({ code }) => code === 'paid_before')) {
+        throw problemOf('paid_before');
+      }
+
+      return { changed: answers.some(({ code }) => ['absorbed', 'cancelled_now'].includes(code)), notified: told.length ? told.every(Boolean) : null };
+    });
+    const { split: after, world } = await splitBy(context);
+    const changed = !repeated && result.changed;
+
+    return { changed, result: changed ? 'cancelled' : 'already_cancelled', notified: result?.notified ?? null, split: splitJson(world, after, { detail: true }) };
   });
 
   // ─── COBRAR E ANOTAR UMA DÍVIDA ───────────────────────────
@@ -294,12 +328,17 @@ function registerSplitRoutes({ bills, cardsOf, once, route, todayIso }) {
 
   // O contrário: a pessoa anota que deve. Quem vai receber fica sabendo, e a dívida já nasce aceita.
   route('post', '/debts', async ({ me, req, res, see }) => {
-    const input = read(req.body, { amountCents: is.cents({ required: true }), date: is.day(), description: is.text({ label: true, max: MAX_DESCRIPTION, required: true }), personId });
+    const input = read(req.body, {
+      amountCents: is.cents({ required: true }), date: is.day(), description: is.text({ label: true, max: MAX_DESCRIPTION, required: true }), personId, promisedDate: is.day(),
+    });
     const world = await see();
     const to = world.tagOf(input.personId);
+
+    checkPromise(world, input.promisedDate, 'promisedDate');
+
     const id = world.ids.internal('debts', me.tag, idempotencyKey(req, { required: true }));
     const { repeated, result } = await once(req, { required: true, route: 'debts', tag: me.tag }, async () => {
-      const answer = await splits.declareDebt(me, { cents: input.amountCents, date: checkDate(input.date), description: input.description, id, to });
+      const answer = await splits.declareDebt(me, { cents: input.amountCents, date: checkDate(input.date), description: input.description, id, promised: input.promisedDate, to });
 
       if (!['created', 'created_before'].includes(answer.code)) {
         throw answer.code === 'not_friends' ? new ApiError(409, 'not_friends', { people: [world.personOf(to)] }) : problemOf(answer.code);
@@ -351,7 +390,7 @@ function registerSplitRoutes({ bills, cardsOf, once, route, todayIso }) {
       throw problemOf(code);
     }
 
-    return { changed: true, result: 'changed', recurring: recurringJson(world, changed) };
+    return { changed: true, result: 'changed', notified: null, recurring: recurringJson(world, changed) };
   });
 
   route('delete', '/recurring-splits/:id', async (context) => {
@@ -362,7 +401,7 @@ function registerSplitRoutes({ bills, cardsOf, once, route, todayIso }) {
       throw problemOf(code);
     }
 
-    return { changed: true, result: 'stopped' };
+    return { changed: true, result: 'stopped', notified: null };
   });
 
   // O mês que a pessoa viu. Um mês que já passou da vez foi enviado ou pulado: não há nada para repetir.
@@ -409,7 +448,7 @@ function registerSplitRoutes({ bills, cardsOf, once, route, todayIso }) {
     const { rule, world } = await ruleBy(context);
 
     if (!isTurnOf(rule, month)) {
-      return { changed: false, result: 'already_done', recurring: recurringJson(world, rule) };
+      return { changed: false, result: 'already_done', notified: null, recurring: recurringJson(world, rule) };
     }
 
     const { changed, code, rule: next } = await recurring.skip(context.me, rule.id);
@@ -418,7 +457,7 @@ function registerSplitRoutes({ bills, cardsOf, once, route, todayIso }) {
       throw problemOf(code);
     }
 
-    return { changed, result: changed ? 'skipped' : 'already_done', recurring: recurringJson(world, next) };
+    return { changed, result: changed ? 'skipped' : 'already_done', notified: null, recurring: recurringJson(world, next) };
   });
 }
 

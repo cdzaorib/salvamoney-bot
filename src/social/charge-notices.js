@@ -152,8 +152,8 @@ function createChargeNotices({ canShare = () => false, inbox, nicknamesOf, notif
     cobranca_contestada: ({ charges, contact, id }) => askAbout(contact, 'contestacao', id, charges.filter(isContested)),
     cobranca_recusada: ({ charges, contact, id }) => askAbout(contact, 'recusa', id,
       charges.filter((charge) => storedEstado(charge) === ESTADOS.RECUSADA && charge.recusa?.decidir)),
-    divida_anotada: async ({ charges, contact, title, who }) => await tell(contact, [
-      `🤝 *${who}* anotou que deve *${formatCents(sum(charges, saldoCents))}* para você: ${title}.`,
+    divida_anotada: async ({ charges, contact, dados, title, who }) => await tell(contact, [
+      `🤝 *${who}* anotou que deve *${formatCents(sum(charges, saldoCents))}* para você: ${title}.${dados?.promessa ? ` Disse que paga em ${shortDate(dados.promessa)}.` : ''}`,
       'Já está nas suas contas a receber. Se não for isso, envie *cancelar cobrança*.',
     ]),
     faturas_fechadas: async ({ charges, contact }) => {

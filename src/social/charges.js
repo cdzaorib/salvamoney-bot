@@ -1017,6 +1017,18 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
     return { code: 'saved', settings: await reminderSettings(me.tag) };
   }
 
+  // Várias de uma vez, uma pessoa por vez (`requests` são as parcelas de cada uma): o que está em aberto é cancelado, e a
+  // parte que alguém já recusou fica com quem pagou. Se parar no meio, pedir de novo continua de onde parou.
+  async function cancelEach(me, requests) {
+    const results = [];
+
+    for (const list of requests) {
+      results.push(await (list.some(({ recusa }) => recusa?.decidir) ? absorb : cancel)(me, list.map(({ id }) => id)));
+    }
+
+    return results;
+  }
+
   // Quem deve pode calar os lembretes de uma cobrança, ou de todas. A pendência continua aparecendo nas listas.
   async function mute(me, id, value) {
     if (id) {
@@ -1175,6 +1187,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
     accept,
     approve,
     cancel,
+    cancelEach,
     change,
     changeAll,
     closeInvoices,

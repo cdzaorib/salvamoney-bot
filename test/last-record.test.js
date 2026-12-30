@@ -236,7 +236,7 @@ test('o texto resume muitas mudanças', () => {
 });
 
 test('o que outra pessoa já recebeu não volta com "desfazer", e nenhum gasto some no lugar', async () => {
-  const told = /^Isso já foi avisado para outra pessoa, então não muda por aqui\. Para cancelar uma cobrança, veja o número em \*cobranças\*/;
+  const told = /^Isso já foi avisado para outra pessoa, então não muda por aqui\. Para desistir de uma conta que você dividiu: \*cancelar a divisão\*\. Para uma cobrança só, veja o número em \*cobranças\*/;
 
   // Com as divisões ligadas, a cobrança pelo código de um amigo também mostra a prévia e espera o SIM.
   for (const start of [['cobrar 222222 80 jantar', 'sim'], ['dividir 100 com Carlos', '1', 'sim']]) {

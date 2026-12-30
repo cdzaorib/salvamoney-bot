@@ -3,18 +3,18 @@
 const { getContext } = require('../ai/request-context');
 const { requestIdOf, sum } = require('../social/charge-ledger');
 const { planOf } = require('../social/charge-plan');
-const { PAY_OPTIONS, amountText, detailsText, informedCents, itemLine, named, parcelLines } = require('../social/charge-texts');
-const { isContested, isInformed } = require('../social/charge-view');
+const { PAY_OPTIONS, amountText, detailsText, informedCents, itemLine, named, parcelLines, shortDate } = require('../social/charge-texts');
+const { groupBy, isContested, isInformed } = require('../social/charge-view');
 const { numberOf, readPlan, readPlanAnswer } = require('./agreement-commands');
 const { computeCycle, isoFrom, parseIso } = require('./card-cycle');
 const { createChargeAnswers } = require('./charge-answers');
 const { createChargeBoard, sideOf } = require('./charge-board');
-const { MONEY, parseObligationCommand, readPromise } = require('./charge-commands');
+const { MONEY, parseObligationCommand, readPromise, speaksOf } = require('./charge-commands');
 const { chargeTitle, createChargeNumbers } = require('./charge-list');
 const { createChargeLists } = require('./charge-lists');
 const { NOT_FOUND, planProblem, replyTo } = require('./charge-replies');
-const { ESTADOS, hasInvoice, isOpen, isPayable, saldoCents, storedEstado, valorCobradoCents, wasAccepted } = require('./charge-state');
-const { formatCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
+const { ESTADOS, hasInvoice, isOpen, isPayable, label, saldoCents, storedEstado, valorCobradoCents, wasAccepted } = require('./charge-state');
+const { formatCents, joinNames, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
 const { takePeriod } = require('./period-text');
 const { takeNext } = require('./relative-date');
@@ -32,6 +32,7 @@ const NOTHING_CHANGED = 'Tudo bem, não mudei nada.';
 const KEPT = 'Sem problema, fica guardado. Quando quiser resolver: *pendências*';
 const CHANGED = 'Essa conta mudou enquanto a gente conversava.';
 const GONE = 'Essa conta já foi resolvida. Para ver o que está em aberto: *cobranças*';
+const NO_SPLIT = 'Não encontrei essa divisão entre as que estão em aberto. Veja: *contas que dividi*';
 
 // O nome de cada ação, do jeito que o leitor de frases (charge-commands.js) a chama.
 const ACTION_OF = {
@@ -73,6 +74,7 @@ function readDuring(text, day) {
 // "A cobrança do almoço" e "minha parte" só podem ser sobre uma conta dividida.
 const IS_SHARE = /\bcobrancas?\b|\bminha parte\b/;
 const daysBefore = (iso, days) => new Date(Date.parse(`${iso}T12:00:00Z`) - days * 86400000).toISOString().slice(0, 10);
+const joinLines = (...lines) => lines.filter(Boolean).join('\n');
 const numberedLines = (options) => options.map(({ label, nome }, index) => `${index + 1}. ${label || nome}`).join('\n');
 
 function createObligationService({
@@ -84,6 +86,8 @@ function createObligationService({
   plans = null,
   // Este servidor envia lembretes sozinho? Só então o bot diz "eu te lembro".
   reminds = false,
+  // A divisão mensal de onde uma conta veio (ver recurring-splits.js).
+  ruleOf = async () => null,
   splits, userData,
 }) {
   const today = () => dateUtils.todayIso(now());
@@ -131,11 +135,15 @@ function createObligationService({
         acoes: options.map(({ action }) => action),
         alvo: entry.alvo ?? entry.ref,
         assunto: entry.kind,
+        conta: labelOf(entry),
         pergunta: `${named(entry.view, entry.who)}, ${amountText(entry.view.values)}. O que você quer fazer?\n\n${numberedLines(options)}`,
         tipo: 'charge_open',
       },
     };
   }
+
+  // O nome da conta com o de quem está do outro lado: é por ele que a pessoa a cita ("contestar o mercado da Ana").
+  const labelOf = ({ view, who }) => `${view.title} ${who}`;
 
   // ─── PERGUNTAR ────────────────────────────────────────────
   // "Qual delas?" `extra` são respostas que valem para todas ("Tudo: R$ 180,00").
@@ -432,7 +440,9 @@ function createObligationService({
       const mine = request.filter((charge) => entry.charges.some(({ id }) => id === charge.id));
 
       if (confirmed || !request.length) {
-        return say(ctx, await charges.cancel(me, idOf(entry)));
+        const result = await charges.cancel(me, idOf(entry));
+
+        return result.code === 'cancelled_now' ? joinLines(say(ctx, result), await stillRepeats(ctx, result.charges)) : say(ctx, result);
       }
 
       // Uma parcela de uma compra maior: só ela, ou tudo o que ainda falta?
@@ -514,19 +524,21 @@ function createObligationService({
     }
 
     const chosen = merged(ctx.world, entries);
+    const all = action === 'cancelar' ? [{ acao: 'cancelar_qual', alvo: idsOf(chosen), nome: `Todas: ${formatCents(sum(chosen.flatMap(({ charges: list }) => list), saldoCents))}`, todas: true }] : [];
 
-    return chosen.length > 1 ? await pick(ctx, action, chosen, { data }) : await ACTIONS[action](ctx, chosen[0], data);
+    return chosen.length > 1 ? await pick(ctx, action, chosen, { data, extra: all }) : await ACTIONS[action](ctx, chosen[0], data);
   }
 
   // ─── DE QUAL CONTA SE TRATA ───────────────────────────────
   // O número é de uma conta em que a pessoa está do outro lado: explica quem pode fazer aquilo.
-  function wrongSide(action, { view, who }, index) {
+  function wrongSide(action, entry, index) {
+    const { view, who } = entry;
     const which = named(view, who);
     const n = index ? ` ${index}` : '';
 
     if (view.role === 'devedor') {
       return action === 'cancelar'
-        ? `Só ${who} pode cancelar essa cobrança. Se você não reconhece, envie *recusar cobrança${n}*. Se o valor está errado, *contestar cobrança${n}*.`
+        ? `Só ${who} pode cancelar essa cobrança.${fitting([entry], 'recusar').length ? ` Se você não reconhece, envie *recusar${index ? ` cobrança${n}` : ` a cobrança de ${view.description}`}*.` : ''} Se o valor está errado, *contestar${index ? ` cobrança${n}` : ` ${view.description}`}*.`
         : `Nessa conta é você quem paga: ${which}.${action === 'recebi' ? ` Se já pagou, envie *paguei cobrança${n}*.` : ''}`;
     }
 
@@ -584,7 +596,21 @@ function createObligationService({
       entries = about ? entries.filter((entry) => board.isAbout(entry, about)) : entries;
     }
 
-    return { entries: command.about ? entries.filter((entry) => board.isAbout(entry, command.about)) : entries };
+    if (!command.about) {
+      return { entries };
+    }
+
+    const wanted = command.titled ? board.titled(entries, command.about) : board.matching(world, entries, command.about);
+
+    if (wanted.length || !['aceitar', 'contestar', 'recusar'].includes(action)) {
+      return { entries: wanted };
+    }
+
+    // "Recusar o mercado" depois de já ter respondido: a conta existe, e a regra diz como ela está.
+    const known = board.titled(world.entries.filter(({ view }) => view.role === 'devedor'), command.about);
+
+    // "Contestar a praia" sem nenhuma praia: nem a única conta em aberto serve sem a pessoa confirmar.
+    return known.length ? { entries: known } : { entries: [], others: action === 'contestar' ? merged(world, entries) : [] };
   }
 
   function closedCode({ charges: [charge] }) {
@@ -624,6 +650,7 @@ function createObligationService({
       case 'plan': return await planned(ctx, command);
       case 'splits': return await lists.shared(ctx, command);
       case 'accept': return command.all ? await acceptAll(ctx) : await decide(ctx, command);
+      case 'cancel': return command.all ? await cancelAll(ctx, command) : await decide(ctx, command);
       case 'confirm_receipt':
       case 'inform_payment': return await paid(ctx, command);
       case 'promise': return await promised(ctx, command);
@@ -647,17 +674,26 @@ function createObligationService({
     ? 'Não encontrei nenhuma cobrança com a sua parte em aberto. Se você quer mudar o que cobrou de alguém, envie, por exemplo, *a parte do Carlos é 50*.'
     : 'Não encontrei nenhuma cobrança com a sua parte em aberto. Se foi um gasto seu, me diga com o quê: *50 de almoço*.');
 
-  async function decide(ctx, command) {
+  async function decide(ctx, asked) {
     const { session, world } = ctx;
-    const action = ACTION_OF[command.action];
+    const action = ACTION_OF[asked.action];
 
     // "Aceito" e "não chegou", soltos: só respondem ao que está mesmo esperando essa resposta, e nunca por cima de
     // outra pergunta.
-    if (command.natural) {
+    if (asked.natural) {
       const kind = action === 'nao_recebi' ? 'pagamento' : 'cobranca';
       const waiting = hasOpenQuestion(session, now()) ? [] : world.entries.filter((entry) => entry.kind === kind);
 
-      return waiting.length ? await perform(ctx, action, waiting, { reason: command.reason }) : null;
+      return waiting.length ? await perform(ctx, action, waiting, { reason: asked.reason }) : null;
+    }
+
+    let command = asked;
+
+    // "Contestar 50": sem esse número na lista, é o valor.
+    if (command.ambiguousNumber) {
+      const { closed, entries } = await board.byNumber(world, command.index);
+
+      command = entries.length || closed ? command : { ...command, index: null, suggested: command.index };
     }
 
     const found = await find(ctx, command, action);
@@ -671,15 +707,19 @@ function createObligationService({
       return found.reply;
     }
 
+    const amount = command.amount ?? command.suggested ?? null;
+    const data = { cents: amount === null ? null : toCents(amount), explicit: Boolean(found.explicit), per: command.per || null, reason: command.reason || null };
+
     if (!found.entries.length) {
-      return command.soft ? null : command.own ? noShare(world) : NOTHING_TO[action] || NOT_FOUND;
+      const otherSide = { cancelar: 'devedor', contestar: 'credor' }[action];
+      const [mine] = otherSide && command.about ? board.matching(world, world.entries.filter(({ view }) => view.role === otherSide), command.about) : [];
+
+      return mine ? wrongSide(action, mine)
+        : found.others?.length ? await pick(ctx, action, found.others, { data, lead: 'Não achei essa conta entre as que você deve. É uma destas?' })
+          : command.soft ? null : command.own ? noShare(world) : NOTHING_TO[action] || NOT_FOUND;
     }
 
-    const amount = command.amount ?? command.suggested ?? null;
-
-    return await perform(ctx, action, found.entries, {
-      cents: amount === null ? null : toCents(amount), explicit: Boolean(found.explicit), per: command.per || null, reason: command.reason || null,
-    });
+    return await perform(ctx, action, found.entries, data);
   }
 
   // "Paguei 50 pro Carlos" e "recebi 600" também são um gasto e dinheiro que entrou: sem conta em que o valor caiba,
@@ -811,14 +851,117 @@ function createObligationService({
     ]);
   }
 
+  // ─── DESISTIR DA CONTA INTEIRA ────────────────────────────
+  // Cada pedido uma vez só, mesmo quando as parcelas dele aparecem em mais de uma linha.
+  const byRequest = (world, entries) => [...groupBy(entries, ({ charges: [first] }) => requestIdOf(first)).values()].flatMap((list) => merged(world, list));
+
+  // Cancelar a conta deste mês não para as próximas: a pessoa fica sabendo como.
+  async function stillRepeats({ world }, list) {
+    const ids = [...new Set(list.map((charge) => requestIdOf(charge).slice(0, -`_${charge.tagDestino}`.length)))];
+    const rules = (await Promise.all(ids.map((id) => ruleOf(world.tag, id)))).filter(Boolean);
+
+    return rules.length ? `${rules.length > 1 ? 'Essas contas se repetem' : 'Essa conta se repete'} todo mês. Para parar as próximas: ${
+      joinNames([...new Set(rules.map(({ modelo }) => `*parar de repetir ${modelo.description.toLowerCase()}*`))])}.` : '';
+  }
+
+  function confirmCancelAll(ctx, entries) {
+    const list = entries.flatMap(({ charges: some }) => some);
+    const received = sum(list, (charge) => valorCobradoCents(charge) - saldoCents(charge));
+    const names = new Set(entries.map(({ view }) => view.description));
+
+    return confirm(ctx, 'cancelar_todas', idsOf(entries), {}, [
+      names.size === 1 && entries.every(({ view }) => view.splitId) ? `Cancelar a divisão *${[...names][0]}* inteira?` : `Cancelar estas ${entries.length} cobranças?`,
+      ...entries.map((entry) => `• ${itemLine(entry, entry.view, entry.who)}`),
+      received ? `Os ${formatCents(received)} que você já recebeu continuam no histórico.` : null,
+      'Responda SIM para confirmar ou CANCELAR.',
+    ]);
+  }
+
+  // "Cancelar as cobranças da pizza", "desfazer a divisão do almoço", "não quero mais cobrar o Carlos". Vale para tudo o que ainda está
+  // em aberto. A parte que alguém recusou também se resolve: ela fica com quem pagou.
+  async function cancelAll(ctx, { about, isSplit = false, name = null, pronoun = false, soft = false }) {
+    const { world } = ctx;
+    const isCancellable = (entry) => entry.kind === 'recusa' || fitting([entry], 'cancelar').length > 0;
+    const { about: detail = '', tags = null } = name ? board.findPeople(world, name) : { tags: pronoun ? [...lastPeople(world)] : null };
+    const topic = about || detail;
+    const ofPerson = world.entries.filter(({ view }) => !tags || tags.includes(view.other));
+    const wanted = topic ? board.matching(world, ofPerson, topic) : ofPerson;
+    let found = wanted.filter((entry) => isCancellable(entry) && (!isSplit || entry.view.splitId));
+
+    if (!found.length) {
+      const [mine] = topic || name ? wanted.filter(({ view }) => view.role === 'devedor') : [];
+
+      return mine ? wrongSide('cancelar', mine) : soft ? null : isSplit ? NO_SPLIT : NOTHING_TO.cancelar;
+    }
+
+    const groups = [...groupBy(found, ({ view }) => view.splitId).values()];
+
+    if (isSplit && groups.length > 1) {
+      if (topic) {
+        return choose(ctx, 'cancelar_qual', idsOf(found), 'Qual divisão você quer cancelar?', groups.map((entries, index) => ({
+          alvo: idsOf(entries), chave: String(index + 1),
+          nome: `${entries[0].view.description} de ${shortDate(entries[0].view.date || world.day)}, com ${joinNames(byRequest(world, entries).map(({ charges: [first], who }) => `${who} (${label(storedEstado(first))})`))}`,
+        })));
+      }
+
+      // Sem dizer qual, é a que a pessoa acabou de fazer.
+      found = groups.reduce((last, entries) => (String(entries[0].charges[0].createdAt) > String(last[0].charges[0].createdAt) ? entries : last));
+    }
+
+    const entries = byRequest(world, found);
+
+    return entries.length === 1 && entries[0].kind !== 'recusa' ? await ACTIONS.cancelar(ctx, entries[0], { whole: true }) : confirmCancelAll(ctx, entries);
+  }
+
+  // Cancela cada pedido e conta para onde foi o dinheiro.
+  async function doCancelAll(ctx, alvo) {
+    const { me } = ctx.world;
+    const lines = [];
+    const moved = new Map();
+
+    const entries = byRequest(ctx.world, currentOf(ctx.world, alvo));
+    const results = await charges.cancelEach(me, entries.map(({ charges: list }) => list));
+
+    entries.forEach((entry, index) => {
+      const result = results[index];
+
+      lines.push(result.code === 'cancelled_now' ? `✅ ${entry.who}: ${entry.view.title}` : result.code === 'absorbed' ? `✅ ${entry.who}: ${entry.view.title}, que já tinha recusado` : say(ctx, result));
+      moved.set(entry.view.description, (moved.get(entry.view.description) || 0) + (result.moved?.cents || 0));
+    });
+
+    const back = [...moved].filter(([, cents]) => cents > 0).map(([title, cents]) => `Os ${formatCents(cents)} voltaram para o seu gasto de ${title}.`);
+
+    return lines.length ? joinLines('Cancelado:', ...lines, ...back, await stillRepeats(ctx, results.flatMap(({ charges: list = [] }) => list))) : GONE;
+  }
+
   // "Vou pagar o Carlos amanhã". A pessoa precisa ter uma conta com o Carlos: "pago a luz amanhã" é outro assunto.
   async function promised(ctx, { raw }) {
     const { due, rest } = takeNext(readPromise(normalizedCommand(raw)).rest, ctx.world.day);
     const name = rest.replace(/^(?:com|para|pra|pro|ao?|o)\s+/, '').trim();
     const { about, tags } = name ? board.findPeople(ctx.world, name) : { tags: [] };
-    const entries = fitting(ctx.world.entries, 'prometer').filter((entry) => tags.includes(entry.view.other) && (!about || board.isAbout(entry, about)));
+    const possible = fitting(ctx.world.entries, 'prometer');
+    const entries = possible.filter((entry) => tags.includes(entry.view.other) && (!about || board.isAbout(entry, about)));
 
-    return entries.length ? await perform(ctx, 'prometer', entries, { date: due }) : null;
+    if (entries.length || tags.length || !due || hasOpenQuestion(ctx.session, now())) {
+      return entries.length ? await perform(ctx, 'prometer', entries, { date: due }) : null;
+    }
+
+    // "Vou pagar dia 30" e "vou pagar o cinema dia 30", sem dizer a quem: vale para a conta que acabou de aparecer na conversa
+    // ou para a que tem esse nome. Como a outra pessoa vai ser avisada, o bot confirma antes.
+    const meant = merged(ctx.world, possible.filter((entry) => (name ? board.isAbout(entry, name) : isRecent(entry))));
+
+    if (meant.length > 1) {
+      return await pick(ctx, 'prometer', meant, { data: { date: due }, lead: `Qual destas você vai pagar em ${shortDate(due)}?` });
+    }
+
+    // Repetir o mesmo dia não pergunta de novo: já está combinado.
+    if (meant.length && meant[0].charges.every((charge) => charge.promessa?.data === due)) {
+      return await perform(ctx, 'prometer', meant, { date: due });
+    }
+
+    return meant.length ? confirm(ctx, 'prometer', meant[0].alvo ?? idsOf(meant[0]), { date: due }, [
+      `Posso avisar ${meant[0].who} que você paga *${meant[0].view.title}* em ${shortDate(due)}?`, '', 'Responda SIM para confirmar ou CANCELAR.',
+    ]) : null;
   }
 
   // Um lembrete para a pessoa vale para tudo o que ela já aceitou. O que ainda espera resposta tem um pedido próprio.
@@ -854,6 +997,18 @@ function createObligationService({
     // Um lembrete fala de várias contas de uma vez. Adiar ou calar vale para todas; pagar ou contestar, para uma delas.
     const each = entry.aviso && entry.charges.length > 1 && !['outro_dia', 'prometer', 'silenciar'].includes(action);
     const entries = each ? entry.charges.map((charge) => board.entryOf(ctx.world, { charges: [charge], id: charge.id, kind: entry.kind, section: entry.section })) : [entry];
+
+    // "Paguei 40" depois do aviso de uma conta de 25, com outra maior em aberto: o valor diz que não é só dela que se fala.
+    if (action === 'paguei' && cents > board.balance([entry])) {
+      const open = fitting(ctx.world.entries, 'paguei');
+      const owedTo = (other) => board.balance(open.filter(({ view }) => view.other === other));
+      const possible = open.filter(({ view }) => owedTo(view.other) >= cents);
+      const reply = possible.length > 1 || (possible.length && possible[0].id !== entry.id) ? await payment(ctx, 'paguei', possible, { cents }) : null;
+
+      if (reply) {
+        return reply;
+      }
+    }
 
     switch (action) {
       case undefined: return await openEntry(ctx, entry, { lead: 'Esse número não está entre as opções.' });
@@ -898,6 +1053,7 @@ function createObligationService({
   const noticeOf = (kind) => ({
     kind,
     read: (text, said) => answers.read(kind, text, said),
+    speaksOf: ({ entry }, about) => speaksOf(labelOf(entry), about),
 
     async waiting(session) {
       const { entries, world } = await waitingNow(session);
@@ -927,6 +1083,13 @@ function createObligationService({
     },
   });
 
+  // A resposta para a conta que a pessoa abriu. "Contestar o cinema", com o mercado aberto, é sobre outra.
+  function readOpen({ assunto, conta = '' }, text, said) {
+    const reading = answers.read(assunto, text, said);
+
+    return reading?.about && !speaksOf(conta, reading.about) ? null : reading;
+  }
+
   // A mensagem responde à pergunta que esta parte deixou aberta? Usado pela mesa de avisos, antes de procurar a
   // qual aviso a pessoa responde.
   function isAnswerTo(pending, said) {
@@ -937,7 +1100,7 @@ function createObligationService({
       case 'charge_confirm': return said.yes || said.no || isEcho(pending, command);
       case 'charge_count': return Boolean(readCount(command));
       case 'charge_date': return Boolean(readDate(command));
-      case 'charge_open': return Boolean(answers.read(pending.assunto, said.text, said));
+      case 'charge_open': return Boolean(readOpen(pending, said.text, said));
       case 'charge_pick': return Boolean(pickedNumber(command));
       case 'charge_value': return VALUE_ANSWER.test(command);
       default: return false;
@@ -973,7 +1136,7 @@ function createObligationService({
     }
 
     if (pending.tipo === 'charge_open') {
-      const reading = answers.read(pending.assunto, text, said);
+      const reading = readOpen(pending, text, said);
 
       return reading ? await act((ctx) => answerOpen(ctx, pending, reading)) : null;
     }
@@ -1050,6 +1213,16 @@ function createObligationService({
   // Segue com a ação depois da resposta. Se a conta mudou no meio tempo, a regra diz como ela está.
   async function again(ctx, { acao }, alvo, data) {
     const { me, day, lists: all } = ctx.world;
+
+    if (acao === 'cancelar_todas') {
+      return await doCancelAll(ctx, alvo);
+    }
+
+    if (acao === 'cancelar_qual') {
+      const entries = byRequest(ctx.world, currentOf(ctx.world, alvo));
+
+      return entries.length ? confirmCancelAll(ctx, entries) : GONE;
+    }
 
     if (acao === 'aceitar_todas') {
       const done = [];
@@ -1140,7 +1313,7 @@ function createObligationService({
       const data = { ...pending.dados, ...(option.cents ? { cents: option.cents } : {}), explicit: true, sure: !pending.dados?.cents && !pending.dados?.half };
 
       if (option.todas) {
-        return await again(ctx, pending, option.alvo, data);
+        return await again(ctx, { ...pending, acao: option.acao || pending.acao }, option.alvo, data);
       }
 
       const entries = fitting(currentOf(ctx.world, option.alvo), pending.acao);

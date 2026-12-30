@@ -94,14 +94,16 @@ function buildTools({ account, expenses, snapshot }) {
       async run({ categoria, limite, mes }, { auth }) {
         const all = await expenses(auth, mes);
         const matched = categoria ? all.items.filter(({ category }) => fold(category) === fold(categoria)) : all.items;
+        const spent = matched.filter(({ pending }) => !pending);
 
         return {
           // Somado aqui, sobre todos os gastos da categoria, e não só sobre os que couberam na resposta.
-          ...(categoria ? { category: cleanText(categoria, 40), categoryTotal: money(matched.reduce((total, { cents }) => total + cents, 0)) } : {}),
+          ...(categoria ? { category: cleanText(categoria, 40), categoryTotal: money(spent.reduce((total, { cents }) => total + cents, 0)) } : {}),
           count: matched.length,
           items: matched.slice(0, limite),
           month: all.month,
           monthTotal: all.total,
+          pendingTotal: all.pendingTotal,
           truncated: matched.length > limite,
         };
       },

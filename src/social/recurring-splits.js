@@ -43,6 +43,12 @@ function createRecurringSplits({ dateUtils, db, firebaseOps, now = () => new Dat
   // As que chegaram no dia e esperam o "pode enviar" de quem paga.
   const waitingOn = async (tag) => (await list(tag)).filter(({ isDue }) => isDue);
 
+  // A divisão mensal de onde veio esta conta, se ela ainda se repete. A primeira conta deu nome à regra; as outras levam o nome
+  // dela e o mês. `id` é o da divisão ou o da cobrança, sem a pessoa.
+  async function ruleOf(tag, id) {
+    return await get(tag, id.startsWith('rec_') ? id.replace(/_\d{6}$/, '') : `rec_${id}`);
+  }
+
   // Guarda a repetição de uma divisão que acabou de ser enviada (`draft.id`): a próxima é a do mês seguinte. Com `from`
   // ('2027-01'), nada foi enviado ainda, e esse é o mês da primeira.
   async function create(me, { day, draft, from = null }) {
@@ -195,7 +201,7 @@ function createRecurringSplits({ dateUtils, db, firebaseOps, now = () => new Dat
   // A data da próxima, para mostrar antes de gravar. Sem `from`, a de agora já é a primeira.
   const firstAfter = ({ day, from }, date) => dateIn(from || shiftMonth(monthOf(date), 1), day);
 
-  return { change, create, firstAfter, get, list, markAsked, preview, send, skip, stop, waitingOn };
+  return { change, create, firstAfter, get, list, markAsked, preview, ruleOf, send, skip, stop, waitingOn };
 }
 
 module.exports = { MAX_RULES, createRecurringSplits };

@@ -15,6 +15,7 @@ const { sessionTag } = require('./user-data');
 //   read      (texto, sim/não lido) → { action, strength, ... } ou null, quando não é uma resposta a esse assunto
 //   waiting   (sessão) → o que está mesmo esperando resposta: [{ id, label, options, text }]
 //   answer    (sessão, item, leitura) → o que responder
+//   speaksOf  (item, nome) → a frase citou uma conta pelo nome (`reading.about`): é esta? Só para quem lê nomes
 //
 // `strength` diz o quanto a frase se explica sozinha:
 //   bare      "1", "sim", "não": só fazem sentido logo depois do aviso
@@ -57,6 +58,8 @@ function createNoticeDesk({ consentAsked = () => false, inbox, isForOpen = () =>
     };
   }
 
+  // "Contestar o mercado" não responde ao aviso do cinema, mesmo que ele tenha acabado de chegar.
+  const isNamed = ({ item, kind, reading }) => !reading.about || kind.speaksOf(item, reading.about);
   const settle = async (session, { item, kind, reading }) => ({ acted: true, result: await kind.answer(session, item, reading) });
 
   // Os avisos esperando resposta, de todos os assuntos.
@@ -96,7 +99,7 @@ function createNoticeDesk({ consentAsked = () => false, inbox, isForOpen = () =>
 
       const item = (await kind.waiting(session)).find(({ id }) => id === exact.id);
 
-      return item ? await settle(session, { item, kind, reading }) : { message: 'Esse aviso já foi resolvido. 🙂' };
+      return !item ? { message: 'Esse aviso já foi resolvido. 🙂' } : isNamed({ item, kind, reading }) ? await settle(session, { item, kind, reading }) : null;
     }
 
     const open = openQuestion(session);
@@ -114,7 +117,7 @@ function createNoticeDesk({ consentAsked = () => false, inbox, isForOpen = () =>
     }
 
     const waiting = (await Promise.all(readings.map(async ({ kind, reading }) =>
-      (await kind.waiting(session)).map((item) => ({ item, kind, reading }))))).flat();
+      (await kind.waiting(session)).map((item) => ({ item, kind, reading }))))).flat().filter(isNamed);
 
     if (!waiting.length) {
       return null;

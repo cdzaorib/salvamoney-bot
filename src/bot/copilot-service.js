@@ -81,6 +81,8 @@ function createCopilotService({
   registerExpense,
   runElsewhere = async () => null,
   saveSession,
+  // O que prende um gasto a uma conta dividida: { whyFixed, whyKeep }.
+  sharedExpense = {},
 }) {
   const financeData = createFinanceData({ dateUtils, db, firebaseOps, now });
   const rules = createMerchantRulesService({ financeData, now });
@@ -97,7 +99,7 @@ function createCopilotService({
     audit, bankLimitFor, baseUrl: panelUrl, db, enabled: features.bankLink === true, fetchImpl, firebaseOps, getSnapshot: bankSync.getSnapshot,
     hasOwnerSetup: bankSync.hasOwnerSetup, logger, notify, now, providers: bankProviders, settings: pluggy, userData,
   });
-  const review = createReviewService({ dateUtils, financeData, now, rules });
+  const review = createReviewService({ dateUtils, financeData, now, rules, whyKeep: sharedExpense.whyKeep });
   const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, onImported, rules });
   const expenseGuard = createExpenseGuard({
     balanceLine,
@@ -122,7 +124,7 @@ function createCopilotService({
     financeData,
     now,
   });
-  const categories = createCategoryLearningService({ dateUtils, financeData, logger, now, rules });
+  const categories = createCategoryLearningService({ dateUtils, financeData, logger, now, rules, whyFixed: sharedExpense.whyFixed });
   const closing = createWeeklyClosingService({ balances, bankSync, categories, dateUtils, financeData, now, review, subscriptions });
   const loadSituation = createMoneySituation({ dateUtils, financeData, now });
   const goals = createGoalService({
@@ -178,6 +180,7 @@ function createCopilotService({
   const lastRecord = createLastRecordService({ balanceLine, dateUtils, financeData, isLastQuestion: openQuestion.isLast, now, runCommand });
   const corrections = createCorrectionService({
     balanceLine, categories, dateUtils, financeData, findOpenBill: upcoming.findOpen, lastSaved: lastRecord.justNoted, now, runCommand,
+    whyFixed: sharedExpense.whyFixed,
   });
 
   async function balanceLine(session, phone) {

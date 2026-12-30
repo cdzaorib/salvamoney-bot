@@ -52,7 +52,7 @@ function createChargeEntries({ dateUtils, db, firebaseOps, now = () => new Date(
       cobrancaStatus: legacy,
       createdAt: charge.createdAt || at,
       date: expenseDate(charge),
-      desc: `${legacy === 'paga' ? 'Pagamento cobrança' : 'Cobrança aceita'} - ${chargeTitle(charge)}`,
+      desc: chargeTitle(charge),
       origem: 'cobranca',
       pendente: legacy !== 'paga',
       updatedAt: at,
@@ -170,7 +170,7 @@ function createChargeEntries({ dateUtils, db, firebaseOps, now = () => new Date(
           pendente: !closed && !settled,
           updatedAt: at,
           value: fromCents(mainCents),
-          ...(settled ? { desc: `Pagamento cobrança - ${chargeTitle(charge)}`, paidAt: at } : {}),
+          ...(settled ? { desc: chargeTitle(charge), paidAt: at } : {}),
         };
 
         edit(mainPath, fields);

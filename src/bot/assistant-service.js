@@ -37,6 +37,7 @@ const { DEFAULT_PERSONALITY, PERSONALITIES, containsForbiddenWord, createPersona
 const { createPrivacyDataService } = require('./privacy-data-service');
 const { createRepeatService } = require('./repeat-service');
 const { ACTION_DONE: DUPLICATE_MESSAGE, UNFINISHED: UNFINISHED_MESSAGE } = require('./repeated-message');
+const { createSharedExpense } = require('./shared-expense');
 const { createSplitService, splitIdOf } = require('./split-service');
 const { createUserDataStore, hasOpenQuestion, hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyReportComposer } = require('./weekly-report-composer');
@@ -223,6 +224,7 @@ function createAssistantService({
     openNotice,
     plans,
     reminds,
+    ruleOf: recurring.ruleOf,
     splits,
     userData,
   });
@@ -489,6 +491,13 @@ function createAssistantService({
         return null;
       }
 
+      // "É a mesma conta": em vez de anotar outra dívida, aceita a cobrança que já estava esperando.
+      if (reply.accept) {
+        await clearPending(phone, session);
+
+        return await respond(phone, session, await obligationService.actOn({ ...session, phone }, reply.accept, 'accept'));
+      }
+
       if (reply.execute) {
         const message = await once(session, `pending:${pending.id}`, 'divisao', () => splitService.execute({ ...session, phone }, pending));
 
@@ -655,12 +664,19 @@ function createAssistantService({
 
   // O que só pode ser sobre as contas com amigos. Null quando não é, ou quando a frase fala de quem não está na lista.
   async function answerBills(phone, session, text) {
-    const command = normalizedCommand(text);
-    const isAboutFriends = features.friends && features.splits && hasValidAccessSession(session) &&
-      (parseAgreementCommand(command) || readRecurring(command) || asksAboutBills(text));
+    if (!features.friends || !features.splits || !hasValidAccessSession(session)) {
+      return null;
+    }
 
-    for (const service of isAboutFriends ? [agreementService, repeatService, obligationService] : []) {
-      const result = await service.process(session, text);
+    const command = normalizedCommand(text);
+    const isAboutFriends = parseAgreementCommand(command) || readRecurring(command) || asksAboutBills(text);
+    const handlers = [
+      ...(isAboutFriends ? [agreementService, repeatService, obligationService].map((service) => () => service.process(session, text)) : []),
+      () => splitService.declared(session, text),
+    ];
+
+    for (const handler of handlers) {
+      const result = await handler();
 
       if (result !== null && result !== undefined) {
         return await respond(phone, session, result);
@@ -937,6 +953,10 @@ function createAssistantService({
     remindNotice: async (phone, session) => await respond(phone, session, await noticeDesk.remind(session)),
     repeatService: features.friends && features.splits ? repeatService : null,
     requestContext,
+    // Por que o gasto de uma conta dividida não muda nem sai sozinho. Sem a parte de divisão ligada, nada prende um gasto.
+    sharedExpense: features.friends && features.splits
+      ? createSharedExpense({ listOf: charges.listOf, nicknamesOf: friendService.nicknamesOf })
+      : { whyFixed: async () => null, whyKeep: async () => null },
     social: features.friends ? friendService.social : null,
     // As contas entre amigos, com as mesmas regras e avisos da conversa. Null com a parte de divisão desligada.
     sharedBills: features.friends && features.splits ? { charges, pendingCenter, plans, recurring, settlements, source: splitSource, splits } : null,
