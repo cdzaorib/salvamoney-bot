@@ -1,0 +1,224 @@
+# API v1 (aplicativo e navegador)
+
+A API que o aplicativo e o site usam. Ela não tem regra de negócio própria: cada rota chama o mesmo
+serviço que atende o WhatsApp, com a mesma conta.
+
+- **Endereço base:** `/api/v1`
+- **Ligada por:** `FEATURE_APP_API=true` (vem desligada). Desligada, todas as rotas respondem 404.
+- **Formato:** JSON em UTF-8. Corpo de até 64 kB.
+- **Situação:** testada com um servidor de verdade em `test/api-v1.test.js` e em um ensaio local de
+  ponta a ponta. Ainda não foi usada por um aplicativo real nem ligada em produção.
+
+## Regras gerais
+
+**Sessão.** Depois de entrar, toda chamada leva `Authorization: Bearer <chave da sessão>`. Não há
+cookie. A chave é entregue uma única vez, no fim do pareamento, e o aplicativo deve guardá-la no
+cofre do aparelho (Keychain, Keystore). O servidor guarda só um resumo dela.
+
+**De quem são os dados.** Nenhuma rota aceita telefone, código de conta ou id de outra pessoa. A conta
+vem sempre da sessão. Um id que pertence a outra conta responde 404, como se não existisse.
+
+**Erros.** Sempre no mesmo formato:
+
+```json
+{ "error": { "code": "unauthorized", "message": "Sessão inválida ou encerrada. Entre de novo." } }
+```
+
+| Status | `code` | Quando |
+|---|---|---|
+| 400 | `bad_request` | Campo faltando, formato errado, JSON malformado |
+| 401 | `unauthorized` | Sem sessão, sessão vencida ou desligada |
+| 404 | `not_found` | Rota ou item que não existe para esta conta |
+| 409 | `duplicate` | Mensagem já processada antes de um reinício do servidor |
+| 413 | `bad_request` | Corpo maior do que 64 kB |
+| 429 | `too_many_requests` | Limite de uso; o cabeçalho `Retry-After` diz quantos segundos esperar |
+| 500 | `internal` | Erro no servidor (sem detalhes na resposta) |
+| 503 | `busy` | Pareamentos demais em andamento |
+
+**Limites de uso.**
+
+| O quê | Limite | Contado por |
+|---|---|---|
+| Pedir código de pareamento | 10 a cada 10 minutos | Endereço de rede |
+| Consultar o pareamento | 300 a cada 10 minutos | Endereço de rede |
+| Chamadas sem sessão válida | 30 a cada 10 minutos | Endereço de rede |
+| Chamadas com sessão | 240 por minuto | Aparelho |
+| Mensagens da conversa | 30 por minuto | Aparelho |
+
+Os limites vivem na memória do servidor: valem para uma instância só e zeram quando ela reinicia.
+
+**Dinheiro.** Valores novos saem em centavos inteiros (`cents`, `totalCents`). O objeto `painel` usa
+os mesmos nomes do painel web, também em centavos.
+
+**Navegador.** Só os sites listados em `API_ALLOWED_ORIGINS` podem ler as respostas de dentro de um
+navegador. Aplicativos nativos não dependem disso. Toda resposta leva `Cache-Control: no-store`.
+
+## Entrar
+
+### `POST /auth/pairing`
+
+Começa o pareamento. Não precisa de sessão.
+
+Pedido:
+
+```json
+{ "device": "iPhone da Ana" }
+```
+
+`device` é opcional: um nome para a pessoa reconhecer o aparelho. O servidor limpa e corta em 40
+caracteres.
+
+Resposta `201`:
+
+```json
+{
+  "code": "APP-482913",
+  "expiresAt": "2026-09-25T15:10:00.000Z",
+  "id": "…",
+  "secret": "…",
+  "whatsappLink": "https://wa.me/5511900000000?text=…",
+  "pollAfterSeconds": 3
+}
+```
+
+- `code`: o que a pessoa envia ao bot, do próprio WhatsApp. O aplicativo mostra na tela.
+- `whatsappLink`: abre a conversa com o bot já com o código escrito. Vem `null` enquanto o servidor
+  não conhece o número do bot (`BOT_WHATSAPP_NUMBER`).
+- `id` e `secret`: ficam só no aplicativo. São eles que retiram a sessão depois. Quem vê o código na
+  tela de outra pessoa não consegue retirar a sessão, porque não tem o `secret`.
+
+### `POST /auth/pairing/claim`
+
+Consulta o pareamento e, quando a pessoa disse "sim" no WhatsApp, retira a sessão. Não precisa de
+sessão.
+
+Pedido:
+
+```json
+{ "id": "…", "secret": "…" }
+```
+
+| Status | Resposta | Significado |
+|---|---|---|
+| 200 | `{ "status": "pending" }` | A pessoa ainda não confirmou. Consultar de novo em `pollAfterSeconds` |
+| 200 | `{ "status": "approved", "token": "…", "session": { "id": "…", "expiresAt": "…" }, "user": { "id": "…" } }` | Confirmado. `token` é a chave da sessão e só é entregue esta vez |
+| 410 | `{ "status": "expired" }` ou `{ "status": "refused" }` | O código venceu ou a pessoa respondeu "não". Começar de novo |
+| 404 | `{ "status": "unknown" }` | `id` ou `secret` desconhecidos, ou sessão já retirada |
+
+### `POST /auth/logout`
+
+Encerra a sessão do aparelho que chamou. Resposta `204`, sem corpo.
+
+## Conta
+
+### `GET /me`
+
+```json
+{
+  "user": { "id": "0b6c…", "name": "Ana" },
+  "device": { "id": "…", "name": "iPhone da Ana", "since": "2026-09-25T15:00:00.000Z" },
+  "channels": { "whatsapp": { "linked": true, "ending": "0001" } },
+  "features": { "conversationalAi": false, "cards": true }
+}
+```
+
+`user.id` é o id global da conta. `channels.whatsapp.ending` traz só os quatro últimos dígitos.
+`features` diz quais recursos estão ligados no servidor, para o aplicativo esconder o que não existe.
+
+### `GET /devices`
+
+```json
+{ "devices": [{ "id": "…", "name": "iPhone da Ana", "since": "…", "lastUsedAt": "…", "current": true }] }
+```
+
+### `DELETE /devices/:id`
+
+Desliga um aparelho da própria conta. Resposta `204`. Um id de outra conta responde `404`.
+
+### `GET /activity`
+
+Os 50 registros mais recentes de atividade da conta.
+
+```json
+{ "events": [{ "at": "…", "type": "aparelho_conectado", "channel": "whatsapp", "detail": "iPhone da Ana" }] }
+```
+
+## Números
+
+### `GET /dashboard`
+
+```json
+{ "painel": { "gastos": {…}, "livre": {…}, "metas": {…}, "parcelas": […], "assinaturas": […], "revisar": […], "semCategoria": […], "categorias": […], "nome": "Ana", "atualizadoEm": "…" } }
+```
+
+O mesmo objeto do painel web, calculado pelos mesmos serviços da conversa.
+
+### `POST /dashboard/actions`
+
+Uma ação do painel. O campo `tipo` escolhe a ação:
+
+| `tipo` | Outros campos | O que faz |
+|---|---|---|
+| `categoria` | `chave`, `categoria`, `nova` (opcional) | Põe um estabelecimento em uma categoria, inclusive as próximas compras |
+| `revisar` | `id`, `acao`, `alvo` (opcional) | Resolve um caso da lista de revisão |
+| `desfazer` | `de` | Desfaz a última ação de categoria ou de revisão |
+
+Resposta `200`: `{ "mensagem": "…", "desfazer": "…", "painel": {…} }`. Um `tipo` desconhecido
+responde `400`.
+
+### `GET /expenses?month=AAAA-MM`
+
+Os gastos de um mês. Sem `month`, o mês atual.
+
+```json
+{
+  "month": "2026-09",
+  "totalCents": 15340,
+  "items": [{ "id": "…", "date": "2026-09-25", "description": "mercado", "category": "Mercado", "cents": 4590, "source": "texto", "createdAt": "…" }]
+}
+```
+
+## Conversa
+
+### `POST /chat/messages`
+
+A mesma conversa do WhatsApp: mesmo motor, mesma IA, mesma pergunta em aberto.
+
+Pedido:
+
+```json
+{ "text": "padaria 12", "clientMessageId": "b1f0c2d4-5a6b-4c7d-8e9f-001122334455" }
+```
+
+- `text`: até 2.000 caracteres.
+- `clientMessageId`: criado pelo aplicativo, um por mensagem, de 8 a 64 caracteres (letras, números,
+  `_` e `-`). É ele que impede uma mensagem de ser processada duas vezes.
+
+Resposta `200`:
+
+```json
+{ "reply": "…", "duplicate": false }
+```
+
+Repetição:
+
+- Repetir o mesmo `clientMessageId` em até 10 minutos devolve a mesma resposta, com
+  `"duplicate": true`, sem processar de novo. Vale também para dois envios ao mesmo tempo.
+- Depois de um reinício do servidor, a resposta antiga não existe mais, mas o banco lembra que a
+  mensagem já foi processada: a resposta é `409 duplicate`. O aplicativo deve tratar como "já foi" e
+  atualizar a tela pelos dados (`GET /expenses`, `GET /dashboard`).
+
+O que é dito no aplicativo não é reenviado ao WhatsApp, e o contrário também não.
+
+## O que ainda não existe
+
+- Histórico da conversa para mostrar ao abrir o aplicativo.
+- Envio de áudio, foto e arquivo.
+- Respostas em fluxo (parte por parte).
+- Avisos no aparelho.
+- Criar conta sem WhatsApp.
+- Editar e apagar um gasto por rota própria. Hoje isso é feito pela conversa.
+- Paginação. As listas são de um mês ou dos 50 mais recentes.
+
+Rotas novas entram em `/api/v1` sem quebrar as atuais. Mudança que quebre um contrato vai para
+`/api/v2`.

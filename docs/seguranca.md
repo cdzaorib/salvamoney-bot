@@ -1,0 +1,145 @@
+# Segurança e privacidade
+
+O que o sistema faz hoje para proteger contas e dados, e o que ainda falta. Este documento descreve
+controles técnicos. **Ele não é parecer jurídico, não garante conformidade com a LGPD e não garante
+ausência de falhas.** Nenhum teste de invasão foi feito por terceiros.
+
+## Quem pode fazer o quê
+
+| Porta | Como prova quem é | O que alcança |
+|---|---|---|
+| Mensagem pelo WhatsApp | O provedor entrega o número de quem mandou. O servidor só aceita o provedor com `WEBHOOK_TOKEN` (Evolution) ou com a assinatura da Meta (API oficial) | A conta ligada àquele número |
+| API do aplicativo (`/api/v1`) | Sessão do aparelho, criada depois de um "sim" enviado do WhatsApp da pessoa | A conta daquela sessão |
+| Painel web (`/painel`) | Link pessoal pedido pelo WhatsApp, que vale 2 horas | A conta de quem pediu |
+| Página de conexão do banco | Link de uso único pedido pelo WhatsApp | Registrar uma conexão bancária naquela conta |
+| Rota antiga `/api/dashboard` | Uma chave única (`DASHBOARD_TOKEN`) | Ver "Riscos conhecidos" |
+
+Regras que valem em todas:
+
+- **A conta nunca vem de um parâmetro.** Nenhuma rota aceita telefone, código de conta ou id de outra
+  pessoa para decidir de quem são os dados. Um id que pertence a outra conta responde "não existe".
+- **Telefone digitado não prova nada.** Ligar um aparelho exige enviar um código do próprio WhatsApp e
+  confirmar com "sim", vendo o nome do aparelho. O aplicativo só retira a sessão com um segredo que
+  nunca aparece na tela nem passa pelo WhatsApp.
+- **Comparações de segredo em tempo constante** (chave do webhook, token de conferência, assinatura).
+
+## Sessões do aplicativo
+
+- Chave aleatória de 32 bytes, entregue uma única vez. O banco guarda só o resumo SHA-256.
+- Vence com 30 dias sem uso ou 180 dias no total. No máximo 10 aparelhos por conta.
+- Vale só enquanto o número de WhatsApp continuar ligado à conta.
+- A pessoa vê e desliga cada aparelho pelo aplicativo ou pelo WhatsApp (`meus aparelhos`).
+- Sem cookie: um site estranho não consegue agir em nome de ninguém. Só os sites de
+  `API_ALLOWED_ORIGINS` leem as respostas dentro de um navegador.
+- Limite de tentativas por endereço de rede e por aparelho (tabela em [`api.md`](api.md)).
+
+## Webhooks
+
+- **Evolution:** `WEBHOOK_TOKEN` obrigatório fora do ambiente de desenvolvimento. Prefira enviar no
+  cabeçalho `x-webhook-token`: a chave na URL (`?token=`) também é aceita, mas URLs costumam ficar
+  gravadas em registros de servidores intermediários.
+- **API oficial do WhatsApp:** assinatura HMAC-SHA256 sobre o corpo exato do pedido, com o segredo do
+  app. Sem assinatura válida, nada é lido. Mensagens com mais de 7 dias são ignoradas.
+- **Repetição:** uma mensagem repetida não é processada de novo (memória por 10 minutos, banco por 7
+  dias). As chaves de repetição são guardadas como resumo, não em texto.
+
+## Dinheiro e IA
+
+- **Todo valor vem do servidor.** O modelo não tem acesso ao banco de dados nem executa consultas
+  livres: ele só chama ferramentas com parâmetros validados, e cada ferramenta lê apenas a conta de
+  quem está conversando.
+- **Gravar exige o "sim" da pessoa**, lido pelo servidor. O modelo não consegue dizer "anotei" por
+  conta própria: a resposta é conferida, e números que as ferramentas não devolveram barram a resposta.
+- **Texto que vem de fora é dado, não ordem.** Descrição de gasto, nome de loja, conteúdo de fatura e
+  mensagem recuperada chegam ao modelo marcados como dados. A proteção de verdade não depende de o
+  modelo obedecer: mesmo enganado, ele não grava sem confirmação nem inventa número.
+- **Menos dado para fora.** Antes de ir ao provedor de IA, nome, sobrenome, apelidos de amigos, e-mail,
+  CPF, telefone e código da conta são trocados por marcadores. Descrições importadas do banco não vão.
+  Totais, categorias e metas vão: sem eles o assistente não teria o que explicar.
+- **A pessoa decide.** A IA externa só funciona depois do aceite, e pode ser desligada a qualquer
+  momento (`desativar IA`).
+- **Teto de gasto.** Limite de custo por pessoa e para o sistema inteiro; ao atingir, o bot continua
+  respondendo pelo motor de regras.
+
+Detalhes em [`arquitetura-conversa.md`](arquitetura-conversa.md).
+
+## Banco (Open Finance)
+
+- O SalvaMoney nunca pede senha de banco. A pessoa entra na tela do próprio provedor.
+- As chaves do provedor ficam só no servidor. Nunca vão para o navegador, para a conversa, para o log
+  nem para o modelo.
+- Uma conexão só é aceita quando o provedor confirma que ela nasceu do pedido daquela conta. O id de
+  uma conexão informado pelo navegador não basta.
+- Só consulta. Não existe pagamento, Pix nem transferência.
+- Desconectar encerra a conexão também no provedor; se ele não responder, o servidor repete até
+  conseguir.
+
+## O que a pessoa controla
+
+| Pedido | Comando |
+|---|---|
+| Ver o que o sistema guarda | `meus dados` |
+| Receber uma cópia | `exportar meus dados` |
+| Apagar a conta e tudo o que há nela | `apagar meus dados` (pede uma frase exata de confirmação) |
+| Ver, corrigir e apagar o que a IA lembra | `o que você lembra de mim?`, `corrigir lembrança 1 para …`, `esquecer lembrança 1`, `apagar memória` |
+| Desligar a memória ou a IA | `desligar memória`, `desativar IA` |
+| Ver e desligar aparelhos | `meus aparelhos`, `desconectar aparelho 1` |
+| Desconectar o banco | `desconectar banco` |
+
+Retenção: a conversa recente guardada para a IA é apagada depois de 30 dias. Lembranças têm origem,
+data e confiança, e só viram "fato" quando a pessoa disse. Os gastos ficam até a pessoa apagar.
+
+## Registro de atividade
+
+Cada conta tem uma lista das operações sensíveis (as últimas 200), que a própria pessoa consulta pelo
+aplicativo: conta criada, aparelho conectado, recusado ou removido, IA aceita ou desligada, dados
+exportados, memória apagada, banco conectado ou desconectado. Cada item guarda o tipo, a data, o canal
+e, no máximo, um nome curto (do aparelho ou do banco). Nunca guarda valor em dinheiro, texto de
+conversa, telefone inteiro nem endereço de rede. A lista some junto com a conta.
+
+## Log técnico
+
+- Telefones aparecem mascarados e o texto das mensagens não é gravado, a menos que
+  `LOG_SENSITIVE_DATA=true`. **Não ligue isso em produção.**
+- De erros de serviços externos ficam só o status e o código, nunca o corpo da resposta.
+- Chaves e segredos nunca são escritos no log (há testes para isso na API oficial do WhatsApp).
+
+## Segredos
+
+- Só em variáveis de ambiente do Railway. Nunca no repositório, que é público.
+- Nunca cole senha, chave, QR code ou o `WEBHOOK_TOKEN` em conversa, print ou chamado.
+- Se uma chave vazar: troque no serviço de origem, atualize a variável e reinicie.
+
+## Dependências
+
+`npm audit --omit=dev` apontava 20 falhas conhecidas em dezembro de 2026. Dez foram corrigidas sem
+mudar versões principais, entre elas as duas críticas. Restam dez moderadas, todas trazidas pelo
+`firebase-admin`; a correção exige a versão principal seguinte dele, que ainda não foi avaliada. Com a
+produção inteira no PostgreSQL, a saída mais simples é remover o Firebase.
+
+Os testes rodam sozinhos no GitHub a cada envio, com um PostgreSQL de verdade.
+
+## Riscos conhecidos
+
+| Risco | Situação |
+|---|---|
+| **Conexão do WhatsApp por QR code.** A Evolution ligada por QR code usa o protocolo do WhatsApp Web, que não é a API oficial. O WhatsApp pode bloquear o número, e isso tira o bot do ar para todo mundo | O adaptador da API oficial está escrito e testado contra um servidor de mentira. Ligar depende de uma conta na Meta, de um número e de custo: decisão do dono. Para vender o serviço, é o caminho recomendado |
+| **Rota antiga `/api/dashboard`**: uma chave única para todos | Substituída pela API v1. Desligar quando o aplicativo estiver no ar |
+| **Limites de uso na memória do processo** | Valem para um servidor só e zeram ao reiniciar |
+| **O servidor fala com o banco como dono de tudo** | O isolamento entre contas é garantido pelo código e pelos testes, não por regras do banco. A coluna de dono já existe para quando houver um leitor que justifique regras por linha |
+| **Dados em repouso** | A proteção é a do provedor de banco. Não há criptografia por campo |
+| **Dados agregados vão ao provedor de IA** | Escolher o provedor é escolher para onde vão. Ver [`provedores-de-ia.md`](provedores-de-ia.md) |
+| **Um número de WhatsApp que muda de dono** | Quem ficar com o número fala pela conta. Não há segundo fator. Mitigação possível: pedir confirmação extra depois de muito tempo sem uso |
+| **Cópias de segurança** | Dependem do Railway. Não há rotina própria nem teste de restauração |
+| **Nada disso foi testado por terceiros** | Sem teste de invasão e sem revisão jurídica |
+
+## O que falta para tratar dados de clientes pagantes
+
+Lista de trabalho, não de conformidade:
+
+1. Política de privacidade e termos de uso escritos por quem responde por eles.
+2. Definir o encarregado de dados e o canal de atendimento ao titular.
+3. Contrato de tratamento de dados com cada fornecedor (banco de dados, IA, Open Finance, WhatsApp).
+4. Rotina de cópia de segurança com restauração testada.
+5. Plano de resposta a incidentes: quem avisa quem, em quanto tempo.
+6. Revisão de segurança por terceiros antes de abrir para o público.

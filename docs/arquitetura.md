@@ -1,0 +1,185 @@
+# Arquitetura do SalvaMoney
+
+Visão geral do sistema depois da Fase 2. Os detalhes de cada parte ficam em documentos próprios, citados
+ao longo do texto. O retrato de antes da refatoração está em [`auditoria-2026-12.md`](auditoria-2026-12.md).
+
+## Mapa
+
+```
+ WhatsApp (Evolution)      WhatsApp (API oficial)        Aplicativo / navegador        Painel web
+   POST /webhook           GET|POST /webhook/whatsapp        /api/v1/*                  /painel
+   token próprio           assinatura da Meta            sessão do aparelho           link de 2 horas
+        │                          │                           │                          │
+        └──────────┬───────────────┘                           │                          │
+                   ▼                                           │                          │
+       channels/inbound.js  (descarta repetida, entrega, responde)                        │
+                   │                                           │                          │
+                   ▼                                           ▼                          ▼
+        ┌─────────────────────────────  bot-service.processarMensagem  ─────────────────────────┐
+        │  1. conta: telefone → conta (prova de posse), cadastro, pareamento de aparelho         │
+        │  2. motor determinístico: comandos, cálculos, gravações, perguntas em aberto           │
+        │  3. agente de IA: escolhe ferramentas, lê os resultados, escreve a resposta            │
+        │     (só quando o motor não reconhece o pedido e a IA está ligada)                      │
+        └───────────────────────────────────────────────────────────────────────────────────────┘
+                   │                               │
+     serviços financeiros (gastos, cartões,   camada de IA: roteador de provedores,
+     divisão, metas, banco, investimentos)    limites, custo, privacidade
+                   │
+        firebaseOps (get / set / update / transaction por caminho)
+          │                    │                              │
+   Firebase RTDB     PostgreSQL, linha única       PostgreSQL, uma linha por conta
+                     (formato antigo)              (formato novo, escolhido no banco)
+```
+
+## Princípios
+
+1. **A IA interpreta e explica. O servidor calcula, valida, autoriza e executa.** Nenhum valor que a
+   pessoa lê vem do modelo: vem de uma ferramenta, e a resposta é conferida contra os números que as
+   ferramentas devolveram. Detalhes em [`arquitetura-conversa.md`](arquitetura-conversa.md).
+2. **Uma conta, vários canais.** WhatsApp, aplicativo e navegador chegam ao mesmo serviço, com a mesma
+   conta, a mesma conversa e os mesmos dados. Não existe um banco por canal.
+3. **Nada muda de lugar sem volta.** Cada mudança estrutural tem um caminho de retorno testado e fica
+   desligada até alguém ligar: API do aplicativo, API oficial do WhatsApp, formato novo do banco.
+4. **Um processo só.** Um servidor Node, um banco. Sem fila, sem cache externo, sem microsserviços:
+   nada disso se mostrou necessário até aqui (ver "Limites conhecidos").
+
+## Camadas
+
+### Canais
+
+| Canal | Entrada | Quem prova a identidade | Documento |
+|---|---|---|---|
+| WhatsApp pela Evolution | `POST /webhook` | `WEBHOOK_TOKEN` prova que é a Evolution; o número vem dela | [`canais-whatsapp.md`](canais-whatsapp.md) |
+| WhatsApp pela API oficial | `GET` e `POST /webhook/whatsapp` | Assinatura da Meta sobre o corpo do pedido | [`canais-whatsapp.md`](canais-whatsapp.md) |
+| Aplicativo e navegador | `/api/v1/*` | Sessão do aparelho, criada com prova de posse do WhatsApp | [`api.md`](api.md) |
+| Painel web | `/painel` | Link pessoal que vale 2 horas, pedido pelo WhatsApp | [`assistente-financeiro.md`](assistente-financeiro.md) |
+
+Os dois provedores de WhatsApp entregam a mensagem no mesmo formato para `src/channels/inbound.js`. O
+resto do bot não sabe qual está ligado.
+
+### Conta e identidade (`src/platform/`)
+
+- **Id global.** Cada conta tem um identificador estável (UUID), criado na primeira vez em que é
+  pedido. É ele que o aplicativo recebe. O código interno da conta e o telefone não saem pela API.
+- **Telefone ligado à conta.** O WhatsApp continua sendo a prova de quem é a pessoa: só quem manda
+  mensagem do próprio número fala pela conta ligada a ele.
+- **Entrar no aplicativo sem senha.** O aplicativo pede um código, a pessoa envia o código do próprio
+  WhatsApp, o bot diz o nome do aparelho e espera um "sim". Só então o aplicativo recebe a sessão,
+  uma única vez. Um telefone digitado na tela nunca liga nada.
+- **Sessões de aparelho.** Chave aleatória; o banco guarda só o resumo criptográfico (SHA-256). Expira
+  com 30 dias sem uso ou 180 dias no total. No máximo 10 aparelhos por conta. Cada um pode ser
+  desligado pelo aplicativo ou pelo WhatsApp (`meus aparelhos`, `desconectar aparelho 1`).
+- **Registro de atividade.** Entradas, saídas e mudanças sensíveis ficam em uma lista por conta (as
+  últimas 200), que a própria pessoa consulta.
+
+### Conversa
+
+Motor determinístico primeiro; depois o agente com ferramentas. Gravações passam por uma prévia
+escrita pelo servidor e por um "sim" lido pelo servidor. Memória individual com origem, data e
+confiança. Tudo em [`arquitetura-conversa.md`](arquitetura-conversa.md); provedores de IA em
+[`provedores-de-ia.md`](provedores-de-ia.md); medição de qualidade em
+[`avaliacao-conversa.md`](avaliacao-conversa.md).
+
+### Dados
+
+O código lê e grava por caminhos (`grupos/SALVAMONEY/usuarios/{conta}/gastos/...`) por meio de um
+conjunto pequeno de operações. Três armazenamentos atendem a essas operações: Firebase, PostgreSQL em
+linha única (o formato antigo) e PostgreSQL com uma linha por conta (o formato novo). O formato em
+uso no PostgreSQL é decidido por um registro dentro do próprio banco, não por variável. Migrações
+versionadas, caminho de ida e volta, e o que foi ensaiado: [`banco-de-dados.md`](banco-de-dados.md).
+
+## Caminho de uma mensagem
+
+**Pelo WhatsApp.** O provedor confere a origem (token ou assinatura) e confirma o recebimento na hora.
+A parte comum descarta a mensagem repetida (lista em memória de 10 minutos). O serviço abre a sessão
+da pessoa, registra a mensagem no banco com uma chave única (protege contra repetição por 7 dias,
+mesmo depois de reiniciar), passa pelo motor e, se preciso, pelo agente. A resposta sai pelo mesmo
+provedor.
+
+**Pelo aplicativo.** `POST /api/v1/chat/messages` confere a sessão do aparelho, aplica o limite de
+uso e chama o mesmo serviço, com o canal marcado como aplicativo. A resposta volta só para o
+aplicativo: nada é reenviado ao WhatsApp. Um gasto anotado no aplicativo aparece no resumo pedido
+pelo WhatsApp, e o contrário também, porque os dois leem os mesmos dados.
+
+## Onde fica cada coisa
+
+| Pasta ou arquivo | Conteúdo |
+|---|---|
+| `server.js` | Monta tudo: configuração, banco, canal, rotas, tarefas agendadas |
+| `src/config.js` | Variáveis de ambiente, chaves de recurso e a validação na partida |
+| `src/routes.js` | Webhook da Evolution e a rota antiga `/api/dashboard` |
+| `src/panel/` | Painel web (`/painel`) |
+| `src/channels/` | Parte comum das mensagens recebidas e os provedores de WhatsApp |
+| `src/platform/` | Id global, sessões de aparelho, pareamento, registro de atividade, limite de uso, API v1 |
+| `src/bot-service.js` | Ponto de entrada da conversa e montagem dos serviços |
+| `src/bot/` | Motor determinístico e os serviços de cada recurso; `src/bot/agent/` é o agente de IA |
+| `src/ai/` | Roteador de provedores, limites, custo, privacidade, contexto do pedido |
+| `src/services/` | Serviços de dados compartilhados (usuários, transações, chaves de repetição) |
+| `src/db/`, `migrations/` | Migrações, troca de formato e escolha do armazenamento PostgreSQL |
+| `src/postgres-db.js`, `src/postgres-docs-db.js` | Os dois formatos do PostgreSQL |
+| `scripts/` | Comandos de operação: migrar, trocar formato, avaliar a IA |
+| `test/` | Testes automáticos (`node --test`) |
+
+## Decisões da Fase 2 e alternativas descartadas
+
+| Decisão | Alternativa descartada | Motivo |
+|---|---|---|
+| Entrar no aplicativo com prova de posse pelo WhatsApp | E-mail e senha | Senha exige recuperação, política de troca e um provedor de e-mail. A conta já nasce de um número de WhatsApp: a prova de posse dele é mais forte e não custa nada |
+| | Código por SMS | Custo por mensagem e contratação de um provedor |
+| | Digitar o telefone no aplicativo e confiar | Qualquer pessoa entraria na conta de outra |
+| Chave de sessão aleatória, com resumo no banco | JWT assinado | Uma chave no banco pode ser desligada na hora; um JWT vale até expirar, a menos que se mantenha uma lista de bloqueio, que é o mesmo banco com mais partes |
+| Sessão em cabeçalho, sem cookie | Cookie de sessão | Sem cookie, um site estranho não consegue agir em nome de ninguém; não há o que proteger contra falsificação de pedido entre sites |
+| A API chama o mesmo serviço do WhatsApp | Regras próprias na API | Duas implementações de "quanto gastei" acabam mostrando números diferentes |
+| Conversa do aplicativo sem eco no WhatsApp | Espelhar tudo nos dois canais | Mensagens em dobro e risco de laço. O histórico é um só no servidor |
+| Uma linha por conta, com a mesma árvore de caminhos | Tabelas relacionais por domínio já agora | Reescrever cerca de 130 serviços de uma vez, sem leitor que precise disso. As tabelas por domínio entram junto com o primeiro recurso que as lê (ver [`roadmap.md`](roadmap.md)) |
+| Formato do banco decidido por um registro no banco | Variável de ambiente | Uma variável errada faria o bot gravar no formato antigo com o novo em uso, sem ninguém perceber |
+| Isolamento por conta no código, coluna de dono pronta | Regras de isolamento por linha no PostgreSQL agora | O servidor é um processo só, com recursos legítimos entre contas (dividir conta, metas em grupo). Sem um papel de banco por pessoa, a regra não protegeria nada |
+| Evolution continua padrão; API oficial opcional | Trocar já para a API oficial | Custo, número e aprovação de modelos dependem do dono. Trocar sem isso tiraria o bot do ar |
+| Limite de uso em memória | Redis | Só é preciso com mais de um servidor. Fica registrado como limite conhecido |
+
+## Variáveis de ambiente
+
+A lista completa, com comentários, está em `.env.example`. As que a Fase 2 trouxe:
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `FEATURE_APP_API` | desligada | Liga a API do aplicativo e do navegador (`/api/v1`) |
+| `API_ALLOWED_ORIGINS` | vazio | Sites que podem ler a API dentro de um navegador, separados por vírgula |
+| `TRUST_PROXY_HOPS` | 1 no Railway, 0 fora | Quantos intermediários ficam na frente do servidor (para o limite por endereço) |
+| `WHATSAPP_PROVIDER` | `evolution` | `evolution` ou `cloud` |
+| `WHATSAPP_CLOUD_*` (cinco) | vazio | Só com `WHATSAPP_PROVIDER=cloud` |
+| `SALVAMONEY_TEST_DATABASE_URL` | vazio | Só nos testes: um PostgreSQL descartável para os testes de banco |
+
+As da conversa com IA estão em [`arquitetura-conversa.md`](arquitetura-conversa.md) e
+[`provedores-de-ia.md`](provedores-de-ia.md).
+
+## Testes
+
+```bash
+npm test
+```
+
+```bash
+npm run check
+```
+
+Os testes de PostgreSQL só rodam com `SALVAMONEY_TEST_DATABASE_URL` apontando para um banco
+descartável; sem ela, ficam marcados como pulados. Cada um cria e apaga o próprio esquema. Nunca
+aponte essa variável para o banco de produção.
+
+Os testes da plataforma sobem um servidor de verdade e conversam com ele por HTTP, com o bot inteiro
+atrás: `test/api-v1.test.js`, `test/device-pairing.test.js`, `test/whatsapp-cloud.test.js`,
+`test/postgres-docs-db.test.js`, `test/db-migrator.test.js`.
+
+## Limites conhecidos
+
+- **Uma instância só.** O limite de uso, a lista de mensagens repetidas e a memória de respostas da
+  API vivem na memória do processo. Com dois servidores, cada um teria a sua. Antes de escalar para
+  mais de um, isso precisa ir para o banco.
+- **Entrar no aplicativo exige WhatsApp.** Criar conta só pelo aplicativo depende de outro meio de
+  provar a identidade (e-mail ou SMS), que precisa de um provedor contratado.
+- **A rota antiga `/api/dashboard` usa uma chave única** (`DASHBOARD_TOKEN`), igual para todo mundo
+  que a conhece. A API v1 a substitui; a rota antiga continua só para não quebrar quem já usa, e
+  deve ser desligada quando o aplicativo estiver no ar.
+- **Nada foi exercitado em produção.** Tudo o que está descrito aqui rodou em testes e em ensaios
+  locais. O que falta conferir no mundo real está em [`roadmap.md`](roadmap.md).

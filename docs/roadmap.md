@@ -1,0 +1,108 @@
+# Roteiro: o que está feito, o que falta e o que depende de você
+
+Atualizado ao fim de cada fase. "Feito" quer dizer escrito, com testes automáticos passando. Onde algo
+só foi ensaiado localmente, ou só documentado, está dito com essas palavras.
+
+**Nada do que está abaixo foi colocado no ar.** A versão em produção continua a de antes da
+refatoração. Tudo está na branch `claude/bold-allen-5yv8h5`.
+
+## Situação por fase
+
+| Fase | Situação |
+|---|---|
+| 0. Diagnóstico | Feito. [`auditoria-2026-12.md`](auditoria-2026-12.md) |
+| 1. Núcleo inteligente | Feito, sem modelo real. Ver abaixo |
+| 2. Plataforma | Feito, sem produção. Ver abaixo |
+| 3. Aplicativo | Não começou |
+| 4. Open Finance | Não começou (a integração atual com o Pluggy continua funcionando) |
+| 5. Inteligência financeira avançada | Não começou |
+| 6. Comercialização | Não começou |
+| 7. Expansão | Não começou |
+
+## Fase 1: núcleo inteligente
+
+Feito:
+
+- Camada de provedores de IA trocáveis por configuração (Groq, Anthropic, OpenAI, Gemini, DeepSeek,
+  Ollama e compatíveis), com fila de modelos, queda automática, disjuntor, limite por pessoa e teto de
+  custo. [`provedores-de-ia.md`](provedores-de-ia.md)
+- Agente com ferramentas: o modelo escolhe a ferramenta, o servidor calcula e grava, a resposta é
+  conferida contra os números devolvidos. [`arquitetura-conversa.md`](arquitetura-conversa.md)
+- Memória individual com origem, data e confiança, que a pessoa vê, corrige, apaga e desliga.
+- Bancos de frases, tons fixos e respostas sorteadas removidos.
+- Avaliação de conversa com 12 cenários. [`avaliacao-conversa.md`](avaliacao-conversa.md)
+
+Falta conferir no mundo real:
+
+- **Nenhum modelo de verdade foi chamado.** Os testes usam modelos roteirizados. Qualidade em
+  português, precisão no uso das ferramentas, latência e custo real só aparecem rodando
+  `npm run eval:ia` com uma chave.
+
+## Fase 2: plataforma
+
+Feito:
+
+- **Identidade.** Id global por conta, sessões de aparelho, entrada no aplicativo com prova de posse
+  pelo WhatsApp, registro de atividade.
+- **API v1** para aplicativo e navegador, usando os mesmos serviços do WhatsApp. [`api.md`](api.md)
+- **WhatsApp com provedor trocável.** Evolution (padrão, sem mudança) e API oficial da Meta.
+  [`canais-whatsapp.md`](canais-whatsapp.md)
+- **PostgreSQL.** Migrações versionadas e formato com uma linha por conta, com ida e volta
+  ensaiadas. [`banco-de-dados.md`](banco-de-dados.md)
+- **Segurança.** Dez falhas conhecidas de dependências corrigidas. [`seguranca.md`](seguranca.md)
+- Visão geral em [`arquitetura.md`](arquitetura.md).
+
+Conferido só localmente:
+
+- A API, o pareamento e o formato novo do banco rodaram em um ensaio de ponta a ponta com o servidor
+  de verdade e um PostgreSQL local, e nos testes automáticos do GitHub (com PostgreSQL de verdade).
+- A API oficial do WhatsApp foi testada contra um servidor de mentira. **Nunca falou com a Meta.**
+
+Não feito, de propósito:
+
+- **Tabelas relacionais por domínio** (contas, canais, transações em centavos, com chaves
+  estrangeiras). Entram junto com o primeiro recurso que precisar lê-las, na Fase 6 (métricas
+  agregadas para o painel de administração). Reescrever cerca de 130 arquivos de serviço antes disso
+  seria reescrita sem ganho.
+- **Regras de isolamento por linha no banco.** Sem um papel de banco por pessoa, não protegeriam nada.
+  A coluna de dono já existe.
+- **Modelos de mensagem aprovados** na API oficial do WhatsApp (para o bot iniciar conversa fora da
+  janela de atendimento).
+- **Criar conta sem WhatsApp.** Precisa de e-mail ou SMS, ou seja, de um provedor contratado.
+
+## O que depende de você
+
+Nada disso foi feito, e nada disso será feito sem a sua autorização.
+
+| O quê | Por quê | Custo |
+|---|---|---|
+| **Autorizar a publicação** da branch na `main` e na branch que o Railway publica | Tudo o que está aqui só existe na branch de trabalho | Nenhum |
+| **Cópia de segurança do banco** antes de publicar | É o caminho de volta se algo der errado | Depende do plano do Railway |
+| **Rodar as migrações em produção** (`npm run db:migrate -- --aplicar`) | Cria as tabelas do formato novo. Não apaga nem altera o que existe | Nenhum |
+| **Decidir quando trocar o formato do banco** (`npm run db:layout -- dividir --aplicar`) | Opcional. O bot funciona nos dois formatos. Tem volta (`juntar`) | Nenhum |
+| **Ligar a API do aplicativo** (`FEATURE_APP_API=true`) | Só faz sentido quando houver aplicativo ou site usando | Nenhum |
+| **Chave de um provedor de IA e rodar a avaliação** | Única forma de saber a qualidade e o custo reais da conversa | De centavos a alguns reais por rodada, conforme o modelo (estimativa). O relatório da avaliação mostra o custo exato: [`avaliacao-conversa.md`](avaliacao-conversa.md) |
+| **Conta na Meta, número e variáveis da API oficial** | Tirar o risco de bloqueio do número conectado por QR code | A Meta cobra por conversa. Preço atual não conferido |
+| **Liberar na rede desta sessão de trabalho** os sites `developers.facebook.com`, `banco.mcp.ai` e `mcp.ai` | Para conferir os formatos direto na documentação oficial, em vez de por resumos de busca | Nenhum |
+
+## Pendências menores (da auditoria)
+
+- Texto do aviso de cobrança entre amigos.
+- Cartão fecha um mês atrasado depois de "minha fatura fechou hoje".
+- Falta uma trava ao apagar o gasto de uma divisão que ainda tem cobrança aberta.
+- Relatório `balanço`.
+- Frases raras de divisão de conta lidas errado.
+- A reescrita antiga com IA (`rewriteWithAi`) pode deixar conteúdo de fora; só é usada com o agente
+  desligado.
+- Dez falhas moderadas de dependências na cadeia do `firebase-admin`.
+
+## Custos
+
+Nenhuma mudança feita até aqui gera gasto novo. Estimativas, não medições:
+
+| Item | Estimativa |
+|---|---|
+| IA por resposta | R$ 0,005 (modelo pequeno) a R$ 0,18 (modelo grande). Teto padrão: R$ 6 por pessoa e R$ 60 no total por mês |
+| Banco de dados e servidor | O que já é pago ao Railway. O formato novo não muda o tamanho de forma relevante |
+| API oficial do WhatsApp | Cobrada pela Meta por conversa. Não conferido |
+| Aplicativo nas lojas | Taxas das lojas da Apple e do Google. Não contratado |
