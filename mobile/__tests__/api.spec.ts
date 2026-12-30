@@ -249,6 +249,83 @@ describe('cliente da API: dados', () => {
   });
 });
 
+describe('cliente da API: chaves de acesso', () => {
+  const TOKEN = `smk_${'a'.repeat(43)}`;
+  const key = { createdAt: '2026-09-25T15:00:00.000Z', expired: false, expiresAt: '2026-12-24T15:00:00.000Z', id: 'k1', lastUsedAt: null, name: 'Planilha', scopes: ['expenses:read'] };
+
+  test('a lista chega limpa: sem item sem id, sem escopo que não seja texto, e com limites sensatos', async () => {
+    const { api, server } = setup();
+
+    server.on('GET /access-keys', {
+      json: {
+        defaultDays: 90,
+        keys: [key, { name: 'sem id' }, null, 'texto', { ...key, id: 'k2', lastUsedAt: '', scopes: ['summary:read', 7, null], token: TOKEN }],
+        max: 5,
+        maxDays: 365,
+        scopes: [{ description: 'ler os gastos de cada mês', id: 'expenses:read' }, { id: 'summary:read' }, { description: 'sem id' }, null],
+      },
+    });
+
+    const list = await api.accessKeys();
+
+    expect(list.keys).toEqual([key, { ...key, id: 'k2', scopes: ['summary:read'] }]);
+    expect(JSON.stringify(list)).not.toContain(TOKEN);
+    expect(list.scopes).toEqual([{ description: 'ler os gastos de cada mês', id: 'expenses:read' }, { description: 'summary:read', id: 'summary:read' }]);
+    expect([list.max, list.defaultDays, list.maxDays]).toEqual([5, 90, 365]);
+
+    // Resposta sem os limites: valem os padrões, nunca zero nem "sem limite".
+    server.on('GET /access-keys', { json: { keys: 'nada', max: 0, maxDays: -1 } });
+    expect(await api.accessKeys()).toEqual({ defaultDays: 90, keys: [], max: 5, maxDays: 365, scopes: [] });
+  });
+
+  test('criar manda nome, escopos e validade, e devolve o segredo uma vez', async () => {
+    const { api, server } = setup();
+
+    server.on('POST /access-keys', { json: { key, token: TOKEN }, status: 201 });
+
+    expect(await api.createAccessKey({ days: 30, name: 'Planilha', scopes: ['expenses:read'] })).toEqual({ key, token: TOKEN });
+    expect(server.to('POST /access-keys')[0].body).toEqual({ days: 30, name: 'Planilha', scopes: ['expenses:read'] });
+    expect(server.to('POST /access-keys')[0].headers.Authorization).toBe('Bearer chave-da-sessao');
+  });
+
+  test('criação respondida sem um segredo no formato certo é erro, não uma chave para mostrar', async () => {
+    const { api, server } = setup();
+
+    for (const json of [{ key }, { key, token: '' }, { key, token: 'smk_curta' }, { key, token: 'chave-da-sessao' }, { token: TOKEN }, { key: { name: 'sem id' }, token: TOKEN }, null]) {
+      server.on('POST /access-keys', { json, status: 201 });
+
+      const error = await failure(api.createAccessKey({ days: 30, name: 'x', scopes: ['expenses:read'] }));
+
+      expect([error.status, error.code]).toEqual([502, 'internal']);
+    }
+  });
+
+  test('limite de chaves e pedido recusado têm mensagens próprias', async () => {
+    const { api, server } = setup();
+
+    server.on('POST /access-keys', { json: { error: { code: 'key_limit', message: 'texto do servidor' }, max: 5 }, status: 409 });
+    expect(errorMessage(await failure(api.createAccessKey({ days: 30, name: 'x', scopes: ['expenses:read'] })))).toBe('Você já tem o máximo de chaves de acesso. Revogue uma para criar outra.');
+
+    server.on('POST /access-keys', { json: { error: { code: 'bad_request', message: 'texto do servidor' } }, status: 400 });
+    expect(errorMessage(await failure(api.createAccessKey({ days: 30, name: 'x', scopes: [] })))).toBe('Não consegui enviar esse pedido.');
+  });
+
+  test('revogar usa o id no endereço, protegido contra caracteres estranhos', async () => {
+    const { api, server } = setup();
+
+    server.on('DELETE /access-keys/k1', { status: 204 });
+    server.on('DELETE /access-keys/..%2F..%2Fdevices%2Fd1', { status: 204 });
+
+    await api.revokeAccessKey('k1');
+    await api.revokeAccessKey('../../devices/d1');
+
+    expect(server.calls.map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /access-keys/k1', 'DELETE /access-keys/..%2F..%2Fdevices%2Fd1']);
+
+    server.on('DELETE /access-keys/k9', { json: { error: { code: 'not_found', message: 'x' } }, status: 404 });
+    expect((await failure(api.revokeAccessKey('k9'))).code).toBe('not_found');
+  });
+});
+
 describe('endereço do servidor', () => {
   test('só https, o próprio computador ou, em desenvolvimento, a rede local', () => {
     expect(isSafeServerUrl('https://api.salvamoney.example', false)).toBe(true);

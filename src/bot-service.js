@@ -59,6 +59,7 @@ const { createWeeklyReportPreferencesService } = require('./bot/weekly-report-pr
 const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/weekly-report-service');
 const welcome = require('./bot/welcome');
 const { couldBeAnAnswer, isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, pedidosJuntos, soundsLikeTalk } = require('./expense-parser');
+const { createAccessKeys } = require('./platform/access-keys');
 const { createAuditLog } = require('./platform/audit-log');
 const { createEntitlements } = require('./platform/entitlements');
 const { createMetrics } = require('./platform/metrics');
@@ -574,6 +575,8 @@ function createBotService({
   const identity = createIdentity({ db, firebaseOps: platformOps, now });
   const deviceSessions = createDeviceSessions({ db, firebaseOps: platformOps, getSession, now });
   const devicePairing = createDevicePairing({ audit, botPhone: () => ownPhone, db, deviceSessions, firebaseOps: platformOps, now });
+  // Chaves que a pessoa cria para outro programa ler os dados dela. Ver e revogar vale sempre.
+  const accessKeys = createAccessKeys({ audit, db, firebaseOps: platformOps, getSession, now });
   const assistantService = createAssistantService({
     afterIncome: copilot.afterIncome,
     audit,
@@ -583,7 +586,10 @@ function createBotService({
     // O que cada parte guarda fora dos dados da pessoa e precisa sumir junto com a conta.
     bankDeletion: async (record) => ({
       ...await copilot.bankDeletion(record),
-      ...(record?.tag ? { ...await deviceSessions.deletionPaths(record.tag), ...await identity.deletionPaths(record.tag), ...entitlements.deletionPaths(record.tag) } : {}),
+      ...(record?.tag ? {
+        ...await deviceSessions.deletionPaths(record.tag), ...await accessKeys.deletionPaths(record.tag), ...await identity.deletionPaths(record.tag),
+        ...entitlements.deletionPaths(record.tag),
+      } : {}),
     }),
     botPhone: () => ownPhone,
     braveClient,
@@ -1539,7 +1545,7 @@ function createBotService({
     }
 
     // Entrar no aplicativo, ver e remover aparelhos. São respostas de segurança: saem como estão.
-    const aparelho = mediaInfo?.type || options.isPart ? null : await devicePairing.process(phone, sessao, typed);
+    const aparelho = mediaInfo?.type || options.isPart ? null : await devicePairing.process(phone, sessao, typed) || await accessKeys.process(sessao, typed);
 
     if (aparelho) {
       Object.assign(getContext() || {}, { literal: true });
@@ -1925,7 +1931,10 @@ function createBotService({
     panel: copilot.panel,
     // O que a API do aplicativo usa: as mesmas instâncias que atendem o WhatsApp.
     platform: {
+      accessKeys,
       audit,
+      // O mês atual no fuso do bot (AAAA-MM): é o que vale quando ninguém pede um mês.
+      currentMonth: () => todayIso().slice(0, 7),
       devicePairing,
       deviceSessions,
       entitlements,

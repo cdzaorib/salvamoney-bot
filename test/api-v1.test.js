@@ -125,6 +125,9 @@ test('api: cada pessoa só enxerga a própria conta', async () => {
     assert.equal(mine.status, 200);
     assert.equal(mine.json.totalCents, 33975);
     assert.deepEqual(mine.json.items.map(({ cents, description }) => [description, cents]), [['uber', 2730], ['mercado', 31245]]);
+    assert.equal(mine.json.month, '2026-09');
+    // Sem mês, vale o mês atual do servidor, e a resposta diz qual é: o aplicativo não depende do relógio do aparelho.
+    assert.deepEqual((await call('/expenses', { token: anaApp.token })).json, mine.json);
 
     const everything = JSON.stringify([
       mine.json, (await call('/dashboard', { token: anaApp.token })).json, (await call('/me', { token: anaApp.token })).json,
@@ -385,4 +388,21 @@ test('api: exportação tem limite próprio de pedidos por aparelho', async () =
     assert.ok(Number(blocked.headers.get('retry-after')) > 0);
     assert.equal((await call('/expenses?month=2026-09', { token })).status, 200, 'o resto da API continua respondendo');
   }, { limits: { export: { max: 2, windowMs: 60000 } } });
+});
+
+test('api: o mês atual é o do fuso do bot, mesmo quando o relógio do servidor já virou o mês', async () => {
+  await withApi(async ({ call, clock, login }) => {
+    const { token } = await login(ana);
+
+    // 01:30 do dia 1º de outubro em UTC ainda é 22:30 de 30 de setembro em São Paulo.
+    clock.now = new Date('2026-10-01T01:30:00.000Z');
+
+    const late = await call('/expenses', { token });
+
+    assert.equal(late.json.month, '2026-09');
+    assert.equal(late.json.totalCents, 33975);
+
+    clock.now = new Date('2026-10-01T03:00:00.000Z');
+    assert.deepEqual((await call('/expenses', { token })).json, { items: [], month: '2026-10', totalCents: 0 });
+  });
 });

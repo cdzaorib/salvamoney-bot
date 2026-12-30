@@ -95,6 +95,7 @@ function createPrivacyDataService({
       `Divisões: ${countEntries(record.divisoes)} · Amigos: ${countEntries(record.amigos)} · Cartões: ${countEntries(record.cartoes)}`,
       `Metas: ${countEntries(record.metasEconomia) + countEntries(record.metas)} · Valores guardados: ${countEntries(record.economias)} · Despesas anuais: ${countEntries(record.despesasAnuais)}`,
       `Bancos conectados: ${countEntries(record.bancos?.itens)}`,
+      `Aparelhos com o aplicativo: ${countEntries(record.aparelhos)} · Chaves de acesso de outros programas: ${countEntries(record.chavesDeAcesso)}`,
       `Banco: ${countEntries(record.banco?.movimentos)} lançamentos conferidos · Regras de categoria: ${countEntries(record.regrasEstabelecimento)}`,
       `Alertas: ${countEntries(record.alertas)} · Pesquisas: ${countEntries(record.pesquisas)}`,
       `Perfil financeiro: ${Object.keys(perfil).length ? 'preenchido' : 'vazio'} · Preferências: ${Object.keys(record.preferencias || {}).join(', ') || 'padrão'}`,

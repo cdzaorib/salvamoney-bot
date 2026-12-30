@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 
+import { AccessKeysCard } from '@/components/access-keys-card';
 import { Button, Card, ErrorBox, Loading, Row, Screen, Txt } from '@/components/ui';
 import { errorMessage } from '@/lib/api';
 import { activityLabel, channelLabel, formatCents, formatDateTime, formatMonth } from '@/lib/format';
@@ -49,6 +50,8 @@ export default function AccountScreen() {
 
           <Plan plan={account.data.plan} />
           {api.isDemo ? null : <Devices devices={account.data.devices} onChange={account.reload} />}
+          {/* Só aparece quando o servidor tem a leitura por outros programas ligada. */}
+          {!api.isDemo && account.data.me.features.publicApi ? <AccessKeysCard onChange={account.reload} /> : null}
           {api.isDemo ? null : <Activity events={account.data.activity} />}
         </>
       ) : null}

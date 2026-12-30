@@ -621,6 +621,198 @@ describe('conta', () => {
     expect(server.to('DELETE /devices/d1')).toHaveLength(0);
   });
 
+  describe('acesso de outros programas', () => {
+    const SECRET = `smk_${'Z'.repeat(43)}`;
+    const catalog = { defaultDays: 90, max: 5, maxDays: 365, scopes: [{ description: 'ler os gastos de cada mês', id: 'expenses:read' }, { description: 'ler o resumo', id: 'summary:read' }] };
+    const sheet = { createdAt: '2026-09-20T15:00:00.000Z', expired: false, expiresAt: '2026-12-19T15:00:00.000Z', id: 'k1', lastUsedAt: '2026-09-24T12:30:00.000Z', name: 'Planilha', scopes: ['expenses:read'] };
+    const old = { createdAt: '2026-01-01T15:00:00.000Z', expired: true, expiresAt: '2026-04-01T15:00:00.000Z', id: 'k0', lastUsedAt: null, name: 'Antiga', scopes: ['expenses:read', 'summary:read'] };
+
+    function withKeys(server: ReturnType<typeof createFakeServer>, keys: unknown[]) {
+      account(server, { enabled: false, limits: null, plan: null, usage: null });
+      server.on('GET /me', { json: { ...me, features: { publicApi: true } } });
+      server.on('GET /access-keys', { json: { ...catalog, keys } });
+    }
+
+    test('com a opção desligada no servidor, o cartão não existe e nada é pedido', async () => {
+      const server = createFakeServer();
+
+      account(server, { enabled: false, limits: null, plan: null, usage: null });
+      await render(<App fetchImpl={server.fetchImpl}><AccountScreen /></App>);
+
+      expect(await screen.findByTestId('cartao-aparelhos')).toBeOnTheScreen();
+      expect(screen.queryByTestId('cartao-chaves')).not.toBeOnTheScreen();
+      expect(server.to('GET /access-keys')).toHaveLength(0);
+    });
+
+    test('cada chave mostra o que pode ler, até quando vale e quando foi usada; o segredo não está na tela', async () => {
+      const server = createFakeServer();
+
+      withKeys(server, [sheet, old]);
+      await render(<App fetchImpl={server.fetchImpl}><AccountScreen /></App>);
+
+      const cards = await screen.findAllByTestId('chave');
+
+      expect(cards).toHaveLength(2);
+      expect(cards[0]).toHaveTextContent('Planilha', { exact: false });
+      expect(cards[0]).toHaveTextContent('Pode ler os gastos de cada mês.', { exact: false });
+      expect(cards[0]).toHaveTextContent('Vale até 19/12/2026', { exact: false });
+      expect(cards[0]).toHaveTextContent('último uso em 24/09/2026', { exact: false });
+      expect(cards[1]).toHaveTextContent('Pode ler os gastos de cada mês e ler o resumo.', { exact: false });
+      expect(cards[1]).toHaveTextContent('Vencida · nunca usada', { exact: false });
+      expect(screen.getByText(/ninguém consegue anotar, mudar ou apagar nada/)).toBeOnTheScreen();
+      expect(screen.queryByTestId('segredo-chave')).not.toBeOnTheScreen();
+      expect(screen.queryByText(/smk_/)).not.toBeOnTheScreen();
+    });
+
+    test('criar: sem dizer o que a chave pode, não cria; o segredo aparece uma vez e some quando a pessoa diz que guardou', async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const server = createFakeServer();
+
+      withKeys(server, []);
+      server.on('POST /access-keys', { json: { key: { ...sheet, id: 'k2', lastUsedAt: null, name: 'Meu assistente', scopes: ['summary:read'] }, token: SECRET }, status: 201 });
+      await render(<App fetchImpl={server.fetchImpl}><AccountScreen /></App>);
+
+      expect(await screen.findByText('Nenhuma chave existe. Nenhum outro programa lê os seus dados.')).toBeOnTheScreen();
+      await user.press(screen.getByRole('button', { name: 'Criar chave de acesso' }));
+      await user.type(screen.getByLabelText('Nome da chave'), 'Meu assistente');
+
+      // Nenhum escopo marcado: o botão existe, mas não cria.
+      expect(screen.getByRole('button', { name: 'Criar chave' })).toBeDisabled();
+      await user.press(screen.getByRole('button', { name: 'Criar chave' }));
+      expect(server.to('POST /access-keys')).toHaveLength(0);
+
+      await user.press(screen.getByRole('button', { name: 'Ler o resumo' }));
+      await user.press(screen.getByRole('button', { name: '30 dias' }));
+      await user.press(screen.getByRole('button', { name: 'Criar chave' }));
+      await tick(0);
+
+      expect(server.to('POST /access-keys')).toHaveLength(1);
+      expect(server.to('POST /access-keys')[0].body).toEqual({ days: 30, name: 'Meu assistente', scopes: ['summary:read'] });
+      expect(await screen.findByTestId('segredo-chave')).toHaveTextContent(SECRET);
+      expect(screen.getByText(/Copie agora: ela não aparece de novo/)).toBeOnTheScreen();
+      expect(screen.getByText(/nunca em conversas, e-mails ou imagens da tela/)).toBeOnTheScreen();
+      // A lista e a atividade da conta são buscadas de novo.
+      expect(server.to('GET /access-keys').length).toBeGreaterThan(1);
+      expect(server.to('GET /activity').length).toBeGreaterThan(1);
+
+      await user.press(screen.getByRole('button', { name: 'Já guardei' }));
+      expect(screen.queryByTestId('segredo-chave')).not.toBeOnTheScreen();
+      expect(screen.queryByText(SECRET)).not.toBeOnTheScreen();
+      // A chave não vai para o cofre do aparelho: só a sessão mora lá.
+      expect([...mockVault.values()].join(' ')).not.toContain('smk_');
+    });
+
+    test('criar sem escolher a validade usa a que o servidor indica como padrão', async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const server = createFakeServer();
+
+      withKeys(server, []);
+      server.on('POST /access-keys', { json: { key: sheet, token: SECRET }, status: 201 });
+      await render(<App fetchImpl={server.fetchImpl}><AccountScreen /></App>);
+
+      await user.press(await screen.findByRole('button', { name: 'Criar chave de acesso' }));
+      await user.press(screen.getByRole('button', { name: 'Ler os gastos de cada mês' }));
+      await user.press(screen.getByRole('button', { name: 'Ler o resumo' }));
+      // Desmarcar tira o escopo do pedido.
+      await user.press(screen.getByRole('button', { name: '✓ Ler o resumo' }));
+      await user.press(screen.getByRole('button', { name: 'Criar chave' }));
+      await tick(0);
+
+      expect(server.to('POST /access-keys')[0].body).toEqual({ days: 90, name: '', scopes: ['expenses:read'] });
+    });
+
+    test('revogar pede confirmação e só então avisa o servidor', async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const server = createFakeServer();
+
+      withKeys(server, [sheet]);
+      server.on('DELETE /access-keys/k1', { status: 204 });
+      await render(<App fetchImpl={server.fetchImpl}><AccountScreen /></App>);
+
+      await user.press(await screen.findByRole('button', { name: 'Revogar' }));
+      // Um toque só não revoga nada.
+      expect(server.to('DELETE /access-keys/k1')).toHaveLength(0);
+      await user.press(screen.getByTestId('confirmar-revogar'));
+      await tick(0);
+
+      expect(server.to('DELETE /access-keys/k1')).toHaveLength(1);
+      expect(server.to('GET /access-keys').length).toBeGreaterThan(1);
+    });
+
+    test('com cinco chaves valendo, não há como criar a sexta; as vencidas não contam', async () => {
+      const server = createFakeServer();
+      const five = Array.from({ length: 5 }, (_, index) => ({ ...sheet, id: `k${index + 1}`, name: `Chave ${index + 1}` }));
+
+      withKeys(server, [...five, old]);
+      await render(<App fetchImpl={server.fetchImpl}><AccountScreen /></App>);
+
+      expect(await screen.findByText('Você já tem 5 chaves, que é o máximo. Revogue uma para criar outra.')).toBeOnTheScreen();
+      expect(screen.queryByRole('button', { name: 'Criar chave de acesso' })).not.toBeOnTheScreen();
+    });
+
+    test('quatro chaves valendo e duas vencidas: ainda dá para criar', async () => {
+      const server = createFakeServer();
+      const four = Array.from({ length: 4 }, (_, index) => ({ ...sheet, id: `k${index + 1}`, name: `Chave ${index + 1}` }));
+
+      withKeys(server, [...four, old, { ...old, id: 'k00' }]);
+      await render(<App fetchImpl={server.fetchImpl}><AccountScreen /></App>);
+
+      expect(await screen.findByRole('button', { name: 'Criar chave de acesso' })).toBeOnTheScreen();
+      expect(screen.queryByText(/que é o máximo/)).not.toBeOnTheScreen();
+    });
+
+    test('falha ao criar: a tela avisa, nenhum segredo aparece e o formulário continua preenchido', async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const server = createFakeServer();
+
+      withKeys(server, []);
+      server.on('POST /access-keys', { json: { error: { code: 'key_limit', message: 'texto do servidor' }, max: 5 }, status: 409 });
+      await render(<App fetchImpl={server.fetchImpl}><AccountScreen /></App>);
+
+      await user.press(await screen.findByRole('button', { name: 'Criar chave de acesso' }));
+      await user.type(screen.getByLabelText('Nome da chave'), 'Planilha');
+      await user.press(screen.getByRole('button', { name: 'Ler o resumo' }));
+      await user.press(screen.getByRole('button', { name: 'Criar chave' }));
+      await tick(0);
+
+      expect(await screen.findByTestId('erro-chaves')).toHaveTextContent('Você já tem o máximo de chaves de acesso. Revogue uma para criar outra.');
+      expect(screen.queryByText('texto do servidor')).not.toBeOnTheScreen();
+      expect(screen.queryByTestId('segredo-chave')).not.toBeOnTheScreen();
+      expect(screen.getByLabelText('Nome da chave')).toHaveDisplayValue('Planilha');
+    });
+
+    test('resposta de criação sem um segredo válido não vira uma chave na tela', async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const server = createFakeServer();
+
+      withKeys(server, []);
+      server.on('POST /access-keys', { json: { key: sheet, token: 'qualquer-coisa' }, status: 201 });
+      await render(<App fetchImpl={server.fetchImpl}><AccountScreen /></App>);
+
+      await user.press(await screen.findByRole('button', { name: 'Criar chave de acesso' }));
+      await user.press(screen.getByRole('button', { name: 'Ler o resumo' }));
+      await user.press(screen.getByRole('button', { name: 'Criar chave' }));
+      await tick(0);
+
+      expect(await screen.findByTestId('erro-chaves')).toBeOnTheScreen();
+      expect(screen.queryByTestId('segredo-chave')).not.toBeOnTheScreen();
+      expect(screen.queryByText('qualquer-coisa')).not.toBeOnTheScreen();
+    });
+
+    test('se a lista de chaves não carrega, o resto da conta continua na tela', async () => {
+      const server = createFakeServer();
+
+      account(server, { enabled: false, limits: null, plan: null, usage: null });
+      server.on('GET /me', { json: { ...me, features: { publicApi: true } } });
+      server.on('GET /access-keys', { json: { error: { code: 'internal', message: 'x' } }, status: 500 });
+      await render(<App fetchImpl={server.fetchImpl}><AccountScreen /></App>);
+
+      expect(await screen.findByTestId('cartao-chaves')).toHaveTextContent('O servidor teve um problema. Tente de novo daqui a pouco.', { exact: false });
+      expect(screen.getByTestId('cartao-aparelhos')).toBeOnTheScreen();
+      expect(screen.getByText('WhatsApp terminado em 0001')).toBeOnTheScreen();
+    });
+  });
+
   test('sair avisa o servidor e apaga a chave do aparelho, mesmo sem rede', async () => {
     const user = userEvent.setup();
     const server = createFakeServer();

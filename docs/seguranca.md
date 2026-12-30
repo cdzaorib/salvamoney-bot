@@ -13,6 +13,7 @@ ausência de falhas.** Nenhum teste de invasão foi feito por terceiros.
 | Painel web (`/painel`) | Link pessoal pedido pelo WhatsApp, que vale 2 horas | A conta de quem pediu |
 | Página de conexão do banco | Link de uso único pedido pelo WhatsApp | Registrar uma conexão bancária naquela conta |
 | Rota antiga `/api/dashboard` | Uma chave única (`DASHBOARD_TOKEN`) | Ver "Riscos conhecidos" |
+| Leitura por outros programas (`/api/public/v1` e `/mcp`) | Chave de acesso criada pela própria pessoa no aplicativo. Desligada por padrão (`FEATURE_PUBLIC_API`) | **Só leitura**, só da conta de quem criou a chave e só do que os escopos dela liberam. Ver [`api-publica.md`](api-publica.md) |
 | Operador (`/admin` e `/api/admin`) | Uma senha única (`ADMIN_TOKEN`, 32 caracteres ou mais). Sem ela configurada, a tela e as rotas não existem | Contagens do sistema e a troca de plano de uma conta. **Nenhum gasto, saldo, conversa ou memória.** Ver [`planos.md`](planos.md) |
 
 Regras que valem em todas:
@@ -39,6 +40,34 @@ fica no `sessionStorage`: vale para uma aba e some ao fechá-la. O aplicativo n�
 dentro dele, só aceita servidor com `https://`, não mostra texto de erro vindo do servidor e, no
 Android, não pede permissão de arquivos nem entra na cópia de segurança do aparelho. Detalhes e
 limites em [`aplicativo.md`](aplicativo.md).
+
+## Chaves de acesso de outros programas
+
+Vêm desligadas (`FEATURE_PUBLIC_API`). Com a opção ligada, a pessoa pode autorizar outro programa (um
+assistente de IA, uma planilha) a **ler** parte dos próprios dados.
+
+- **Só leitura, por construção.** Não existe rota nem ferramenta de escrita. Um teste confere que o
+  banco fica idêntico depois das leituras.
+- **Só o dono cria.** A chave nasce no aplicativo, que por sua vez só entra com a confirmação pelo
+  WhatsApp da pessoa. Pelo WhatsApp dá para ver e revogar, não para criar: o segredo ficaria no
+  histórico da conversa.
+- **Segredo de 256 bits, mostrado uma vez.** O banco guarda só o resumo SHA-256. Ele não vai para o
+  log do servidor, para a atividade da conta nem para o cofre do aparelho.
+- **Escopos.** `summary:read` e `expenses:read`, conferidos no servidor a cada pedido. No servidor
+  MCP, a ferramenta fora do escopo nem aparece na lista.
+- **Validade fixa** de 30, 90 ou 365 dias, sem renovação por uso. Até 5 chaves por conta.
+- **Credenciais que não se misturam.** A chave de leitura não entra na API do aplicativo (não conversa,
+  não muda nada, não cria outra chave) e a sessão do aplicativo não entra nas rotas de leitura.
+- **Morre junto com o vínculo.** Revogação, validade vencida, `sair da conta`, `apagar meus dados` ou
+  o número passar a outra conta encerram a chave, sem deixar registro órfão no banco.
+- **Lista fechada do que sai.** A resposta é montada campo a campo. Não saem telefone, código de conta,
+  nomes de outras pessoas, credencial de banco nem dado bruto de Open Finance. Em meta feita em
+  conjunto sai só a parte de quem criou a chave.
+- **Texto é entregue como dado.** Parte dele não foi a pessoa que escreveu (vem do banco, ou de um
+  amigo que mandou uma cobrança ou criou uma meta em conjunto). Caracteres de controle e marcas
+  invisíveis são retirados, o tamanho é limitado, campos de data só saem como data, e as instruções
+  do servidor MCP dizem ao assistente para nunca tratar esse texto como ordem.
+- **Limites:** 60 pedidos por minuto por chave; 30 chaves erradas a cada 10 minutos por endereço.
 
 ## Webhooks
 
@@ -96,6 +125,7 @@ Detalhes em [`arquitetura-conversa.md`](arquitetura-conversa.md).
 | Ver, corrigir e apagar o que a IA lembra | `o que você lembra de mim?`, `corrigir lembrança 1 para …`, `esquecer lembrança 1`, `apagar memória` |
 | Desligar a memória ou a IA | `desligar memória`, `desativar IA` |
 | Ver e desligar aparelhos | `meus aparelhos`, `desconectar aparelho 1` |
+| Ver e revogar o acesso de outros programas | `chaves de acesso`, `revogar chave 1`, `revogar todas as chaves`, ou a tela Conta do aplicativo |
 | Desconectar o banco | `desconectar banco` |
 
 Retenção: a conversa recente guardada para a IA é apagada depois de 30 dias. Lembranças têm origem,
@@ -105,8 +135,9 @@ data e confiança, e só viram "fato" quando a pessoa disse. Os gastos ficam at�
 
 Cada conta tem uma lista das operações sensíveis (as últimas 200), que a própria pessoa consulta pelo
 aplicativo: conta criada, aparelho conectado, recusado ou removido, IA aceita ou desligada, dados
-exportados, memória apagada, banco conectado ou desconectado. Cada item guarda o tipo, a data, o canal
-e, no máximo, um nome curto (do aparelho ou do banco). Nunca guarda valor em dinheiro, texto de
+exportados, memória apagada, banco conectado ou desconectado, chave de acesso criada, usada (uma vez
+por dia por chave) ou revogada. Cada item guarda o tipo, a data, o canal
+e, no máximo, um nome curto (do aparelho, do banco ou da chave). Nunca guarda valor em dinheiro, texto de
 conversa, telefone inteiro nem endereço de rede. A lista some junto com a conta.
 
 ## Log técnico
@@ -150,6 +181,9 @@ um PostgreSQL de verdade.
 | **Dados agregados vão ao provedor de IA** | Escolher o provedor é escolher para onde vão. Ver [`provedores-de-ia.md`](provedores-de-ia.md) |
 | **Um número de WhatsApp que muda de dono** | Quem ficar com o número fala pela conta. Não há segundo fator. Mitigação possível: pedir confirmação extra depois de muito tempo sem uso |
 | **Cópias de segurança** | Dependem do Railway. Não há rotina própria nem teste de restauração |
+| **Chave de acesso vazada** | Quem tiver a chave lê os dados que ela libera até alguém revogar ou a validade acabar. A lista mostra o último uso e a atividade registra o uso uma vez por dia, o que ajuda a perceber, mas não impede |
+| **Texto hostil lido por um assistente de IA** | Um gasto pode ter como descrição uma frase feita para enganar o assistente que lê pela chave, e nem toda descrição é escrita pela própria pessoa: algumas vêm do banco ou de um amigo com quem ela divide contas. O servidor limpa e avisa que é dado; a defesa final é do assistente. A chave só lê, então esse texto não muda nada no SalvaMoney. Mas um assistente que também tenha outras ferramentas (e-mail, navegador, arquivos) pode ser levado a usá-las errado, inclusive para mandar os dados a outro lugar |
+| **O servidor MCP nunca foi usado por um assistente de verdade** | Foi conferido com o cliente oficial do protocolo, em ensaio local. O login por OAuth que a especificação descreve não foi feito: só funcionam programas que aceitam uma chave fixa no cabeçalho |
 | **Chave da sessão no navegador** | No site, a chave fica no `sessionStorage`, e um script malicioso dentro da página conseguiria lê-la. O site não carrega script de terceiros e deve ser servido com a política de segurança de conteúdo descrita em [`aplicativo.md`](aplicativo.md). No celular a chave fica no cofre do sistema |
 | **O aplicativo nunca rodou em um celular** | Foi testado por testes automáticos e no navegador. O comportamento no Android e no iPhone, incluindo o cofre e as permissões, ainda não foi visto em um aparelho |
 | **Nada disso foi testado por terceiros** | Sem teste de invasão e sem revisão jurídica |

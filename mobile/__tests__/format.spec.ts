@@ -71,4 +71,12 @@ describe('texto da conversa', () => {
     expect(activityLabel('algo_novo')).toBe('Atividade na conta');
     expect(channelLabel('operador')).toBe('operador do SalvaMoney');
   });
+
+  test('criar, usar e revogar uma chave de acesso têm nome próprio na atividade', () => {
+    expect(activityLabel('chave_criada')).toBe('Chave de acesso criada');
+    expect(activityLabel('chave_usada')).toBe('Outro programa leu seus dados com uma chave');
+    expect(activityLabel('chave_revogada')).toBe('Chave de acesso revogada');
+    expect(activityLabel('chaves_revogadas')).toBe('Todas as chaves de acesso revogadas');
+    expect(channelLabel('api')).toBe('outro programa');
+  });
 });

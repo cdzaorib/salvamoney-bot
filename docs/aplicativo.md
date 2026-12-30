@@ -21,10 +21,27 @@ de aplicativo foi gerada.
 | **Início** | Casos para conferir (por exemplo, um gasto que parece repetido), com botões para resolver e para desfazer. Quanto está livre até o próximo pagamento. Previsão até o pagamento, com a natureza de cada número (visto no banco, informado por você, calculado, estimativa). Gastos do mês por categoria. Lugares sem categoria, com escolha da categoria. Parcelas a vencer. Gastos que se repetem. Metas |
 | **Gastos** | Lançamentos por mês (até 24 meses para trás), com o total que o servidor calculou. No navegador, baixa a planilha do mês em CSV |
 | **Conversa** | Mensagens de texto com o mesmo assistente do WhatsApp. Se a rede cair, a mensagem fica marcada e *Tentar de novo* não anota o gasto duas vezes |
-| **Conta** | Nome, final do número do WhatsApp, plano e uso do mês (só quando os planos estão ligados), aparelhos conectados com opção de remover, atividade da conta, tema claro ou escuro, sair |
+| **Conta** | Nome, final do número do WhatsApp, plano e uso do mês (só quando os planos estão ligados), aparelhos conectados com opção de remover, acesso de outros programas (só quando essa opção está ligada no servidor), atividade da conta, tema claro ou escuro, sair |
 
 Todas as telas têm estado de carregando, de vazio e de erro, tema claro e escuro, e funcionam em tela
 de celular e em tela larga.
+
+### Acesso de outros programas
+
+Aparece na tela Conta quando o servidor está com `FEATURE_PUBLIC_API=true`. É onde a pessoa cria uma
+**chave de acesso** para outro programa (um assistente de IA, uma planilha) **ler** os dados dela:
+
+- escolhe um nome, o que a chave pode ler e por quanto tempo vale (30 dias, 90 dias ou 1 ano);
+- o segredo aparece **uma vez**, com o aviso para copiar e nunca colar em conversa, e-mail ou imagem
+  da tela. Ele fica só na memória da tela: não vai para o cofre do aparelho nem para o armazenamento
+  do navegador, e some com *Já guardei* ou ao recarregar;
+- a lista mostra o que cada chave pode, até quando vale e o último uso;
+- revogar pede confirmação e vale na hora;
+- com cinco chaves valendo, o botão de criar dá lugar a um aviso.
+
+O texto com o que cada chave pode ler vem do servidor, não do aplicativo. Não há botão de copiar: o
+segredo é um texto selecionável (um botão exigiria mais uma biblioteca). Na demonstração o cartão
+não aparece. O que a chave alcança e os contratos estão em [`api-publica.md`](api-publica.md).
 
 ### Demonstração
 
@@ -223,6 +240,7 @@ Valores das taxas não foram conferidos agora. Nada disso foi contratado.
 | Cópia de segurança do Android | Desligada (`allowBackup: false`): nada do aplicativo vai para a nuvem do aparelho |
 | Segredos | Nenhum no aplicativo. Chaves de banco, de IA e do WhatsApp ficam só no servidor |
 | Demonstração | Não fala com servidor nenhum |
+| Chave de acesso de outro programa | O segredo é conferido pelo formato antes de ser mostrado, aparece uma vez e não é guardado em lugar nenhum do aparelho |
 
 Limites conhecidos:
 
@@ -240,7 +258,7 @@ Isto são controles técnicos. Não é garantia de ausência de falhas nem de co
 |---|---|
 | `mobile/src/app/` | As telas com endereço: Início, Gastos, Conversa, Conta, e a moldura que decide entre entrada e abas |
 | `mobile/src/screens/login.tsx` | A entrada por código |
-| `mobile/src/components/` | Peças de tela reaproveitadas e as abas |
+| `mobile/src/components/` | Peças de tela reaproveitadas, as abas e o cartão de chaves de acesso |
 | `mobile/src/lib/api.ts` | O único lugar que fala com o servidor |
 | `mobile/src/lib/types.ts` | O formato dos dados da API e a interface que o cliente de verdade e a demonstração cumprem |
 | `mobile/src/lib/demo.ts` | Os dados inventados da demonstração |
@@ -255,8 +273,9 @@ Isto são controles técnicos. Não é garantia de ausência de falhas nem de co
 | O quê | Resultado |
 |---|---|
 | Tipos (`npm run typecheck`) | Sem erros |
-| Testes automáticos (`npm test`) | 71 de 71. Rodam também no GitHub a cada envio |
-| Quebras propositais | 21 defeitos introduzidos de propósito, um por vez (dinheiro somado na tela, chave não apagada, endereço sem criptografia aceito, ação enviada duas vezes, aviso de demonstração sumindo e outros). Os testes pegaram os 21 |
+| Testes automáticos (`npm test`) | 87 de 87. Rodam também no GitHub a cada envio |
+| Quebras propositais | 37 defeitos introduzidos de propósito, um por vez (dinheiro somado na tela, chave não apagada, endereço sem criptografia aceito, ação enviada duas vezes, aviso de demonstração sumindo, chave de acesso revogada no primeiro toque, segredo que não some e outros). Os testes pegaram os 37 |
+| Ensaio do cartão de chaves no navegador | 19 de 19 verificações, com o servidor de verdade: criar pela tela, ler com a chave pela API e pelo servidor MCP, ver o uso na atividade, revogar e conferir que a chave parou de funcionar |
 | Ensaio no navegador | 45 de 45 verificações, com o servidor de verdade em modo de produção, PostgreSQL local e um WhatsApp de mentira. Cobre demonstração, entrada pelo WhatsApp, recusa, conversa, falha de rede e nova tentativa, gasto do WhatsApp aparecendo no aplicativo e o contrário, categoria escolhida no aplicativo valendo no WhatsApp, resolver e desfazer um caso, planilha, aparelhos, tema, sair e desconexão pelo WhatsApp |
 | Site | Montado e servido com os cabeçalhos de segurança, sem nenhum bloqueio |
 | Pacotes de Android e iPhone | Montam sem erro |

@@ -31,6 +31,7 @@ vem sempre da sessão. Um id que pertence a outra conta responde 404, como se n�
 | 401 | `unauthorized` | Sem sessão, sessão vencida ou desligada |
 | 404 | `not_found` | Rota ou item que não existe para esta conta |
 | 409 | `duplicate` | Mensagem já processada antes de um reinício do servidor |
+| 409 | `key_limit` | A conta já tem o máximo de chaves de acesso valendo |
 | 413 | `bad_request` | Corpo maior do que 64 kB |
 | 429 | `too_many_requests` | Limite de uso; o cabeçalho `Retry-After` diz quantos segundos esperar |
 | 500 | `internal` | Erro no servidor (sem detalhes na resposta) |
@@ -45,6 +46,7 @@ vem sempre da sessão. Um id que pertence a outra conta responde 404, como se n�
 | Chamadas sem sessão válida | 30 a cada 10 minutos | Endereço de rede |
 | Chamadas com sessão | 240 por minuto | Aparelho |
 | Mensagens da conversa | 30 por minuto | Aparelho |
+| Criar chave de acesso | 10 a cada 10 minutos | Aparelho |
 
 Os limites vivem na memória do servidor: valem para uma instância só e zeram quando ela reinicia.
 
@@ -146,6 +148,16 @@ Os 50 registros mais recentes de atividade da conta.
 { "events": [{ "at": "…", "type": "aparelho_conectado", "channel": "whatsapp", "detail": "iPhone da Ana" }] }
 ```
 
+### Chaves de acesso: `GET`, `POST /access-keys` e `DELETE /access-keys/:id`
+
+Só existem com `FEATURE_PUBLIC_API=true` (o campo `features.publicApi` de `GET /me` avisa o
+aplicativo). Servem para a pessoa autorizar outro programa a **ler** os dados dela. O segredo da chave
+vem uma única vez, na resposta da criação. Contratos, escopos e limites em
+[`api-publica.md`](api-publica.md).
+
+Uma chave de acesso **não** entra nesta API: ela só lê, pelas rotas de `/api/public/v1` e pelo
+servidor MCP. E a sessão do aparelho não entra naquelas rotas.
+
 ## Números
 
 ### `GET /dashboard`
@@ -171,7 +183,8 @@ responde `400`.
 
 ### `GET /expenses?month=AAAA-MM`
 
-Os gastos de um mês. Sem `month`, o mês atual.
+Os gastos de um mês. Sem `month`, o mês atual no fuso do bot (`TZ`), e a resposta diz qual é: perto
+da virada do mês, o relógio do servidor pode já estar no mês seguinte.
 
 ```json
 {

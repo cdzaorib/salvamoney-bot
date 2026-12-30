@@ -1,6 +1,6 @@
 # Arquitetura do SalvaMoney
 
-Visão geral do sistema depois da Fase 2. Os detalhes de cada parte ficam em documentos próprios, citados
+Visão geral do sistema depois das Fases 2 a 7. Os detalhes de cada parte ficam em documentos próprios, citados
 ao longo do texto. O retrato de antes da refatoração está em [`auditoria-2026-12.md`](auditoria-2026-12.md).
 
 ## Mapa
@@ -53,6 +53,7 @@ ao longo do texto. O retrato de antes da refatoração está em [`auditoria-2026
 | WhatsApp pela API oficial | `GET` e `POST /webhook/whatsapp` | Assinatura da Meta sobre o corpo do pedido | [`canais-whatsapp.md`](canais-whatsapp.md) |
 | Aplicativo e navegador | `/api/v1/*` | Sessão do aparelho, criada com prova de posse do WhatsApp | [`api.md`](api.md), [`aplicativo.md`](aplicativo.md) |
 | Painel web | `/painel` | Link pessoal que vale 2 horas, pedido pelo WhatsApp | [`assistente-financeiro.md`](assistente-financeiro.md) |
+| Outros programas (só leitura) | `/api/public/v1/*` e `POST /mcp` | Chave de acesso com escopos, criada pela pessoa no aplicativo | [`api-publica.md`](api-publica.md) |
 
 Os dois provedores de WhatsApp entregam a mensagem no mesmo formato para `src/channels/inbound.js`. O
 resto do bot não sabe qual está ligado.
@@ -71,6 +72,18 @@ resto do bot não sabe qual está ligado.
   desligado pelo aplicativo ou pelo WhatsApp (`meus aparelhos`, `desconectar aparelho 1`).
 - **Registro de atividade.** Entradas, saídas e mudanças sensíveis ficam em uma lista por conta (as
   últimas 200), que a própria pessoa consulta.
+- **Chaves de acesso.** Segredo de leitura com escopos e validade, para outros programas. Segue o
+  mesmo desenho das sessões (aleatória, só o resumo no banco, presa ao vínculo com o WhatsApp), mas
+  é uma credencial separada: não entra na API do aplicativo, e a sessão não entra nas rotas de
+  leitura.
+
+### Leitura por outros programas
+
+Desligada por padrão. A API de leitura e o servidor MCP são duas portas para a mesma função: ambos
+pedem o painel e os gastos aos mesmos serviços que atendem o WhatsApp e o aplicativo, e passam o
+resultado por uma lista fechada de campos (`public-view.js`) antes de responder. Não há cálculo
+próprio nem acesso direto ao banco. O servidor MCP foi escrito à mão sobre a especificação (uma
+rota, respostas em JSON, sem sessão), sem biblioteca nova. Tudo em [`api-publica.md`](api-publica.md).
 
 ### Conversa
 
@@ -110,7 +123,7 @@ pelo WhatsApp, e o contrário também, porque os dois leem os mesmos dados.
 | `src/routes.js` | Webhook da Evolution e a rota antiga `/api/dashboard` |
 | `src/panel/` | Painel web (`/painel`) |
 | `src/channels/` | Parte comum das mensagens recebidas e os provedores de WhatsApp |
-| `src/platform/` | Id global, sessões de aparelho, pareamento, registro de atividade, limite de uso, API v1 |
+| `src/platform/` | Id global, sessões de aparelho, pareamento, registro de atividade, limite de uso, API v1, planos, chaves de acesso, API de leitura e servidor MCP |
 | `src/bot-service.js` | Ponto de entrada da conversa e montagem dos serviços |
 | `src/bot/` | Motor determinístico e os serviços de cada recurso; `src/bot/agent/` é o agente de IA |
 | `src/ai/` | Roteador de provedores, limites, custo, privacidade, contexto do pedido |
@@ -137,6 +150,19 @@ pelo WhatsApp, e o contrário também, porque os dois leem os mesmos dados.
 | Evolution continua padrão; API oficial opcional | Trocar já para a API oficial | Custo, número e aprovação de modelos dependem do dono. Trocar sem isso tiraria o bot do ar |
 | Limite de uso em memória | Redis | Só é preciso com mais de um servidor. Fica registrado como limite conhecido |
 
+### Fase 7: leitura por outros programas
+
+| Decisão | Alternativa descartada | Motivo |
+|---|---|---|
+| Só leitura | Ferramentas que anotam ou mudam | Um assistente de terceiros enganado por um texto hostil não pode conseguir mexer na conta. Escrita por fora pediria confirmação da pessoa a cada ação, que ainda não existe por esse caminho |
+| Chave fixa com escopos e validade | Login por OAuth | OAuth exige telas de autorização, registro de clientes e renovação de tokens. A chave resolve o uso pessoal agora; OAuth fica como próximo passo se os assistentes exigirem |
+| Chave criada só no aplicativo | Criar pelo WhatsApp | O segredo ficaria no histórico da conversa e passaria pelo provedor de mensagens |
+| Credencial separada da sessão do aparelho | Reusar a sessão do aplicativo | A sessão conversa e muda a conta. Entregá-la a outro programa daria muito mais do que leitura |
+| Lista fechada de campos na saída | Devolver o painel interno | Um campo novo no painel sairia sozinho. O painel tem o que cada pessoa guardou em uma meta em conjunto |
+| Servidor MCP escrito à mão, sem estado | Biblioteca oficial do protocolo | A parte usada é pequena (quatro métodos). Evita uma dependência nova no servidor; a biblioteca oficial foi usada só como cliente, para conferir |
+| Validade fixa, sem renovar ao usar | Chave que nunca vence | Uma chave esquecida para de funcionar sozinha |
+| Recusar a sexta chave | Trocar a mais antiga sozinho | Trocar derrubaria, sem aviso, um programa que a pessoa ainda usa |
+
 ## Variáveis de ambiente
 
 A lista completa, com comentários, está em `.env.example`. As que a Fase 2 trouxe:
@@ -149,6 +175,9 @@ A lista completa, com comentários, está em `.env.example`. As que a Fase 2 tro
 | `WHATSAPP_PROVIDER` | `evolution` | `evolution` ou `cloud` |
 | `WHATSAPP_CLOUD_*` (cinco) | vazio | Só com `WHATSAPP_PROVIDER=cloud` |
 | `SALVAMONEY_TEST_DATABASE_URL` | vazio | Só nos testes: um PostgreSQL descartável para os testes de banco |
+
+Depois da Fase 2: `PLANS_ENABLED` e `ADMIN_TOKEN` ([`planos.md`](planos.md)) e `FEATURE_PUBLIC_API`
+([`api-publica.md`](api-publica.md)), todas desligadas por padrão.
 
 As da conversa com IA estão em [`arquitetura-conversa.md`](arquitetura-conversa.md) e
 [`provedores-de-ia.md`](provedores-de-ia.md).
@@ -169,12 +198,12 @@ aponte essa variável para o banco de produção.
 
 Os testes da plataforma sobem um servidor de verdade e conversam com ele por HTTP, com o bot inteiro
 atrás: `test/api-v1.test.js`, `test/device-pairing.test.js`, `test/whatsapp-cloud.test.js`,
-`test/postgres-docs-db.test.js`, `test/db-migrator.test.js`.
+`test/postgres-docs-db.test.js`, `test/db-migrator.test.js`, `test/public-api.test.js`.
 
 ## Limites conhecidos
 
-- **Uma instância só.** O limite de uso, a lista de mensagens repetidas e a memória de respostas da
-  API vivem na memória do processo. Com dois servidores, cada um teria a sua. Antes de escalar para
+- **Uma instância só.** O limite de uso (inclusive o das chaves de acesso), a lista de mensagens
+  repetidas e a memória de respostas da API vivem na memória do processo. Com dois servidores, cada um teria a sua. Antes de escalar para
   mais de um, isso precisa ir para o banco.
 - **Entrar no aplicativo exige WhatsApp.** Criar conta só pelo aplicativo depende de outro meio de
   provar a identidade (e-mail ou SMS), que precisa de um provedor contratado.

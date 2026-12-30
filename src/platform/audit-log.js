@@ -11,7 +11,8 @@ const MAX_EVENTS = 200;
 const MAX_DETAIL = 80;
 const TYPES = new Set([
   'aparelho_conectado', 'aparelho_recusado', 'aparelho_removido', 'aparelhos_removidos',
-  'banco_conectado', 'banco_desconectado', 'dados_exportados', 'ia_aceita', 'ia_desligada',
+  'banco_conectado', 'banco_desconectado', 'chave_criada', 'chave_revogada', 'chave_usada', 'chaves_revogadas',
+  'dados_exportados', 'ia_aceita', 'ia_desligada',
   'memoria_apagada', 'plano_alterado', 'whatsapp_vinculado',
 ]);
 

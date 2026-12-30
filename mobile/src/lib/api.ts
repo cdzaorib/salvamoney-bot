@@ -1,4 +1,4 @@
-import type { ActionResult, ActivityEvent, Api, ChatReply, Claim, Device, ExpenseMonth, Me, Pairing, Panel, PlanView } from './types';
+import type { AccessKey, AccessKeyList, ActionResult, ActivityEvent, Api, ChatReply, Claim, Device, ExpenseMonth, Me, NewAccessKey, Pairing, Panel, PlanView } from './types';
 
 // Cliente da API v1. Não tem regra de negócio nem faz conta: pede, confere o formato mínimo e entrega.
 // Nenhuma chave de serviço mora aqui: só o endereço do servidor e a sessão do próprio aparelho.
@@ -7,11 +7,14 @@ const DEFAULT_TIMEOUT_MS = 15000;
 // A conversa pode esperar o modelo de IA responder.
 const CHAT_TIMEOUT_MS = 60000;
 const BOM = '\uFEFF';
+// O formato de uma chave de acesso. Qualquer outra coisa na resposta da criação é erro do servidor.
+const ACCESS_KEY = /^smk_[\w-]{43}$/;
 
 const MESSAGES: Record<string, string> = {
   bad_request: 'Não consegui enviar esse pedido.',
   busy: 'Muita gente entrando ao mesmo tempo. Tente de novo em alguns minutos.',
   internal: 'O servidor teve um problema. Tente de novo daqui a pouco.',
+  key_limit: 'Você já tem o máximo de chaves de acesso. Revogue uma para criar outra.',
   network: 'Sem conexão com o servidor. Confira a internet e tente de novo.',
   not_found: 'Não encontrei isso na sua conta.',
   plan_limit: 'Você chegou ao limite do seu plano neste mês.',
@@ -72,6 +75,24 @@ interface RequestOptions {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const listOf = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
+
+const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+
+function accessKey(value: unknown): AccessKey | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || !value.id) {
+    return null;
+  }
+
+  return {
+    createdAt: String(value.createdAt || ''),
+    expired: value.expired === true,
+    expiresAt: String(value.expiresAt || ''),
+    id: value.id,
+    lastUsedAt: typeof value.lastUsedAt === 'string' && value.lastUsedAt ? value.lastUsedAt : null,
+    name: String(value.name || ''),
+    scopes: texts(value.scopes),
+  };
+}
 
 export function normalizeBaseUrl(value: string | undefined | null): string {
   return String(value || '').trim().replace(/\/+$/, '');
@@ -258,6 +279,34 @@ export function createApi({ baseUrl, fetchImpl = fetch, getToken = () => null, o
       const body = record(data);
 
       return { duplicate: body.duplicate === true, reply: typeof body.reply === 'string' ? body.reply : '' } satisfies ChatReply;
+    },
+
+    async accessKeys() {
+      const data = record((await request('/access-keys')).data);
+      const count = (value: unknown, fallback: number) => (Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : fallback);
+
+      return {
+        defaultDays: count(data.defaultDays, 90),
+        keys: listOf<unknown>(data.keys).map(accessKey).filter((key): key is AccessKey => key !== null),
+        max: count(data.max, 5),
+        maxDays: count(data.maxDays, 365),
+        scopes: listOf<unknown>(data.scopes).flatMap((scope) => (isRecord(scope) && typeof scope.id === 'string' && scope.id ? [{ description: String(scope.description || scope.id), id: scope.id }] : [])),
+      } satisfies AccessKeyList;
+    },
+
+    async createAccessKey({ days, name, scopes }) {
+      const data = record((await request('/access-keys', { body: { days, name, scopes } })).data);
+      const key = accessKey(data.key);
+
+      if (!key || typeof data.token !== 'string' || !ACCESS_KEY.test(data.token)) {
+        throw new ApiError(502, 'internal');
+      }
+
+      return { key, token: data.token } satisfies NewAccessKey;
+    },
+
+    async revokeAccessKey(id) {
+      await request(`/access-keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
     },
   };
 }

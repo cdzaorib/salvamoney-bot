@@ -46,9 +46,11 @@ export function createDemoApi(now: () => Date = () => new Date()): Api {
 
   return {
     isDemo: true,
+    accessKeys: async () => ({ defaultDays: 90, keys: [], max: 5, maxDays: 365, scopes: [] }),
     act: fail,
     activity: async (): Promise<ActivityEvent[]> => [],
     claimPairing: fail,
+    createAccessKey: fail,
     startPairing: fail,
 
     async dashboard(): Promise<Panel> {
@@ -118,6 +120,7 @@ export function createDemoApi(now: () => Date = () => new Date()): Api {
     }),
     plan: async () => ({ enabled: false, limits: null, plan: null, usage: null }),
     removeDevice: fail,
+    revokeAccessKey: fail,
 
     // Na demonstração não há IA nem conta: a resposta diz isso em vez de fingir uma conversa.
     sendMessage: async () => ({

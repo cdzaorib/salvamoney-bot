@@ -23,6 +23,9 @@ const FEATURE_FLAG_ENV = {
   bankLink: 'FEATURE_BANK_SYNC',
   // A API do aplicativo e do navegador (/api/v1). Desligada, ninguém consegue parear um aparelho.
   appApi: 'FEATURE_APP_API',
+  // A API de leitura para outros programas (/api/public/v1) e o servidor MCP (/mcp), com chaves de
+  // acesso criadas pela pessoa. Desligada, as rotas não existem e ninguém cria chave.
+  publicApi: 'FEATURE_PUBLIC_API',
 };
 
 // O que funciona sozinho já vem ligado: amigos, divisões, cartões e o que personaliza a conversa.

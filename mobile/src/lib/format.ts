@@ -117,6 +117,10 @@ const ACTIVITY: Record<string, string> = {
   aparelhos_removidos: 'Todos os aparelhos removidos',
   banco_conectado: 'Banco conectado',
   banco_desconectado: 'Banco desconectado',
+  chave_criada: 'Chave de acesso criada',
+  chave_revogada: 'Chave de acesso revogada',
+  chave_usada: 'Outro programa leu seus dados com uma chave',
+  chaves_revogadas: 'Todas as chaves de acesso revogadas',
   dados_exportados: 'Dados exportados',
   ia_aceita: 'Uso de IA aceito',
   ia_desligada: 'Uso de IA desligado',
@@ -124,7 +128,7 @@ const ACTIVITY: Record<string, string> = {
   plano_alterado: 'Plano alterado',
   whatsapp_vinculado: 'WhatsApp vinculado à conta',
 };
-const CHANNELS: Record<string, string> = { app: 'aplicativo', operador: 'operador do SalvaMoney', web: 'página web', whatsapp: 'WhatsApp' };
+const CHANNELS: Record<string, string> = { api: 'outro programa', app: 'aplicativo', operador: 'operador do SalvaMoney', web: 'página web', whatsapp: 'WhatsApp' };
 
 export function activityLabel(type: string): string {
   return ACTIVITY[type] || 'Atividade na conta';

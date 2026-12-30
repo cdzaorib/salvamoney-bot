@@ -12,6 +12,7 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 - [Open Finance](docs/open-finance.md) explica os provedores de dados bancários (Pluggy, demonstração e o estado do Banco MCP).
 - [Inteligência financeira](docs/inteligencia-financeira.md) mapeia importação de documentos, simulações, previsão e exportação.
 - [Planos, limites e métricas](docs/planos.md) descreve o catálogo de planos (sem cobrança), os limites de uso e a tela do operador.
+- [Leitura por outros programas](docs/api-publica.md) descreve as chaves de acesso, a API de leitura e o servidor MCP (desligados por padrão).
 - [Segurança e privacidade](docs/seguranca.md) lista os controles e os riscos conhecidos.
 - O [roteiro](docs/roadmap.md) diz o que está feito, o que falta e o que depende do dono do projeto.
 
@@ -346,6 +347,8 @@ Pesquisa: exige idade, perfil de risco, objetivo, prazo, liquidez, reserva e dí
 | `FEATURE_PROACTIVE_MESSAGES` | Lembretes automáticos (requer divisões) | desligado |
 | `FEATURE_WEB_PANEL` | Painel no navegador, com link pessoal enviado pelo WhatsApp | desligado |
 | `FEATURE_BANK_SYNC` | Link para cada pessoa conectar o próprio banco | desligado |
+| `FEATURE_APP_API` | API do aplicativo e do navegador (`/api/v1`) | desligado |
+| `FEATURE_PUBLIC_API` | Leitura por outros programas: chaves de acesso, `/api/public/v1` e servidor MCP em `/mcp` (requer a API do aplicativo) | desligado |
 
 O que funciona sozinho já vem ligado e só desliga com o valor `false`. O que depende de uma chave de fora ou manda mensagem por conta própria só liga com o valor `true`. Em `NODE_ENV=development`, flags sem valor ficam todas ligadas.
 

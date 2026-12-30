@@ -156,6 +156,37 @@ export interface ChatReply {
   alreadyProcessed?: boolean;
 }
 
+// Uma chave que deixa outro programa LER parte dos dados da conta. O segredo não fica aqui: ele só
+// existe na resposta da criação, uma única vez.
+export interface AccessKey {
+  id: string;
+  name: string;
+  scopes: string[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  expired: boolean;
+}
+
+// O que uma chave pode liberar, com a explicação que o servidor escreveu.
+export interface AccessKeyScope {
+  id: string;
+  description: string;
+}
+
+export interface AccessKeyList {
+  keys: AccessKey[];
+  scopes: AccessKeyScope[];
+  max: number;
+  defaultDays: number;
+  maxDays: number;
+}
+
+export interface NewAccessKey {
+  key: AccessKey;
+  token: string;
+}
+
 // O que as telas usam. A API de verdade e a demonstração têm exatamente as mesmas operações.
 export interface Api {
   readonly isDemo: boolean;
@@ -173,4 +204,7 @@ export interface Api {
   expenses(month: string | null): Promise<ExpenseMonth>;
   exportCsv(month: string): Promise<string>;
   sendMessage(text: string, clientMessageId: string): Promise<ChatReply>;
+  accessKeys(): Promise<AccessKeyList>;
+  createAccessKey(input: { name: string; scopes: string[]; days: number }): Promise<NewAccessKey>;
+  revokeAccessKey(id: string): Promise<void>;
 }

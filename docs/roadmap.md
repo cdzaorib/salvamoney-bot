@@ -17,7 +17,7 @@ refatoração. Tudo está na branch `claude/bold-allen-5yv8h5`.
 | 4. Open Finance | Feito em parte. Interface comum, Pluggy e banco de demonstração: feito. Banco MCP: parcial, não lê dados, não pode ser escolhido. [`open-finance.md`](open-finance.md) |
 | 5. Inteligência financeira avançada | Feito em parte. Novo: importação de OFX, previsão com a natureza de cada número, exportação em CSV. Faltam Excel, PDF e regra livre. [`inteligencia-financeira.md`](inteligencia-financeira.md) |
 | 6. Comercialização | Feito em parte, **sem cobrança**. Catálogo de planos, limites aplicados pelo servidor, cota de uso, métricas agregadas e tela do operador: feito e desligado por padrão. Pagamento: não existe. [`planos.md`](planos.md) |
-| 7. Expansão | Não começou |
+| 7. Expansão | Feito em parte, **desligado**. Leitura por outros programas: chaves de acesso com escopos, API de leitura e servidor MCP próprio, só de leitura. Ensaiado localmente com o cliente oficial do protocolo; **nunca usado por um assistente de verdade**. Login por OAuth: não feito. [`api-publica.md`](api-publica.md) |
 
 ## Fase 1: núcleo inteligente
 
@@ -83,7 +83,7 @@ Feito:
   pagamento, previsão com a natureza de cada número, categorias, parcelas, recorrentes, metas),
   Gastos por mês com planilha, Conversa e Conta (aparelhos, atividade, plano, tema).
 - Demonstração com dados inventados e avisados em toda tela, sem falar com o servidor.
-- 71 testes automáticos, que rodam no GitHub a cada envio.
+- 87 testes automáticos, que rodam no GitHub a cada envio.
 - Configuração de builds (`eas.json`) validada, e projetos nativos gerados sem erro.
 
 Conferido só localmente:
@@ -102,6 +102,36 @@ Não feito:
 - **Áudio, foto, documento, histórico e resposta aos poucos na conversa.**
 - **Notificações no celular.**
 - **Conversa espelhada entre os canais.** Os dados aparecem nos dois; o texto da conversa, não.
+
+## Fase 7: leitura por outros programas
+
+Feito:
+
+- **Chaves de acesso.** A pessoa cria no aplicativo, escolhe o que a chave lê (resumo, gastos) e por
+  quanto tempo vale. O segredo aparece uma vez; o banco guarda só o resumo dele. Até cinco por conta.
+  Dá para ver e revogar pelo aplicativo e pelo WhatsApp.
+- **API de leitura** (`/api/public/v1`): quem é, resumo do mês e gastos por mês.
+- **Servidor MCP** (`/mcp`): as mesmas três leituras como ferramentas para assistentes de IA.
+- **Só leitura, por construção**: não existe rota nem ferramenta que grave.
+- **Isolamento**: a conta vem da chave; em meta feita em conjunto sai só a parte de quem criou a chave.
+- **Limites, registro e fim de vida**: 60 pedidos por minuto por chave, uso registrado na atividade da
+  conta, e a chave morre com a revogação, o vencimento, a saída do WhatsApp ou o apagamento da conta.
+- 42 testes automáticos no servidor e 16 no aplicativo.
+
+Conferido só localmente:
+
+- O cliente oficial do protocolo MCP conectando no servidor de verdade: 45 verificações.
+- Criar, usar e revogar uma chave pela tela Conta, no navegador: 19 verificações.
+
+Não feito:
+
+- **Teste com um assistente de IA de verdade.** Nenhum. Só o cliente oficial do protocolo.
+- **Login por OAuth.** Assistentes que só conectam assim não funcionam com esta versão.
+- **Ligado em produção.** Vem desligado (`FEATURE_PUBLIC_API`).
+- **Diferença por plano.** Com a opção ligada, toda conta pode criar chave.
+- **Escrita.** De propósito. Ver o motivo em [`arquitetura.md`](arquitetura.md).
+- **Escopo por carteira.** Não existe carteira compartilhada como entidade.
+- **Contador de leituras na tela do operador.**
 
 ## O que depende de você
 
@@ -123,6 +153,7 @@ Nada disso foi feito, e nada disso será feito sem a sua autorização.
 | **Liberar na rede desta sessão de trabalho** os sites `developers.facebook.com`, `banco.mcp.ai`, `mcp.ai` e `api.mcp.ai` | Para conferir os formatos direto na documentação oficial, em vez de por resumos de busca. Sem isso o Banco MCP não passa de parcial | Nenhum |
 | **Decidir os planos e contratar um meio de pagamento** | Os planos existem como hipótese e não cobram ninguém. A conta de cada plano está em [`planos.md`](planos.md): o Premium a R$ 39,90 com banco incluído fica apertado | Taxa do meio de pagamento, não cotada |
 | **Definir `ADMIN_TOKEN`** (32 caracteres ou mais) | Liga a tela do operador em `/admin` | Nenhum |
+| **Decidir se a leitura por outros programas é ligada** (`FEATURE_PUBLIC_API=true`), e para quais planos | Ela abre uma porta nova de leitura dos dados, e ainda não foi testada com um assistente de verdade. Recomendo testar com a sua própria conta antes de liberar | Nenhum para o servidor. O assistente que a pessoa ligar é pago por ela |
 | **Confirmar com o Banco MCP, por escrito, se o plano permite uso comercial** com várias pessoas, e o preço atual | Um plano pessoal não deve dar acesso bancário a clientes | Referência informada: R$ 199,90 por mês para dez conexões, R$ 9,90 por conexão extra (não conferido) |
 
 ## Pendências menores (da auditoria)
@@ -149,3 +180,4 @@ Nenhuma mudança feita até aqui gera gasto novo. Estimativas, não medições:
 | API oficial do WhatsApp | Cobrada pela Meta por conversa. Não conferido |
 | Aplicativo | Não cria gasto: a conversa usa a mesma IA e os mesmos tetos do WhatsApp |
 | Aplicativo nas lojas | Taxas das lojas da Apple e do Google. Não contratado |
+| Leitura por outros programas | Não cria gasto: só consultas ao banco que já existe, limitadas a 60 por minuto por chave. Nenhuma chamada de IA do nosso lado |

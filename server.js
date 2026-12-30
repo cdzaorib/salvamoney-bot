@@ -18,6 +18,7 @@ const { createMessageDedupe } = require('./src/message-dedupe');
 const { registerPanelRoutes } = require('./src/panel/panel-routes');
 const { registerAdminRoutes } = require('./src/platform/admin-routes');
 const { registerApiRoutes } = require('./src/platform/api-routes');
+const { registerPublicRoutes } = require('./src/platform/public-routes');
 const { createPool } = require('./src/postgres-db');
 const { createPostgresStore } = require('./src/db/postgres-store');
 const { createGroqClient } = require('./src/providers/groq');
@@ -37,11 +38,13 @@ const app = express();
 app.set('trust proxy', config.http.trustProxyHops);
 app.disable('x-powered-by');
 
-// O webhook recebe áudio e foto dentro do JSON e precisa de um limite alto. A API do aplicativo
-// tem o próprio limite, bem menor.
+// O webhook recebe áudio e foto dentro do JSON e precisa de um limite alto. As APIs (do aplicativo,
+// do operador, a de leitura por outros programas e o servidor MCP) têm o próprio limite, bem menor.
 const webhookJson = express.json({ limit: config.jsonLimit, verify: keepRawBody });
+const OWN_BODY_LIMIT = ['/api/v1', '/api/admin', '/api/public', '/mcp'];
+const hasOwnBodyLimit = (path) => OWN_BODY_LIMIT.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 
-app.use((req, res, next) => (req.path.startsWith('/api/v1/') || req.path.startsWith('/api/admin/') ? next() : webhookJson(req, res, next)));
+app.use((req, res, next) => (hasOwnBodyLimit(req.path) ? next() : webhookJson(req, res, next)));
 
 const pool = config.storageBackend === 'postgres' ? createPool(config.databaseUrl) : null;
 // No PostgreSQL, o formato dos dados (linha única ou um documento por conta) é o que o próprio banco disser.
@@ -133,6 +136,12 @@ if (config.features.webPanel) {
 
 if (config.features.appApi) {
   registerApiRoutes({ app, botService, config, duplicateReply: DUPLICATE_MESSAGE_REPLY });
+}
+
+// Leitura por outros programas, com chave de acesso criada pela pessoa no aplicativo.
+if (config.features.publicApi) {
+  registerPublicRoutes({ app, botService, config, version: require('./package.json').version });
+  console.log(`🔑 API de leitura em /api/public/v1 e servidor MCP em /mcp ligados.${config.features.appApi ? '' : ' Atenção: sem FEATURE_APP_API ninguém consegue criar uma chave.'}`);
 }
 
 // Rotas do operador: contagens do sistema e troca de plano. Sem ADMIN_TOKEN, não existem.

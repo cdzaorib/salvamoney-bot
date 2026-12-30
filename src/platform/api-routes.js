@@ -3,7 +3,9 @@
 const express = require('express');
 const { errorSummary } = require('../error-summary');
 const { bearerToken } = require('../security');
+const { DEFAULTS: KEY_DEFAULTS, SCOPES } = require('./access-keys');
 const { expensesCsv } = require('./csv-export');
+const { MONTH, createExpenseReader } = require('./expense-view');
 const { createRateLimiter } = require('./rate-limit');
 
 // A API do aplicativo e do navegador. Ela não tem regra de negócio própria: cada rota chama o mesmo
@@ -12,7 +14,6 @@ const { createRateLimiter } = require('./rate-limit');
 const BODY_LIMIT = '64kb';
 const MAX_TEXT = 2000;
 const CLIENT_ID = /^[\w-]{8,64}$/;
-const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const REPLY_TTL_MS = 10 * 60 * 1000;
 const MAX_REPLIES = 1000;
 const MINUTE = 60 * 1000;
@@ -21,6 +22,7 @@ const LIMITS = {
   chat: { max: 30, windowMs: MINUTE },
   claim: { max: 300, windowMs: 10 * MINUTE },
   export: { max: 10, windowMs: 10 * MINUTE },
+  keys: { max: 10, windowMs: 10 * MINUTE },
   pairing: { max: 10, windowMs: 10 * MINUTE },
   session: { max: 240, windowMs: MINUTE },
 };
@@ -29,6 +31,7 @@ const MESSAGES = {
   busy: 'Muitos pedidos ao mesmo tempo. Tente de novo em alguns minutos.',
   duplicate: 'Essa mensagem já foi processada.',
   internal: 'Erro interno.',
+  key_limit: 'Você já tem o máximo de chaves de acesso. Revogue uma para criar outra.',
   plan_limit: 'Você chegou ao limite do seu plano neste mês.',
   not_found: 'Não encontrado.',
   too_many_requests: 'Muitas tentativas. Espere um pouco.',
@@ -36,7 +39,8 @@ const MESSAGES = {
 };
 
 function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', limits = {}, logger = console, now = () => new Date() }) {
-  const { audit, devicePairing, deviceSessions, entitlements, identity, listExpenses, metrics, nameOf } = botService.platform;
+  const { accessKeys, audit, currentMonth, devicePairing, deviceSessions, entitlements, identity, listExpenses, metrics, nameOf } = botService.platform;
+  const expenses = createExpenseReader({ currentMonth, listExpenses, now });
   const router = express.Router();
   const allowedOrigins = new Set(config.http?.allowedOrigins || []);
   const clock = () => now().getTime();
@@ -187,17 +191,7 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
   // O plano da conta, os limites dele e o que já foi usado no mês. Com os planos desligados: enabled false.
   router.get('/plan', authed(async (req, res, { tag }) => res.json(await entitlements.view(tag))));
 
-  // Os gastos de um mês, no formato que as duas rotas abaixo devolvem.
-  async function monthExpenses(session, month) {
-    // Meio-dia do dia 15: nenhum fuso horário empurra a data para o mês vizinho.
-    const date = month ? new Date(`${month}-15T12:00:00.000Z`) : now();
-    const items = (await listExpenses(session, date)).map(({ cat, createdAt, date: day, desc, id, origem, value }) => ({
-      category: cat || 'Outros', cents: Math.round(Number(value || 0) * 100), createdAt: createdAt || '', date: day || '', description: desc || 'Gasto', id, source: origem || 'texto',
-    }));
-
-    return items.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
-  }
-
+  // Os gastos de um mês. Sem `month`, o mês atual do servidor, e a resposta diz qual é.
   router.get('/expenses', authed(async (req, res, { session }) => {
     const month = String(req.query.month || '');
 
@@ -205,9 +199,7 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
       return fail(res, 400, 'bad_request');
     }
 
-    const items = await monthExpenses(session, month);
-
-    return res.json({ items, month: month || null, totalCents: items.reduce((total, { cents }) => total + cents, 0) });
+    return res.json(await expenses.month(session, month));
   }));
 
   // Os gastos de um mês em CSV, para abrir em planilha. Só os da própria conta, e o pedido fica
@@ -227,7 +219,7 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
       return fail(res, 403, 'plan_limit', { limit: quota.limit, plan: quota.plano, used: quota.used });
     }
 
-    const csv = expensesCsv((await monthExpenses(session, month)).reverse());
+    const csv = expensesCsv((await expenses.month(session, month)).items.reverse());
 
     await audit.record(tag, 'dados_exportados', { canal: 'app', detalhe: `gastos de ${month} em CSV` });
     metrics.bump('exportacoes');
@@ -235,6 +227,43 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
 
     return res.type('text/csv; charset=utf-8').send(csv);
   }, { limit: 'export' }));
+
+  // ─── CHAVES DE ACESSO PARA OUTROS PROGRAMAS ───────────────
+  // Só existem com a API pública ligada. O segredo de uma chave sai uma única vez, na criação.
+  if (config.features?.publicApi) {
+    const keyView = ({ criadoEm, escopos, expiraEm, id, nome, usadoEm = null, vencida = false }) => ({
+      createdAt: criadoEm, expired: vencida, expiresAt: expiraEm, id, lastUsedAt: usadoEm, name: nome, scopes: escopos,
+    });
+
+    router.get('/access-keys', authed(async (req, res, { tag }) => res.json({
+      defaultDays: KEY_DEFAULTS.defaultDays,
+      keys: (await accessKeys.list(tag)).map(keyView),
+      max: KEY_DEFAULTS.maxKeys,
+      maxDays: KEY_DEFAULTS.maxDays,
+      scopes: Object.entries(SCOPES).map(([id, description]) => ({ description, id })),
+    })));
+
+    router.post('/access-keys', authed(async (req, res, { phone, tag }) => {
+      const { days, name, scopes } = req.body || {};
+      const created = await accessKeys.create({ canal: 'app', ...(days === undefined ? {} : { days }), name: typeof name === 'string' ? name : '', phone, scopes, tag });
+
+      if (created.error === 'limit') {
+        return fail(res, 409, 'key_limit', { max: created.max });
+      }
+
+      if (created.error) {
+        return fail(res, 400, 'bad_request');
+      }
+
+      const { token, ...key } = created;
+
+      return res.status(201).json({ key: keyView(key), token });
+    }, { limit: 'keys' }));
+
+    router.delete('/access-keys/:id', authed(async (req, res, { tag }) => (
+      await accessKeys.revoke(tag, req.params.id, { canal: 'app' }) ? res.sendStatus(204) : fail(res, 404, 'not_found')
+    )));
+  }
 
   // ─── CONVERSA ─────────────────────────────────────────────
   // A mesma conversa do WhatsApp: mesmo motor, mesma IA, mesma pergunta em aberto. A resposta volta

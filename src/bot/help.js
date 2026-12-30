@@ -188,6 +188,7 @@ const TOPICS = [
       ['personalities', 'personalidades · mudar personalidade para professor'],
       ['privacy', 'meus dados · exportar meus dados · apagar meus dados'],
       ['appApi', 'meus aparelhos · desconectar aparelho 1 · desconectar todos os aparelhos'],
+      ['publicApi', 'chaves de acesso · revogar chave 1 · revogar todas as chaves'],
       ['conversationalAi', 'ativar IA · desativar IA'],
       ['conversationalAi', 'minha memória · apagar memória · desligar memória · limpar conversa'],
     ],

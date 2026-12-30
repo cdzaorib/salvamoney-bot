@@ -167,24 +167,25 @@ test('config: o que funciona sozinho já vem ligado em produção; o que depende
 
   assert.deepEqual(on, ['advisor', 'cards', 'education', 'friends', 'insights', 'personalities', 'personalization', 'sharedGoals', 'splits']);
   assert.deepEqual(on, [...ON_BY_DEFAULT].sort());
-  // IA, pesquisa na internet, mensagens automáticas, painel, banco e a API do aplicativo dependem de chaves ou de uma decisão de quem publica.
+  // IA, pesquisa na internet, mensagens automáticas, painel, banco, a API do aplicativo e a leitura por
+  // outros programas dependem de chaves ou de uma decisão de quem publica.
   assert.deepEqual(
-    ['appApi', 'bankLink', 'conversationalAi', 'investmentResearch', 'proactive', 'webPanel'].map((key) => production[key]),
-    Array(6).fill(false)
+    ['appApi', 'bankLink', 'conversationalAi', 'investmentResearch', 'proactive', 'publicApi', 'webPanel'].map((key) => production[key]),
+    Array(7).fill(false)
   );
-  assert.deepEqual(Object.values(resolveFeatureFlags(all('true'), 'production')), Array(15).fill(true));
-  assert.deepEqual(Object.values(resolveFeatureFlags(all('false'), 'production')), Array(15).fill(false), 'qualquer recurso pode ser desligado');
-  assert.deepEqual(Object.values(resolveFeatureFlags(all(' FALSE '), 'production')), Array(15).fill(false));
+  assert.deepEqual(Object.values(resolveFeatureFlags(all('true'), 'production')), Array(16).fill(true));
+  assert.deepEqual(Object.values(resolveFeatureFlags(all('false'), 'production')), Array(16).fill(false), 'qualquer recurso pode ser desligado');
+  assert.deepEqual(Object.values(resolveFeatureFlags(all(' FALSE '), 'production')), Array(16).fill(false));
 
   // Um valor estranho não liga o que vem desligado nem desliga o que vem ligado.
   const odd = resolveFeatureFlags(all('1'), 'production');
 
-  assert.deepEqual([odd.conversationalAi, odd.webPanel, odd.bankLink, odd.proactive, odd.investmentResearch, odd.appApi], Array(6).fill(false));
+  assert.deepEqual([odd.conversationalAi, odd.webPanel, odd.bankLink, odd.proactive, odd.investmentResearch, odd.appApi, odd.publicApi], Array(7).fill(false));
   assert.deepEqual([odd.splits, odd.friends, odd.cards], [true, true, true]);
   assert.equal(resolveFeatureFlags({ FEATURE_SPLITS: '0' }, 'production').splits, false);
   assert.equal(resolveFeatureFlags({}, 'development').conversationalAi, true, 'em desenvolvimento tudo fica ligado');
   assert.equal(resolveFeatureFlags({ FEATURE_SPLITS: 'false' }, 'development').splits, false);
-  assert.equal(Object.keys(FEATURE_FLAG_ENV).length, 15);
+  assert.equal(Object.keys(FEATURE_FLAG_ENV).length, 16);
 });
 
 test('config: avisos de configuração não expõem segredos', () => {
