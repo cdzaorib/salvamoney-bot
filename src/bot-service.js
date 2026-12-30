@@ -577,7 +577,7 @@ function createBotService({
   // Só o pareamento depende da API do aplicativo estar ligada; ver e remover aparelhos vale sempre.
   const identity = createIdentity({ db, firebaseOps: platformOps, now });
   const deviceSessions = createDeviceSessions({ db, firebaseOps: platformOps, getSession, now });
-  const devicePairing = createDevicePairing({ audit, botPhone: () => ownPhone, db, deviceSessions, firebaseOps: platformOps, now });
+  const devicePairing = createDevicePairing({ audit, botPhone: () => ownPhone, db, deviceSessions, firebaseOps: platformOps, getSession, now });
   // Chaves que a pessoa cria para outro programa ler os dados dela. Ver e revogar vale sempre.
   const accessKeys = createAccessKeys({ audit, db, firebaseOps: platformOps, getSession, now });
   const assistantService = createAssistantService({
@@ -1345,6 +1345,12 @@ function createBotService({
       ...(options.nested ? { novos: getContext()?.novos } : {}),
     };
     const run = () => runWithContext(context, async () => {
+      // Credencial só na conversa direta. Não passa pela IA nem pela memória do chat.
+      if (!mediaInfo && !options.nested && /^(?:meu )?pin(?: de (?:acesso|login))?$/i.test(String(texto || '').trim())) {
+        if (options.channel && options.channel !== 'whatsapp') return 'Peça o PIN na conversa privada com o SalvaMoney no WhatsApp.';
+        return await devicePairing.issuePin(phone, sessaoAtual);
+      }
+
       // Com o agente ligado para esta pessoa, o motor de regras avisa quando não reconhece o pedido
       // em vez de responder com uma frase pronta, e quem conversa é a IA.
       const comAgente = Boolean(context.agent && assistantService.agent);
