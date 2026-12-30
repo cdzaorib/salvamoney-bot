@@ -4,6 +4,7 @@ const express = require('express');
 require('dotenv').config();
 
 const { createAiGateway } = require('./src/ai/ai-gateway');
+const { createAiMetrics } = require('./src/ai/ai-metrics');
 const { createCircuitBreaker } = require('./src/ai/circuit-breaker');
 const { createCostTracker } = require('./src/ai/cost-tracker');
 const { createDeepseekClient } = require('./src/ai/deepseek-client');
@@ -65,9 +66,11 @@ const costTracker = createCostTracker({
   firebaseOps,
   notificationSender: sendMessage,
 });
+// Tempo, erros, qualidade e custo da IA, em contagens por dia. Nenhum conteúdo de ninguém.
+const aiMetrics = createAiMetrics({ db, firebaseOps, timeZone: config.timeZone });
 const rawGroq = createGroqClient(config);
 // Áudio e imagem passam pelo orçamento mensal e pelo circuit breaker.
-const groq = createMeteredGroq({ circuitBreaker, costTracker, groq: rawGroq });
+const groq = createMeteredGroq({ circuitBreaker, costTracker, groq: rawGroq, metrics: aiMetrics });
 const aiGateway = config.features.conversationalAi
   ? createAiGateway({
     circuitBreaker,
@@ -75,6 +78,7 @@ const aiGateway = config.features.conversationalAi
     costTracker,
     deepseekClient: createDeepseekClient({ config }),
     groqClient: rawGroq,
+    metrics: aiMetrics,
     // Teto de uso de IA por pessoa, além do teto mensal do sistema. Com os planos ligados, o teto
     // de cada conta é o do plano dela.
     usageLimits: createUsageLimits({ config, db, firebaseOps, limitsFor: async (tag) => await botService.platform.entitlements.aiLimitsFor(tag) }),
@@ -83,6 +87,7 @@ const aiGateway = config.features.conversationalAi
 const braveClient = config.features.investmentResearch ? createBraveClient({ config }) : null;
 const botService = createBotService({
   aiGateway,
+  aiMetrics,
   braveClient,
   circuitBreaker,
   config,
@@ -153,7 +158,8 @@ if (registerAdminRoutes({ app, botService, costTracker, token: config.adminToken
 let bankTimer = null;
 let memoryTimer = null;
 // As contagens ficam na memória e vão para o banco de dados uma vez por minuto.
-const metricsTimer = setInterval(() => botService.platform.metrics.flush().catch(() => null), 60 * 1000);
+const flushMetrics = () => Promise.all([botService.platform.metrics.flush(), aiMetrics.flush()]).catch(() => null);
+const metricsTimer = setInterval(flushMetrics, 60 * 1000);
 
 metricsTimer.unref();
 
@@ -188,7 +194,7 @@ async function shutdown() {
   clearInterval(memoryTimer);
   clearInterval(metricsTimer);
   clearInterval(noticesTimer);
-  await botService.platform.metrics.flush().catch(() => null);
+  await flushMetrics();
   await pool?.end();
   process.exit(0);
 }

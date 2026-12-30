@@ -82,7 +82,7 @@ Variáveis novas para produção (detalhes no `.env.example`):
 - Modelos Groq: `GROQ_TEXT_MODEL=qwen/qwen3.8-27b` para conversar, `GROQ_MODEL=openai/gpt-oss-20b` para achar a categoria de um gasto e `GROQ_VISION_MODEL=qwen/qwen3.8-27b` para fotos. Os antigos `llama-3.1-8b-instant` e `llama-4-scout` [foram desligados](https://console.groq.com/docs/deprecations); quem ainda tem esses nomes nas variáveis usa os novos, com um aviso no log
 - Flags: `FEATURE_*`. Amigos, divisões, cartões e o que personaliza a conversa já vêm ligados; IA, pesquisa, lembretes automáticos, painel e banco só ligam com `true` ([tabela](#-feature-flags-e-rollback))
 - Convite de amigos: `BOT_WHATSAPP_NUMBER`, só quando o bot não descobre o próprio número sozinho
-- Timeouts/schedulers: `AI_*_MS`, `GROQ_TEXT_TIMEOUT_MS`, `BRAVE_TIMEOUT_MS`, `PROACTIVE_*`
+- Timeouts/schedulers: `AI_*_MS`, `BRAVE_TIMEOUT_MS`, `PROACTIVE_*`. Deixe `GROQ_TEXT_TIMEOUT_MS` e `DEEPSEEK_TIMEOUT_MS` vazias: cada tarefa de IA tem o seu tempo ([tabela](docs/provedores-de-ia.md#qual-tarefa-usa-qual-modelo))
 
 O envio automático do fechamento semanal fica ativo por padrão, mas só alcança quem pediu pelo WhatsApp com `ativar fechamento semanal`. Para desativar a rotina no processo, configure:
 
@@ -149,7 +149,7 @@ custos em [`docs/arquitetura-conversa.md`](docs/arquitetura-conversa.md).
 |---|---|
 | Código local (motor de regras) | parsers, cálculos, permissões, validações, prévias e gravações. Funciona sem IA |
 | Modelo de conversa (`AI_MODELS`) | entende a conversa, decide qual ferramenta consultar e escreve a resposta (somente com consentimento) |
-| Modelo rápido (`AI_MODELS_FAST`) | diz com naturalidade respostas curtas do motor e resume a conversa |
+| Modelo rápido (`AI_MODELS_FAST`) | diz com naturalidade respostas curtas do motor, explica um termo e resume a conversa |
 | Groq Whisper e visão | transcrição de áudio e leitura de fotos |
 | Brave Search API | pesquisa atual de investimentos, só quando o usuário pede |
 
@@ -175,7 +175,8 @@ Garantias:
 - **O sim nunca é interpretado pelo modelo:** quem confirma é a pessoa, e quem lê a confirmação é o servidor.
 - **Falha de IA nunca bloqueia** registro, correção, consulta ou exclusão de gastos: essas rotas são determinísticas e rodam antes da IA.
 - **Logs técnicos** da IA contêm só tarefa, provedor, duração, status, tokens, custo estimado e os nomes das ferramentas usadas. Nenhum conteúdo de conversa.
-- **Avaliação:** `npm run eval:ia` mede um modelo em 12 conversas fictícias ([`docs/avaliacao-conversa.md`](docs/avaliacao-conversa.md)).
+- **Acompanhamento:** tempo, erros, respostas reprovadas, tokens e custo por modelo e por tarefa aparecem na tela do operador (`/admin`). São só contagens por dia, sem texto de ninguém.
+- **Avaliação:** `npm run eval:ia` mede um modelo em 93 conversas fictícias ([`docs/avaliacao-conversa.md`](docs/avaliacao-conversa.md)). Sem `--confirmo-gasto`, nada é gasto.
 
 ## 💸 Controle de custos
 
@@ -189,9 +190,9 @@ Garantias:
 
 Antes do primeiro recurso com IA, o bot mostra um aviso curto e pede `aceito`. Ficam guardados estado, versão (`AI_CONSENT_VERSION`) e data. Mudar a versão pede novo aceite.
 
-Enviado à IA: valores agregados em reais inteiros (livre até o salário, médias, faixas de economia, valor e prazo das metas, total de parcelas por mês), percentuais, categorias padrão, prazos e dados calculados. **Nunca** vão: nome, telefone, e-mail, tag, apelidos (viram `PESSOA_1`), nome das metas, identificadores do Firebase, extrato do banco nem histórico bruto. A frase de um gasto só vai quando o bot não o reconhece, para achar a categoria, sem nome, telefone nem tag. Há uma camada de redação no gateway como trava final.
+Enviado à IA: valores agregados em reais inteiros (livre até o salário, médias, faixas de economia, valor e prazo das metas, total de parcelas por mês), percentuais, categorias padrão, prazos e dados calculados. **Nunca** vão: PIN, senha, código de aparelho, chave, token, nome, telefone, e-mail, tag, apelidos (viram `PESSOA_1`), nome das metas, identificadores do Firebase, extrato do banco nem histórico bruto. A frase de um gasto só vai quando o bot não o reconhece, para achar a categoria, sem nome, telefone nem tag. Há uma camada de redação no gateway como trava final.
 
-Com a conversa por IA ligada, cada pessoa tem uma **memória** guardada junto dos dados dela: as últimas mensagens (24, por até 30 dias, já sem nome, telefone e documentos), um resumo automático sem valores e o que ela pediu para lembrar, com as palavras dela. Suposição do modelo não vira fato: um item só entra com um trecho que a pessoa escreveu. Ela pode ver, corrigir, apagar e desligar.
+Com a conversa por IA ligada, cada pessoa tem uma **memória** guardada junto dos dados dela: as últimas mensagens (24, por até 30 dias, já sem nome, telefone, documentos, senhas e PINs), um resumo automático sem valores e o que ela pediu para lembrar, com as palavras dela. Suposição do modelo não vira fato: um item só entra com um trecho que a pessoa escreveu. Ela pode ver, corrigir, apagar e desligar.
 
 | Mensagem | O que faz |
 |---|---|
@@ -433,7 +434,7 @@ Nada é apagado ou renomeado; tags, sessões, usuários, gastos, cobranças, par
 - O valor livre é tão bom quanto os dados: sem banco conectado nem saldo informado, ele parte da renda menos os gastos anotados, e a mensagem avisa que é uma estimativa.
 - As mudanças de várias etapas usam uma fila em memória. Rode uma única instância do bot.
 - O custo de imagem é estimado por requisição; tokens das chamadas antigas ao Groq são estimados pelo tamanho do texto.
-- Com a IA conversacional ligada, as chamadas antigas ao Groq (resumo, dicas, classificador de categoria) também exigem o consentimento do usuário e recebem conteúdo sanitizado.
+- Com a IA conversacional ligada, as chamadas antigas ao Groq (resumo, dicas, classificador de categoria) também exigem o consentimento do usuário e recebem conteúdo sanitizado. Com ela desligada e uma `GROQ_API_KEY` preenchida, essas chamadas continuam existindo, sem pedir aceite. O bot apaga segredos, telefone, e-mail, documento e tag antes de enviar; nomes e descrições de gastos vão.
 - O contexto da IA fica em memória: reiniciar o processo limpa a conversa (dados financeiros não se perdem).
 - Pesquisa depende da disponibilidade da Brave e das fontes; sem tarifa configurada ela fica em modo "sem verificação ao vivo".
 - Orientações são educativas e não substituem consultoria profissional personalizada.
@@ -501,8 +502,10 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/safe-log.js` | Máscaras para logs de telefone, texto, valores e mídia |
 | `src/dashboard-page.js` | HTML atual do dashboard |
 | `src/expense-parser.js` | Parser de valor, gasto simples e parcelamento |
-| `src/ai/ai-gateway.js` | Qwen → GPT-OSS com timeout, retry único, circuit breaker, orçamento e consentimento |
-| `src/ai/privacy.js` | Redação e sanitização de tudo que sai para provedores externos |
+| `src/ai/ai-gateway.js` | Fila de modelos com timeout, retry único, circuit breaker, orçamento e consentimento |
+| `src/ai/tasks.js` | Qual tarefa usa qual fila, com o limite de resposta e o tempo de cada uma |
+| `src/ai/privacy.js` · `secret-filter.js` | Redação e sanitização de tudo que sai para provedores externos, inclusive PINs, senhas e tokens |
+| `src/ai/ai-metrics.js` · `answer-cache.js` | Contagens da IA por dia, e explicações de termos guardadas para não pagar duas vezes |
 | `src/ai/cost-tracker.js` | Orçamento mensal com reserva atômica, tarifas configuráveis e alertas ao administrador |
 | `src/ai/request-context.js` | Contexto por mensagem (consentimento, `messageId`) |
 | `src/services/idempotency-store.js` | Chaves idempotentes (hash) para ações mutáveis |

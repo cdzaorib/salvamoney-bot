@@ -1,7 +1,7 @@
 'use strict';
 
-const { providerError } = require('./deepseek-client');
 const { toolCallsFromOpenAi, toolsToOpenAi } = require('./providers/openai-format');
+const { providerError } = require('./providers/provider-error');
 
 // O Ollama recebe os argumentos de uma chamada como objeto (não como texto) e liga o resultado à
 // ferramenta pelo nome.

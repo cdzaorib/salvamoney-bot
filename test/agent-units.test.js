@@ -152,6 +152,30 @@ test('conferência: dizer que fez sem ferramenta confirmar reprova; negar ou per
   assert.equal(claimsAction('Você anotou ontem.'), false);
 });
 
+test('conferência: aceitar, recusar, contestar, convidar e avisar um amigo também só valem quando o servidor fez', () => {
+  [
+    'Beleza, recusei a cobrança do almoço.', 'Aceitei aqui.', 'Contestei o valor com PESSOA_1.', 'Já mandei o convite pra ela.',
+    'Enviei a contestação, agora é esperar.', 'Avisei PESSOA_1 que você já pagou.', 'Confirmei o recebimento.', 'Pronto, bloqueei PESSOA_2.',
+  ].forEach((text) => assert.equal(claimsAction(text), true, text));
+
+  [
+    'Para recusar, responda *recusar*.', 'Não recusei nada: a conta continua esperando você.', 'Ainda não enviei o convite. Quer que eu mostre como?',
+    'PESSOA_1 já aceitou.', 'A cobrança foi enviada em 10/09.', 'Mandei a lista logo abaixo.', 'Confirmei aqui: foram R$ 438,65.', 'O aviso chega para ele na hora.',
+  ].forEach((text) => assert.equal(claimsAction(text), false, text));
+});
+
+test('conferência: o telefone do CVV e o do SAMU passam; o mesmo número sem o nome deles continua sendo um número solto', () => {
+  const facts = createFacts();
+  const kinds = (text) => checkReply(text, { facts, year: 2026 }).problems.map(({ kind }) => kind);
+
+  assert.match(STABLE, /CVV[^.]*188/);
+  assert.match(STABLE, /SAMU[^.]*192/);
+  assert.deepEqual(kinds('Sinto muito que esteja tão pesado. O CVV conversa com você agora, de graça, pelo 188. Se houver perigo, o SAMU é 192.'), []);
+  assert.deepEqual(kinds('O 188 é do CVV e atende 24 horas por dia.'), []);
+  assert.deepEqual(kinds('Você gastou 188 no mercado.'), ['numero']);
+  assert.deepEqual(kinds('O CVV atende no 188. Você gastou R$ 188,00.'), ['valor'], 'um valor em reais continua precisando de origem');
+});
+
 test('conferência: marcador que sobrou, resposta vazia, longa demais ou ofensiva também reprovam', () => {
   assert.deepEqual(problems('Oi PESSOA_1'), ['marcador']);
   assert.deepEqual(problems('Certo, [usuario].'), ['marcador']);

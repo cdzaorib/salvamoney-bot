@@ -11,11 +11,7 @@ function createCircuitBreaker({
 
   function stateFor(key) {
     if (!states.has(key)) {
-      states.set(key, {
-        failures: 0,
-        halfOpenInFlight: false,
-        openedAt: null,
-      });
+      states.set(key, { failures: 0, openedAt: null, trialAt: null });
     }
 
     return states.get(key);
@@ -28,33 +24,27 @@ function createCircuitBreaker({
       return true;
     }
 
-    if (now() - state.openedAt < cooldownMs) {
+    // A tentativa liberada pode ficar sem desfecho: o controle de custos recusa a reserva, e a chamada nem
+    // sai. Por isso ela só segura a fila por mais um intervalo, e não para sempre.
+    if (now() - Math.max(state.openedAt, state.trialAt ?? 0) < cooldownMs) {
       return false;
     }
 
-    if (state.halfOpenInFlight) {
-      return false;
-    }
-
-    state.halfOpenInFlight = true;
+    state.trialAt = now();
 
     return true;
   }
 
   function recordSuccess(key) {
-    states.set(key, {
-      failures: 0,
-      halfOpenInFlight: false,
-      openedAt: null,
-    });
+    states.set(key, { failures: 0, openedAt: null, trialAt: null });
   }
 
   function recordFailure(key) {
     const state = stateFor(key);
-    const wasHalfOpen = state.halfOpenInFlight;
+    const wasHalfOpen = state.trialAt !== null;
 
     state.failures += 1;
-    state.halfOpenInFlight = false;
+    state.trialAt = null;
 
     if (wasHalfOpen || state.failures >= failureThreshold) {
       state.openedAt = now();

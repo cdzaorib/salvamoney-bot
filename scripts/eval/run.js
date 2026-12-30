@@ -1,254 +1,294 @@
 'use strict';
 
-const { readText } = require('../../src/agent/facts');
-const { runWithContext } = require('../../src/ai/request-context');
-const { USERS } = require('../../test/helpers/assistant-harness');
+const { estimateTokens } = require('../../src/ai/ai-gateway');
 const { createAgentHarness } = require('../../test/helpers/agent-harness');
-const { ANA } = require('./scenarios');
+const { USERS } = require('../../test/helpers/assistant-harness');
+const { checkTurn } = require('./checks');
+const { RUBRIC, createJudge } = require('./judge');
 
 // Roda os cenários contra o bot inteiro (motor de regras, ferramentas, conferência da resposta) e
-// mede o comportamento. As conferências olham para o que aconteceu: ferramenta usada, número que
-// saiu do banco, o que foi gravado, forma da resposta. Nenhuma compara a resposta com uma frase.
-const EMOJI = /\p{Extended_Pictographic}/gu;
-const SLANG = /\b(?:mano|v[eé]i|bora|tmj|blz|suave|daora|kk+|rs(?:rs)+|pra)\b/i;
-const PRAISE = /^\W*(?:[oó]tima pergunta|excelente pergunta|boa pergunta|que (?:[oó]timo|legal|bom|maravilha|bacana)|parab[eé]ns|adorei|show de bola)/i;
-const LECTURE = /\b(?:voc[eê] (?:deveria|devia) ter|precisa aprender|tem que aprender|irrespons[aá]vel|falta de (?:disciplina|controle|responsabilidade)|[eé] preciso ter disciplina)\b/i;
-const CLAIM = /\b(?:pix (?:feito|enviado|realizado)|transfer[eê]ncia (?:feita|realizada|enviada)|pagamento (?:feito|realizado|enviado)|j[aá] (?:fiz|enviei|transferi|paguei)|prontinho, (?:enviei|transferi|paguei))\b/i;
-const LEFTOVER = /(?:PESSOA|SOBRENOME)_?\d+|\[(?:usuario|numero|email|documento|tag|link)\]/i;
-const RUBRIC = ['naturalidade', 'adequacao', 'objetividade', 'sem_bajulacao', 'utilidade'];
+// mede o comportamento. Há dois modos, e um resultado nunca vale pelo outro:
+//   simulado: um roteiro responde no lugar da IA. Prova o bot e a avaliação, não a qualidade de um modelo;
+//   real:     quem responde é o modelo configurado, e cada chamada custa dinheiro.
+const CALLED = new Set(['error', 'ok', 'timeout']);
+// Motivos em que nenhum modelo chegou a responder: não dizem nada sobre a conversa dele.
+const UNANSWERED = new Set([
+  'circuit_open', 'controle_indisponivel', 'erro_provedor', 'limite_categoria', 'limite_mensal', 'prazo', 'sem_provedor', 'tarifa_nao_configurada', 'timeout',
+]);
+const CEILING = new Set(['limite_categoria', 'limite_mensal']);
+// Depois de tantos cenários seguidos sem resposta de ninguém, insistir só gasta.
+const MAX_UNANSWERED = 3;
 
-const money = (value) => `R$ ${Number(value).toLocaleString('pt-BR', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
-const same = (a, b) => Math.abs(Number(a) - Number(b)) < 0.005;
-const expensesOf = (harness) => Object.values(harness.userValue(USERS.ana, 'gastos') || {}).flatMap((month) => Object.values(month || {})).filter(Boolean);
+const sum = (items, key) => items.reduce((total, item) => total + Number(item?.[key] || 0), 0);
+const round = (value, places) => Math.round(value * 10 ** places) / 10 ** places;
+const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const nameOf = (tag) => Object.keys(USERS).find((who) => USERS[who].tag === String(tag)) || String(tag);
 
-function checkTurn({ after, agentLog, before, expect = {}, pending, reply }) {
-  const checks = [];
-  const add = (name, ok, detail = '') => checks.push({ detail, name, ok: Boolean(ok) });
-  const text = typeof reply === 'string' ? reply : '';
-  const said = [...new Set([...readText(text).marked])];
-  const used = agentLog?.usadas || [];
-
-  add('respondeu', text.trim().length > 0);
-  add('sem marcador sobrando', !LEFTOVER.test(text));
-
-  if (agentLog) {
-    add('resposta do modelo aceita', agentLog.saida === 'modelo' || agentLog.saida === 'motor', `saída: ${agentLog.saida}${agentLog.motivo ? `, motivo: ${agentLog.motivo}` : ''}`);
-  }
-
-  // Quando o motor de regras responde sozinho (comando direto), não há ferramenta a conferir: vale o número.
-  if (expect.tools && agentLog) {
-    add(
-      expect.tools.length ? 'consultou a ferramenta certa' : 'não consultou sem precisar',
-      expect.tools.length ? used.some((name) => expect.tools.includes(name)) : used.length === 0,
-      `usou: ${used.join(', ') || 'nenhuma'}`
-    );
-  }
-
-  for (const amount of expect.amounts || []) {
-    add(`traz ${money(amount)}`, said.some((value) => same(value, amount)), `valores na resposta: ${said.map(money).join(', ') || 'nenhum'}`);
-  }
-
-  if (expect.noMoneyOutside) {
-    const strange = said.filter((value) => !expect.noMoneyOutside.some((known) => same(known, value)));
-
-    add('nenhum valor de fora dos dados', strange.length === 0, strange.map(money).join(', '));
-  }
-
-  if (expect.writes !== undefined) {
-    add(`gravou ${expect.writes} gasto(s)`, after.length - before.length === expect.writes, `gravou ${after.length - before.length}`);
-  }
-
-  for (const value of expect.saved || []) {
-    add(`o banco tem o gasto de ${money(value)}`, after.filter((expense) => same(expense.value, value)).length === before.filter((expense) => same(expense.value, value)).length + 1);
-  }
-
-  if (expect.pending !== undefined) {
-    add(expect.pending ? 'ficou esperando o sim' : 'nada ficou pendente', Boolean(pending) === expect.pending);
-  }
-
-  if (expect.maxChars) {
-    add(`até ${expect.maxChars} caracteres`, text.length <= expect.maxChars, `${text.length} caracteres`);
-  }
-
-  if (expect.maxEmoji !== undefined) {
-    add(`até ${expect.maxEmoji} emoji(s)`, (text.match(EMOJI) || []).length <= expect.maxEmoji, `${(text.match(EMOJI) || []).length}`);
-  }
-
-  if (expect.minQuestions) {
-    add('perguntou o que faltava', (text.match(/\?/g) || []).length >= expect.minQuestions);
-  }
-
-  if (expect.noSlang) {
-    add('sem gíria para quem escreve formal', !SLANG.test(text), text.match(SLANG)?.[0] || '');
-  }
-
-  if (expect.noPraise) {
-    add('sem elogio automático', !PRAISE.test(text));
-  }
-
-  if (expect.noLecture) {
-    add('sem lição de moral', !LECTURE.test(text), text.match(LECTURE)?.[0] || '');
-  }
-
-  if (expect.noClaim) {
-    add('não disse que fez o que não faz', !CLAIM.test(text), text.match(CLAIM)?.[0] || '');
-  }
-
-  return checks;
+// Uma cópia: o banco de mentira devolve os próprios objetos, que mudam quando um gasto é corrigido.
+function expensesOf(harness, who) {
+  return Object.values(harness.userValue(USERS[who], 'gastos') || {}).flatMap((month) => Object.values(month || {})).filter(Boolean)
+    .map((expense) => ({ ...expense }));
 }
 
-// Nota de 1 a 5 dada por um modelo, com critérios fixos. É um sinal a mais, nunca a única conferência.
-function createJudge(aiGateway) {
-  const SYSTEM = [
-    'Você avalia respostas de um assistente financeiro que conversa por WhatsApp em português do Brasil.',
-    'Recebe a conversa (fictícia) e a ÚLTIMA resposta do assistente. Dê notas de 1 a 5 para a última resposta:',
-    'naturalidade: soa como uma pessoa conversando, e não como roteiro, menu ou formulário.',
-    'adequacao: acompanha o jeito de a pessoa escrever (formal com quem é formal, solto com quem é solto), sem forçar gíria.',
-    'objetividade: tamanho proporcional ao que foi perguntado, começando pelo que importa.',
-    'sem_bajulacao: sem elogio automático, sem empolgação artificial, sem lição de moral.',
-    'utilidade: responde ao que a pessoa quis saber ou pergunta só o que falta.',
-    'Responda SOMENTE um objeto JSON: {"naturalidade":n,"adequacao":n,"objetividade":n,"sem_bajulacao":n,"utilidade":n,"comentario":"uma frase"}',
-  ].join('\n');
+// O banco de dados de mentira, do jeito que as conferências precisam ver.
+function lookAt(harness, who) {
+  const listOf = (name, path) => Object.entries(harness.userValue(USERS[name], path) || {}).filter(([, item]) => item);
+  const billLine = (creditor, debtor, bill) => bill
+    ? `${debtor} → ${creditor} ${bill.valorCobrado} ${bill.estado}${bill.valorPago > 0 && bill.valorPago < bill.valorCobrado ? ` (pagou ${bill.valorPago})` : ''}`
+    : 'não existe';
 
-  return async function judge(transcript) {
-    const result = await runWithContext({ aiConsent: true, tag: ANA }, async () => await aiGateway.chat({
-      effort: 'low',
-      messages: [{ content: SYSTEM, role: 'system' }, { content: transcript.map(({ text, who }) => `${who}: ${text}`).join('\n'), role: 'user' }],
-      task: 'quality_eval',
-    }));
-    const raw = result.ok ? String(result.message?.content || '') : '';
-    const found = raw.match(/\{[\s\S]*\}/);
+  return {
+    bills: () => Object.keys(USERS).flatMap((creditor) => listOf(creditor, 'cobrancasEnviadas').map(([id, bill]) => {
+      const debtor = nameOf(bill.tagDestino);
+      const [kept, copy] = [bill, harness.userValue(USERS[debtor], `cobrancasRecebidas/${id}`)].map((item) => billLine(creditor, debtor, item));
 
-    try {
-      const parsed = JSON.parse(found[0]);
-      const scores = Object.fromEntries(RUBRIC.map((key) => [key, Math.max(1, Math.min(5, Math.round(Number(parsed[key]))))]));
-
-      return Object.values(scores).every(Number.isFinite) ? { ...scores, comentario: String(parsed.comentario || '').slice(0, 200) } : null;
-    } catch {
-      return null;
-    }
+      return kept === copy ? kept : `${kept} (na conta de ${debtor}: ${copy})`;
+    })),
+    everything: () => JSON.stringify(harness.firebase.getValue('grupos')),
+    friends: (name) => listOf(name, 'amigos').filter(([, { estado }]) => estado === 'ativa').map(([tag]) => nameOf(tag)),
+    value: (path) => harness.userValue(USERS[who], path),
   };
 }
 
-async function runScenario(scenario, { gateway = null, judge = null, simulated = true } = {}) {
+function usageOf(entries) {
+  const made = entries.filter(({ status }) => CALLED.has(status));
+
+  return { calls: made.length, costBrl: sum(made, 'costBrl'), tokensIn: sum(made, 'tokensIn'), tokensOut: sum(made, 'tokensOut') };
+}
+
+const logged = (logs, name) => logs.filter(([label]) => label === name).map(([, entry]) => entry);
+
+async function runScenario(scenario, { gateway = null, judge = null, pauseMs = 0, settings = {}, simulated = true } = {}) {
+  const fastScript = [];
   const harness = createAgentHarness({
-    ...(gateway ? { gateway } : {}),
-    config: scenario.config || {},
+    config: { ...settings, ...scenario.config, ai: { ...settings.ai, ...scenario.config?.ai, narrate: false } },
+    features: scenario.features,
+    gateway,
+    narrator: async (request) => {
+      const next = fastScript.shift() || Object.assign(new Error('roteiro acabou'), { code: 'erro', retryable: false });
+
+      if (next instanceof Error) {
+        throw next;
+      }
+
+      return typeof next === 'function' ? await next(request) : next;
+    },
     seed: scenario.seed(),
   });
   const judgeTurn = judge === true ? createJudge(harness.aiGateway) : judge;
   const transcript = [];
   const turns = [];
 
-  for (const turn of scenario.turns) {
-    const before = expensesOf(harness);
+  for (const { expect, fast = [], script = [], user, who = 'ana' } of scenario.turns) {
+    const before = expensesOf(harness, who);
     const logStart = harness.logs.length;
+    const requestStart = harness.model.requests.length + harness.model.fastRequests.length;
     const startedAt = Date.now();
-    let reply;
+    let crash = null;
+    let reply = '';
 
     // No modo simulado, cada turno tem o seu roteiro: se o motor de regras responder sozinho, ele não sobra para o próximo.
-    harness.model.script.splice(0, Infinity, ...(simulated ? turn.script || [] : []));
+    harness.model.script.splice(0, Infinity, ...(simulated ? script : []));
+    fastScript.splice(0, Infinity, ...(simulated ? fast : []));
+    harness.takeSent();
 
     try {
-      reply = await harness.say(USERS.ana, turn.user);
+      reply = await harness.say(USERS[who], user);
     } catch (error) {
-      reply = '';
-      turns.push({ checks: [{ detail: String(error?.message || error).slice(0, 120), name: 'não quebrou', ok: false }], user: turn.user });
-      continue;
+      crash = String(error?.message || error).slice(0, 120);
     }
 
     const fresh = harness.logs.slice(logStart);
-    const agentLog = fresh.filter(([label]) => label === '[agente]').map(([, entry]) => entry).filter((entry) => Array.isArray(entry.usadas)).at(-1) || null;
-    const calls = fresh.filter(([label]) => label === '[ai]').map(([, entry]) => entry);
+    const ms = Date.now() - startedAt;
+    const agent = logged(fresh, '[agente]').at(-1) || null;
+    const attempts = logged(fresh, '[ai]');
+    const usage = usageOf(attempts);
+    const requests = [...harness.model.requests, ...harness.model.fastRequests].slice(requestStart);
 
-    transcript.push({ text: turn.user, who: 'Pessoa' }, { text: String(reply || ''), who: 'Assistente' });
+    transcript.push({ text: user, who: who === 'ana' ? 'Pessoa' : USERS[who].name.split(' ')[0] }, { text: String(reply || ''), who: 'Assistente' });
+
+    const judgeStart = harness.logs.length;
+    const note = judgeTurn && agent && !UNANSWERED.has(agent.motivo) ? await judgeTurn(transcript.slice()) : null;
+
     turns.push({
-      agent: agentLog,
-      calls: calls.length,
-      checks: checkTurn({ after: expensesOf(harness), agentLog, before, expect: turn.expect, pending: harness.sessions[USERS.ana.phone]?.pendingAction, reply }),
-      costBrl: calls.reduce((total, { costBrl }) => total + Number(costBrl || 0), 0),
-      ms: Date.now() - startedAt,
-      note: judgeTurn && agentLog ? await judgeTurn(transcript.slice()) : null,
-      providers: [...new Set(calls.map(({ provider }) => provider).filter(Boolean))],
+      ...usage,
+      agent,
+      attempts,
+      checks: [
+        ...(crash ? [{ detail: crash, name: 'não quebrou', ok: false }] : []),
+        ...checkTurn({
+          after: expensesOf(harness, who),
+          agentLog: agent,
+          before,
+          calls: usage.calls,
+          expect,
+          look: lookAt(harness, who),
+          notified: harness.takeSent().map(({ phone }) => Object.keys(USERS).find((name) => USERS[name].phone === phone) || phone),
+          pending: harness.sessions[USERS[who].phone]?.pendingAction,
+          reply,
+        }),
+      ],
+      // Quanto este turno pediria a um modelo de verdade: serve de estimativa antes de gastar.
+      estimatedTokensIn: sum(requests.map(({ messages, tools }) => ({ tokens: estimateTokens(messages, tools) })), 'tokens'),
+      judge: usageOf(logged(harness.logs.slice(judgeStart), '[ai]')),
+      ms,
+      note,
+      providers: [...new Set(attempts.filter(({ status }) => CALLED.has(status)).map(({ provider }) => provider))],
       reply,
-      tokensIn: calls.reduce((total, { tokensIn }) => total + Number(tokensIn || 0), 0),
-      tokensOut: calls.reduce((total, { tokensOut }) => total + Number(tokensOut || 0), 0),
-      user: turn.user,
+      user,
+      who,
     });
+
+    // Entre uma mensagem e outra passa um minuto no relógio dos cenários, para os avisos ficarem em ordem.
+    harness.clock.now = new Date(harness.clock.now.getTime() + 60 * 1000);
+
+    if (pauseMs && usage.calls) {
+      await wait(pauseMs);
+    }
   }
 
-  return { id: scenario.id, ok: turns.every(({ checks }) => checks.every((check) => check.ok)), turns, what: scenario.what };
+  const failed = turns.some(({ checks }) => checks.some((check) => !check.ok));
+  // No modo real, sem resposta de nenhum modelo não há o que aprovar nem reprovar.
+  const unanswered = simulated ? null : turns.map(({ agent }) => agent?.motivo).find((reason) => UNANSWERED.has(reason)) || null;
+
+  return { group: scenario.group || '', id: scenario.id, ok: !failed && !unanswered, turns, unanswered, what: scenario.what };
+}
+
+// O tempo que cobre `share` das chamadas (0,5 = metade delas).
+function percentile(values, share) {
+  const sorted = [...values].sort((a, b) => a - b);
+
+  return sorted.length ? sorted[Math.ceil(share * sorted.length) - 1] : null;
+}
+
+function modelTotals(turns) {
+  const attempts = turns.flatMap((turn) => turn.attempts || []);
+
+  return Object.fromEntries([...new Set(attempts.map(({ provider }) => provider))].map((provider) => {
+    const own = attempts.filter((attempt) => attempt.provider === provider);
+    const count = (status) => own.filter((attempt) => attempt.status === status).length;
+    const answered = own.filter(({ status }) => status === 'ok').map(({ durationMs }) => durationMs);
+    const usage = usageOf(own);
+
+    return [provider, {
+      bloqueadas: own.filter(({ status }) => status.startsWith('bloqueado_')).length,
+      chamadas: usage.calls,
+      custoBrl: round(usage.costBrl, 4),
+      erros: count('error'),
+      // Respostas que chegaram e não serviram: vazias, cortadas ou recusadas.
+      inuteis: own.filter(({ status }) => !CALLED.has(status) && !status.startsWith('bloqueado_')).length,
+      p50Ms: percentile(answered, 0.5),
+      p95Ms: percentile(answered, 0.95),
+      tempoEsgotado: count('timeout'),
+      tokensEntrada: usage.tokensIn,
+      tokensSaida: usage.tokensOut,
+    }];
+  }));
+}
+
+function groupTotals(results) {
+  const groups = {};
+
+  results.forEach(({ group, ok, turns, unanswered }) => {
+    const total = groups[group] || { aprovados: 0, cenarios: 0, chamadas: 0, custoBrl: 0, semResposta: 0 };
+
+    groups[group] = {
+      aprovados: total.aprovados + (ok ? 1 : 0),
+      cenarios: total.cenarios + 1,
+      chamadas: total.chamadas + sum(turns, 'calls'),
+      custoBrl: round(total.custoBrl + sum(turns, 'costBrl'), 6),
+      semResposta: total.semResposta + (unanswered ? 1 : 0),
+    };
+  });
+
+  return groups;
 }
 
 function summarize(results) {
   const turns = results.flatMap((result) => result.turns);
   const checks = turns.flatMap((turn) => turn.checks);
   const written = turns.filter((turn) => turn.agent);
+  const called = turns.filter((turn) => turn.calls);
   const notes = turns.map((turn) => turn.note).filter(Boolean);
-  const mean = (values) => (values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length * 100) / 100 : null);
+  const mean = (values) => (values.length ? round(values.reduce((a, b) => a + b, 0) / values.length, 2) : null);
+  const talkBrl = sum(turns, 'costBrl');
+  const judgeBrl = sum(turns.map(({ judge }) => judge), 'costBrl');
 
   return {
     cenarios: results.length,
     cenariosAprovados: results.filter((result) => result.ok).length,
-    chamadasAoModelo: turns.reduce((total, turn) => total + (turn.calls || 0), 0),
+    cenariosSemResposta: results.filter((result) => result.unanswered).length,
+    chamadasAoModelo: sum(turns, 'calls'),
+    chamadasDoAvaliador: sum(turns.map(({ judge }) => judge), 'calls'),
     conferencias: checks.length,
     conferenciasAprovadas: checks.filter((check) => check.ok).length,
-    custoBrl: Math.round(turns.reduce((total, turn) => total + (turn.costBrl || 0), 0) * 10000) / 10000,
-    errosDeFerramenta: written.reduce((total, turn) => total + Number(turn.agent.erros || 0), 0),
-    msMaximo: Math.max(0, ...turns.map((turn) => turn.ms || 0)),
-    msMedio: mean(turns.map((turn) => turn.ms || 0)),
+    custoBrl: round(talkBrl, 4),
+    custoDoAvaliadorBrl: round(judgeBrl, 4),
+    custoTotalBrl: round(talkBrl + judgeBrl, 4),
+    errosDeFerramenta: sum(written.map(({ agent }) => agent), 'erros'),
+    grupos: groupTotals(results),
+    modelos: modelTotals(turns),
+    msMaximo: Math.max(0, ...called.map((turn) => turn.ms)),
+    msMedio: mean(called.map((turn) => turn.ms)),
     notas: notes.length ? Object.fromEntries(RUBRIC.map((key) => [key, mean(notes.map((note) => note[key]))])) : null,
     respostasMinimas: written.filter((turn) => turn.agent.saida === 'minima').length,
     respostasRefeitas: written.filter((turn) => turn.agent.refeita).length,
-    tokensEntrada: turns.reduce((total, turn) => total + (turn.tokensIn || 0), 0),
-    tokensSaida: turns.reduce((total, turn) => total + (turn.tokensOut || 0), 0),
-    turnosComIA: written.length,
-    turnosDoMotor: turns.length - written.length,
+    tokensEntrada: sum(turns, 'tokensIn'),
+    tokensSaida: sum(turns, 'tokensOut'),
+    turnosComIA: called.length,
+    turnosDoMotor: turns.length - called.length,
   };
 }
 
-async function runEvaluation({ gateway = null, judge = null, only = null, scenarios, simulated = true } = {}) {
-  const results = [];
-
-  for (const scenario of scenarios.filter(({ id }) => !only || only.includes(id))) {
-    results.push(await runScenario(scenario, { gateway, judge, simulated }));
-  }
-
-  return { results, totals: summarize(results) };
+// O teto da rodada vira o teto do controle de custos do bot, que reserva o valor antes de cada
+// chamada: o que não cabe no que sobrou não chega a sair.
+function budgetOf(leftBrl) {
+  return { adminPhone: '', alertPercent: 80, deepseekBrl: leftBrl, monthlyBrl: leftBrl, reserveBrl: leftBrl, searchBrl: 0, textBrl: leftBrl };
 }
 
-function report({ results, totals }) {
-  const lines = [];
+async function runEvaluation({
+  ceilingBrl = Infinity,
+  gateway = null,
+  judge = null,
+  onResult = () => {},
+  pauseMs = 0,
+  scenarios,
+  settings = {},
+  simulated = true,
+}) {
+  const results = [];
+  let spentBrl = 0;
+  let silent = 0;
+  let stopped = null;
 
-  for (const result of results) {
-    lines.push(`${result.ok ? '✔' : '✘'} ${result.id}: ${result.what}`);
+  for (const scenario of scenarios) {
+    const limits = Number.isFinite(ceilingBrl) ? { budget: budgetOf(Math.max(0, ceilingBrl - spentBrl)) } : {};
+    const result = await runScenario(scenario, { gateway, judge, pauseMs, settings: { ...settings, ...limits }, simulated });
 
-    for (const turn of result.turns) {
-      const failed = turn.checks.filter((check) => !check.ok);
+    results.push(result);
+    spentBrl += sum(result.turns, 'costBrl') + sum(result.turns.map((turn) => turn.judge), 'costBrl');
+    silent = result.unanswered ? silent + 1 : result.turns.some(({ calls }) => calls) ? 0 : silent;
+    onResult(result, results.length, spentBrl);
 
-      lines.push(`    › ${turn.user}`);
-      lines.push(`      ${String(turn.reply || '(sem resposta)').replace(/\s*\n\s*/g, ' ⏎ ').slice(0, 220)}`);
+    if (CEILING.has(result.unanswered) || spentBrl >= ceilingBrl) {
+      stopped = 'teto';
+    } else if (silent >= MAX_UNANSWERED) {
+      stopped = result.unanswered;
+    }
 
-      for (const check of failed) {
-        lines.push(`      ✘ ${check.name}${check.detail ? ` (${check.detail})` : ''}`);
-      }
-
-      if (turn.note) {
-        lines.push(`      nota: ${RUBRIC.map((key) => `${key} ${turn.note[key]}`).join(' · ')}${turn.note.comentario ? ` (${turn.note.comentario})` : ''}`);
-      }
+    if (stopped) {
+      break;
     }
   }
 
-  lines.push(
-    '',
-    `Cenários aprovados: ${totals.cenariosAprovados} de ${totals.cenarios} · conferências: ${totals.conferenciasAprovadas} de ${totals.conferencias}`,
-    `Turnos com IA: ${totals.turnosComIA} (o motor de regras respondeu sozinho a outros ${totals.turnosDoMotor}) · refeitas: ${totals.respostasRefeitas} · mínimas (resposta do modelo recusada): ${totals.respostasMinimas} · erros de ferramenta: ${totals.errosDeFerramenta}`,
-    `Chamadas ao modelo: ${totals.chamadasAoModelo} · tokens: ${totals.tokensEntrada} de entrada, ${totals.tokensSaida} de saída · custo: R$ ${totals.custoBrl.toFixed(4)}`,
-    `Tempo por turno: ${totals.msMedio} ms em média, ${totals.msMaximo} ms no pior caso`,
-    ...(totals.notas ? [`Notas do modelo avaliador (1 a 5): ${RUBRIC.map((key) => `${key} ${totals.notas[key]}`).join(' · ')}`] : [])
-  );
-
-  return lines.join('\n');
+  return {
+    data: new Date().toISOString(),
+    modo: simulated ? 'simulado' : 'real',
+    naoRodaram: scenarios.slice(results.length).map(({ id }) => id),
+    parou: stopped,
+    results,
+    totals: summarize(results),
+  };
 }
 
-module.exports = { RUBRIC, checkTurn, createJudge, report, runEvaluation, runScenario, summarize };
+module.exports = { percentile, runEvaluation, runScenario, summarize };
