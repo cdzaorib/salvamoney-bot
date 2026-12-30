@@ -8,6 +8,7 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 - O [guia do banco de dados](docs/banco-de-dados.md) explica as migrações do PostgreSQL e o formato com uma linha por conta.
 - A [arquitetura](docs/arquitetura.md) mostra como as partes se encaixam; a [API](docs/api.md) traz os contratos do aplicativo e do navegador.
 - O [guia do WhatsApp](docs/canais-whatsapp.md) explica os dois provedores (Evolution e API oficial).
+- [Open Finance](docs/open-finance.md) explica os provedores de dados bancários (Pluggy, demonstração e o estado do Banco MCP).
 - [Segurança e privacidade](docs/seguranca.md) lista os controles e os riscos conhecidos.
 - O [roteiro](docs/roadmap.md) diz o que está feito, o que falta e o que depende do dono do projeto.
 

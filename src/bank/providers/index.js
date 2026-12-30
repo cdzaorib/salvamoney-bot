@@ -31,6 +31,10 @@ function createBankProviders({ fetchImpl = fetch, nodeEnv = 'development', now =
     add(createSimulatedProvider({ now }));
   }
 
+  if (all.get(chosen.name).capabilities.read !== true) {
+    throw new Error(`Provedor bancário "${chosen.name}" não lê dados e não pode atender às conexões.`);
+  }
+
   return {
     active: all.get(chosen.name),
     // Conexões antigas não dizem de qual provedor são: nasceram no Pluggy.

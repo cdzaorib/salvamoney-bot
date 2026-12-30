@@ -73,6 +73,11 @@ Detalhes em [`arquitetura-conversa.md`](arquitetura-conversa.md).
 - Só consulta. Não existe pagamento, Pix nem transferência.
 - Desconectar encerra a conexão também no provedor; se ele não responder, o servidor repete até
   conseguir.
+- O aceite vale para a empresa nomeada no aviso: trocar de provedor pede o aceite de novo.
+- Aviso de provedor (webhook) só é lido com assinatura válida sobre o corpo exato, dentro de 5
+  minutos, e a mesma entrega nunca roda duas vezes. O aviso é um sinal, nunca o dado.
+- Dados de demonstração são recusados em produção e sempre avisados. Detalhes em
+  [`open-finance.md`](open-finance.md).
 
 ## O que a pessoa controla
 

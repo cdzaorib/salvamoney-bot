@@ -14,7 +14,7 @@ refatoração. Tudo está na branch `claude/bold-allen-5yv8h5`.
 | 1. Núcleo inteligente | Feito, sem modelo real. Ver abaixo |
 | 2. Plataforma | Feito, sem produção. Ver abaixo |
 | 3. Aplicativo | Não começou |
-| 4. Open Finance | Não começou (a integração atual com o Pluggy continua funcionando) |
+| 4. Open Finance | Feito em parte. Interface comum, Pluggy e banco de demonstração: feito. Banco MCP: parcial, não lê dados, não pode ser escolhido. [`open-finance.md`](open-finance.md) |
 | 5. Inteligência financeira avançada | Não começou |
 | 6. Comercialização | Não começou |
 | 7. Expansão | Não começou |
@@ -83,7 +83,8 @@ Nada disso foi feito, e nada disso será feito sem a sua autorização.
 | **Ligar a API do aplicativo** (`FEATURE_APP_API=true`) | Só faz sentido quando houver aplicativo ou site usando | Nenhum |
 | **Chave de um provedor de IA e rodar a avaliação** | Única forma de saber a qualidade e o custo reais da conversa | De centavos a alguns reais por rodada, conforme o modelo (estimativa). O relatório da avaliação mostra o custo exato: [`avaliacao-conversa.md`](avaliacao-conversa.md) |
 | **Conta na Meta, número e variáveis da API oficial** | Tirar o risco de bloqueio do número conectado por QR code | A Meta cobra por conversa. Preço atual não conferido |
-| **Liberar na rede desta sessão de trabalho** os sites `developers.facebook.com`, `banco.mcp.ai` e `mcp.ai` | Para conferir os formatos direto na documentação oficial, em vez de por resumos de busca | Nenhum |
+| **Liberar na rede desta sessão de trabalho** os sites `developers.facebook.com`, `banco.mcp.ai`, `mcp.ai` e `api.mcp.ai` | Para conferir os formatos direto na documentação oficial, em vez de por resumos de busca. Sem isso o Banco MCP não passa de parcial | Nenhum |
+| **Confirmar com o Banco MCP, por escrito, se o plano permite uso comercial** com várias pessoas, e o preço atual | Um plano pessoal não deve dar acesso bancário a clientes | Referência informada: R$ 199,90 por mês para dez conexões, R$ 9,90 por conexão extra (não conferido) |
 
 ## Pendências menores (da auditoria)
 
