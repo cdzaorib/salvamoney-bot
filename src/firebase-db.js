@@ -73,7 +73,38 @@ function createFirebaseDb(firebaseConfig) {
       databaseURL: firebaseConfig.databaseURL,
     });
 
-  return app.database();
+  return guarded(app.database());
+}
+
+// O Firebase chama a função de uma gravação protegida primeiro com o que já está na memória dele: quase sempre `null`,
+// mesmo quando existe um valor no servidor. Quem desiste nessa hora (devolve `undefined`) encerraria a gravação sem nunca
+// olhar o valor de verdade, e um PIN certo seria recusado. Por isso a desistência por causa de um `null` é conferida:
+// propor `null` faz o servidor responder com o que ele tem, e a função roda de novo se houver alguma coisa. No PostgreSQL
+// isso não acontece: lá a função já recebe o valor guardado.
+function guarded(database) {
+  function transactionOn(reference) {
+    return async (updateFunction) => {
+      let gaveUp = false;
+      // O `false` esconde a proposta das outras leituras até o servidor aceitar: ninguém vê um "não existe" que nunca foi.
+      const { committed, snapshot } = await reference.transaction((current) => {
+        const next = updateFunction(current);
+
+        gaveUp = next === undefined;
+
+        return gaveUp && current === null ? null : next;
+      }, undefined, false);
+
+      return { committed: committed && !gaveUp, snapshot };
+    };
+  }
+
+  return {
+    ref(path) {
+      const reference = database.ref(path);
+
+      return Object.create(reference, { transaction: { value: transactionOn(reference) } });
+    },
+  };
 }
 
 function ref(db, path) {
@@ -129,6 +160,7 @@ module.exports = {
   createFirebaseDb,
   getFirebaseOps,
   get,
+  guarded,
   once,
   push,
   ref,
