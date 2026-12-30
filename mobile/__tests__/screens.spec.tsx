@@ -468,6 +468,31 @@ describe('conversa', () => {
     expect(screen.getAllByTestId('minha-mensagem')).toHaveLength(1);
   });
 
+  test('a tentativa anterior parou no meio no servidor: a mensagem continua como não enviada, sem dizer que já foi processada', async () => {
+    const user = userEvent.setup();
+    const server = createFakeServer();
+    let stuck = true;
+
+    server.on('POST /chat/messages', () => (stuck
+      ? { headers: { 'retry-after': '120' }, json: { error: { code: 'in_progress', message: 'x' } }, status: 503 }
+      : { json: { duplicate: false, reply: '✅ Anotei: *padaria* — R$ 12,50' } }));
+    await render(<App fetchImpl={server.fetchImpl}><ChatScreen /></App>);
+    await user.type(await screen.findByLabelText('Mensagem para o SalvaMoney'), 'padaria 12,50');
+    await user.press(screen.getByRole('button', { name: 'Enviar' }));
+
+    expect(await screen.findByText(/A tentativa anterior dessa mensagem não terminou/)).toBeOnTheScreen();
+    expect(screen.queryByText(/já tinha sido recebida antes/)).not.toBeOnTheScreen();
+    expect(screen.queryByTestId('resposta')).not.toBeOnTheScreen();
+
+    // Mais tarde, a mesma mensagem (mesmo identificador) é aceita.
+    stuck = false;
+    await user.press(screen.getByText('Tentar de novo'));
+
+    expect(await screen.findByTestId('resposta')).toHaveTextContent('✅ Anotei: padaria — R$ 12,50');
+    expect(server.calls[1].body).toEqual(server.calls[0].body);
+    expect(screen.getAllByTestId('minha-mensagem')).toHaveLength(1);
+  });
+
   test('mensagem que o servidor já tinha processado antes de reiniciar vira um aviso, não uma resposta inventada', async () => {
     const user = userEvent.setup();
     const server = createFakeServer();

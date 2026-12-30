@@ -36,6 +36,7 @@ vem sempre da sessão. Um id que pertence a outra conta responde 404, como se n�
 | 429 | `too_many_requests` | Limite de uso; o cabeçalho `Retry-After` diz quantos segundos esperar |
 | 500 | `internal` | Erro no servidor (sem detalhes na resposta) |
 | 503 | `busy` | Pareamentos demais em andamento |
+| 503 | `in_progress` | A tentativa anterior da mesma mensagem não terminou; `Retry-After` diz quando repetir |
 
 **Limites de uso.**
 
@@ -288,6 +289,13 @@ Repetição:
 - Depois de um reinício do servidor, a resposta antiga não existe mais, mas o banco lembra que a
   mensagem já foi processada: a resposta é `409 duplicate`. O aplicativo deve tratar como "já foi" e
   atualizar a tela pelos dados (`GET /expenses`, `GET /dashboard`).
+- Se a tentativa anterior **parou no meio** (o banco de dados caiu, o servidor reiniciou durante o
+  processamento), a resposta é `503 in_progress`, com `Retry-After` (120 segundos). Não quer dizer
+  que a mensagem entrou, nem que não entrou: o aplicativo mantém a mensagem como não enviada e pode
+  repetir o mesmo `clientMessageId` depois desse tempo. A recusa não fica guardada como resposta.
+
+Falha: se o processamento der erro, a resposta é `500 internal`, e a mensagem pode ser repetida com o
+mesmo `clientMessageId`. O que já tinha sido anotado não é anotado de novo.
 
 O que é dito no aplicativo não é reenviado ao WhatsApp, e o contrário também não.
 

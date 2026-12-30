@@ -9,7 +9,7 @@ const { createCostTracker } = require('./src/ai/cost-tracker');
 const { createDeepseekClient } = require('./src/ai/deepseek-client');
 const { createMeteredGroq } = require('./src/ai/metered-groq');
 const { createUsageLimits } = require('./src/ai/usage-limits');
-const { DUPLICATE_MESSAGE_REPLY, createBotService } = require('./src/bot-service');
+const { DUPLICATE_MESSAGE_REPLY, UNFINISHED_MESSAGE_REPLY, createBotService } = require('./src/bot-service');
 const { createProactiveScheduler } = require('./src/bot/proactive-scheduler');
 const { createWeeklyReportScheduler } = require('./src/bot/weekly-report-scheduler');
 const { config, validateEnv } = require('./src/config');
@@ -135,7 +135,7 @@ if (config.features.webPanel) {
 }
 
 if (config.features.appApi) {
-  registerApiRoutes({ app, botService, config, duplicateReply: DUPLICATE_MESSAGE_REPLY });
+  registerApiRoutes({ app, botService, config, duplicateReply: DUPLICATE_MESSAGE_REPLY, unfinishedReply: UNFINISHED_MESSAGE_REPLY });
 }
 
 // Leitura por outros programas, com chave de acesso criada pela pessoa no aplicativo.

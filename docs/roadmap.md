@@ -83,7 +83,7 @@ Feito:
   pagamento, previsão com a natureza de cada número, categorias, parcelas, recorrentes, metas),
   Gastos por mês com planilha, Conversa e Conta (aparelhos, atividade, plano, tema).
 - Demonstração com dados inventados e avisados em toda tela, sem falar com o servidor.
-- 87 testes automáticos, que rodam no GitHub a cada envio.
+- 89 testes automáticos, que rodam no GitHub a cada envio.
 - Configuração de builds (`eas.json`) validada, e projetos nativos gerados sem erro.
 
 Conferido só localmente:
@@ -157,8 +157,8 @@ serviço de verdade.
 | Apagar memórias | Automático | `agent-memory.test.js`, `activity-log.test.js` |
 | Importar documentos com repetição e com erros | **Parcial** | Extrato e fatura em OFX e fatura em CSV (`statement-ofx.test.js`). Excel e PDF não existem |
 | Documento ou texto malicioso | Automático, no que existe | `statement-ofx.test.js`, `agent-conversation.test.js`, `investment-research.test.js`, `public-api.test.js` |
-| Recuperar depois de uma falha | **Parcial** | Reinício do servidor: `agent-memory.test.js`, `bank-webhook.test.js`, `corrections.test.js`. Banco conectado fora do ar: `card-bills.test.js`. Queda do banco de dados no meio de uma gravação não foi ensaiada |
-| Preservar o que já funcionava | Automático | O conjunto inteiro: 1416 testes do servidor e 87 do aplicativo |
+| Recuperar depois de uma falha | Automático, **com uma brecha conhecida** | `failure-recovery.test.js`: o banco de dados cai antes, durante e depois de cada gravação de um gasto, no meio de uma confirmação e junto com o WhatsApp; a pessoa é avisada, nunca ouve que algo foi anotado sem ter sido, e no fim há um registro só. `idempotency.test.js` cobre a peça por trás disso. Reinício do servidor: `agent-memory.test.js`, `bank-webhook.test.js`, `corrections.test.js`. Banco conectado fora do ar: `card-bills.test.js`. Ensaio com o servidor e o PostgreSQL de verdade, desligando o banco no meio da conversa: 17 de 17 conferências. A brecha e o que não tem reenvio estão em [`arquitetura.md`](arquitetura.md#quando-algo-cai-no-meio) |
+| Preservar o que já funcionava | Automático | O conjunto inteiro: 1431 testes do servidor e 89 do aplicativo |
 | Qualidade da conversa | Automático com modelo de mentira; **nunca medido com modelo de verdade** | `eval-ia.test.js` e `npm run eval:ia` (12 conversas fictícias). Ver [`avaliacao-conversa.md`](avaliacao-conversa.md) |
 
 ## O que depende de você
@@ -195,6 +195,12 @@ Nada disso foi feito, e nada disso será feito sem a sua autorização.
   desligado.
 - Desfazer a escolha de categoria no aplicativo ou no painel devolve os gastos que a escolha mudou,
   mas uma compra anotada entre a escolha e o desfazer continua na categoria nova.
+- Resposta que o provedor de WhatsApp não enviou não é reenviada: o que foi anotado continua anotado,
+  mas a confirmação se perde. Uma fila de reenvio curta resolveria as falhas passageiras.
+- Anotar exatamente uma vez tem uma brecha de três coincidências (o gasto entra, a gravação de
+  "terminou" falha, o servidor reinicia e o provedor entrega a mesma mensagem minutos depois).
+  Fecha-se gravando o gasto e a conclusão na mesma operação. [`arquitetura.md`](arquitetura.md#quando-algo-cai-no-meio)
+- Com o banco de dados fora, a API do aplicativo responde `500`; `503` diria melhor que é passageiro.
 - Dez falhas moderadas de dependências na cadeia do `firebase-admin`.
 - No aplicativo, 20 avisos moderados nas ferramentas de montagem do Expo e 4 altos nas de teste.
   Nenhum vai para o celular. [`aplicativo.md`](aplicativo.md)

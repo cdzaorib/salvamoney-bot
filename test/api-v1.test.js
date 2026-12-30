@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const express = require('express');
-const { DUPLICATE_MESSAGE_REPLY } = require('../src/bot-service');
+const { DUPLICATE_MESSAGE_REPLY, UNFINISHED_MESSAGE_REPLY } = require('../src/bot-service');
 const { parseInvoiceCsv } = require('../src/bot/invoice-csv');
 const { registerApiRoutes } = require('../src/platform/api-routes');
 const { expensesCsv, moneyCell, textCell } = require('../src/platform/csv-export');
@@ -27,8 +27,23 @@ function seed() {
 }
 
 // Um servidor de verdade, em uma porta livre, com o bot inteiro por trás e o banco de mentira.
-async function withApi(work, { config = {}, limits = {} } = {}) {
-  const harness = createHarness({ features: { ...ALL_FEATURES, appApi: true }, seed: seed() });
+// `faults` deixa o teste derrubar o banco: `dieOn` é a operação em que ele cai, `down` é ele fora do ar.
+async function withApi(work, { config = {}, faults = null, limits = {} } = {}) {
+  let harness = null;
+  const guarded = (name) => (...args) => {
+    if (faults.dieOn === name) {
+      Object.assign(faults, { dieOn: null, down: true });
+    }
+
+    return faults.down ? Promise.reject(Object.assign(new Error('banco fora do ar'), { code: 'ECONNRESET' })) : harness.firebase.ops[name](...args);
+  };
+
+  harness = createHarness({
+    features: { ...ALL_FEATURES, appApi: true },
+    firebaseOpsOverrides: faults ? Object.fromEntries(['get', 'push', 'remove', 'set', 'transaction', 'update'].map((name) => [name, guarded(name)])) : {},
+    seed: seed(),
+  });
+
   const errors = [];
   const app = express();
 
@@ -40,6 +55,7 @@ async function withApi(work, { config = {}, limits = {} } = {}) {
     limits,
     logger: { error: (...args) => errors.push(args.join(' ')) },
     now: () => harness.clock.now,
+    unfinishedReply: UNFINISHED_MESSAGE_REPLY,
   });
 
   const server = app.listen(0, '127.0.0.1');
@@ -238,6 +254,55 @@ test('api: mensagem repetida pelo aplicativo não é processada duas vezes', asy
     assert.equal(again.json.error.code, 'duplicate');
     assert.equal(Object.values(userValue(ana, 'gastos/2026_8')).filter(({ desc }) => /pizza/i.test(desc)).length, 1);
   });
+});
+
+test('api: o banco cai no meio de uma mensagem do aplicativo; a nova tentativa não ouve "já processada" e, passado o prazo, anota uma vez', async () => {
+  const faults = { dieOn: null, down: false };
+
+  await withApi(async ({ call, clock, errors, login, userValue }) => {
+    const { token } = await login(ana);
+    const body = { clientMessageId: 'app-msg-queda', text: 'padaria 12,50' };
+    const count = () => Object.values(userValue(ana, 'gastos/2026_8')).filter(({ desc }) => /padaria/i.test(desc)).length;
+
+    // O banco cai na hora de gravar o gasto: a mensagem já estava reservada, e nem liberar deu.
+    faults.dieOn = 'push';
+
+    const failed = await call('/chat/messages', { body, token });
+
+    faults.down = false;
+    assert.equal(failed.status, 500);
+    assert.equal(failed.json.error.code, 'internal');
+    assert.ok(!JSON.stringify(failed.json).includes('banco fora do ar'), 'o erro técnico não sai para o aplicativo');
+    assert.equal(errors.filter((line) => /Erro na API/.test(line)).length, 1, 'a falha fica no log do servidor');
+    assert.ok(!errors.join('\n').includes('padaria'), 'sem o texto da mensagem');
+    assert.equal(count(), 0);
+
+    // O aplicativo tenta de novo com o mesmo identificador. Não é "já processada": nada foi anotado.
+    const soon = await call('/chat/messages', { body, token });
+
+    assert.equal(soon.status, 503);
+    assert.equal(soon.json.error.code, 'in_progress');
+    assert.match(soon.json.error.message, /não terminou/);
+    assert.equal(soon.headers.get('retry-after'), '120');
+    assert.equal(count(), 0);
+    // A recusa não fica guardada como resposta: a tentativa seguinte volta a consultar o bot.
+    assert.equal((await call('/chat/messages', { body, token })).status, 503);
+
+    // Passado o prazo, a mesma mensagem é processada, uma vez.
+    clock.now = new Date(clock.now.getTime() + 2 * 60 * 1000);
+
+    const done = await call('/chat/messages', { body, token });
+
+    assert.equal(done.status, 200);
+    assert.equal(done.json.duplicate, false);
+    assert.match(done.json.reply, /Anotei: \*padaria\* — R\$ 12,50/);
+    assert.equal(count(), 1);
+
+    const repeated = await call('/chat/messages', { body, token });
+
+    assert.deepEqual(repeated.json, { duplicate: true, reply: done.json.reply });
+    assert.equal(count(), 1);
+  }, { faults });
 });
 
 test('api: recusa pedidos malformados sem derrubar nada', async () => {

@@ -13,6 +13,8 @@ const ACCESS_KEY = /^smk_[\w-]{43}$/;
 const MESSAGES: Record<string, string> = {
   bad_request: 'Não consegui enviar esse pedido.',
   busy: 'Muita gente entrando ao mesmo tempo. Tente de novo em alguns minutos.',
+  // A tentativa anterior da mesma mensagem parou no meio. Não é "já processada": pode não ter entrado.
+  in_progress: 'A tentativa anterior dessa mensagem não terminou. Confira em Gastos se ela entrou e, se não entrou, tente de novo em alguns minutos.',
   internal: 'O servidor teve um problema. Tente de novo daqui a pouco.',
   key_limit: 'Você já tem o máximo de chaves de acesso. Revogue uma para criar outra.',
   network: 'Sem conexão com o servidor. Confira a internet e tente de novo.',

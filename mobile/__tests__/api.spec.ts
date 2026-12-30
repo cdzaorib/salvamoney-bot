@@ -247,6 +247,19 @@ describe('cliente da API: dados', () => {
     expect(await api.sendMessage('padaria 12', 'repetida-antiga')).toEqual({ alreadyProcessed: true, duplicate: true, reply: '' });
     expect(server.calls[0].body).toEqual({ clientMessageId: 'nova-12345', text: 'padaria 12' });
   });
+
+  test('conversa: a tentativa anterior que não terminou é um erro para tentar depois, não uma mensagem já processada', async () => {
+    const { api, server } = setup();
+
+    server.on('POST /chat/messages', { headers: { 'retry-after': '120' }, json: { error: { code: 'in_progress', message: 'x' } }, status: 503 });
+
+    const error = await failure(api.sendMessage('padaria 12', 'parou-no-meio'));
+
+    expect(error.code).toBe('in_progress');
+    expect(error.status).toBe(503);
+    expect(error.retryAfterSeconds).toBe(120);
+    expect(errorMessage(error)).toBe('A tentativa anterior dessa mensagem não terminou. Confira em Gastos se ela entrou e, se não entrou, tente de novo em alguns minutos.');
+  });
 });
 
 describe('cliente da API: chaves de acesso', () => {

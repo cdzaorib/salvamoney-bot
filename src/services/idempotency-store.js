@@ -3,9 +3,13 @@
 const crypto = require('node:crypto');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('./user-service');
 
+// Uma tentativa que consta como em andamento há mais tempo que isto é dada como interrompida, e a
+// próxima entrega da mesma chave roda de novo.
 const STALE_PROCESSING_MS = 2 * 60 * 1000;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const PRUNE_PROBABILITY = 0.02;
+// Quantas ações concluídas, mas ainda sem o registro de conclusão gravado, este processo lembra.
+const MAX_UNMARKED = 500;
 
 function hashKey(value, pepper = '') {
   return crypto.createHash('sha256').update(`${pepper}:${String(value || '')}`).digest('hex').slice(0, 32);
@@ -22,6 +26,10 @@ function createIdempotencyStore({
   random = Math.random,
 }) {
   const { get, ref, transaction, update } = firebaseOps;
+  // Ações que terminaram, mas cujo registro de conclusão não pôde ser gravado (o banco caiu logo
+  // depois). Sem esta lembrança, a chave "em andamento" venceria e a mesma ação rodaria de novo.
+  // Vale só para este processo: depois de um reinício, resta o prazo de STALE_PROCESSING_MS.
+  const unmarked = new Map();
 
   function hash(value) {
     return hashKey(value, pepper);
@@ -36,9 +44,14 @@ function createIdempotencyStore({
       : `sistema/idempotencia/${hash(scope)}/${hashed}`;
   }
 
+  // Devolve se a chave ficou com esta chamada e, quando não ficou, se o motivo é outra tentativa
+  // que ainda consta como em andamento (em vez de uma que já terminou).
   async function claim(path, tipo) {
     const startedAt = now();
+    let seen = null;
     const result = await transaction(ref(db, path), (current) => {
+      seen = current?.estado || null;
+
       if (current?.estado === 'concluido') {
         return undefined;
       }
@@ -58,10 +71,37 @@ function createIdempotencyStore({
       };
     });
 
-    return result?.committed === true;
+    const claimed = result?.committed === true;
+
+    return { claimed, unfinished: !claimed && seen === 'processando' };
   }
 
-  async function run({ execute, key, scope, tipo }) {
+  // Grava que a ação terminou. Se a ação apagou os dados da pessoa (ex.: "apagar meus dados"), o
+  // registro sumiu junto e não é recriado.
+  async function markDone(path, record) {
+    const outcome = await transaction(ref(db, path), (current) => (current ? record : undefined));
+
+    return outcome?.committed === true;
+  }
+
+  function remember(path, record) {
+    unmarked.delete(path);
+    unmarked.set(path, record);
+
+    while (unmarked.size > MAX_UNMARKED) {
+      unmarked.delete(unmarked.keys().next().value);
+    }
+  }
+
+  // Solta a chave de uma tentativa que não aconteceu, para a próxima entrega poder tentar.
+  async function release(path) {
+    await transaction(ref(db, path), (current) => (current?.estado === 'processando' ? null : undefined))
+      .catch(() => null);
+  }
+
+  // `finished(resultado)` diz se a ação aconteceu de fato. Quando ela só esbarrou em outra tentativa
+  // ainda em andamento, a chave não pode ficar como concluída: seria afirmar o que não se sabe.
+  async function run({ execute, finished = () => true, key, scope, tipo }) {
     if (!key || !scope) {
       return {
         duplicate: false,
@@ -71,8 +111,22 @@ function createIdempotencyStore({
 
     const path = pathFor(scope, key);
 
-    if (!(await claim(path, tipo))) {
-      return { duplicate: true, result: null };
+    if (unmarked.has(path)) {
+      // A ação já foi feita por este processo: não roda de novo. Aproveita para gravar a conclusão;
+      // enquanto ela não estiver gravada, a lembrança fica.
+      if (await markDone(path, unmarked.get(path)).catch(() => false)) {
+        unmarked.delete(path);
+      }
+
+      return { duplicate: true, result: null, unfinished: false };
+    }
+
+    const { claimed, unfinished } = await claim(path, tipo);
+
+    if (!claimed) {
+      // `unfinished`: a outra tentativa não terminou (está rodando agora ou parou no meio). Quem
+      // chama não pode dizer à pessoa que a ação foi registrada.
+      return { duplicate: true, result: null, unfinished };
     }
 
     let result;
@@ -80,17 +134,24 @@ function createIdempotencyStore({
     try {
       result = await execute();
     } catch (err) {
-      await transaction(ref(db, path), (current) => (current?.estado === 'processando' ? null : undefined))
-        .catch(() => null);
+      await release(path);
       throw err;
     }
 
-    // Se a ação apagou os dados do usuário (ex.: "apagar meus dados"), não recria nada.
-    await transaction(ref(db, path), (current) => (current ? {
+    if (!finished(result)) {
+      await release(path);
+
+      return { duplicate: false, result };
+    }
+
+    const done = {
       concluidoEm: now().toISOString(),
       estado: 'concluido',
       tipo: String(tipo || 'acao').slice(0, 40),
-    } : undefined)).catch(() => null);
+    };
+
+    // A ação terminou. Se a gravação disso falhar, o resultado continua valendo e o processo lembra.
+    await markDone(path, done).catch(() => remember(path, done));
 
     await maybePrune(path);
 
@@ -127,6 +188,8 @@ function createIdempotencyStore({
 }
 
 module.exports = {
+  MAX_UNMARKED,
+  STALE_PROCESSING_MS,
   createIdempotencyStore,
   hashKey,
 };

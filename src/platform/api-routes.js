@@ -3,6 +3,7 @@
 const express = require('express');
 const { errorSummary } = require('../error-summary');
 const { bearerToken } = require('../security');
+const { STALE_PROCESSING_MS } = require('../services/idempotency-store');
 const { DEFAULTS: KEY_DEFAULTS, SCOPES } = require('./access-keys');
 const { expensesCsv } = require('./csv-export');
 const { MONTH, createExpenseReader } = require('./expense-view');
@@ -17,6 +18,9 @@ const CLIENT_ID = /^[\w-]{8,64}$/;
 const REPLY_TTL_MS = 10 * 60 * 1000;
 const MAX_REPLIES = 1000;
 const MINUTE = 60 * 1000;
+// Quanto esperar antes de repetir uma mensagem cuja tentativa anterior não terminou: o tempo em
+// que o registro de "em andamento" vence.
+const UNFINISHED_RETRY_SECONDS = Math.ceil(STALE_PROCESSING_MS / 1000);
 const LIMITS = {
   authFailures: { max: 30, windowMs: 10 * MINUTE },
   chat: { max: 30, windowMs: MINUTE },
@@ -30,6 +34,7 @@ const MESSAGES = {
   bad_request: 'Pedido inválido.',
   busy: 'Muitos pedidos ao mesmo tempo. Tente de novo em alguns minutos.',
   duplicate: 'Essa mensagem já foi processada.',
+  in_progress: 'A tentativa anterior dessa mensagem ainda não terminou. Tente de novo em alguns minutos.',
   internal: 'Erro interno.',
   key_limit: 'Você já tem o máximo de chaves de acesso. Revogue uma para criar outra.',
   plan_limit: 'Você chegou ao limite do seu plano neste mês.',
@@ -38,7 +43,7 @@ const MESSAGES = {
   unauthorized: 'Sessão inválida ou encerrada. Entre de novo.',
 };
 
-function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', limits = {}, logger = console, now = () => new Date() }) {
+function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', limits = {}, logger = console, now = () => new Date(), unfinishedReply = '' }) {
   const { accessKeys, audit, currentMonth, devicePairing, deviceSessions, entitlements, identity, listExpenses, metrics, nameOf } = botService.platform;
   const expenses = createExpenseReader({ currentMonth, listExpenses, now });
   const router = express.Router();
@@ -301,6 +306,14 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
     // Depois de um reinício, quem lembra é o banco: a mensagem não roda de novo, e a resposta antiga não existe mais.
     if (duplicateReply && reply === duplicateReply) {
       return fail(res, 409, 'duplicate');
+    }
+
+    // A tentativa anterior parou no meio (ou ainda roda em outro processo). Não é "já processada":
+    // o aplicativo mantém a mensagem como não enviada, e a nova tentativa funciona em poucos minutos.
+    if (unfinishedReply && reply === unfinishedReply) {
+      res.set('Retry-After', String(UNFINISHED_RETRY_SECONDS));
+
+      return fail(res, 503, 'in_progress');
     }
 
     replies.set(key, { reply: reply || '', savedAt: at });

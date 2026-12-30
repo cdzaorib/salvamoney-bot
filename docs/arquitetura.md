@@ -114,6 +114,31 @@ uso e chama o mesmo serviço, com o canal marcado como aplicativo. A resposta vo
 aplicativo: nada é reenviado ao WhatsApp. Um gasto anotado no aplicativo aparece no resumo pedido
 pelo WhatsApp, e o contrário também, porque os dois leem os mesmos dados.
 
+### Quando algo cai no meio
+
+O que cada falha faz com uma mensagem, e o que a pessoa fica sabendo:
+
+| O que caiu | O que acontece | O que a pessoa recebe |
+|---|---|---|
+| **Banco de dados**, antes de qualquer gravação | Nada é anotado. A mensagem sai da lista de repetidas: se o provedor entregar de novo, ela é atendida | Um aviso de que o pedido não foi concluído, pedindo para conferir em *últimos gastos* antes de repetir. O aviso não afirma que nada foi anotado, porque nem sempre dá para saber |
+| **Banco de dados**, depois de reservar a mensagem e antes de anotar | Nada é anotado. A reserva fica como "em andamento" e vence sozinha em 2 minutos | O mesmo aviso. Se a mesma mensagem chegar de novo antes de a reserva vencer, a resposta diz que a primeira vez não terminou. **Nunca** diz "já foi registrada" |
+| **Banco de dados**, depois de anotar e antes de gravar que terminou | O gasto fica anotado, uma vez. O processo lembra que terminou e grava isso quando o banco volta; nesse meio-tempo a mesma mensagem não é anotada de novo | A confirmação normal |
+| **Provedor de WhatsApp**, na hora de responder | O que foi anotado continua anotado. A resposta se perde: não há fila de reenvio | Nada. O log registra que a resposta não saiu |
+| **Provedor de IA** | A conversa livre passa para o provedor reserva ou é pausada; os comandos continuam ([`provedores-de-ia.md`](provedores-de-ia.md)) | A resposta do comando, ou um aviso de que a conversa livre está fora |
+| **O servidor reinicia** no meio de uma mensagem | O que já foi gravado fica. A reserva "em andamento" vence em 2 minutos | Nada, a menos que o provedor entregue a mensagem de novo |
+
+Uma confirmação interrompida (o "sim" de uma divisão, por exemplo) segue a mesma regra, e a
+pergunta continua aberta: o "sim" enviado depois que a reserva vence é aceito.
+
+No aplicativo, a mensagem interrompida volta como `500` e, se repetida antes de a reserva vencer,
+como `503 in_progress` com o tempo de espera. Ela fica na tela como não enviada, com o botão de
+tentar de novo.
+
+O que **não** está coberto: se o gasto foi anotado, a gravação de "terminou" falhou, o servidor
+reiniciou (perdendo a lembrança) e o provedor entregou a mesma mensagem mais de 2 minutos depois, o
+gasto entra duas vezes. São três coincidências seguidas; fechar isso de vez pede que o gasto e o
+registro de conclusão sejam gravados na mesma operação, o que ainda não foi feito.
+
 ## Onde fica cada coisa
 
 | Pasta ou arquivo | Conteúdo |
@@ -200,6 +225,11 @@ Os testes da plataforma sobem um servidor de verdade e conversam com ele por HTT
 atrás: `test/api-v1.test.js`, `test/device-pairing.test.js`, `test/whatsapp-cloud.test.js`,
 `test/postgres-docs-db.test.js`, `test/db-migrator.test.js`, `test/public-api.test.js`.
 
+As quedas de serviço têm arquivo próprio, `test/failure-recovery.test.js`: o banco de dados cai antes,
+durante e depois de cada gravação de um gasto, no meio de uma confirmação, junto com o WhatsApp, e
+o teste confere que a pessoa nunca ouve que algo foi anotado sem ter sido e que, no fim, há um
+registro só. `test/idempotency.test.js` cobre a peça que garante isso.
+
 ## Limites conhecidos
 
 - **Uma instância só.** O limite de uso (inclusive o das chaves de acesso), a lista de mensagens
@@ -210,5 +240,9 @@ atrás: `test/api-v1.test.js`, `test/device-pairing.test.js`, `test/whatsapp-clo
 - **A rota antiga `/api/dashboard` usa uma chave única** (`DASHBOARD_TOKEN`), igual para todo mundo
   que a conhece. A API v1 a substitui; a rota antiga continua só para não quebrar quem já usa, e
   deve ser desligada quando o aplicativo estiver no ar.
+- **Resposta que não saiu não é reenviada.** Se o provedor de WhatsApp recusa ou está fora do ar na
+  hora de responder, o que foi anotado continua anotado, mas a pessoa não recebe a confirmação. Não
+  há fila de reenvio; o log registra o envio que falhou.
+- **Anotar exatamente uma vez tem uma brecha estreita**, descrita em "Quando algo cai no meio".
 - **Nada foi exercitado em produção.** Tudo o que está descrito aqui rodou em testes e em ensaios
   locais. O que falta conferir no mundo real está em [`roadmap.md`](roadmap.md).

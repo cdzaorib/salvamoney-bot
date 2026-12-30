@@ -24,7 +24,15 @@ function createMessageDedupe() {
     return false;
   }
 
+  // Uma mensagem que não pôde ser processada sai da lista, para uma nova entrega dela ser atendida.
+  function forget(messageId) {
+    if (messageId) {
+      processedMessages.delete(messageId);
+    }
+  }
+
   return {
+    forget,
     isDuplicateMessage,
   };
 }

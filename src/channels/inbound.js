@@ -1,6 +1,15 @@
 'use strict';
 
+const { UNFINISHED } = require('../bot/repeated-message');
 const { errorSummary } = require('../error-summary');
+
+// O que a pessoa recebe quando o pedido dela não pôde ser concluído (banco de dados fora do ar, por
+// exemplo). Não afirma que nada foi anotado: a falha pode ter vindo depois de uma gravação.
+const FAILURE_REPLY = [
+  '😕 Tive um problema técnico agora e não consegui concluir o que você pediu.',
+  '',
+  'Antes de mandar de novo, veja se algo chegou a ser anotado: *últimos gastos*',
+].join('\n');
 
 // O caminho de uma mensagem recebida, igual para qualquer provedor de WhatsApp: descarta a
 // repetida, entrega ao bot e envia a resposta. Cada provedor só traduz o que recebeu para
@@ -27,15 +36,40 @@ function createInboundHandler({ botService, messageDedupe, safeLog, sendMessage 
 
       console.log(`📩 [${maskPhone(phone)}] ${text ? logText(text) : `[${mediaInfo.type}]`}`);
 
-      // O número do próprio bot vai junto: é com ele que o convite para um amigo ganha o link certo.
-      const reply = await botService.processarMensagem(phone, text, mediaInfo, { ...(botPhone ? { botPhone } : {}), messageId });
+      let reply;
+
+      try {
+        // O número do próprio bot vai junto: é com ele que o convite para um amigo ganha o link certo.
+        reply = await botService.processarMensagem(phone, text, mediaInfo, { ...(botPhone ? { botPhone } : {}), messageId });
+      } catch (err) {
+        console.error('Erro ao processar a mensagem:', errorSummary(err));
+        // A mensagem não foi atendida: se o provedor entregar de novo, ela é processada. O registro
+        // que impede anotar duas vezes fica no banco e é liberado quando o processamento falha.
+        messageDedupe.forget?.(messageId);
+        // Silêncio deixaria a pessoa sem saber se o gasto entrou. Se nem o aviso sair, fica só no log.
+        await sendMessage(phone, FAILURE_REPLY, messageId);
+
+        return;
+      }
 
       console.log('🤖 Resposta gerada:', reply ? logText(reply, 500) : 'SEM RESPOSTA');
 
+      // A entrega anterior desta mensagem parou no meio. Esta também não a processou: se o provedor
+      // entregar outra vez, depois que o registro de "em andamento" vencer, ela é atendida.
+      if (reply === UNFINISHED) {
+        messageDedupe.forget?.(messageId);
+      }
+
       if (reply) {
         console.log('📤 Chamando sendMessage...');
-        await sendMessage(phone, reply, messageId);
-        console.log('✅ sendMessage finalizado.');
+
+        // O envio pode falhar sem lançar erro (o provedor devolve `false`). O que foi anotado continua
+        // anotado; a resposta é que não chegou, e isso precisa aparecer no log.
+        if ((await sendMessage(phone, reply, messageId)) === false) {
+          console.error('❌ A resposta não saiu: o provedor de WhatsApp recusou o envio ou está fora do ar.');
+        } else {
+          console.log('✅ sendMessage finalizado.');
+        }
       } else {
         console.log('⚠️ Não enviou porque resposta veio vazia.');
       }
@@ -45,4 +79,4 @@ function createInboundHandler({ botService, messageDedupe, safeLog, sendMessage 
   };
 }
 
-module.exports = { createInboundHandler };
+module.exports = { FAILURE_REPLY, createInboundHandler };

@@ -48,6 +48,7 @@ const { createOpenQuestion, isShortAnswer } = require('./bot/open-question');
 const { payrollReply } = require('./bot/payroll-service');
 const { formatPhone } = require('./bot/phone');
 const { createInstallmentProjection, isInstallmentProjectionCommand } = require('./bot/installment-projection');
+const { DONE: DUPLICATE_MESSAGE_REPLY, UNFINISHED: UNFINISHED_MESSAGE_REPLY } = require('./bot/repeated-message');
 const { createSavingsGoalService } = require('./bot/savings-goal-service');
 const { createSerialQueue } = require('./bot/serial-queue');
 const { normalizeText } = require('./bot/text-utils');
@@ -127,7 +128,6 @@ const MAX_REQUESTS_PER_MESSAGE = 5;
 const PERSONAL_LIMIT = new Set(['limite_diario_usuario', 'limite_mensal_usuario']);
 const DAILY_LIMIT_NOTICE = 'Por hoje a conversa livre chegou ao limite de uso. Ela volta amanhã.\nOs comandos continuam funcionando normalmente, como *gastei 30 no mercado* e *quanto posso gastar?* Para ver todos: *ajuda*';
 const MONTHLY_LIMIT_NOTICE = 'A conversa livre chegou ao limite de uso deste mês. Ela volta no mês que vem.\nOs comandos continuam funcionando normalmente, como *gastei 30 no mercado* e *quanto posso gastar?* Para ver todos: *ajuda*';
-const DUPLICATE_MESSAGE_REPLY = '✅ Essa mensagem já foi registrada antes. Nada foi duplicado.';
 const NOTHING_TO_CANCEL = 'Não há nenhuma pergunta em aberto para cancelar.\nPara voltar atrás no que você acabou de anotar, envie *desfazer*.';
 const AI_DISABLED_MEDIA_MESSAGE = 'Você desativou a IA, e áudio/imagem precisam dela. Envie em texto (ex.: mercado 45,90) ou reative com: ativar IA';
 
@@ -697,7 +697,7 @@ function createBotService({
       return await execute();
     }
 
-    const { duplicate, result } = await idempotencyStore.run({
+    const { duplicate, result, unfinished } = await idempotencyStore.run({
       execute,
       key: `msg:${messageId}:${tipo}${parte && `:${parte}`}`,
       scope: tag,
@@ -708,7 +708,11 @@ function createBotService({
       copilot.markSaved();
     }
 
-    return duplicate ? DUPLICATE_MESSAGE_REPLY : result;
+    if (!duplicate) {
+      return result;
+    }
+
+    return unfinished ? UNFINISHED_MESSAGE_REPLY : DUPLICATE_MESSAGE_REPLY;
   }
 
   async function registrarGastoComAlertas(session, typed, source = 'texto') {
@@ -1389,15 +1393,23 @@ function createBotService({
     const tag = normalizeAccessTag(sessaoAtual?.tag || sessaoAtual?.user);
     const once = async () => await idempotencyStore.run({
       execute: run,
+      // A resposta foi "a tentativa anterior não terminou": esta entrega também não fez nada, então
+      // a mensagem não fica marcada como atendida.
+      finished: (reply) => reply !== UNFINISHED_MESSAGE_REPLY,
       key: `webhook:${options.messageId}`,
       scope: tag || `phone:${String(phone || '').replace(/\D/g, '')}`,
       tipo: 'mensagem',
     });
     // A conversa com a IA leva alguns segundos. Duas mensagens seguidas da mesma pessoa são atendidas
     // uma de cada vez, para a segunda já encontrar o que a primeira deixou (a pergunta, a conversa).
-    const { duplicate, result } = context.agent && !options.nested ? await umaPorVez(String(phone), once) : await once();
+    const { duplicate, result, unfinished } = context.agent && !options.nested ? await umaPorVez(String(phone), once) : await once();
 
-    return duplicate ? DUPLICATE_MESSAGE_REPLY : result;
+    if (!duplicate) {
+      return result;
+    }
+
+    // A primeira entrega pode ter parado no meio: não dá para dizer que foi registrada.
+    return unfinished ? UNFINISHED_MESSAGE_REPLY : DUPLICATE_MESSAGE_REPLY;
   }
 
   // "Recebi 3000 e paguei 900 de aluguel": atende um pedido de cada vez, como se fossem duas mensagens.
@@ -1954,5 +1966,6 @@ function createBotService({
 
 module.exports = {
   DUPLICATE_MESSAGE_REPLY,
+  UNFINISHED_MESSAGE_REPLY,
   createBotService,
 };

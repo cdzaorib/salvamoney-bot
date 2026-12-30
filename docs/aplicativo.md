@@ -20,7 +20,7 @@ de aplicativo foi gerada.
 | **Entrar** | Gera um código, a pessoa manda o código para o SalvaMoney no próprio WhatsApp e responde *sim*. Não existe campo de telefone nem de senha. Botão para ver a demonstração |
 | **Início** | Casos para conferir (por exemplo, um gasto que parece repetido), com botões para resolver e para desfazer. Quanto está livre até o próximo pagamento. Previsão até o pagamento, com a natureza de cada número (visto no banco, informado por você, calculado, estimativa). Gastos do mês por categoria. Lugares sem categoria, com escolha da categoria. Parcelas a vencer. Gastos que se repetem. Metas |
 | **Gastos** | Lançamentos por mês (até 24 meses para trás), com o total que o servidor calculou. No navegador, baixa a planilha do mês em CSV |
-| **Conversa** | Mensagens de texto com o mesmo assistente do WhatsApp. Se a rede cair, a mensagem fica marcada e *Tentar de novo* não anota o gasto duas vezes |
+| **Conversa** | Mensagens de texto com o mesmo assistente do WhatsApp. Se a rede cair, a mensagem fica marcada e *Tentar de novo* não anota o gasto duas vezes. Se o servidor avisar que a tentativa anterior não terminou, a mensagem continua como não enviada, com o pedido de conferir em Gastos antes de repetir |
 | **Conta** | Nome, final do número do WhatsApp, plano e uso do mês (só quando os planos estão ligados), aparelhos conectados com opção de remover, acesso de outros programas (só quando essa opção está ligada no servidor), atividade da conta, tema claro ou escuro, sair |
 
 Todas as telas têm estado de carregando, de vazio e de erro, tema claro e escuro, e funcionam em tela
@@ -273,7 +273,7 @@ Isto são controles técnicos. Não é garantia de ausência de falhas nem de co
 | O quê | Resultado |
 |---|---|
 | Tipos (`npm run typecheck`) | Sem erros |
-| Testes automáticos (`npm test`) | 87 de 87. Rodam também no GitHub a cada envio |
+| Testes automáticos (`npm test`) | 89 de 89. Rodam também no GitHub a cada envio |
 | Quebras propositais | 37 defeitos introduzidos de propósito, um por vez (dinheiro somado na tela, chave não apagada, endereço sem criptografia aceito, ação enviada duas vezes, aviso de demonstração sumindo, chave de acesso revogada no primeiro toque, segredo que não some e outros). Os testes pegaram os 37 |
 | Ensaio do cartão de chaves no navegador | 19 de 19 verificações, com o servidor de verdade: criar pela tela, ler com a chave pela API e pelo servidor MCP, ver o uso na atividade, revogar e conferir que a chave parou de funcionar |
 | Ensaio no navegador | 45 de 45 verificações, com o servidor de verdade em modo de produção, PostgreSQL local e um WhatsApp de mentira. Cobre demonstração, entrada pelo WhatsApp, recusa, conversa, falha de rede e nova tentativa, gasto do WhatsApp aparecendo no aplicativo e o contrário, categoria escolhida no aplicativo valendo no WhatsApp, resolver e desfazer um caso, planilha, aparelhos, tema, sair e desconexão pelo WhatsApp |

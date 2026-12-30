@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createIdempotencyStore } = require('../src/services/idempotency-store');
+const { MAX_UNMARKED, STALE_PROCESSING_MS, createIdempotencyStore, hashKey } = require('../src/services/idempotency-store');
 const { ALL_FEATURES, USERS, createHarness } = require('./helpers/assistant-harness');
 const { createFakeFirebase } = require('./helpers/fake-firebase');
 
@@ -110,4 +110,148 @@ test('idempotência: chaves com mais de 7 dias são limpas ocasionalmente', asyn
   assert.equal(keys.antiga, null);
   assert.ok(keys.recente);
   assert.equal(Object.values(keys).filter(Boolean).length, 2);
+});
+
+test('idempotência: tentativa que ainda consta em andamento é diferente de tentativa concluída', async () => {
+  // Uma tentativa anterior parou no meio há um minuto (o servidor caiu, por exemplo).
+  const firebase = createFakeFirebase({
+    grupos: { SALVAMONEY: { usuarios: { 111111: { idempotencia: {
+      [hashKey('parada')]: { em: '2026-09-25T14:59:00.000Z', estado: 'processando' },
+    } } } } },
+  });
+  let now = new Date('2026-09-25T15:00:00.000Z');
+  const store = createIdempotencyStore({ db: {}, firebaseOps: firebase.ops, now: () => now });
+  let runs = 0;
+  const execute = async () => {
+    runs += 1;
+
+    return 'feito';
+  };
+
+  // Dentro do prazo, não roda de novo, e avisa que NÃO dá para dizer que foi feita.
+  assert.deepEqual(await store.run({ execute, key: 'parada', scope: '111111' }), { duplicate: true, result: null, unfinished: true });
+  assert.equal(runs, 0);
+
+  // Vencido o prazo, a tentativa é dada como interrompida e a ação roda.
+  now = new Date(new Date('2026-09-25T14:59:00.000Z').getTime() + STALE_PROCESSING_MS);
+  assert.deepEqual(await store.run({ execute, key: 'parada', scope: '111111' }), { duplicate: false, result: 'feito' });
+  assert.equal(runs, 1);
+
+  // Agora está concluída: a repetição é só uma repetição.
+  assert.deepEqual(await store.run({ execute, key: 'parada', scope: '111111' }), { duplicate: true, result: null, unfinished: false });
+  assert.equal(runs, 1);
+});
+
+test('idempotência: a ação terminou mas a conclusão não pôde ser gravada; o mesmo processo não repete, e grava quando o banco volta', async () => {
+  const firebase = createFakeFirebase();
+  let now = new Date('2026-09-25T15:00:00.000Z');
+  let down = false;
+  const transaction = (...args) => (down ? Promise.reject(new Error('banco fora do ar')) : firebase.ops.transaction(...args));
+  const store = createIdempotencyStore({ db: {}, firebaseOps: { ...firebase.ops, transaction }, now: () => now });
+  const record = () => firebase.getValue(`grupos/SALVAMONEY/usuarios/111111/idempotencia/${store.hashKey('gasto')}`);
+  let runs = 0;
+  // A ação grava o que tinha de gravar e, logo depois, o banco cai.
+  const execute = async () => {
+    runs += 1;
+    down = true;
+
+    return 'anotado';
+  };
+
+  assert.deepEqual(await store.run({ execute, key: 'gasto', scope: '111111' }), { duplicate: false, result: 'anotado' });
+  assert.equal(record().estado, 'processando', 'a conclusão não chegou ao banco');
+
+  // Com o banco ainda fora, e muito depois do prazo: a ação NÃO roda de novo.
+  now = new Date('2026-09-25T15:30:00.000Z');
+  assert.deepEqual(await store.run({ execute, key: 'gasto', scope: '111111' }), { duplicate: true, result: null, unfinished: false });
+  assert.equal(runs, 1);
+  assert.equal(record().estado, 'processando');
+
+  // O banco volta: a próxima repetição aproveita para gravar a conclusão, com a hora em que terminou.
+  down = false;
+  assert.deepEqual(await store.run({ execute, key: 'gasto', scope: '111111' }), { duplicate: true, result: null, unfinished: false });
+  assert.deepEqual(record(), { concluidoEm: '2026-09-25T15:00:00.000Z', estado: 'concluido', tipo: 'acao' });
+  assert.equal(runs, 1);
+
+  // Um processo novo já encontra a conclusão no banco.
+  const restarted = createIdempotencyStore({ db: {}, firebaseOps: firebase.ops, now: () => now });
+
+  assert.deepEqual(await restarted.run({ execute, key: 'gasto', scope: '111111' }), { duplicate: true, result: null, unfinished: false });
+  assert.equal(runs, 1);
+});
+
+test('idempotência: a ação que falhou não é lembrada como feita, e a lembrança de conclusões tem tamanho máximo', async () => {
+  const firebase = createFakeFirebase();
+  let now = new Date('2026-09-25T15:00:00.000Z');
+  let down = false;
+  const transaction = (...args) => (down ? Promise.reject(new Error('banco fora do ar')) : firebase.ops.transaction(...args));
+  const store = createIdempotencyStore({ db: {}, firebaseOps: { ...firebase.ops, transaction }, now: () => now });
+  let runs = 0;
+
+  // Falhou no meio, com o banco fora: nem liberar a chave deu.
+  await assert.rejects(store.run({
+    execute: async () => {
+      down = true;
+      throw new Error('queda');
+    },
+    key: 'falhou',
+    scope: '111111',
+  }));
+  down = false;
+  assert.equal((await store.run({ execute: async () => 'x', key: 'falhou', scope: '111111' })).unfinished, true);
+  // Passado o prazo, roda: falha não é conclusão.
+  now = new Date(now.getTime() + STALE_PROCESSING_MS);
+  assert.deepEqual(await store.run({ execute: async () => 'agora foi', key: 'falhou', scope: '111111' }), { duplicate: false, result: 'agora foi' });
+
+  // Muitas conclusões sem gravar: as mais antigas saem da lembrança, as recentes ficam.
+  for (let index = 0; index <= MAX_UNMARKED; index += 1) {
+    down = false;
+    await store.run({
+      execute: async () => {
+        down = true;
+      },
+      key: `acao-${index}`,
+      scope: '111111',
+    });
+  }
+
+  down = false;
+  now = new Date(now.getTime() + STALE_PROCESSING_MS);
+
+  const again = async (key) => await store.run({
+    execute: async () => {
+      runs += 1;
+    },
+    key,
+    scope: '111111',
+  });
+
+  assert.equal((await again(`acao-${MAX_UNMARKED}`)).duplicate, true, 'a mais recente continua lembrada');
+  assert.equal((await again('acao-1')).duplicate, true);
+  assert.equal(runs, 0);
+  assert.equal((await again('acao-0')).duplicate, false, 'a mais antiga saiu da lembrança e, vencido o prazo, roda de novo');
+  assert.equal(runs, 1);
+});
+
+test('idempotência: a ação que avisa que não aconteceu não fica marcada como concluída', async () => {
+  const firebase = createFakeFirebase();
+  const store = createIdempotencyStore({ db: {}, firebaseOps: firebase.ops, now: () => new Date('2026-09-25T15:00:00.000Z') });
+  const record = () => firebase.getValue(`grupos/SALVAMONEY/usuarios/111111/idempotencia/${store.hashKey('mensagem')}`);
+  const finished = (result) => result !== 'esbarrou';
+  let runs = 0;
+  const execute = async () => {
+    runs += 1;
+
+    return runs === 1 ? 'esbarrou' : 'feito';
+  };
+
+  // A primeira vez devolve o aviso e solta a chave.
+  assert.deepEqual(await store.run({ execute, finished, key: 'mensagem', scope: '111111' }), { duplicate: false, result: 'esbarrou' });
+  assert.equal(record(), null);
+
+  // A segunda roda de verdade e conclui; a terceira é só repetição.
+  assert.deepEqual(await store.run({ execute, finished, key: 'mensagem', scope: '111111' }), { duplicate: false, result: 'feito' });
+  assert.equal(record().estado, 'concluido');
+  assert.deepEqual(await store.run({ execute, finished, key: 'mensagem', scope: '111111' }), { duplicate: true, result: null, unfinished: false });
+  assert.equal(runs, 2);
 });

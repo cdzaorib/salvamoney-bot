@@ -22,12 +22,12 @@ const { createObligationService } = require('./obligation-service');
 const { questionOf } = require('./open-question');
 const { DEFAULT_PERSONALITY, PERSONALITIES, containsForbiddenWord, createPersonalityService, economicoComment } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
+const { ACTION_DONE: DUPLICATE_MESSAGE, UNFINISHED: UNFINISHED_MESSAGE } = require('./repeated-message');
 const { createSplitService, splitIdOf } = require('./split-service');
 const { createUserDataStore, hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyReportComposer } = require('./weekly-report-composer');
 
 const PENDING_TTL_MS = 15 * 60 * 1000;
-const DUPLICATE_MESSAGE = 'Essa ação já foi registrada ✅ Nada foi duplicado.';
 
 // Orquestra os recursos novos. Cada subsistema respeita a própria feature flag
 // e devolve null quando a mensagem não é dele, preservando o fluxo existente.
@@ -283,14 +283,18 @@ function createAssistantService({
       return await execute();
     }
 
-    const { duplicate, result } = await idempotencyStore.run({
+    const { duplicate, result, unfinished } = await idempotencyStore.run({
       execute,
       key,
       scope: sessionTag(session),
       tipo,
     });
 
-    return duplicate ? DUPLICATE_MESSAGE : result;
+    if (!duplicate) {
+      return result;
+    }
+
+    return unfinished ? UNFINISHED_MESSAGE : DUPLICATE_MESSAGE;
   }
 
   // O que envolve outra pessoa já foi avisado a ela. "Desfazer" logo depois não pode mexer em outra coisa.
@@ -344,6 +348,11 @@ function createAssistantService({
 
       if (reply.execute) {
         const message = await once(session, `pending:${pending.id}`, 'divisao', () => splitService.execute(session, pending));
+
+        // A primeira confirmação não terminou: a pergunta continua aberta para a nova tentativa.
+        if (message === UNFINISHED_MESSAGE) {
+          return message;
+        }
 
         await markFinal(session);
         await clearPending(phone, session);
@@ -437,6 +446,11 @@ function createAssistantService({
       message = await once(session, `pending:${pending.id}`, 'convite', () => friendService.inviteByPhone(session, pending.numero));
     } else if (['inform_payment', 'confirm_receipt', 'approve_suggestion', 'cancel_charge'].includes(pending.tipo)) {
       message = await once(session, `pending:${pending.id}`, pending.tipo, () => obligationService.executePending(session, pending));
+    }
+
+    // A primeira confirmação não terminou: a pergunta continua aberta para a nova tentativa.
+    if (message === UNFINISHED_MESSAGE) {
+      return message;
     }
 
     await markFinal(session);
