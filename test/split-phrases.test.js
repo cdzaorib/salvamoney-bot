@@ -41,13 +41,6 @@ function payerExpense(harness, user = USERS.ana) {
   return allExpenses(harness, user).find((expense) => expense.origem === 'divisao');
 }
 
-// Manda a frase, escolhe Pix se o bot perguntar como foi pago e devolve a prévia.
-async function previewOf(harness, text, user = USERS.ana) {
-  const reply = await harness.say(user, text);
-
-  return /^Como você pagou/.test(reply) ? await harness.say(user, '1') : reply;
-}
-
 function shares(text, options = {}) {
   const { draft } = parseSplitMessage(text, { friends: FRIENDS, ...options });
 
@@ -64,9 +57,8 @@ test('frases: "dividir com Carlos 150 no pix" divide a conta ao meio sem pergunt
   const preview = await harness.say(USERS.ana, 'dividir com Carlos 150 no pix');
 
   assert.doesNotMatch(preview, /Qual foi o valor total/);
-  assert.match(preview, /Divisão — total R\$ 150,00/);
-  assert.match(preview, /Você: R\$ 75,00 \(sua parte\)/);
-  assert.match(preview, /Carlos: R\$ 75,00 a cobrar\n/);
+  assert.match(preview, /\*Divisão\*\n\nTotal: R\$ 150,00\n/);
+  assert.match(preview, /Sua parte: R\$ 75,00\nCarlos: R\$ 75,00\n/);
   assert.deepEqual(written(harness), []);
 
   assert.match(await harness.say(USERS.ana, 'sim'), /Divisão registrada/);
@@ -79,26 +71,24 @@ test('frases: valor depois do nome com o nome da compra e com dois amigos', asyn
   const pizza = createHarness();
   const three = createHarness();
 
-  assert.match(await pizza.say(USERS.ana, 'dividi com o Carlos 80 da pizza no pix'), /Pizza — total R\$ 80,00[\s\S]*Carlos: R\$ 40,00 a cobrar\n/);
+  assert.match(await pizza.say(USERS.ana, 'dividi com o Carlos 80 da pizza no pix'), /\*Pizza\*\n\nTotal: R\$ 80,00\n[\s\S]*Carlos: R\$ 40,00\n/);
   await pizza.say(USERS.ana, 'sim');
   assert.deepEqual(owedByFriend(pizza), { 222222: 40 });
   assert.equal(payerExpense(pizza).value, 40);
 
-  assert.match(await three.say(USERS.ana, 'dividir com Carlos e Bia 90 no pix'), /total R\$ 90,00[\s\S]*Você: R\$ 30,00 \(sua parte\)/);
+  assert.match(await three.say(USERS.ana, 'dividir com Carlos e Bia 90 no pix'), /Total: R\$ 90,00\n[\s\S]*Sua parte: R\$ 30,00\n/);
   await three.say(USERS.ana, 'sim');
   assert.deepEqual(owedByFriend(three), { 222222: 30, 333333: 30 });
   assert.equal(payerExpense(three).value, 30);
 });
 
-test('frases: "rachei com a Bia 60 do uber" pergunta só como foi pago e divide 30 para cada', async () => {
+test('frases: "rachei com a Bia 60 do uber" mostra a prévia sem perguntar nada e divide 30 para cada', async () => {
   const harness = createHarness();
+  const preview = await harness.say(USERS.ana, 'rachei com a Bia 60 do uber');
 
-  assert.match(await harness.say(USERS.ana, 'rachei com a Bia 60 do uber'), /^Como você pagou R\$ 60,00\?/);
-
-  const preview = await harness.say(USERS.ana, '1');
-
-  assert.match(preview, /Uber — total R\$ 60,00/);
-  assert.match(preview, /Bia: R\$ 30,00 a cobrar\n/);
+  assert.match(preview, /\*Uber\*\n\nTotal: R\$ 60,00\n/);
+  assert.match(preview, /Bia: R\$ 30,00\n/);
+  assert.deepEqual(written(harness), []);
   await harness.say(USERS.ana, 'sim');
   assert.deepEqual(owedByFriend(harness), { 333333: 30 });
   assert.equal(payerExpense(harness).value, 30);
@@ -131,42 +121,46 @@ test('frases: "cobrar Carlos 50" e "Carlos me deve 150" continuam sendo o valor 
 
 // --- Quem pagou a conta foi o amigo ---
 
-test('frases: quando o amigo pagou a conta, nada é gravado e a resposta diz quem registra', async () => {
+test('frases: quando o amigo pagou a conta, o bot oferece anotar a dívida e nada é gravado antes do sim', async () => {
   const cases = [
-    ['a Ana pagou 100 no pix e rachamos', '*dividir 100 com Carlos*', '*gastei 50 no almoço*'],
-    ['Ana pagou 80 da pizza, rachei com ela no pix', '*dividir 80 de pizza com Carlos*', '*gastei 40 com pizza*'],
-    ['a Ana pagou 100, dividir comigo no pix', '*dividir 100 com Carlos*', '*gastei 50 no almoço*'],
-    ['dividir 100 com a Ana, ela pagou no pix', '*dividir 100 com Carlos*', '*gastei 50 no almoço*'],
-    ['quem pagou foi a Ana, rachamos 100', '*dividir 100 com Carlos*', '*gastei 50 no almoço*'],
+    ['a Ana pagou 100 no pix e rachamos', 'Ana pagou R$ 100,00, e a sua parte fica em *R$ 50,00*.', 50],
+    ['Ana pagou 80 da pizza, rachei com ela no pix', 'Ana pagou R$ 80,00 (*Pizza*), e a sua parte fica em *R$ 40,00*.', 40],
+    ['a Ana pagou 100, dividir comigo no pix', 'Ana pagou R$ 100,00, e a sua parte fica em *R$ 50,00*.', 50],
+    ['dividir 100 com a Ana, ela pagou no pix', 'Ana pagou R$ 100,00, e a sua parte fica em *R$ 50,00*.', 50],
+    ['quem pagou foi a Ana, rachamos 100', 'Ana pagou R$ 100,00, e a sua parte fica em *R$ 50,00*.', 50],
   ];
 
-  for (const [text, command, expense] of cases) {
+  for (const [text, bill, share] of cases) {
     const harness = createHarness();
-    const reply = await harness.say(USERS.carlos, text);
+    const reply = `${bill}\n\nQuer que eu anote que você deve esse valor para Ana? Ana vai receber um aviso.`;
 
-    assert.equal(reply, [
-      'Quem pagou a conta é quem registra a divisão.',
-      `Peça para Ana enviar: ${command}`,
-      `Para anotar só a sua parte como gasto: ${expense}`,
-    ].join('\n'), text);
-    // Não fica pergunta em aberto: um "sim" depois não grava cobrança contra quem pagou.
-    await harness.say(USERS.carlos, 'sim');
+    assert.equal(await harness.say(USERS.carlos, text), reply, text);
+    await harness.say(USERS.carlos, 'não');
     assert.deepEqual(written(harness), [], text);
+
+    // O "sim" anota o que quem fala deve, e nunca uma cobrança contra quem pagou.
+    await harness.say(USERS.carlos, text);
+    await harness.say(USERS.carlos, 'sim');
+    assert.deepEqual(owedByFriend(harness, USERS.ana), { 222222: share }, text);
+    assert.deepEqual(sentCharges(harness, USERS.carlos), [], text);
   }
 });
 
-test('frases: os dois comandos sugeridos a quem não pagou funcionam', async () => {
+test('frases: o comando sugerido quando o amigo pagou funciona para ele', async () => {
   const harness = createHarness();
 
   await harness.say(USERS.carlos, 'Ana pagou 80 da pizza, rachei com ela no pix');
-  assert.match(await previewOf(harness, 'dividir 80 de pizza com Carlos'), /Pizza — total R\$ 80,00[\s\S]*Carlos: R\$ 40,00 a cobrar\n/);
+
+  const [, command] = (await harness.say(USERS.carlos, 'não')).match(/Ana pode registrar por aqui: \*([^*]+)\*$/);
+
+  assert.match(await harness.say(USERS.ana, command), /\*Pizza\*\n\nCarlos: R\$ 40,00\n/);
   await harness.say(USERS.ana, 'sim');
-  await harness.say(USERS.carlos, 'gastei 40 com pizza');
 
   // A cobrança sai de quem pagou (Ana) para quem não pagou (Carlos), nunca ao contrário.
   assert.deepEqual(owedByFriend(harness, USERS.ana), { 222222: 40 });
   assert.deepEqual(sentCharges(harness, USERS.carlos), []);
-  assert.deepEqual(allExpenses(harness, USERS.carlos).filter((expense) => expense.origem !== 'cobranca').map((expense) => expense.value), [40]);
+  // Quem pagou também pode pedir a divisão da conta inteira.
+  assert.deepEqual(shares('dividir 80 de pizza com Carlos'), { Carlos: 4000, payer: 4000 });
 });
 
 test('frases: "eu paguei" e "paguei ... e dividi" continuam criando a divisão de quem fala', async () => {
@@ -174,42 +168,39 @@ test('frases: "eu paguei" e "paguei ... e dividi" continuam criando a divisão d
     'quem pagou fui eu, dividir 120 com Carlos no pix']) {
     const harness = createHarness();
 
-    assert.match(await harness.say(USERS.ana, text), /total R\$ 120,00[\s\S]*Carlos: R\$ 60,00 a cobrar\n/, text);
+    assert.match(await harness.say(USERS.ana, text), /Total: R\$ 120,00\n[\s\S]*Carlos: R\$ 60,00\n/, text);
     await harness.say(USERS.ana, 'sim');
     assert.deepEqual(owedByFriend(harness), { 222222: 60 }, text);
   }
 });
 
 test('frases: "o Carlos pagou e dividiu comigo" e "a Bia rachou comigo" recebem a resposta de quando o amigo pagou', async () => {
-  // Cada frase na terceira pessoa responde igual à frase que o bot já entendia, e nada é gravado.
+  // Cada frase na terceira pessoa responde igual à frase que o bot já entendia, e nada é gravado antes do "sim".
   const cases = [
-    ['o Carlos pagou 100 do almoço e dividiu comigo', 'Carlos pagou 100 do almoço e dividimos', { apelido: 'Carlos', shareCents: 5000, totalCents: 10000 }],
-    ['Carlos dividiu 100 do almoço comigo', 'Carlos pagou 100 do almoço e dividimos', { apelido: 'Carlos', shareCents: 5000, totalCents: 10000 }],
-    ['a Bia rachou o uber de 60 comigo', 'a Bia pagou o uber de 60 e rachamos', { apelido: 'Bia', shareCents: 3000, totalCents: 6000 }],
+    ['o Carlos pagou 100 do almoço e dividiu comigo', 'Carlos pagou 100 do almoço e dividimos', { apelido: 'Carlos', shareCents: 5000, totalCents: 10000 }, USERS.carlos],
+    ['Carlos dividiu 100 do almoço comigo', 'Carlos pagou 100 do almoço e dividimos', { apelido: 'Carlos', shareCents: 5000, totalCents: 10000 }, USERS.carlos],
+    ['a Bia rachou o uber de 60 comigo', 'a Bia pagou o uber de 60 e rachamos', { apelido: 'Bia', shareCents: 3000, totalCents: 6000 }, USERS.bia],
   ];
 
-  for (const [text, known, bill] of cases) {
+  for (const [text, known, bill, payer] of cases) {
     const harness = createHarness();
     const { paidBy } = parseSplitMessage(text, { friends: FRIENDS });
 
     assert.deepEqual({ apelido: paidBy.apelido, shareCents: paidBy.shareCents, totalCents: paidBy.totalCents }, bill, text);
     assert.equal(await harness.say(USERS.ana, text), await createHarness().say(USERS.ana, known), text);
-    await harness.say(USERS.ana, 'sim');
     assert.deepEqual(written(harness), [], text);
+    await harness.say(USERS.ana, 'sim');
+    assert.deepEqual(owedByFriend(harness, payer), { 111111: bill.shareCents / 100 }, text);
+    assert.deepEqual(sentCharges(harness, USERS.ana), [], text);
   }
 
   // "Com a gente" não diz quantos eram: a conta é do amigo, e a parte de quem fala fica em aberto.
   assert.deepEqual(parseSplitMessage('Carlos pagou 90 da pizza e dividiu com a gente', { friends: FRIENDS }).paidBy,
     { apelido: 'Carlos', description: 'Pizza', others: [], shareCents: null, tag: '222222', totalCents: 9000 });
 
-  // Sem saber a parte de quem fala, a resposta mostra exemplos, e não um valor que parece certo.
-  const unknown = await createHarness().say(USERS.ana, 'Carlos pagou 90 da pizza e dividiu com a gente');
-
-  assert.equal(unknown, [
-    'Quem pagou a conta é quem registra a divisão.',
-    'Peça para Carlos enviar o valor e com quem dividiu. Exemplo: *dividir 90 de pizza com Ana*',
-    'Para anotar só a sua parte como gasto, envie o valor dela. Exemplo: *gastei 30 com pizza*',
-  ].join('\n'));
+  // Sem saber a parte de quem fala, o bot pergunta quanto foi, e não mostra um valor que parece certo.
+  assert.equal(await createHarness().say(USERS.ana, 'Carlos pagou 90 da pizza e dividiu com a gente'),
+    'Quanto ficou a sua parte em *Pizza*? Com o valor, eu anoto o que você deve para Carlos e aviso.');
 });
 
 test('frases: "o Carlos dividiu comigo" não vira divisão quando a frase não é sobre quem fala ou não diz quantos eram', async () => {
@@ -231,10 +222,10 @@ test('frases: "paguei 100 e o Carlos dividiu comigo" é a divisão de quem pagou
   assert.match(parseSplitMessage('quem pagou fui eu e o Carlos dividiu comigo', { friends: FRIENDS }).error, /^Qual foi o valor total\?/);
 
   const harness = createHarness();
-  const preview = await previewOf(harness, 'paguei 100 do almoço e o Carlos dividiu comigo');
+  const preview = await harness.say(USERS.ana, 'paguei 100 do almoço e o Carlos dividiu comigo');
 
-  assert.match(preview, /^🧾 Almoço — total R\$ 100,00\n/);
-  assert.match(preview, /Carlos: R\$ 50,00 a cobrar/);
+  assert.match(preview, /^🍽️ \*Almoço\*\n\nTotal: R\$ 100,00\n/);
+  assert.match(preview, /Carlos: R\$ 50,00\n/);
   assert.deepEqual(written(harness), []);
   await harness.say(USERS.ana, 'sim');
   assert.deepEqual(allExpenses(harness, USERS.ana).map((expense) => expense.value), [50]);
@@ -276,14 +267,10 @@ test('frases: "por 4" com dois amigos cobra um quarto de cada e o resto fica com
   const harness = createHarness();
   const preview = await harness.say(USERS.ana, 'dividir 200 por 4 com Carlos e Bia no pix');
 
-  assert.match(preview, /Quem divide: você, Carlos, Bia, mais 1 pessoa/);
-  assert.match(preview, /Você: R\$ 50,00 \(sua parte\)/);
-  assert.match(preview, /Carlos: R\$ 50,00 a cobrar\n/);
-  assert.match(preview, /Bia: R\$ 50,00 a cobrar\n/);
-  assert.match(preview, /• Outra pessoa não está aqui: a parte dela \(R\$ 50,00\) fica com você/);
-  assert.match(preview, /O seu gasto fica em R\$ 100,00/);
+  assert.match(preview, /Sua parte: R\$ 50,00\nCarlos: R\$ 50,00\nBia: R\$ 50,00\nOutra pessoa que não está aqui: R\$ 50,00, que fica com você\n/);
+  assert.match(preview, /Você terá R\$ 100,00 a receber, caso todos aceitem\./);
 
-  assert.match(await harness.say(USERS.ana, 'sim'), /O seu gasto ficou em R\$ 100,00, e você tem R\$ 100,00 a receber\./);
+  assert.match(await harness.say(USERS.ana, 'sim'), /O seu gasto ficou em R\$ 100,00\. Os R\$ 100,00 viram valor a receber/);
   assert.deepEqual(owedByFriend(harness), { 222222: 50, 333333: 50 });
   assert.equal(payerExpense(harness).value, 100);
   assert.equal(payerExpense(harness).valorBruto, 200);
@@ -294,12 +281,10 @@ test('frases: "e mais 2 pessoas" entra na conta e não vira o nome da compra', a
   const harness = createHarness();
   const preview = await harness.say(USERS.ana, 'dividir 100 no pix com Carlos e mais 2 pessoas');
 
-  assert.match(preview, /Divisão — total R\$ 100,00/);
-  assert.doesNotMatch(preview, /Pessoas —/);
-  assert.match(preview, /Você: R\$ 25,00 \(sua parte\)/);
-  assert.match(preview, /Carlos: R\$ 25,00 a cobrar\n/);
-  assert.match(preview, /• Outras 2 pessoas não estão aqui: a parte delas \(R\$ 50,00\) fica com você/);
-  assert.match(preview, /O seu gasto fica em R\$ 75,00/);
+  assert.match(preview, /\*Divisão\*\n\nTotal: R\$ 100,00\n/);
+  assert.doesNotMatch(preview, /\*Pessoas\*/);
+  assert.match(preview, /Sua parte: R\$ 25,00\nCarlos: R\$ 25,00\nOutras 2 pessoas que não estão aqui: R\$ 50,00, que ficam com você\n/);
+  assert.match(preview, /Você terá R\$ 25,00 a receber/);
 
   await harness.say(USERS.ana, 'sim');
   assert.deepEqual(owedByFriend(harness), { 222222: 25 });
@@ -326,7 +311,7 @@ test('frases: número de pessoas igual ao de nomes continua dividindo por igual'
     const harness = createHarness();
     const preview = await harness.say(USERS.ana, text);
 
-    assert.match(preview, /Você: R\$ 30,00 \(sua parte\)/, text);
+    assert.match(preview, /Sua parte: R\$ 30,00\n/, text);
     assert.doesNotMatch(preview, /não est/, text);
     await harness.say(USERS.ana, 'sim');
     assert.deepEqual(owedByFriend(harness), { 222222: 30, 333333: 30 }, text);
@@ -344,7 +329,7 @@ test('frases: "dividir a conta por 2" sem valor pergunta o total em vez de divid
   const harness = createHarness();
 
   assert.match(await harness.say(USERS.ana, 'dividir a conta por 2 com Carlos no pix'), /^Qual foi o valor total\?/);
-  assert.match(await harness.say(USERS.ana, '150'), /total R\$ 150,00[\s\S]*Carlos: R\$ 75,00 a cobrar\n/);
+  assert.match(await harness.say(USERS.ana, '150'), /Total: R\$ 150,00\n[\s\S]*Carlos: R\$ 75,00\n/);
 });
 
 test('frases: menos pessoas do que nomes citados pede para conferir e não grava nada', async () => {
@@ -366,10 +351,8 @@ test('frases: a parte de quem pagou sai do total e os amigos dividem o resto', a
     const harness = createHarness();
     const preview = await harness.say(USERS.ana, text);
 
-    assert.match(preview, /Divisão — total R\$ 100,00/, text);
-    assert.match(preview, /Você: R\$ 50,00 \(sua parte\)/, text);
-    assert.match(preview, /Carlos: R\$ 25,00 a cobrar\n/, text);
-    assert.match(preview, /Bia: R\$ 25,00 a cobrar\n/, text);
+    assert.match(preview, /\*Divisão\*\n\nTotal: R\$ 100,00\n/, text);
+    assert.match(preview, /Sua parte: R\$ 50,00\nCarlos: R\$ 25,00\nBia: R\$ 25,00\n/, text);
     await harness.say(USERS.ana, 'sim');
     assert.deepEqual(owedByFriend(harness), { 222222: 25, 333333: 25 }, text);
     assert.equal(payerExpense(harness).value, 50, text);
@@ -441,7 +424,7 @@ test('frases: valor de seis dígitos é dividido como qualquer valor', async () 
   for (const [text, total, owed] of cases) {
     const harness = createHarness();
 
-    assert.ok((await harness.say(USERS.ana, text)).includes(`Divisão — total ${total}`), text);
+    assert.ok((await harness.say(USERS.ana, text)).includes(`*Divisão*\n\nTotal: ${total}\n`), text);
     await harness.say(USERS.ana, 'sim');
     assert.deepEqual(owedByFriend(harness), owed, text);
   }
@@ -450,17 +433,20 @@ test('frases: valor de seis dígitos é dividido como qualquer valor', async () 
 test('frases: código de um amigo vale como o apelido, com prévia, SIM e divisão por igual', async () => {
   for (const text of ['dividir 100 do almoço com 222222', 'gastei 100 no almoço, dividir com 222222']) {
     const harness = createHarness();
-    const preview = await previewOf(harness, text);
+    const preview = await harness.say(USERS.ana, text);
 
-    assert.match(preview, /Almoço — total R\$ 100,00/, text);
-    assert.match(preview, /Carlos: R\$ 50,00 a cobrar\n/, text);
-    assert.match(preview, /Está certo\? Responda \*SIM\* para eu \S[^\n]*, ou \*CANCELAR\*\.$/, text);
+    assert.match(preview, /\*Almoço\*\n\nTotal: R\$ 100,00\n/, text);
+    assert.match(preview, /Carlos: R\$ 50,00\n/, text);
+    assert.match(preview, /Posso enviar a solicitação\?$/, text);
     assert.deepEqual(written(harness), [], text);
 
     await harness.say(USERS.ana, 'sim');
     // Cada lado fica com a metade, nunca com os R$ 100 inteiros.
     assert.deepEqual(owedByFriend(harness), { 222222: 50 }, text);
     assert.deepEqual(allExpenses(harness, USERS.ana).map((expense) => expense.value), [50], text);
+    // O gasto do amigo só nasce quando ele aceita.
+    assert.deepEqual(allExpenses(harness, USERS.carlos), [], text);
+    await harness.say(USERS.carlos, 'aceito');
     assert.deepEqual(allExpenses(harness, USERS.carlos).map((expense) => expense.value), [50], text);
   }
 });
@@ -470,7 +456,7 @@ test('frases: cobrança pelo código de um amigo passa pela prévia antes de gra
     const harness = createHarness();
     const preview = await harness.say(USERS.ana, text);
 
-    assert.match(preview, /Almoço — cobrança direta\n• Carlos: R\$ 50,00 a cobrar/, text);
+    assert.match(preview, /\*Almoço\*\n\nCarlos: R\$ 50,00\n/, text);
     assert.deepEqual(written(harness), [], text);
     await harness.say(USERS.ana, 'sim');
     assert.deepEqual(owedByFriend(harness), { 222222: 50 }, text);
@@ -481,8 +467,7 @@ test('frases: o código de um amigo também responde à pergunta "com quem você
   const harness = createHarness();
 
   assert.match(await harness.say(USERS.ana, 'dividir 80 da pizza'), /^Com quem você quer dividir\?/);
-  assert.match(await harness.say(USERS.ana, '222222'), /^Como você pagou R\$ 80,00\?/);
-  assert.match(await harness.say(USERS.ana, '1'), /Pizza — total R\$ 80,00[\s\S]*Carlos: R\$ 40,00 a cobrar\n/);
+  assert.match(await harness.say(USERS.ana, '222222'), /\*Pizza\*\n\nTotal: R\$ 80,00\n[\s\S]*Carlos: R\$ 40,00\n/);
   await harness.say(USERS.ana, 'sim');
   assert.deepEqual(owedByFriend(harness), { 222222: 40 });
 });
@@ -500,7 +485,7 @@ test('frases: WhatsApp de um amigo vale como o apelido dele', async () => {
   for (const text of ['dividir 100 no pix com 11 92222-2222', 'dividir 100 no pix com 5511922222222', 'dividir 100 no pix com o número (11) 92222-2222']) {
     const harness = createHarness();
 
-    assert.match(await harness.say(USERS.ana, text), /Divisão — total R\$ 100,00[\s\S]*Carlos: R\$ 50,00 a cobrar\n/, text);
+    assert.match(await harness.say(USERS.ana, text), /\*Divisão\*\n\nTotal: R\$ 100,00\n[\s\S]*Carlos: R\$ 50,00\n/, text);
     await harness.say(USERS.ana, 'sim');
     assert.deepEqual(owedByFriend(harness), { 222222: 50 }, text);
   }
@@ -546,7 +531,7 @@ test('frases: mais de 24 parcelas é recusado em vez de virar 24', async () => {
 
   await harness.say(USERS.ana, 'sim');
   assert.deepEqual(written(harness), []);
-  assert.match(await harness.say(USERS.ana, 'dividir 3000 em 24x no Nubank com Carlos'), /^Compra parcelada em 24x\./);
+  assert.match(await harness.say(USERS.ana, 'dividir 3000 em 24x no Nubank com Carlos'), /Total: R\$ 3\.000,00 em 24x\n/);
 });
 
 test('frases: parcela de amigo abaixo de R$ 0,01 é recusada e nada é gravado', async () => {
@@ -563,5 +548,5 @@ test('frases: parcela de amigo abaixo de R$ 0,01 é recusada e nada é gravado',
 
   assert.deepEqual(written(harness), []);
   // Sem parcelar, o mesmo valor segue normalmente.
-  assert.match(await harness.say(USERS.ana, 'dividir 0,05 no Nubank com Carlos'), /total R\$ 0,05/);
+  assert.match(await harness.say(USERS.ana, 'dividir 0,05 no Nubank com Carlos'), /Total: R\$ 0,05\n/);
 });
