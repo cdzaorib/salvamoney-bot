@@ -202,6 +202,22 @@ test('API oficial, assinatura: cobre os bytes recebidos, e não o conteúdo rees
   assert.equal(received.length, 1);
 });
 
+test('API oficial, entrega repetida: o log não mostra o telefone que a Meta escreve dentro do id da mensagem', async (t) => {
+  const logs = captureLogs(t);
+  const { graph, post } = await startCloud(t);
+  // Como nos exemplos da documentação da Meta: o telefone, em base64, e depois o código da mensagem.
+  const id = `wamid.${Buffer.from(`\x1c\x18\x0d${ANA}\x15\x02\x00\x12\x18\x1497C0F84E5A5B5D069912\x00`, 'latin1').toString('base64')}`;
+
+  await post(payload({ messages: [message({ id })] }));
+  await post(payload({ messages: [message({ id })] }));
+  assert.equal(graph.sent().length, 1);
+
+  const line = logs.find((text) => /Mensagem duplicada ignorada/.test(text));
+
+  assert.match(line, /ignorada: …\S{12}$/);
+  assert.ok(logs.every((text) => !text.includes(id.slice(6, 24)) && !text.includes(ANA)));
+});
+
 test('API oficial, arquivos: a entrega repetida não baixa de novo, e o que não abriu é avisado uma vez só', async (t) => {
   captureLogs(t);
 

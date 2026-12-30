@@ -291,7 +291,7 @@ dele foi lido pelos resumos da busca, e não nas páginas: vale abrir os links a
   `ADMIN_PHONE` precisa ter escrito ao bot nas últimas 24 horas.
 - **A Meta recebe a confirmação antes de o bot terminar o trabalho.** Se o servidor cair nesse instante, a
   mensagem se perde. Na Evolution é igual.
-- **O registro de entregas** fica só na memória, sem texto nem telefone. Depois de um reinício, uma falha ainda
+- **O registro de entregas** fica só na memória, sem o texto das mensagens. Depois de um reinício, uma falha ainda
   aparece no log, mas sem o assunto.
 - **A hora da última mensagem** fica em `plataforma/janelasWhatsapp`, com um código no lugar do telefone. Apaga-se
   sozinha: em 1 dia, ou em 7 se a pessoa foi chamada por um modelo.

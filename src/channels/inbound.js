@@ -13,6 +13,10 @@ const FAILURE_REPLY = [
 
 const MEDIA_FAILED = 'Não consegui abrir o arquivo que você mandou. Tente de novo ou escreva em texto.';
 
+// O id de uma mensagem da API oficial ("wamid.…") traz o telefone da pessoa dentro dele, só codificado. No log vai o fim,
+// que é o código da mensagem.
+const idForLog = (messageId) => String(messageId).replace(/^wamid\..*(?=.{12}$)/, '…');
+
 // O caminho de uma mensagem recebida, igual para qualquer provedor de WhatsApp: descarta a
 // repetida, entrega ao bot e envia a resposta. Cada provedor só traduz o que recebeu para
 // { phone, text, mediaInfo, messageId, botPhone } e sabe enviar um texto. Quando a pessoa toca em um botão ou
@@ -34,7 +38,7 @@ function createInboundHandler({ botService, messageDedupe, safeLog, sendMessage 
       }
 
       if (messageDedupe.isDuplicateMessage(messageId)) {
-        console.log('ℹ️ Mensagem duplicada ignorada:', messageId);
+        console.log('ℹ️ Mensagem duplicada ignorada:', idForLog(messageId));
         return;
       }
 

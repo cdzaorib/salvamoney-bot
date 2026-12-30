@@ -1,10 +1,11 @@
 'use strict';
 
 // O que a Meta conta sobre cada mensagem que saiu: enviada, entregue, lida ou não entregue. Aqui ficam só o id, a
-// situação e o assunto, nunca o texto nem o telefone.
+// situação e o assunto, nunca o texto.
 //
 // O registro é pequeno e vive na memória, porque serve para duas coisas: não repetir a mesma notícia (a Meta reenvia) e
-// saber de que assunto era a mensagem que não chegou. Depois de um reinício, a notícia ainda chega, sem o assunto.
+// saber de que assunto era a mensagem que não chegou. Depois de um reinício, a notícia ainda chega, sem o assunto. E o id
+// não deve ir para o log nem para um registro comum do banco: ele traz o telefone da pessoa, só codificado.
 const MAX_KEPT = 5000;
 // As notícias podem chegar fora de ordem, e quem usa dois aparelhos pode gerar "entregue" e "não entregue" para a mesma
 // mensagem. Entregue vale mais: a pessoa recebeu.
