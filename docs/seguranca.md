@@ -34,6 +34,12 @@ Regras que valem em todas:
   `API_ALLOWED_ORIGINS` leem as respostas dentro de um navegador.
 - Limite de tentativas por endereço de rede e por aparelho (tabela em [`api.md`](api.md)).
 
+No aparelho, o aplicativo guarda a chave no cofre do sistema (Keychain, Keystore). No navegador, ela
+fica no `sessionStorage`: vale para uma aba e some ao fechá-la. O aplicativo não tem segredo nenhum
+dentro dele, só aceita servidor com `https://`, não mostra texto de erro vindo do servidor e, no
+Android, não pede permissão de arquivos nem entra na cópia de segurança do aparelho. Detalhes e
+limites em [`aplicativo.md`](aplicativo.md).
+
 ## Webhooks
 
 - **Evolution:** `WEBHOOK_TOKEN` obrigatório fora do ambiente de desenvolvimento. Prefira enviar no
@@ -123,7 +129,13 @@ mudar versões principais, entre elas as duas críticas. Restam dez moderadas, t
 `firebase-admin`; a correção exige a versão principal seguinte dele, que ainda não foi avaliada. Com a
 produção inteira no PostgreSQL, a saída mais simples é remover o Firebase.
 
-Os testes rodam sozinhos no GitHub a cada envio, com um PostgreSQL de verdade.
+O aplicativo tem as próprias dependências, em `mobile/`. Lá o `npm audit` aponta 24 avisos, nenhum
+crítico: 20 moderados nas ferramentas de montagem do Expo, que rodam no computador de quem monta e
+não no celular, e 4 altos nas ferramentas de teste. O conserto oferecido para os moderados é voltar
+seis versões do Expo; não foi aplicado. Detalhes em [`aplicativo.md`](aplicativo.md).
+
+Os testes do servidor e os do aplicativo rodam sozinhos no GitHub a cada envio; os do servidor, com
+um PostgreSQL de verdade.
 
 ## Riscos conhecidos
 
@@ -138,6 +150,8 @@ Os testes rodam sozinhos no GitHub a cada envio, com um PostgreSQL de verdade.
 | **Dados agregados vão ao provedor de IA** | Escolher o provedor é escolher para onde vão. Ver [`provedores-de-ia.md`](provedores-de-ia.md) |
 | **Um número de WhatsApp que muda de dono** | Quem ficar com o número fala pela conta. Não há segundo fator. Mitigação possível: pedir confirmação extra depois de muito tempo sem uso |
 | **Cópias de segurança** | Dependem do Railway. Não há rotina própria nem teste de restauração |
+| **Chave da sessão no navegador** | No site, a chave fica no `sessionStorage`, e um script malicioso dentro da página conseguiria lê-la. O site não carrega script de terceiros e deve ser servido com a política de segurança de conteúdo descrita em [`aplicativo.md`](aplicativo.md). No celular a chave fica no cofre do sistema |
+| **O aplicativo nunca rodou em um celular** | Foi testado por testes automáticos e no navegador. O comportamento no Android e no iPhone, incluindo o cofre e as permissões, ainda não foi visto em um aparelho |
 | **Nada disso foi testado por terceiros** | Sem teste de invasão e sem revisão jurídica |
 
 ## O que falta para tratar dados de clientes pagantes

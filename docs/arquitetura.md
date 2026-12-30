@@ -51,7 +51,7 @@ ao longo do texto. O retrato de antes da refatoração está em [`auditoria-2026
 |---|---|---|---|
 | WhatsApp pela Evolution | `POST /webhook` | `WEBHOOK_TOKEN` prova que é a Evolution; o número vem dela | [`canais-whatsapp.md`](canais-whatsapp.md) |
 | WhatsApp pela API oficial | `GET` e `POST /webhook/whatsapp` | Assinatura da Meta sobre o corpo do pedido | [`canais-whatsapp.md`](canais-whatsapp.md) |
-| Aplicativo e navegador | `/api/v1/*` | Sessão do aparelho, criada com prova de posse do WhatsApp | [`api.md`](api.md) |
+| Aplicativo e navegador | `/api/v1/*` | Sessão do aparelho, criada com prova de posse do WhatsApp | [`api.md`](api.md), [`aplicativo.md`](aplicativo.md) |
 | Painel web | `/painel` | Link pessoal que vale 2 horas, pedido pelo WhatsApp | [`assistente-financeiro.md`](assistente-financeiro.md) |
 
 Os dois provedores de WhatsApp entregam a mensagem no mesmo formato para `src/channels/inbound.js`. O

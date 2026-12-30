@@ -304,6 +304,8 @@ test('api: só os sites da lista leem a resposta no navegador', async () => {
 
     assert.equal(allowed.status, 204);
     assert.equal(allowed.headers.get('access-control-allow-origin'), 'https://app.salvamoney.example');
+    // O aplicativo no navegador precisa ler quanto tempo esperar depois de um 429.
+    assert.equal(allowed.headers.get('access-control-expose-headers'), 'Retry-After');
     assert.equal(allowed.headers.get('access-control-allow-headers'), 'Authorization, Content-Type');
     assert.equal(allowed.headers.get('access-control-allow-credentials'), null);
 

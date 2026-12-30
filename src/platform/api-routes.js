@@ -65,6 +65,8 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+      // Sem isto o navegador esconde do aplicativo quanto tempo esperar depois de um 429.
+      res.setHeader('Access-Control-Expose-Headers', 'Retry-After');
       res.setHeader('Access-Control-Max-Age', '600');
       res.setHeader('Vary', 'Origin');
     }

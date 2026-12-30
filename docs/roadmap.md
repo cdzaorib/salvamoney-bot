@@ -13,7 +13,7 @@ refatoração. Tudo está na branch `claude/bold-allen-5yv8h5`.
 | 0. Diagnóstico | Feito. [`auditoria-2026-12.md`](auditoria-2026-12.md) |
 | 1. Núcleo inteligente | Feito, sem modelo real. Ver abaixo |
 | 2. Plataforma | Feito, sem produção. Ver abaixo |
-| 3. Aplicativo | Não começou |
+| 3. Aplicativo | Feito em parte. Cinco telas sobre a API v1, testadas e ensaiadas no navegador. **Nunca rodou em um celular**, não foi publicado, e várias telas do pedido não existem. [`aplicativo.md`](aplicativo.md) |
 | 4. Open Finance | Feito em parte. Interface comum, Pluggy e banco de demonstração: feito. Banco MCP: parcial, não lê dados, não pode ser escolhido. [`open-finance.md`](open-finance.md) |
 | 5. Inteligência financeira avançada | Feito em parte. Novo: importação de OFX, previsão com a natureza de cada número, exportação em CSV. Faltam Excel, PDF e regra livre. [`inteligencia-financeira.md`](inteligencia-financeira.md) |
 | 6. Comercialização | Feito em parte, **sem cobrança**. Catálogo de planos, limites aplicados pelo servidor, cota de uso, métricas agregadas e tela do operador: feito e desligado por padrão. Pagamento: não existe. [`planos.md`](planos.md) |
@@ -73,6 +73,36 @@ Não feito, de propósito:
   janela de atendimento).
 - **Criar conta sem WhatsApp.** Precisa de e-mail ou SMS, ou seja, de um provedor contratado.
 
+## Fase 3: aplicativo
+
+Feito:
+
+- Um código só (React Native, Expo, TypeScript) para Android, iPhone e navegador, em `mobile/`, sem
+  banco de dados próprio e sem regra de dinheiro: tudo vem da API v1.
+- Entrada pelo código confirmado no WhatsApp, Início (casos para conferir com desfazer, livre até o
+  pagamento, previsão com a natureza de cada número, categorias, parcelas, recorrentes, metas),
+  Gastos por mês com planilha, Conversa e Conta (aparelhos, atividade, plano, tema).
+- Demonstração com dados inventados e avisados em toda tela, sem falar com o servidor.
+- 71 testes automáticos, que rodam no GitHub a cada envio.
+- Configuração de builds (`eas.json`) validada, e projetos nativos gerados sem erro.
+
+Conferido só localmente:
+
+- Ensaio no navegador com o servidor de verdade: 45 verificações, incluindo um gasto anotado no
+  WhatsApp aparecer no aplicativo e uma categoria escolhida no aplicativo valer no WhatsApp.
+
+Não feito:
+
+- **Teste em celular ou emulador.** Nenhum. É a primeira coisa a fazer.
+- **Build e publicação.** Nenhuma build foi gerada. Faltam ícone, tela de abertura e os
+  identificadores do aplicativo.
+- **Telas de cartões, bancos, metas (edição), simulador, investimentos, agentes, finanças
+  compartilhadas, memória e assinatura.** Cada uma precisa antes de uma rota na API. Hoje esses
+  recursos funcionam pela conversa. A lista completa está em [`aplicativo.md`](aplicativo.md).
+- **Áudio, foto, documento, histórico e resposta aos poucos na conversa.**
+- **Notificações no celular.**
+- **Conversa espelhada entre os canais.** Os dados aparecem nos dois; o texto da conversa, não.
+
 ## O que depende de você
 
 Nada disso foi feito, e nada disso será feito sem a sua autorização.
@@ -83,7 +113,11 @@ Nada disso foi feito, e nada disso será feito sem a sua autorização.
 | **Cópia de segurança do banco** antes de publicar | É o caminho de volta se algo der errado | Depende do plano do Railway |
 | **Rodar as migrações em produção** (`npm run db:migrate -- --aplicar`) | Cria as tabelas do formato novo. Não apaga nem altera o que existe | Nenhum |
 | **Decidir quando trocar o formato do banco** (`npm run db:layout -- dividir --aplicar`) | Opcional. O bot funciona nos dois formatos. Tem volta (`juntar`) | Nenhum |
-| **Ligar a API do aplicativo** (`FEATURE_APP_API=true`) | Só faz sentido quando houver aplicativo ou site usando | Nenhum |
+| **Ligar a API do aplicativo** (`FEATURE_APP_API=true`) | O aplicativo e o site dependem dela. Sem isso só a demonstração funciona | Nenhum |
+| **Testar o aplicativo em um celular** | Ele nunca rodou em um. Passo a passo em [`aplicativo.md`](aplicativo.md) | Nenhum |
+| **Ícone, tela de abertura e identificadores do aplicativo** | Os identificadores não podem ser trocados depois de publicar, por isso ficaram em branco | Nenhum |
+| **Onde hospedar o site** e qual será o endereço | O site é uma pasta de arquivos prontos. O endereço entra em `API_ALLOWED_ORIGINS` | Existem opções gratuitas. Não cotado |
+| **Conta no Expo** para gerar builds, e **contas de desenvolvedor** no Google e na Apple para publicar | Sem elas não há como instalar fora do modo de desenvolvimento nem publicar | Expo: há plano gratuito com limite. Lojas: taxa única no Google e anuidade na Apple. Valores não conferidos |
 | **Chave de um provedor de IA e rodar a avaliação** | Única forma de saber a qualidade e o custo reais da conversa | De centavos a alguns reais por rodada, conforme o modelo (estimativa). O relatório da avaliação mostra o custo exato: [`avaliacao-conversa.md`](avaliacao-conversa.md) |
 | **Conta na Meta, número e variáveis da API oficial** | Tirar o risco de bloqueio do número conectado por QR code | A Meta cobra por conversa. Preço atual não conferido |
 | **Liberar na rede desta sessão de trabalho** os sites `developers.facebook.com`, `banco.mcp.ai`, `mcp.ai` e `api.mcp.ai` | Para conferir os formatos direto na documentação oficial, em vez de por resumos de busca. Sem isso o Banco MCP não passa de parcial | Nenhum |
@@ -101,6 +135,8 @@ Nada disso foi feito, e nada disso será feito sem a sua autorização.
 - A reescrita antiga com IA (`rewriteWithAi`) pode deixar conteúdo de fora; só é usada com o agente
   desligado.
 - Dez falhas moderadas de dependências na cadeia do `firebase-admin`.
+- No aplicativo, 20 avisos moderados nas ferramentas de montagem do Expo e 4 altos nas de teste.
+  Nenhum vai para o celular. [`aplicativo.md`](aplicativo.md)
 
 ## Custos
 
@@ -111,4 +147,5 @@ Nenhuma mudança feita até aqui gera gasto novo. Estimativas, não medições:
 | IA por resposta | R$ 0,005 (modelo pequeno) a R$ 0,18 (modelo grande). Teto padrão: R$ 6 por pessoa e R$ 60 no total por mês |
 | Banco de dados e servidor | O que já é pago ao Railway. O formato novo não muda o tamanho de forma relevante |
 | API oficial do WhatsApp | Cobrada pela Meta por conversa. Não conferido |
+| Aplicativo | Não cria gasto: a conversa usa a mesma IA e os mesmos tetos do WhatsApp |
 | Aplicativo nas lojas | Taxas das lojas da Apple e do Google. Não contratado |

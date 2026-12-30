@@ -7,7 +7,8 @@ serviço que atende o WhatsApp, com a mesma conta.
 - **Ligada por:** `FEATURE_APP_API=true` (vem desligada). Desligada, todas as rotas respondem 404.
 - **Formato:** JSON em UTF-8. Corpo de até 64 kB.
 - **Situação:** testada com um servidor de verdade em `test/api-v1.test.js` e em um ensaio local de
-  ponta a ponta. Ainda não foi usada por um aplicativo real nem ligada em produção.
+  ponta a ponta, com o [aplicativo](aplicativo.md) rodando no navegador. Ainda não foi ligada em
+  produção.
 
 ## Regras gerais
 
@@ -51,7 +52,9 @@ Os limites vivem na memória do servidor: valem para uma instância só e zeram 
 os mesmos nomes do painel web, também em centavos.
 
 **Navegador.** Só os sites listados em `API_ALLOWED_ORIGINS` podem ler as respostas de dentro de um
-navegador. Aplicativos nativos não dependem disso. Toda resposta leva `Cache-Control: no-store`.
+navegador, e para eles o cabeçalho `Retry-After` fica visível (`Access-Control-Expose-Headers`), para
+o site saber quanto esperar depois de um 429. Aplicativos nativos não dependem disso. Toda resposta
+leva `Cache-Control: no-store`.
 
 ## Entrar
 

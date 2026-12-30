@@ -7,6 +7,7 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 - O [guia para colocar no ar](docs/colocar-no-ar.md) leva do backup até o primeiro teste no WhatsApp.
 - O [guia do banco de dados](docs/banco-de-dados.md) explica as migrações do PostgreSQL e o formato com uma linha por conta.
 - A [arquitetura](docs/arquitetura.md) mostra como as partes se encaixam; a [API](docs/api.md) traz os contratos do aplicativo e do navegador.
+- O [aplicativo](docs/aplicativo.md) (Android, iPhone e navegador) fica em [`mobile/`](mobile): o que ele faz, o que falta e como rodar.
 - O [guia do WhatsApp](docs/canais-whatsapp.md) explica os dois provedores (Evolution e API oficial).
 - [Open Finance](docs/open-finance.md) explica os provedores de dados bancários (Pluggy, demonstração e o estado do Banco MCP).
 - [Inteligência financeira](docs/inteligencia-financeira.md) mapeia importação de documentos, simulações, previsão e exportação.

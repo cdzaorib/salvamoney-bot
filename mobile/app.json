@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "SalvaMoney",
+    "slug": "salvamoney",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "salvamoney",
+    "userInterfaceStyle": "automatic",
+    "ios": {},
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0b6e4f"
+      },
+      "predictiveBackGestureEnabled": false,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "web": {
+      "output": "single",
+      "lang": "pt-BR",
+      "description": "SalvaMoney: seu assistente de finanças, com a mesma conta do WhatsApp.",
+      "themeColor": "#0b6e4f"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0b6e4f"
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "primaryColor": "#0b6e4f"
+  }
+}

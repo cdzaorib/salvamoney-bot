@@ -1,0 +1,263 @@
+import type { ActionResult, ActivityEvent, Api, ChatReply, Claim, Device, ExpenseMonth, Me, Pairing, Panel, PlanView } from './types';
+
+// Cliente da API v1. Não tem regra de negócio nem faz conta: pede, confere o formato mínimo e entrega.
+// Nenhuma chave de serviço mora aqui: só o endereço do servidor e a sessão do próprio aparelho.
+
+const DEFAULT_TIMEOUT_MS = 15000;
+// A conversa pode esperar o modelo de IA responder.
+const CHAT_TIMEOUT_MS = 60000;
+const BOM = '\uFEFF';
+
+const MESSAGES: Record<string, string> = {
+  bad_request: 'Não consegui enviar esse pedido.',
+  busy: 'Muita gente entrando ao mesmo tempo. Tente de novo em alguns minutos.',
+  internal: 'O servidor teve um problema. Tente de novo daqui a pouco.',
+  network: 'Sem conexão com o servidor. Confira a internet e tente de novo.',
+  not_found: 'Não encontrei isso na sua conta.',
+  plan_limit: 'Você chegou ao limite do seu plano neste mês.',
+  timeout: 'O servidor demorou demais para responder. Tente de novo.',
+  too_many_requests: 'Muitas tentativas seguidas. Espere um pouco e tente de novo.',
+  unauthorized: 'Sua sessão foi encerrada. Entre de novo.',
+};
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly retryAfterSeconds: number | null;
+  readonly body: unknown;
+
+  constructor(status: number, code: string, { body = null, retryAfterSeconds = null }: { body?: unknown; retryAfterSeconds?: number | null } = {}) {
+    super(MESSAGES[code] || MESSAGES.internal);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.body = body;
+  }
+}
+
+// A mensagem que a pessoa lê. Nunca o texto cru de um erro técnico.
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.code === 'too_many_requests' && error.retryAfterSeconds
+      ? `Muitas tentativas seguidas. Espere ${waitLabel(error.retryAfterSeconds)} e tente de novo.`
+      : error.message;
+  }
+
+  return MESSAGES.internal;
+}
+
+function waitLabel(seconds: number): string {
+  return seconds < 90 ? `${Math.max(1, Math.round(seconds))} segundos` : `${Math.round(seconds / 60)} minutos`;
+}
+
+type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+interface Options {
+  baseUrl: string;
+  fetchImpl?: FetchLike;
+  getToken?: () => string | null;
+  // A sessão deixou de valer no servidor: quem usa o cliente volta para a tela de entrada.
+  onUnauthorized?: () => void;
+}
+
+interface RequestOptions {
+  body?: unknown;
+  method?: string;
+  // Status que fazem parte da resposta esperada e não viram erro.
+  expected?: number[];
+  auth?: boolean;
+  timeoutMs?: number;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const listOf = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
+
+export function normalizeBaseUrl(value: string | undefined | null): string {
+  return String(value || '').trim().replace(/\/+$/, '');
+}
+
+export function createApi({ baseUrl, fetchImpl = fetch, getToken = () => null, onUnauthorized = () => {} }: Options): Api {
+  const root = `${normalizeBaseUrl(baseUrl)}/api/v1`;
+
+  async function request(path: string, { auth = true, body, expected = [], method = body === undefined ? 'GET' : 'POST', timeoutMs = DEFAULT_TIMEOUT_MS }: RequestOptions = {}) {
+    const token = auth ? getToken() : null;
+
+    if (auth && !token) {
+      throw new ApiError(401, 'unauthorized');
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let response: Response;
+
+    try {
+      response = await fetchImpl(`${root}${path}`, {
+        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: {
+          Accept: 'application/json, text/csv',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        method,
+        signal: controller.signal,
+      });
+    } catch {
+      throw new ApiError(0, controller.signal.aborted ? 'timeout' : 'network');
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const text = await response.text().catch(() => '');
+    const isJson = (response.headers.get('content-type') || '').includes('json');
+    let data: unknown = null;
+
+    if (isJson && text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
+    }
+
+    if (response.ok || expected.includes(response.status)) {
+      return { data, status: response.status, text };
+    }
+
+    if (response.status === 401 && auth) {
+      onUnauthorized();
+    }
+
+    const code = isRecord(data) && isRecord(data.error) && typeof data.error.code === 'string' ? data.error.code : 'internal';
+    const retry = Number(response.headers.get('retry-after'));
+
+    throw new ApiError(response.status, code, { body: data, retryAfterSeconds: Number.isFinite(retry) && retry > 0 ? retry : null });
+  }
+
+  // Uma resposta 200 que não tem o formato combinado é erro do servidor, não dado para mostrar.
+  function record(data: unknown): Record<string, unknown> {
+    if (!isRecord(data)) {
+      throw new ApiError(502, 'internal');
+    }
+
+    return data;
+  }
+
+  return {
+    isDemo: false,
+
+    async startPairing(device) {
+      const data = record((await request('/auth/pairing', { auth: false, body: { device } })).data);
+
+      if (typeof data.id !== 'string' || typeof data.secret !== 'string' || typeof data.code !== 'string') {
+        throw new ApiError(502, 'internal');
+      }
+
+      return {
+        code: data.code,
+        expiresAt: String(data.expiresAt || ''),
+        id: data.id,
+        pollAfterSeconds: Math.min(Math.max(Number(data.pollAfterSeconds) || 3, 2), 30),
+        secret: data.secret,
+        // Só um link do WhatsApp é aberto: nenhum outro endereço vindo do servidor vira botão.
+        whatsappLink: typeof data.whatsappLink === 'string' && data.whatsappLink.startsWith('https://wa.me/') ? data.whatsappLink : null,
+      } satisfies Pairing;
+    },
+
+    async claimPairing(id, secret) {
+      const { data } = await request('/auth/pairing/claim', { auth: false, body: { id, secret }, expected: [404, 410] });
+      const status = isRecord(data) ? data.status : null;
+
+      if (status === 'approved' && isRecord(data) && typeof data.token === 'string' && data.token) {
+        return { status: 'approved', token: data.token } satisfies Claim;
+      }
+
+      if (status === 'pending' || status === 'expired' || status === 'refused' || status === 'unknown') {
+        return { status } satisfies Claim;
+      }
+
+      throw new ApiError(502, 'internal');
+    },
+
+    async logout() {
+      await request('/auth/logout', { method: 'POST' });
+    },
+
+    async me() {
+      const data = record((await request('/me')).data);
+      const user = record(data.user);
+      const device = record(data.device);
+      const whatsapp = isRecord(data.channels) && isRecord(data.channels.whatsapp) ? data.channels.whatsapp : {};
+
+      return {
+        channels: { whatsapp: { ending: String(whatsapp.ending || ''), linked: whatsapp.linked === true } },
+        device: { id: String(device.id || ''), name: String(device.name || ''), since: String(device.since || '') },
+        features: isRecord(data.features) ? Object.fromEntries(Object.entries(data.features).map(([name, on]) => [name, on === true])) : {},
+        user: { id: String(user.id || ''), name: String(user.name || '') },
+      } satisfies Me;
+    },
+
+    async plan() {
+      const data = record((await request('/plan')).data);
+
+      return (data.enabled === true ? data : { enabled: false, limits: null, plan: null, usage: null }) as unknown as PlanView;
+    },
+
+    async devices() {
+      return listOf<Device>(record((await request('/devices')).data).devices);
+    },
+
+    async removeDevice(id) {
+      await request(`/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    },
+
+    async activity() {
+      return listOf<ActivityEvent>(record((await request('/activity')).data).events);
+    },
+
+    async dashboard() {
+      return record(record((await request('/dashboard')).data).painel) as Panel;
+    },
+
+    async act(action) {
+      const data = record((await request('/dashboard/actions', { body: action })).data);
+
+      return {
+        desfazer: typeof data.desfazer === 'string' && data.desfazer ? data.desfazer : null,
+        mensagem: typeof data.mensagem === 'string' ? data.mensagem : '',
+        painel: record(data.painel) as Panel,
+      } satisfies ActionResult;
+    },
+
+    async expenses(month) {
+      const data = record((await request(month ? `/expenses?month=${encodeURIComponent(month)}` : '/expenses')).data);
+
+      if (!Number.isSafeInteger(data.totalCents)) {
+        throw new ApiError(502, 'internal');
+      }
+
+      return { items: listOf(data.items), month: typeof data.month === 'string' ? data.month : null, totalCents: data.totalCents as number } satisfies ExpenseMonth;
+    },
+
+    async exportCsv(month) {
+      const { text } = await request(`/expenses/export?month=${encodeURIComponent(month)}`);
+
+      // O arquivo começa com uma marca que faz a planilha ler os acentos certos. Ao ler a resposta
+      // como texto, o navegador some com ela; aqui ela volta para o começo.
+      return text.startsWith(BOM) ? text : `${BOM}${text}`;
+    },
+
+    async sendMessage(text, clientMessageId) {
+      const { data, status } = await request('/chat/messages', { body: { clientMessageId, text }, expected: [409], timeoutMs: CHAT_TIMEOUT_MS });
+
+      // O servidor reiniciou e só lembra que a mensagem já foi processada.
+      if (status === 409) {
+        return { alreadyProcessed: true, duplicate: true, reply: '' } satisfies ChatReply;
+      }
+
+      const body = record(data);
+
+      return { duplicate: body.duplicate === true, reply: typeof body.reply === 'string' ? body.reply : '' } satisfies ChatReply;
+    },
+  };
+}
