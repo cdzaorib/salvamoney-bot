@@ -117,7 +117,10 @@ test('conferência na Meta: só leitura, e cada diferença entre a configuraçã
   const requests = [];
   const approved = (name, components, fields = {}) => ({ category: 'UTILITY', components, language: 'pt_BR', name, status: 'APPROVED', ...fields });
   const CHARGE = [{ text: '{{1}} dividiu uma conta com você: {{3}}. Sua parte é {{2}}.', type: 'BODY' }, { buttons: [{ text: 'Aceitar', type: 'QUICK_REPLY' }, { text: 'Recusar', type: 'QUICK_REPLY' }], type: 'BUTTONS' }];
-  const world = { apps: [{ whatsapp_business_api_data: { id: '1' } }], charge: approved('nova_conta', CHARGE), invite: approved('novo_convite', [{ text: 'Há um convite para você.', type: 'BODY' }]), number: 200 };
+  const world = {
+    apps: [{ whatsapp_business_api_data: { id: '1' } }], charge: approved('nova_conta', CHARGE), invite: approved('novo_convite', [{ text: 'Há um convite para você.', type: 'BODY' }]),
+    number: 200, situation: 'CONNECTED',
+  };
   const http = {
     // Um cliente só com leitura: qualquer envio quebraria o teste.
     async get(url, { headers, params }) {
@@ -126,7 +129,7 @@ test('conferência na Meta: só leitura, e cada diferença entre a configuraçã
 
       if (url.endsWith('/100200300')) {
         return world.number === 200
-          ? { data: { display_phone_number: '+55 11 90000-1234', quality_rating: 'GREEN', verified_name: 'SalvaMoney' }, status: 200 }
+          ? { data: { display_phone_number: '+55 11 90000-1234', quality_rating: 'GREEN', status: world.situation, verified_name: 'SalvaMoney' }, status: 200 }
           : { data: { error: { code: 190, message: 'texto com chave-secreta-de-teste' } }, status: world.number };
       }
 
@@ -145,8 +148,9 @@ test('conferência na Meta: só leitura, e cada diferença entre a configuraçã
   assert.match(good.text, /Número encontrado, com final 1234\. Nome: SalvaMoney/);
   assert.match(good.text, /Modelo cobranca: aprovado, na categoria UTILITY/);
   assert.doesNotMatch(good.text, /90000/);
-  assert.deepEqual(requests.map(({ params, url }) => [url.replace('https://graph.facebook.com/v27.0/', ''), params.name]), [
-    ['100200300', undefined], ['555/subscribed_apps', undefined], ['555/message_templates', 'nova_conta'], ['555/message_templates', 'novo_convite'],
+  assert.deepEqual(requests.map(({ params, url }) => [url.replace('https://graph.facebook.com/v27.0/', ''), params]), [
+    ['100200300', { fields: 'display_phone_number,quality_rating,status,verified_name' }], ['555/subscribed_apps', {}],
+    ['555/message_templates', { name: 'nova_conta' }], ['555/message_templates', { name: 'novo_convite' }],
   ]);
 
   const charge = world.charge;
@@ -156,10 +160,12 @@ test('conferência na Meta: só leitura, e cada diferença entre a configuraçã
     assert.equal(isRight, false);
     assert.match(text, expected);
     assert.doesNotMatch(text, SECRETS);
-    Object.assign(world, { apps: [{}], charge, number: 200 });
+    Object.assign(world, { apps: [{}], charge, number: 200, situation: 'CONNECTED' });
   };
 
   await wrong({ apps: [] }, /nenhum app está inscrito/);
+  await wrong({ situation: 'PENDING' }, /Número: ainda não pode enviar nem receber \(situação na Meta: PENDING\)/);
+  await wrong({ situation: undefined }, /situação na Meta: não informada/);
   await wrong({ charge: { ...charge, status: 'PAUSED' } }, /Modelo cobranca: ainda não pode ser usado \(situação na Meta: PAUSED\)/);
   await wrong({ charge: { ...charge, language: 'en_US' } }, /Modelo cobranca: não existe na Meta com esse nome e idioma/);
   await wrong({ charge: { ...charge, components: [{ text: '{{1}} dividiu uma conta.', type: 'BODY' }, CHARGE[1]] } }, /tem 1 variáveis no texto, e a configuração tem 3/);

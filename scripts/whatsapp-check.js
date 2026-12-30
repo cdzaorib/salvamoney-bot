@@ -74,10 +74,15 @@ async function askMeta({ account, env, http, print, templates }) {
 
     return status === 200 ? data : null;
   };
-  const number = await get('Número', value('WHATSAPP_CLOUD_PHONE_NUMBER_ID'));
+  const number = await get('Número', value('WHATSAPP_CLOUD_PHONE_NUMBER_ID'), { fields: 'display_phone_number,quality_rating,status,verified_name' });
 
   if (number) {
     print(`✅ Número encontrado, com final ${String(number.display_phone_number || '').slice(-4)}. Nome: ${number.verified_name || 'sem nome'}. Qualidade: ${number.quality_rating || 'não informada'}.`);
+
+    // Ter o número no painel não basta: ele só envia e recebe depois de registrado na API, com um PIN.
+    if (number.status !== 'CONNECTED') {
+      problems.push(`Número: ainda não pode enviar nem receber (situação na Meta: ${number.status || 'não informada'}). Veja como registrar em docs/canais-whatsapp.md`);
+    }
   }
 
   if (!account) {
