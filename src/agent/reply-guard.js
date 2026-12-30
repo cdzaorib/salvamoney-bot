@@ -14,7 +14,7 @@ const MONTHS_SAID = /(\d{1,3})\s*(?:meses|m[eê]s|parcelas|vezes|x)(?!\p{L})/giu
 const YEARS_SAID = /(\d{1,2})\s*anos?(?!\p{L})/giu;
 const INSTALLMENTS = /(?<![\d.,/])(\d{1,3})\s*(?:x(?!\p{L})|parcelas?(?!\p{L})|vezes(?!\p{L}))/giu;
 const BARE_NUMBER = /(?<![\d.,/:$\p{L}])(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?)(?![\d/:]|[.,]\d|\s*(?:%|º|ª|h(?!\p{L})|horas?(?!\p{L})|min(?!\p{L})))/gu;
-const LEFTOVER = /(?:PESSOA|SOBRENOME)_?\s?\d+|\[(?:usuario|numero|email|documento|tag|link)\]/i;
+const LEFTOVER = /(?:PESSOA|SOBRENOME)_?\s?\d+|\[(?:usuario|numero|email|documento|tag|link|chave|codigo|oculto|senha|pin de amizade)\]/i;
 // Só o que afirma em primeira pessoa que o bot fez algo agora. "Nada anotado em maio" não é afirmação.
 const DID = 'anotei|registrei|salvei|gravei|lancei|adicionei|inclui|criei|cadastrei|apaguei|removi|exclui|deletei|atualizei|alterei|troquei|mudei|corrigi|marquei|separei|dividi|cobrei|agendei|defini|configurei|ativei|desativei|guardei|cancelei|desfiz';
 const DONE = 'anotad[oa]s?|registrad[oa]s?|salv[oa]s?|gravad[oa]s?|lancad[oa]s?|adicionad[oa]s?|criad[oa]s?|cadastrad[oa]s?|apagad[oa]s?|removid[oa]s?|excluid[oa]s?|atualizad[oa]s?|alterad[oa]s?|corrigid[oa]s?|feit[oa]|cancelad[oa]s?|desfeit[oa]s?';
