@@ -82,13 +82,17 @@ describe('entrar no aplicativo', () => {
     expect(server.to('POST /auth/pairing/claim')).toHaveLength(polled);
   });
 
-  test('a tela de entrada não tem campo de telefone nem de senha: só o código prova quem é a pessoa', async () => {
+  test('o número sozinho não permite entrar nem dispara consultas', async () => {
     const server = createFakeServer();
 
     await render(<App fetchImpl={server.fetchImpl} />);
     await screen.findByRole('button', { name: 'Gerar código' });
 
-    expect(screen.container.queryAll((node) => String(node.type) === 'TextInput')).toHaveLength(0);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('WhatsApp com DDD'), '21900000000');
+    expect(screen.getByLabelText('PIN de acesso').props.secureTextEntry).toBe(true);
+    expect(screen.getByRole('button', { name: 'Entrar com PIN' })).toBeDisabled();
+    expect(mockVault.has(TOKEN_KEY)).toBe(false);
     expect(screen.getByText(/Não pedimos senha de banco/)).toBeOnTheScreen();
     expect(server.calls).toHaveLength(0);
   });
