@@ -215,24 +215,34 @@ Com a conversa por IA ligada, cada pessoa tem uma **memória** guardada junto do
 
 ## 👥 Amigos
 
-Cada pessoa é encontrada pelo número de WhatsApp dela, completo e com DDD. Só o final do número não serve: dois números podem terminar igual, e o convite iria para a pessoa errada. O código de 6 dígitos continua sendo o identificador interno e ainda é aceito no lugar do número.
+Uma amizade é o que permite dividir contas, e só começa com o sim dos dois. Dá para adicionar alguém de dois jeitos:
+
+- **Pelo PIN de amizade** dela, como `SM-7K4P9X`. Cada conta tem o seu, que não muda até a pessoa trocar e pode ser passado para quem ela quiser. Ele não abre a conta nem mostra gastos.
+- **Pelo número de WhatsApp**, completo e com DDD. Só o final não serve: dois números podem terminar igual, e o convite iria para a pessoa errada.
+
+> O PIN de amizade não é o **PIN de acesso**. Quem manda só `pin` recebe o de acesso: oito números que valem cinco minutos, uma vez só, para entrar no painel. Esse é secreto; o de amizade é para compartilhar.
 
 | Mensagem | O que faz |
 |---|---|
-| `adicionar amigo 11 98888-7777` | Envia o convite. O outro lado vê só o primeiro nome e o final do número |
-| `adicionar amigo`, sem o número | O bot pergunta o WhatsApp da pessoa. A resposta seguinte, só com o número ou com o contato compartilhado, já envia o convite |
-| compartilhar o contato da pessoa na conversa | O bot pergunta se é para adicionar e só envia o convite depois do `sim` |
-| `aceitar amigo` · `recusar amigo` | Responde ao convite. Só `aceitar` ou `recusar` também vale quando há um convite esperando. Com mais de um, o bot pergunta qual: `aceitar amigo 7777` |
-| `cancelar convite` | Desfaz um convite que ainda não foi respondido |
+| `meu PIN de amizade` | Mostra o seu, com um texto pronto para encaminhar |
+| `trocar PIN de amizade` | Cria outro e desliga o anterior na hora. Quem já é amigo continua |
+| `adicionar amigo SM-7K4P9X` · `adicionar amigo 11 98888-7777` | Diz de quem é e pergunta se é para convidar. Só envia depois do `sim` |
+| `adicionar amigo`, sem mais nada | O bot pergunta o PIN ou o WhatsApp da pessoa |
+| compartilhar o contato da pessoa na conversa | O bot pergunta se é para adicionar |
+| `1` ou `aceitar amigo` · `2` ou `recusar amigo` | Responde ao convite. Com mais de um esperando, o bot pergunta qual |
+| `convites recebidos` · `convites enviados` · `cancelar convite` | O que está em aberto, dos dois lados |
+| `meus amigos` · `perfil do Carlos` | A lista, e o que existe entre vocês: a receber, a pagar, pendências |
 | `renomear Carlos para Carlão` | Troca o nome pelo qual você chama o amigo |
-| `meus amigos` | Lista amigos e convites |
-| `remover amigo Carlos` | Pede confirmação; bloqueia novas operações, mantém histórico e pendências |
+| `remover amigo Carlos` | Pede confirmação. Impede novas divisões e mantém as contas em aberto e o histórico |
+| `bloquear Carlos` · `pessoas bloqueadas` · `desbloquear Carlos` | A pessoa não consegue mais convidar, dividir nem cobrar, e não é avisada |
 
-Depois do aceite, cada lado já chama o outro pelo primeiro nome, sem passo a mais. Só quando o nome já existe na lista o bot pede outro (`apelido Carlos trabalho`), e nunca inventa um "Carlos 2".
+Depois do aceite, cada lado já chama o outro pelo primeiro nome. Só quando o nome já existe na lista o bot pede outro, e nunca inventa um "Carlos 2". Se os dois se convidarem ao mesmo tempo, a amizade já nasce aceita.
 
-Se o número ainda não tem conta, o bot não manda mensagem para ele. O convite fica guardado por 30 dias, sem o número (só um código embaralhado dele), e aparece para a pessoa quando ela criar a conta. Quem convidou recebe um texto pronto para encaminhar, com o link da conversa com o bot. Há um limite de 15 convites por dia.
+Se o número ainda não tem conta, o bot não manda mensagem para ele. O convite fica guardado por 30 dias, sem o número (só um código embaralhado dele), e aparece para a pessoa quando ela criar a conta. Quem convidou recebe um texto pronto para encaminhar.
 
-Amigos só são reconhecidos perto de verbos financeiros (dividir, cobrar, dever, pagar, receber): "almocei com Carlos" não gera cobrança. Amigos veem apenas as operações em que participam; carteira compartilhada é outra permissão (não ativada).
+Limites por dia, por pessoa: 15 convites, 30 procuras, 10 PINs errados e 5 trocas de PIN. Quem teve um convite recusado espera 1, 7 e 30 dias para tentar de novo. Um PIN que não existe e o PIN de quem bloqueou dão a mesma resposta.
+
+Amigos só são reconhecidos perto de verbos financeiros (dividir, cobrar, dever, pagar, receber): "almocei com Carlos" não gera cobrança. Um amigo vê o seu primeiro nome e as contas em que os dois participam, e nada mais: nem saldo, nem salário, nem gastos, nem cartões.
 
 ## ➗ Divisões
 
@@ -257,12 +267,19 @@ Prioridade de interpretação: **1)** valor devido explícito, **2)** percentual
 | `comprei 2 pizzas por 80 e dividi com Carlos` · `2 ingressos por 150 cada` | O número antes da coisa é a quantidade: divide R$ 80 (com `cada`, R$ 300) |
 | `dividi 100 com Carlos, ele que pagou` · `o Carlos dividiu o almoço comigo` | Nada é gravado: quem pagou é quem registra, e a resposta mostra a mensagem pronta para ele enviar |
 | `cobrar 80 do Carlos pelo almoço` | Cobrança direta, sem gasto para quem cobra |
+| `devo 40 pro Carlos do uber` | Anota a sua dívida e avisa o Carlos |
+| `divide minha última compra com Carlos` | Divide um gasto que já está anotado, sem anotar de novo |
+| `dividir 200 com Carlos e Ana, Carlos 25%` | Percentual por pessoa. Quem não tem valor divide igual o que sobra |
+| `dividir 1500 de aluguel com Carlos todo mês dia 10` | Repete todo mês. No dia, o bot pergunta o valor e só envia depois do seu `sim` |
+| `divisões mensais` | Mostra as que se repetem, para mudar, pular o mês ou parar |
 
 Toda divisão mostra prévia com total, quem divide, parte de cada um, valores a cobrar, meio de pagamento, cartão/ciclo e em quanto fica o gasto de quem pagou — e só grava após `sim`, numa única atualização multipath. A resposta só diz "já avisei" para quem recebeu a mensagem de verdade. Se a conta já estava nos gastos, anotada antes ou trazida pelo banco, o bot pergunta na hora se é a mesma e deixa só a parte de quem pagou.
 
 Só se divide e se cobra de quem é amigo: um nome, código ou número que não é de um amigo recebe a orientação de adicionar a pessoa, e nada é gravado. O código de 6 dígitos de um amigo ainda vale como o apelido (`cobrar 80 de 123456`) e passa pela mesma prévia. Com as divisões desligadas (`FEATURE_SPLITS=false`), essas mensagens seguem o fluxo antigo.
 
-Parcelado no cartão (`dividir 1200 em 3x no Nubank com Carlos`): o bot pergunta se o acerto é **por parcela** (padrão, uma cobrança por fatura) ou **pelo total**.
+Parcelado no cartão (`dividir 1200 em 3x no Nubank com Carlos`): o bot pergunta se o acerto é **por parcela** (padrão, uma cobrança por fatura) ou **pelo total**. O amigo aceita ou recusa na hora, sem esperar a fatura fechar.
+
+Quando alguém **recusa** a parte dela, quem pagou escolhe: assumir o valor, mandar outro ou `dividir entre todos` que ficaram. Quem já tinha aceitado precisa concordar com o aumento.
 
 ## 💳 Cartões
 
@@ -283,24 +300,31 @@ Compras no dia do fechamento ou depois entram na fatura seguinte. O fechamento �
 
 ## 🧾 Cobranças e pagamentos
 
-Estados: aguardando aceite, aceita, aguardando fechamento, disponível para pagamento, pagamento parcial, pagamento informado, paga, recusada, contestada e cancelada. O campo antigo `status` continua sincronizado (compatível com cobranças existentes e com o site).
+**Nada é dívida antes do aceite**: a parte só entra nos gastos de quem deve depois do sim. **E nada é pago antes da confirmação**: quem deve informa, e só vale quando quem recebe confirma.
 
-Ligada a cartão, a cobrança aparece na hora como **aguardando fechamento**; no fechamento estimado vai para "a receber"/"a pagar", os dois são avisados e vale o vencimento do cartão de quem pagou.
+Aceite, pagamento e fatura são três coisas separadas. Ligada a cartão, a cobrança pode ser aceita na hora e fica **aguardando a fatura**; no fechamento estimado vai para "a receber" e "a pagar", os dois são avisados e vale o vencimento do cartão de quem pagou.
 
 | Mensagem | Quem | O que faz |
 |---|---|---|
+| `pendentes` · `minhas pendências` · `tenho alguma coisa pendente?` | ambos | Tudo o que está em aberto, começando pelo que espera você: convites, contas para aceitar, pagamentos para confirmar, a pagar, a receber |
+| `quem me deve?` · `quanto eu devo pro Carlos?` · `cobranças vencidas` · `contas que dividi` | ambos | A resposta com os números, por pessoa. Aceita período: `quem me deve de setembro?` |
+| `histórico de pagamentos` · `pagamentos aguardando confirmação` | ambos | O que já foi pago e o que espera um sim |
 | `cobranças` · `a receber` · `a pagar` · `cobranças com Carlos` | ambos | Lista numerada |
 | `paguei` · `paguei cobrança 2` · `paguei R$ 40` · `paguei 40 pro Carlos` | devedor | Informa pagamento (valor sem número da cobrança pede confirmação) |
 | `recebi cobrança 2` · `recebi` | credor | Confirma e encerra (ou registra parcial) |
 | `recebi do Carlos` · `Carlos me pagou 50` | credor | Recebimento espontâneo, com confirmação |
 | `não recebi cobrança 2` | credor | Volta ao estado anterior |
 | `aceitar cobrança 2` · `recusar cobrança 2 motivo ...` | devedor | Responde |
-| `aceitar 2` · `recusar 2` · `aceitar cobrança` (quando só uma espera resposta) | devedor | Formas curtas do mesmo pedido |
-| `contestar cobrança 2 valor 50 motivo ...` | devedor | Sugestão; nada muda sozinho |
+| `aceitar 2` · `recusar 2` · `aceitar cobrança` · `recusar o café porque não fui` | devedor | Formas curtas do mesmo pedido, pelo número ou pelo nome da conta |
+| `contestar cobrança 2 valor 50 motivo ...` · `contestar o almoço, foi 60` | devedor | Sugestão; nada muda sozinho |
 | `aprovar sugestão 2` · `manter cobrança 2` · `cancelar cobrança 2` | credor | Reenvia/mantém/cancela (com confirmação) |
-| `cancelar cobrança Carlos` · `apagar cobrança do almoço` | credor | Acha a cobrança pelo nome; com mais de uma, mostra as opções |
+| `cancelar cobrança Carlos` · `apagar cobrança do almoço` · `o Carlos não precisa mais pagar o uber` | credor | Acha a cobrança pelo nome; com mais de uma, mostra as opções |
+| `cancelar a divisão do almoço` · `não quero mais cobrar o Carlos` | credor | Desiste da conta inteira, ou de tudo o que a pessoa deve. Mostra a lista e espera o sim; o que já foi pago continua no histórico |
 | `cobrar novamente Carlos` | credor | 1 lembrete por cobrança a cada 24 h |
-| `silenciar lembretes` · `reativar lembretes` | devedor | Controla lembretes |
+| `vou pagar dia 10` | devedor | Combina uma data. Quem cobra é avisado |
+| `parcelar a dívida com o Carlos em 3 vezes` | ambos | Proposta de parcelas. Só vale quando o outro aceita |
+| `juntar as contas com o Carlos` | ambos | Quando os dois se devem, propõe um pagamento só com a diferença. Só vale com o sim dos dois, e cada conta guarda o histórico |
+| `silenciar lembretes` · `reativar lembretes` · `me lembra 2 dias antes` | devedor | Controla lembretes |
 | `balanço` | ambos | Gasto líquido, a receber, a pagar, aguardando confirmação, parciais e compartilhados |
 
 Quem recebe um aviso pode responder do jeito que fala: `aceito`, `recuso`, `não aceito`, `paguei`, `chegou`, `recebi sim`, `não chegou`, `o Carlos pagou`, `contesto, era 50`. A resposta só é usada quando existe uma única cobrança esperando por ela (ou quando o aviso das últimas 48 horas aponta para uma) e não há outra pergunta em aberto; com mais de uma, o bot mostra as opções. `cobrar o Carlos de novo` e `lembrar Carlos` mandam o lembrete quando o Carlos tem cobrança aberta.

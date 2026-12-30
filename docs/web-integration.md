@@ -1,0 +1,1060 @@
+# Integração do painel web
+
+O contrato entre o painel (`mobile/`) e o servidor do SalvaMoney: as rotas, o que cada uma recebe e devolve, os
+erros, os avisos e as regras que as telas precisam respeitar.
+
+Tudo o que está aqui existe e funciona. Os formatos em TypeScript deste arquivo são conferidos por máquina: os
+testes da API comparam cada pedido e cada resposta de verdade com eles (`test/helpers/contract.js`,
+`test/api-docs.test.js`). Uma rota, um campo ou um estado que não esteja neste guia derruba o CI. Eles podem ser
+copiados para o painel como estão.
+
+O que ainda **não** existe está dito em [O que ainda não existe](#13-o-que-ainda-não-existe). As decisões deste
+contrato mudam somando, e nunca trocando o que já está aqui: veja [Mudanças](#14-mudanças).
+
+## 1. O que já dá para construir
+
+| Tela | Situação | Onde |
+|---|---|---|
+| Entrar com o PIN do WhatsApp, aparelhos conectados, atividade | Pronto | [4](#4-entrar-e-conta) |
+| Amigos, PIN de amizade, solicitações, apelido, bloqueio | Pronto | [5](#5-amigos) |
+| Dividir uma conta, cobrar alguém, anotar uma dívida, divisões de todo mês | Pronto | [6](#6-dividir) |
+| Cobranças: aceitar, recusar, contestar, corrigir o valor, lembrar, cancelar | Pronto | [7](#7-cobranças) |
+| Pagamentos parciais com confirmação, dívida em parcelas, compensação | Pronto | [8](#8-pagamentos-parcelas-e-compensação) |
+| Central de pendências, com filtros, histórico e ações | Pronto | [9](#9-pendências) |
+| Notificações dentro do painel | Pronto. Aviso com o painel fechado não existe | [10](#10-notificações) |
+| Resumo do mês, livre para gastar, metas, parcelas, assinaturas, revisão | Leitura pronta, em um objeto só | [11](#11-números-e-conversa) |
+| Gastos do mês e planilha | Leitura pronta. Criar, corrigir e apagar, por enquanto só pela conversa | [11](#11-números-e-conversa) |
+| Conversa com o assistente | Pronta, com a mesma memória do WhatsApp | [11](#11-números-e-conversa) |
+| Receitas, categorias, faturas, orçamentos, grupos, agentes, simulações, bancos | Ainda sem rota própria | [13](#13-o-que-ainda-não-existe) |
+
+## 2. Testar no seu computador
+
+O repositório tem um servidor de ensaio: a API de verdade, com as regras de verdade, um banco que só existe na
+memória e três pessoas inventadas (Ana, Carlos e Bia, que já são amigas de Ana). Não precisa de credencial nenhuma e
+não encosta em produção.
+
+```bash
+npm ci
+```
+
+```bash
+npm run dev:api
+```
+
+Ele imprime o endereço (`http://127.0.0.1:3333`), os números de WhatsApp das três pessoas e uma sessão já aberta para
+cada uma. **O WhatsApp é o próprio terminal**: escreva `ana: pin` para receber o PIN de acesso, `carlos: pendentes`
+para ver o que Carlos veria, `bia: 1` para ela aceitar. O que o painel fizer aparece ali na hora, do jeito que
+chegaria no celular da outra pessoa.
+
+No painel, use esse endereço em `EXPO_PUBLIC_API_URL` (sem o `/api/v1`). Os endereços locais mais comuns já podem ler
+as respostas; para outro, use `API_ALLOWED_ORIGINS`. A porta muda com `DEV_API_PORT`.
+
+## 3. Regras de todas as rotas
+
+**Endereço.** Tudo fica em `/api/v1`, em JSON, com corpo de até 64 kB. A API só existe com `FEATURE_APP_API=true` no
+servidor, e o navegador só lê as respostas se o site estiver em `API_ALLOWED_ORIGINS`.
+
+**Sessão.** Depois de entrar, toda chamada leva `Authorization: Bearer <token>`. Não há cookie. Um `401` quer dizer
+que a sessão acabou: apague o token e volte para a tela de entrar. Só `POST /auth/pin`, `POST /auth/pairing` e
+`POST /auth/pairing/claim` funcionam sem sessão.
+
+**De quem são os dados.** A conta vem sempre da sessão. Nenhuma rota aceita o código de uma conta, e um id que não é
+da pessoa responde `404`, igual a um que não existe. De um amigo só sai o nome e o que é dos dois: nunca saldo,
+salário, gastos, cartões ou telefone inteiro.
+
+### Formatos básicos
+
+```ts
+type Cents = number;    // centavos, sempre inteiros: R$ 33,34 é 3334
+type Day = string;      // um dia do calendário: '2026-09-25'. Todo campo que termina em Date
+type Month = string;    // um mês: '2026-09'
+type Instant = string;  // um instante em UTC: '2026-09-25T15:01:00.000Z'. Todo campo que termina em At
+type Id = string;       // um texto que não muda nunca. Guarde e devolva; não tente ler nada dentro dele
+
+type Person = {
+  id: Id;               // o mesmo em qualquer rota, mas só para quem está logado: cada pessoa vê um id diferente
+  isFriend: boolean;    // falso para quem deixou de ser amigo e ainda tem contas em aberto
+  name: string;         // o apelido que a pessoa deu, ou o primeiro nome
+};
+```
+
+Os valores e as datas já vêm prontos do servidor. **O painel não calcula nada de dinheiro**: não soma, não divide, não
+arredonda e não decide o que está vencido.
+
+### Mudar alguma coisa
+
+Toda rota que muda alguma coisa responde com estes três campos, mais o que mudou, já atualizado:
+
+```ts
+type Change<Result> = {
+  changed: boolean;          // falso quando já estava feito: um segundo toque no botão não é um erro
+  result: Result;            // o que aconteceu, em uma palavra
+  notified: boolean | null;  // o aviso no WhatsApp da outra pessoa. null: ninguém precisava ser avisado
+};
+```
+
+Com `notified: false`, a mudança **valeu**: só o WhatsApp falhou, e o servidor tenta de novo sozinho. Não repita o
+pedido. A tela pode dizer "feito, e vamos avisar Carlos assim que der".
+
+### O que dá para fazer com cada coisa
+
+Cobranças, pagamentos, propostas, divisões de todo mês e pendências trazem `actions`: a lista do que **esta** pessoa
+pode fazer **agora**. Desenhe um botão para cada uma e não repita as regras no painel. O caminho já vem pronto.
+
+```ts
+type Action = {
+  action: ActionName;
+  method: 'DELETE' | 'PATCH' | 'POST';
+  path: string;       // depois de /api/v1
+  body?: {            // o que precisa ir como veio: é o valor que a pessoa está vendo na tela
+    amountCents?: Cents;
+    installmentId?: Id;
+    month?: Month;
+    proposalId?: Id;
+    totalCents?: Cents;
+  };
+};
+```
+
+Devolver o `body` protege a pessoa: se o valor mudou enquanto ela decidia, nada é aceito e a resposta é `409
+changed`, com a versão nova. Os botões e o que perguntar em cada um estão em [Ações](#ações).
+
+### Repetir sem duplicar
+
+A internet cai e as pessoas tocam duas vezes. O cabeçalho `Idempotency-Key` diz ao servidor que é o mesmo pedido.
+
+- É **obrigatório** em `POST /splits`, `POST /charges`, `POST /debts`, `POST /payments` e
+  `POST /charges/:id/payments`. Nas outras rotas de mudança ele é aceito, mas repetir já não duplica nada.
+- Tem de 8 a 64 letras, números, `_` ou `-`. Um `crypto.randomUUID()` serve.
+- Crie **uma chave quando a pessoa abre a confirmação**, e não a cada toque. Use a mesma em todas as tentativas daquele
+  envio; troque só quando ela começar outro.
+- Repetir com a mesma chave devolve o que já foi criado, com `changed: false`. A mesma chave com um corpo diferente
+  responde `409 idempotency_conflict`. Um erro solta a chave: corrija e envie de novo com ela.
+
+### Erros
+
+```ts
+type ApiProblem = {
+  error: {
+    code: ErrorCode;                        // é ele que o painel compara
+    message: string;                        // em português, pronta para mostrar
+    fields?: Record<string, FieldProblem>;  // em invalid_fields: { 'participants[1].percent': 'only_one' }
+  };
+  // Ao lado de `error`, conforme o caso. Com `charge`, `settlement` ou `totalCents`, atualize a tela com eles.
+  charge?: Charge | ChargeDetail;       // como a cobrança está agora
+  settlement?: Settlement | null;       // como a proposta de compensação está agora
+  people?: Person[];                    // not_friends: quem não é mais amigo
+  person?: Person;                      // invalid_shares com reason installment_too_small: de quem é a parte
+  reason?: string;                      // invalid_shares e installments_not_allowed: o motivo exato
+  sumCents?: Cents;                     // invalid_shares: quanto as partes somam…
+  totalCents?: Cents;                   // …e quanto deveriam somar. Em changed: o valor do gasto agora
+  limitCents?: Cents | null;            // amount_too_high: o máximo possível
+  paidCents?: Cents;                    // below_paid: quanto já foi pago
+  toPayCents?: Cents;                   // nothing_to_settle: o que existe de cada lado
+  toReceiveCents?: Cents;
+  closingDate?: Day | null;             // installments_not_allowed com reason invoice_open: quando a fatura fecha
+  until?: Instant;                      // too_soon: a partir de quando dá para repetir
+  phoneEnding?: string;                 // no_account: o final do número digitado
+  detail?: string;                      // apelido inválido: o motivo, em português
+  limit?: number;                       // plan_limit: a cota do plano, quanto já foi usado e o plano
+  max?: number;                         // key_limit: quantas chaves cabem
+  plan?: string;
+  used?: number;
+};
+type FieldProblem = 'duplicate' | 'invalid' | 'not_allowed' | 'not_found' | 'only_one' | 'required' | 'too_big' | 'too_long' | 'too_small' | 'unknown';
+```
+
+Um campo com nome errado também é um erro (`unknown`), para um `amount` no lugar de `amountCents` não passar em
+silêncio. Todos os códigos estão em [Códigos de erro](#códigos-de-erro).
+
+Quando há o que esperar (`429` e `503`), o cabeçalho `Retry-After` diz quantos segundos. Repita sozinho só o que veio
+com `503 busy` ou `503 in_progress`, com a mesma `Idempotency-Key`.
+
+### Páginas e filtros
+
+```ts
+type Page<Item> = { items: Item[]; nextCursor: string | null };  // nextCursor null: acabou
+type PageQuery = { cursor?: string; limit?: number };            // limit de 1 a 100; sem ele, 50
+type PeriodQuery = {
+  from?: Day;
+  to?: Day;                                             // os dois dias entram
+  dateField?: 'any' | 'created' | 'due' | 'purchase';   // qual data comparar: criação, vencimento ou compra
+};
+```
+
+Devolva o `cursor` do jeito que ele veio. Uma lista que muda entre uma página e outra não repete nem perde itens. Os
+filtros que aceitam vários valores usam vírgula: `?status=accepted,partially_paid`.
+
+### Limites
+
+| O quê | Limite |
+|---|---|
+| Pedidos com sessão | 240 por minuto, por aparelho |
+| Criar algo que chega em outra pessoa: convites, divisões, cobranças, dívidas, pagamentos, compensações | 40 a cada 10 minutos, por aparelho |
+| Mensagens da conversa | 30 por minuto, por aparelho |
+| Exportar planilha | 10 a cada 10 minutos, por aparelho |
+| Tentar o PIN de acesso ou pedir um código de pareamento | 10 a cada 10 minutos, por endereço de rede |
+| Consultar o pareamento | 300 a cada 10 minutos, por endereço de rede |
+| Pedidos com sessão inválida | 30 a cada 10 minutos, por endereço de rede |
+| Convites enviados · procuras por número ou PIN · PINs errados · trocas do PIN de amizade | 15 · 30 · 10 · 5 por dia, por pessoa |
+
+Passar dos primeiros responde `429 too_many_requests`; dos da última linha, `429 daily_limit`.
+
+## 4. Entrar e conta
+
+> **São dois PINs, e eles nunca se misturam.**
+>
+> | | PIN de acesso | PIN de amizade |
+> |---|---|---|
+> | Para quê | Entrar no painel | Ser adicionado por um amigo |
+> | Formato | 8 números | `SM-7K4P9X` |
+> | Vale | 5 minutos, uma vez só | Até a pessoa trocar |
+> | Quem vê | Só o dono, no WhatsApp dele | Quem ele quiser |
+> | Onde | `POST /auth/pin` | `GET /friend-pin`, `POST /friend-requests` |
+>
+> A tela de entrar não aceita o PIN de amizade, e a tela de adicionar amigo não pede nem mostra o PIN de acesso.
+
+**Com o PIN.** A pessoa manda `pin` para o bot, no WhatsApp dela, e digita o número e os 8 dígitos no painel. O
+número vai só com dígitos, com o 55 na frente; com ou sem o nono dígito, tanto faz. PIN errado, vencido, já usado ou de outro número dão a
+mesma resposta, `401`, de propósito. Cinco erros inutilizam o PIN, e um novo pode ser pedido a cada minuto.
+
+**Com o código `APP-123456`.** É o caminho contrário: o painel mostra um código e a pessoa o envia ao bot. Passo a
+passo em [`api.md`](api.md#entrar).
+
+O `token` só aparece uma vez. Guarde-o no lugar mais protegido que o aparelho oferecer, e nunca no endereço da
+página, em registros ou em mensagens.
+
+```ts
+type Me = {
+  user: { id: string; name: string };
+  device: { id: string; name: string; since: Instant };
+  channels: { whatsapp: { linked: boolean; ending: string } };  // ending: os quatro últimos números
+  features: Record<string, boolean>;                            // o que está ligado no servidor. Esconda o resto
+};
+type Device = { id: string; name: string; since: Instant; lastUsedAt: Instant | null; current: boolean };
+type ActivityEvent = { at: Instant; type: string; channel: string | null; detail?: string | null };
+type Plan = {
+  enabled: boolean;     // falso: os planos estão desligados, e não há tela de plano para mostrar
+  plan: { id: string; name: string; priceCents: Cents; since: Instant | null } | null;
+  limits: { aiCallsPerDay: number; banks: number; exportsPerMonth: number } | null;
+  usage: { month: Month; exportsThisMonth: number } | null;
+};
+
+type AccountRoutes = {
+  'POST /auth/pin': { body: { phone: string; pin: string; device?: string }; response: { token: string } };
+  'POST /auth/pairing': {
+    body: { device?: string };
+    response: { id: string; secret: string; code: string; expiresAt: Instant; whatsappLink: string | null; pollAfterSeconds: number };
+  };
+  'POST /auth/pairing/claim': {
+    body: { id: string; secret: string };
+    response: { status: 'pending' } | { status: 'approved'; token: string; session: { id: string; expiresAt: Instant }; user: { id: string } };
+    failure: { status: 'expired' | 'refused' | 'unknown' };  // com 410 ou 404, no lugar de `error`
+  };
+  'POST /auth/logout': { response: null };                   // 204, sem corpo
+  'GET /me': { response: Me };
+  'GET /devices': { response: { devices: Device[] } };
+  'DELETE /devices/:id': { response: null };                 // 204, sem corpo
+  'GET /activity': { response: { events: ActivityEvent[] } };
+  'GET /plan': { response: Plan };
+};
+```
+
+## 5. Amigos
+
+Uma amizade é o que permite dividir contas. Ela só começa com o sim dos dois.
+
+```ts
+type FriendPin = {
+  pin: string;                                     // 'SM-7K4P9X'. Sirva também para gerar um QR code: use o texto do pin
+  createdAt: Instant;
+  share: { link: string | null; text: string };    // o texto pronto para compartilhar, e o link que abre a conversa com o bot
+};
+type Friend = {
+  id: Id;                                          // o mesmo de Person
+  name: string;                                    // o que mostrar
+  nickname: string | null;                         // o apelido que esta pessoa deu; o amigo não o vê
+  firstName: string | null;                        // null em amizades antigas: use `name`
+  phoneEnding: string | null;                      // só para quem foi adicionado pelo número
+  status: 'active' | 'blocked' | 'inactive';
+  since: Instant | null;
+  balance?: Balance;                               // só falta se a divisão de contas estiver desligada no servidor
+};
+type Balance = {
+  toPayCents: Cents;                               // aceito por esta pessoa e ainda não pago
+  toReceiveCents: Cents;                           // aceito pelo amigo e ainda não pago
+  netCents: Cents;                                 // a receber menos a pagar. Negativo: esta pessoa deve mais
+  awaitingYouCents: Cents;                         // pedidos que esta pessoa ainda não respondeu. Não é dívida
+  awaitingThemCents: Cents;                        // pedidos que o amigo ainda não respondeu. Não é dinheiro a receber
+  openCharges: number;
+  paidCharges: number;
+};
+type FriendRequest = {
+  id: Id;
+  direction: 'received' | 'sent';
+  status: 'pending' | 'waiting_signup';            // waiting_signup: o número ainda não tem conta; o convite espera
+  person: Person | null;                           // null em waiting_signup
+  phoneEnding: string | null;
+  createdAt: Instant;
+  expiresAt: Instant | null;                       // 30 dias depois
+};
+type FriendPreview = {
+  status: 'already_friends' | 'blocked_by_you' | 'found' | 'no_account' | 'request_received' | 'request_sent';
+  person: Person | null;                           // null em no_account
+  phoneEnding: string | null;
+};
+
+type FriendRoutes = {
+  'GET /friend-pin': { response: FriendPin };
+  'POST /friend-pin/regenerate': { response: Change<'regenerated'> & FriendPin };
+  'GET /friends': { query: PageQuery & { q?: string; status?: 'active' | 'blocked' }; response: Page<Friend> };
+  'GET /friends/:id': { response: { friend: Friend } };
+  'PATCH /friends/:id': { body: { nickname: string }; response: Change<'renamed'> & { friend: Friend } };
+  'DELETE /friends/:id': { response: Change<'removed'> & { balance?: Balance } };
+  'POST /friends/:id/block': { response: Change<'blocked'> & { friend: Friend } };
+  'DELETE /friends/:id/block': { response: Change<'unblocked'> & { friend: Friend | null } };
+  'POST /friend-requests/preview': { body: { pin: string } | { phone: string }; response: FriendPreview };
+  'POST /friend-requests': {
+    body: { pin: string } | { phone: string; inviteIfMissing?: boolean } | { personId: Id };
+    response: (Change<'already_sent' | 'sent' | 'waiting_signup'> & { request: FriendRequest }) | (Change<'accepted' | 'already_friends'> & { friend: Friend });
+  };
+  'GET /friend-requests': { query: PageQuery & { direction?: 'received' | 'sent' }; response: Page<FriendRequest> };
+  'GET /friend-requests/:id': { response: { request: FriendRequest } };
+  'POST /friend-requests/:id/accept': { response: Change<'accepted' | 'already_friends'> & { friend: Friend } };
+  'POST /friend-requests/:id/cancel': { response: Change<'cancelled'> };
+  'POST /friend-requests/:id/decline': { response: Change<'already_declined' | 'declined'> };
+};
+```
+
+**Adicionar em dois passos.** Primeiro `POST /friend-requests/preview` com o PIN ou o número: nada é enviado, e a
+resposta diz o primeiro nome. A tela pergunta "É a Bia que você quer adicionar?" e só então chama
+`POST /friend-requests` (`201` quando algo novo foi enviado).
+
+- O PIN pode vir com ou sem `SM-`, com espaços e em minúsculas. O telefone, do jeito que a pessoa digitar.
+- Um PIN que não existe e um PIN de quem bloqueou a pessoa dão a mesma resposta (`404 person_not_found`). A tela não
+  deve sugerir que houve um bloqueio.
+- Se os dois convidarem um ao outro, o segundo convite já aceita o primeiro (`accepted`).
+- Um número sem conta responde `404 no_account`. Com `inviteIfMissing: true` (depois de perguntar), o convite espera a
+  pessoa se cadastrar. O servidor **não** manda mensagem para quem não tem conta: ofereça `share.text` para a
+  própria pessoa enviar.
+- `personId` serve para convidar de novo alguém que já foi amigo. Depois de uma recusa, é preciso esperar 1, 7 e 30
+  dias, cada vez mais (`429 too_soon`, com `until`).
+
+**Trocar o PIN** invalida o anterior na hora, e quem já é amigo continua amigo. Avise antes de confirmar.
+
+**Desfazer a amizade não apaga dívidas.** As contas em aberto continuam nas pendências dos dois, e `balance` diz
+quanto falta. Mostre isso antes de confirmar. **Bloquear** também desfaz a amizade e impede novos convites; quem foi
+bloqueado não fica sabendo.
+
+## 6. Dividir
+
+```ts
+type PaymentMethod = 'card' | 'debit' | 'pix';
+type InstallmentMode = 'per_installment' | 'total';
+type PaymentCard = { id: string; name: string; closingDay: number | null; dueDay: number | null; isDefault: boolean };
+type Share = { amountCents?: Cents; percent?: number };  // um dos dois, ou nenhum: quem não tem regra divide igual o que sobra
+type Repeat = {
+  dayOfMonth: number;                                    // 1 a 31. Em meses mais curtos, vale o último dia
+  from?: Month;                                          // começa em um mês que ainda vem; nada é enviado agora
+};
+
+type SplitInput = {
+  participants: (Share & { personId: Id })[];            // de 1 a 20 amigos. Quem está logado não entra aqui
+  description?: string;                                  // até 60 letras, sem links. Obrigatório sem `expense`
+  totalCents?: Cents;                                    // o total da compra, mesmo parcelada. Obrigatório sem `expense`
+  date?: Day;                                            // o dia da compra. Sem ele, hoje. Nunca no futuro
+  payment?: { method: PaymentMethod; cardId?: string };
+  installments?: number;                                 // de 1 a 48, só no cartão
+  installmentMode?: InstallmentMode;                     // per_installment (padrão): cada amigo paga a parte dele a cada fatura
+                                                         // total: os amigos acertam tudo de uma vez
+  includeMe?: boolean;                                   // falso quando quem pagou não entra na conta. Padrão: verdadeiro
+  myShare?: Share;                                       // a parte de quem pagou, quando não é igual à dos outros
+  outsiders?: number;                                    // quantas pessoas da conta não estão no SalvaMoney. Só conta; ninguém é cobrado
+  expense?: { id: Id; month: Month };                    // dividir um gasto já anotado (veja abaixo)
+  repeat?: Repeat;                                       // todo mês. Não combina com parcelas
+};
+type SplitPreview = {
+  description: string;
+  date: Day;
+  totalCents: Cents;
+  includesYou: boolean;
+  yourShareCents: Cents;
+  toReceiveCents: Cents;                                 // só vira dinheiro a receber quando cada um aceitar
+  outsiders: { count: number; amountCents: Cents };      // esta parte fica com quem pagou
+  paymentMethod: PaymentMethod | null;
+  cardId: string | null;
+  installments: { count: number; mode: InstallmentMode | null; yoursCents: Cents[] };
+  participants: { person: Person; amountCents: Cents; installmentsCents: Cents[] }[];
+  repeat: { dayOfMonth: number; from: Month | null; nextDate: Day } | null;
+  sameAs: { splitId: Id | null; createdAt: Instant } | null;   // a mesma conta já foi enviada: avise antes do botão
+};
+type Split = {
+  id: Id;
+  description: string;
+  date: Day;
+  totalCents: Cents;
+  yourShareCents: Cents;                                 // o que de fato sai do bolso de quem pagou, hoje
+  includesYou: boolean;
+  outsiders: number;
+  paymentMethod: PaymentMethod | null;
+  cardId: string | null;
+  installments: { count: number; mode: InstallmentMode | null };
+  ledger: {                                              // onde está cada centavo: yours + awaitingAnswer + toReceive + received = total
+    totalCents: Cents;
+    yoursCents: Cents;
+    awaitingAnswerCents: Cents;                          // ninguém aceitou ainda: não é dinheiro a receber
+    toReceiveCents: Cents;
+    receivedCents: Cents;
+    returnedCents: Cents;                                // já está dentro de yours: partes que voltaram para quem pagou
+  };
+  participants: {
+    person: Person;
+    originalCents: Cents;                                // o valor pedido no começo
+    amountCents: Cents;                                  // o valor de agora
+    chargeId: Id | null;
+    status: ChargeStatus | null;
+    paidCents: Cents;
+    remainingCents: Cents;
+  }[];
+  createdAt: Instant | null;
+  actions: Action[];                                     // `cancel`: desistir da conta inteira
+};
+type SplitDetail = Split & { charges: Charge[] };
+type RecurringSplit = {
+  id: Id;
+  kind: 'charge' | 'split';                              // charge: uma cobrança fixa, sem conta dividida
+  description: string;
+  dayOfMonth: number;
+  month: Month;                                          // o mês da próxima
+  nextDate: Day;
+  isDue: boolean;                                        // já chegou o dia: espera a confirmação de quem paga
+  totalCents: Cents;                                     // o último total enviado
+  yourShareCents: Cents;
+  participants: { person: Person; amountCents: Cents }[];
+  createdAt: Instant;
+  actions: Action[];
+};
+
+type SplitRoutes = {
+  'GET /cards': { response: { items: PaymentCard[] } };
+  'POST /splits/preview': { body: SplitInput; response: { preview: SplitPreview } };
+  'POST /splits': { body: SplitInput; response: Change<'already_done' | 'created' | 'scheduled'> & { split: SplitDetail | null; recurring: RecurringSplit | null } };
+  'GET /splits': { query: PageQuery & { from?: Day; personId?: Id; to?: Day }; response: Page<Split> };
+  'GET /splits/:id': { response: { split: SplitDetail } };
+  'POST /splits/:id/cancel': { response: Change<'already_cancelled' | 'cancelled'> & { split: SplitDetail } };
+  'POST /charges': {
+    body: { description: string; participants: { personId: Id; amountCents: Cents }[]; date?: Day; repeat?: Repeat };
+    response: Change<'already_done' | 'created' | 'scheduled'> & { charges: Charge[]; recurring: RecurringSplit | null };
+  };
+  'POST /debts': { body: { amountCents: Cents; description: string; personId: Id; date?: Day; promisedDate?: Day }; response: Change<'already_done' | 'created'> & { charge: ChargeDetail } };
+  'GET /recurring-splits': { query: PageQuery; response: Page<RecurringSplit> };
+  'GET /recurring-splits/:id': { response: { recurring: RecurringSplit } };
+  'PATCH /recurring-splits/:id': { body: { dayOfMonth?: number; totalCents?: Cents }; response: Change<'changed'> & { recurring: RecurringSplit } };
+  'DELETE /recurring-splits/:id': { response: Change<'stopped'> };
+  'POST /recurring-splits/:id/send': {
+    body: { month: Month; totalCents: Cents };
+    response: Change<'already_done' | 'sent'> & { expenseReused?: boolean; split: SplitDetail | null; charges: Charge[]; recurring: RecurringSplit | null };
+  };
+  'POST /recurring-splits/:id/skip': { body: { month: Month }; response: Change<'already_done' | 'skipped'> & { recurring: RecurringSplit } };
+};
+```
+
+**A tela de dividir.** Monte o formulário com `GET /friends` e `GET /cards`. A cada mudança, chame
+`POST /splits/preview` e mostre a resposta: é ela que faz as contas, e os centavos que sobram já vêm no lugar certo
+(R$ 100 entre três: 33,34 + 33,33 + 33,33). Para enviar, mande **o mesmo corpo** para `POST /splits`, com a
+`Idempotency-Key`. Responde `201` quando criou e `200` quando já existia.
+
+```json SplitInput
+{
+  "description": "Hotel em Búzios",
+  "totalCents": 60000,
+  "payment": { "method": "card", "cardId": "c_nubank" },
+  "installments": 3,
+  "participants": [
+    { "personId": "per_nLQlaexqnn-wzfdKz_vZSw", "percent": 25 },
+    { "personId": "per_s-d0L9Z1_IclL9gMclv2aQ", "amountCents": 15000 }
+  ]
+}
+```
+
+- As partes que não fecham com o total respondem `422 invalid_shares`, com `reason`, `sumCents` e `totalCents`.
+- `sameAs` na prévia diz que a pessoa já enviou esta mesma conta (mesmo dia, valores e pessoas). Avise antes do botão. O
+  envio não é bloqueado: podem ser duas compras iguais.
+- **Dividir um gasto já anotado:** mande `expense` com o `id` e o `month` que vieram de `GET /expenses`, sem `date`,
+  `payment` e `installments`: são os do gasto. Nada é anotado de novo; o gasto passa a contar só a parte da pessoa.
+  Se você mandar `totalCents`, ele só confere se o gasto ainda é o que a pessoa viu (`409 changed`).
+- **Desistir da conta inteira** (`POST /splits/:id/cancel`) cancela o que ainda está em aberto com cada pessoa, e as
+  partes voltam para o gasto de quem pagou. O que já foi pago continua valendo. Peça uma confirmação antes, com os nomes
+  e os valores de `participants`. Para desistir de uma pessoa só, use a ação `cancel` da cobrança dela. Numa conta que
+  se repete, isto cancela só a deste mês: para parar as próximas, `DELETE /recurring-splits/:id`.
+- **Cobrar** (`POST /charges`) é para "Carlos me deve 40 do Uber": não entra nos gastos de quem cobra. **Anotar uma
+  dívida** (`POST /debts`) é o contrário, "devo 40 ao Carlos": nasce aceita, e ele fica sabendo. `promisedDate` diz
+  quando a pessoa pretende pagar. Antes de anotar, procure em `GET /charges?role=debtor&personId=…` uma cobrança do mesmo
+  valor: pode ser a mesma conta, que só falta aceitar. No WhatsApp, o bot faz essa pergunta.
+- **Todo mês nada é enviado sozinho.** No dia, a divisão aparece nas pendências com `isDue`, e quem paga confirma o
+  total daquele mês (a conta de luz muda) com a ação `send`, ou pula com `skip`. O total enviado vira a sugestão do
+  mês seguinte.
+
+## 7. Cobranças
+
+Uma cobrança é o que uma pessoa pede a outra: a parte de uma conta, um valor solto ou uma dívida anotada. As duas
+veem o **mesmo id** e o mesmo histórico, cada uma do seu lado (`role`).
+
+Aceitar, pagar e a fatura do cartão são três coisas separadas: dá para aceitar uma compra parcelada muito antes de a
+fatura fechar.
+
+```ts
+type ChargeStatus = 'accepted' | 'awaiting_acceptance' | 'awaiting_invoice' | 'cancelled' | 'contested' | 'paid' | 'partially_paid' | 'payment_reported' | 'refused';
+type Acceptance = 'accepted' | 'awaiting' | 'awaiting_correction' | 'cancelled' | 'contested' | 'refused';
+type PaymentState = 'open' | 'paid' | 'partial' | 'reported';
+type Parcel = { number: number; dueDate: Day; amountCents: Cents };
+
+type Charge = {
+  id: Id;
+  kind: 'charge' | 'debt' | 'split';
+  role: 'creditor' | 'debtor';                 // creditor: esta pessoa recebe
+  person: Person;                              // a outra pessoa
+  title: string;                               // o nome para mostrar, já com a parcela quando é uma só
+  description: string;
+  purchaseDate: Day | null;
+  purchase: {                                  // a conta de que isto é uma parte. null em cobranças soltas
+    amountCents: Cents | null;
+    people: number | null;                     // em quantas pessoas; quem deve não vê quem são as outras
+    splitId: Id | null;                        // só para quem dividiu
+  } | null;
+  paymentMethod: PaymentMethod | null;
+
+  status: ChargeStatus;                        // o resumo, em uma palavra. É o que a lista mostra
+  acceptance: Acceptance;
+  payment: PaymentState;
+  overdue: boolean;
+
+  amountCents: Cents;
+  paidCents: Cents;                            // só o que foi confirmado por quem recebe
+  remainingCents: Cents;
+  dueNowCents: Cents;                          // o que já dá para pagar. Parcelas de faturas que não fecharam ficam de fora
+  nextDueDate: Day | null;
+  toAcceptCents: Cents | null;                 // o valor que esta pessoa confirma se aceitar agora
+  awaitingYou: boolean;                        // é a vez desta pessoa
+
+  contest: { at: Instant | null; reason: string | null; amountCents: Cents | null } | null;       // amountCents: o valor sugerido, se houve
+  refusal: {
+    at: Instant | null;
+    reason: string | null;
+    needsDecision: boolean;                    // quem cobrou ainda não disse o que fazer com esta parte
+    resolution: 'absorbed' | 'redistributed' | null;
+  } | null;
+  amountChange: {                              // um valor maior pedido depois do aceite. Só vale se quem deve aceitar
+    at: Instant;
+    amountCents: Cents;
+    fromCents: Cents;
+    reason: string | null;
+    source: 'correction' | 'redistribution';   // redistribution: alguém recusou a parte dele e ela foi repartida
+  } | null;
+  promisedDate: Day | null;
+  reportedPayments: { id: Id; amountCents: Cents; reportedAt: Instant | null }[];                 // esperando confirmação
+  paymentPlan: { currentNumber: number; installments: (Parcel & { remainingCents: Cents })[] } | null;
+  paymentPlanProposal: { id: Id; at: Instant; byYou: boolean; installments: Parcel[] } | null;
+  remindersMuted: boolean | null;              // null para quem cobra
+  installments: Installment[];                 // uma para cada fatura; uma só quando não é parcelada
+  actions: Action[];
+  createdAt: Instant | null;
+  updatedAt: Instant | null;
+};
+type Installment = {
+  id: Id;
+  number: number;
+  count: number;
+  acceptance: Acceptance;
+  payment: PaymentState;
+  overdue: boolean;
+  amountCents: Cents;
+  paidCents: Cents;
+  remainingCents: Cents;
+  dueDate: Day | null;
+  invoice: { closingDate: Day; status: 'closed' | 'open' } | null;
+};
+type HistoryStep = {
+  at: Instant;
+  by: 'other' | 'you' | null;                  // null: aconteceu sozinho, como uma fatura que fechou
+  type: HistoryType;
+  amountCents?: Cents;
+  fromCents?: Cents;
+  date?: Day;
+};
+type ChargeDetail = Charge & { history: HistoryStep[] };
+
+type Total = { amountCents: Cents; count: number };
+type ChargesSummary = {
+  toPay: Total;                                // aceito e já dá para pagar
+  toReceive: Total;
+  laterToPay: Total;                           // aceito, mas de faturas ou parcelas que ainda vêm
+  laterToReceive: Total;
+  awaitingYourAnswer: Total;                   // daqui para baixo não é dívida nem dinheiro a receber
+  awaitingTheirAnswer: Total;
+  awaitingYourConfirmation: Total;
+  awaitingTheirConfirmation: Total;
+  people: { person: Person; openCharges: number; toPayCents: Cents; toReceiveCents: Cents; netCents: Cents; awaitingYouCents: Cents; awaitingThemCents: Cents }[];
+};
+type Redistribution = {
+  planId: string;                              // muda se qualquer valor mudar. Devolva o que a pessoa viu
+  refusedCents: Cents;
+  yourAddedCents: Cents;                       // quanto entra na parte de quem cobrou
+  others: { person: Person; chargeId: Id; fromCents: Cents; toCents: Cents; addedCents: Cents }[];
+};
+type ReminderSettings = {
+  daysBefore: number;                          // de 0 a 15 dias antes do vencimento. 0 desliga
+  repeatEveryDays: number;                     // de 0 a 30, depois do vencimento. 0 desliga
+  muted: boolean;                              // nenhum lembrete de cobrança
+};
+
+type ChargeRoutes = {
+  'GET /charges': { query: PageQuery & PeriodQuery & { personId?: Id; role?: 'creditor' | 'debtor'; status?: string }; response: Page<Charge> };
+  'GET /charges/summary': { response: ChargesSummary };
+  'GET /charges/:id': { response: { charge: ChargeDetail } };
+  'POST /charges/:id/accept': {
+    body: { amountCents: Cents; promisedDate?: Day };
+    response: Change<'accepted' | 'already_accepted' | 'already_done' | 'amount_increase_accepted' | 'payment_recognized'> & { charge: ChargeDetail };
+  };
+  'POST /charges/:id/refuse': {
+    body: { reason?: string };
+    response: Change<'already_done' | 'already_refused' | 'amount_increase_refused' | 'payment_not_recognized' | 'refused'> & { charge: ChargeDetail };
+  };
+  'POST /charges/:id/contest': {
+    body: { amountCents?: Cents; per?: 'installment' | 'total'; reason?: string };
+    response: Change<'already_contested' | 'already_done' | 'contested'> & { charge: ChargeDetail };
+  };
+  'POST /charges/:id/promise': { body: { date: Day }; response: Change<'already_done' | 'already_promised' | 'promised'> & { charge: ChargeDetail } };
+  'POST /charges/:id/mute': { response: Change<'muted'> & { charge: ChargeDetail } };
+  'DELETE /charges/:id/mute': { response: Change<'unmuted'> & { charge: ChargeDetail } };
+  'POST /charges/:id/approve-value': { body: { amountCents: Cents }; response: Change<'already_done' | 'suggested_amount_approved'> & { charge: ChargeDetail } };
+  'POST /charges/:id/keep-value': { response: Change<'already_done' | 'amount_kept'> & { charge: ChargeDetail } };
+  'POST /charges/:id/propose-value': {
+    body: { amountCents: Cents; per?: 'installment' | 'total'; reason?: string };
+    response: Change<'already_done' | 'already_requested' | 'amount_increase_requested' | 'amount_lowered' | 'sent_again'> & { charge: ChargeDetail };
+  };
+  'POST /charges/:id/absorb': { response: Change<'absorbed' | 'already_done'> & { charge: ChargeDetail } };
+  'GET /charges/:id/redistribution': { response: { redistribution: Redistribution } };
+  'POST /charges/:id/redistribute': { body: { planId: string }; response: Change<'already_done' | 'redistributed'> & { charge: ChargeDetail } };
+  'POST /charges/:id/remind': { response: Change<'already_done' | 'reminded'> & { charge: ChargeDetail } };
+  'POST /charges/:id/cancel': { body: { installmentId?: Id }; response: Change<'already_cancelled' | 'already_done' | 'cancelled'> & { charge: ChargeDetail } };
+  'GET /reminder-settings': { response: ReminderSettings };
+  'PATCH /reminder-settings': { body: { daysBefore?: number; muted?: boolean; repeatEveryDays?: number }; response: ReminderSettings };
+};
+```
+
+| `status` | Mostrar | O que quer dizer |
+|---|---|---|
+| `awaiting_acceptance` | Aguardando resposta | Quem deve ainda não aceitou. **Não é dívida.** Também quando um valor maior espera o sim |
+| `contested` | Valor em discussão | Quem deve não concordou. Quem cobrou decide |
+| `accepted` | A pagar | Aceita, sem nenhum pagamento |
+| `awaiting_invoice` | Aguardando a fatura | Aceita; a fatura do cartão ainda não fechou |
+| `partially_paid` | Paga em parte | Já houve pagamento confirmado e ainda falta |
+| `payment_reported` | Pagamento a confirmar | Quem deve disse que pagou; quem recebe ainda não confirmou |
+| `paid` | Paga | |
+| `refused` | Recusada | Quem deve não reconheceu a conta |
+| `cancelled` | Cancelada | Quem cobrou desistiu |
+
+Regras que o servidor garante, e que a tela deve contar do mesmo jeito:
+
+- **Nada é dívida antes do aceite.** Só depois dele a parte entra nos gastos de quem deve.
+- **Aumentar** o valor de uma cobrança aceita depende de um novo sim; até lá vale o antigo. **Diminuir** vale na hora.
+- **Uma parte recusada volta para quem cobrou decidir** (`refusal.needsDecision`): assumir (`absorb`), mandar outro
+  valor (`propose_value`) ou repartir com quem ficou (`redistribute`, sempre mostrando antes o
+  `GET /charges/:id/redistribution`). Quem já tinha aceitado precisa aceitar o aumento.
+- **Lembrar** é manual, uma vez por dia para cada cobrança (`429 too_soon`), e quem deve pode calar (`409
+  reminders_muted`).
+
+## 8. Pagamentos, parcelas e compensação
+
+O SalvaMoney **não move dinheiro**. Ele registra o que as pessoas acertaram entre elas. Quem deve *informa* que pagou,
+e só vale quando quem recebe *confirma*. Quem recebe pode *anotar* direto o que já chegou.
+
+```ts
+type Payment = {
+  id: Id;
+  status: 'confirmed' | 'reported';            // reported: informado por quem pagou, sem confirmação ainda
+  direction: 'made' | 'received';
+  person: Person;
+  amountCents: Cents;
+  reportedAt: Instant | null;                  // null quando quem recebeu anotou direto
+  confirmedAt: Instant | null;
+  netted: boolean;                             // verdadeiro numa compensação: nenhum dinheiro trocou de mão
+  charges: { id: Id; title: string; amountCents: Cents; installmentIds: Id[] }[];                 // um pagamento pode cobrir várias
+  actions: Action[];
+};
+type Settlement = {                            // "eu te devo 15 e você me deve 43": sobra um pagamento de 28
+  id: Id;
+  status: 'accepted' | 'cancelled' | 'declined' | 'expired' | 'proposed';
+  direction: 'received' | 'sent';
+  person: Person;
+  toPayCents: Cents;
+  toReceiveCents: Cents;
+  offsetCents: Cents;                          // quanto se compensa dos dois lados
+  restCents: Cents;                            // o que ainda sobra depois…
+  restPaidBy: 'other' | 'you' | null;          // …e quem paga
+  chargeIds: Id[];
+  createdAt: Instant;
+  answeredAt: Instant | null;
+  expiresAt: Instant;                          // 14 dias
+  actions: Action[];
+};
+type SettlementPreview = {
+  person: Person;
+  toPayCents: Cents;
+  toReceiveCents: Cents;
+  offsetCents: Cents;
+  restCents: Cents;
+  restPaidBy: 'other' | 'you' | null;
+  youOwe: { chargeId: Id; title: string; remainingCents: Cents }[];
+  theyOwe: { chargeId: Id; title: string; remainingCents: Cents }[];
+};
+
+type PaymentRoutes = {
+  'GET /payments': { query: PageQuery & { direction?: 'made' | 'received'; from?: Day; personId?: Id; status?: 'confirmed' | 'reported'; to?: Day }; response: Page<Payment> };
+  'GET /payments/:id': { response: { payment: Payment } };
+  'POST /charges/:id/payments': {
+    body: { amountCents?: Cents; installmentId?: Id };
+    response: Change<'already_done' | 'payment_recorded' | 'payment_reported'> & { payment: Payment | null; charges: ChargeDetail[] };
+  };
+  'POST /payments': {
+    body: { amountCents: Cents; chargeIds: Id[] };
+    response: Change<'already_done' | 'payment_recorded' | 'payment_reported'> & { payment: Payment | null; charges: (Charge | ChargeDetail)[] };
+  };
+  'POST /payments/:id/confirm': { body: { amountCents?: Cents }; response: Change<'already_confirmed' | 'already_done' | 'payment_confirmed'> & { payment: Payment | null; charges: Charge[] } };
+  'POST /payments/:id/deny': { response: Change<'already_done' | 'payment_denied'> & { payment: Payment | null; charges: Charge[] } };
+  'POST /charges/:id/payment-plan/preview': { body: { count: number; firstDueDate?: Day }; response: { installments: Parcel[] } };
+  'POST /charges/:id/payment-plan': { body: { count: number; firstDueDate?: Day }; response: Change<'already_done' | 'already_proposed' | 'payment_plan_proposed'> & { charge: ChargeDetail } };
+  'POST /charges/:id/payment-plan/accept': { body: { proposalId: Id }; response: Change<'already_done' | 'payment_plan_accepted'> & { charge: ChargeDetail } };
+  'POST /charges/:id/payment-plan/decline': { body: { proposalId: Id }; response: Change<'already_done' | 'payment_plan_declined'> & { charge: ChargeDetail } };
+  'POST /charges/:id/payment-plan/cancel': { response: Change<'already_done' | 'payment_plan_cancelled'> & { charge: ChargeDetail } };
+  'GET /settlements': { query: PageQuery & { personId?: Id; status?: 'accepted' | 'cancelled' | 'declined' | 'expired' | 'proposed' }; response: Page<Settlement> };
+  'GET /settlements/preview': { query: { personId: Id }; response: { preview: SettlementPreview } };
+  'GET /settlements/:id': { response: { settlement: Settlement } };
+  'POST /settlements': { body: { offsetCents: Cents; personId: Id }; response: Change<'already_done' | 'already_sent' | 'settlement_proposed'> & { settlement: Settlement | null } };
+  'POST /settlements/:id/accept': { response: Change<'already_accepted' | 'already_done' | 'settlement_accepted'> & { settlement: Settlement } };
+  'POST /settlements/:id/decline': { response: Change<'already_done' | 'settlement_declined'> & { settlement: Settlement } };
+  'POST /settlements/:id/cancel': { response: Change<'already_done' | 'settlement_cancelled'> & { settlement: Settlement } };
+};
+```
+
+- **A mesma rota serve para os dois lados.** `POST /charges/:id/payments` *informa* quando quem chama deve
+  (`payment_reported`) e *anota* quando quem chama recebe (`payment_recorded`). Sem `amountCents`, vale `dueNowCents`
+  ou, se nada venceu, o que falta.
+- **Pagar várias de uma vez:** `POST /payments` com até 100 cobranças da mesma pessoa. O valor entra primeiro na que
+  vence antes. É um pagamento só, com um id, e se confirma de uma vez.
+- **Chegou menos do que ela disse:** confirme com o `amountCents` que chegou. O resto continua em aberto.
+- **Não chegou nada:** `deny`. A dívida volta ao que era, e a outra pessoa é avisada.
+- Com um pagamento esperando confirmação, quem recebe não pode anotar outro por cima
+  (`409 payment_awaiting_confirmation`): seria o mesmo dinheiro duas vezes.
+- **Acertar em parcelas:** de 2 a 24 vezes. Qualquer um dos dois propõe, e só vale quando o outro aceita. O valor da
+  dívida não muda. Quando não dá, `409 installments_not_allowed` diz em `reason`: `awaiting_acceptance`,
+  `charge_closed`, `already_in_installments`, `invoice_open` (com `closingDate`), `payment_awaiting_confirmation` ou
+  `amount_in_discussion`.
+- **Compensar** só aparece quando os dois se devem. Mostre o `GET /settlements/preview`, mande o `offsetCents` que a
+  pessoa viu, e nada muda até o sim da outra. Cada conta guarda no histórico quanto foi compensado.
+
+## 9. Pendências
+
+Tudo o que está em aberto, em uma lista só: a mesma que o WhatsApp mostra em *pendentes*. Se a tela for uma só, é esta.
+
+```ts
+type PendingGroup = 'answer' | 'decide' | 'friends' | 'monthly' | 'pay' | 'proposals' | 'receive' | 'upcoming' | 'waiting';
+type PendingStatus = 'awaiting_other' | 'awaiting_you' | 'open' | 'overdue' | 'upcoming';
+type PendingType =
+  | 'amount_increase' | 'charge_request' | 'payment_recognition'                                  // answer
+  | 'charge_contested' | 'charge_refused' | 'payment_confirmation'                                // decide
+  | 'friend_request'                                                                              // friends
+  | 'installment_proposal' | 'settlement_proposal'                                                // proposals
+  | 'recurring_split'                                                                             // monthly
+  | 'to_pay' | 'to_receive'                                                                       // pay, receive
+  | 'upcoming_payment' | 'upcoming_receipt'                                                       // upcoming
+  | 'charge_sent' | 'contest_sent' | 'friend_invite' | 'friend_request_sent'                      // waiting
+  | 'installment_proposal_sent' | 'payment_sent' | 'settlement_proposal_sent';                    // waiting
+
+type Pending = {
+  id: Id;                                      // não muda enquanto a pendência existir
+  group: PendingGroup;                         // a seção em que ela aparece
+  type: PendingType;
+  status: PendingStatus;                       // de quem é a vez
+  person: Person | null;                       // null: várias pessoas, ou um número sem conta
+  phoneEnding: string | null;                  // em friend_invite
+  title: string | null;
+  amountCents: Cents | null;
+  dueNowCents: Cents | null;                   // a parcela da vez, quando a dívida foi combinada em parcelas
+  createdDate: Day | null;
+  dueDate: Day | null;
+  purchaseDate: Day | null;
+  createdAt: Instant | null;
+  updatedAt: Instant | null;
+  expiresAt: Instant | null;                   // convites e propostas
+  resource: { kind: 'charge' | 'friend_request' | 'payment' | 'recurring_split' | 'settlement'; id: Id; path: string };
+  chargeIds: Id[];
+  actions: Action[];
+};
+type PendingDetail = Pending & { history: HistoryStep[] };
+type PendingSummary = {
+  total: number;
+  awaitingYou: number;                         // o número do selo no menu
+  overdue: number;
+  groups: { group: PendingGroup; count: number; amountCents: Cents }[];                           // sempre os nove, na ordem de mostrar
+};
+type PendingQuery = PeriodQuery & { group?: string; personId?: Id; status?: string; type?: string };
+
+type PendingRoutes = {
+  'GET /pending': { query: PageQuery & PendingQuery; response: Page<Pending> & { summary: PendingSummary } };
+  'GET /pending/summary': { query: PendingQuery; response: PendingSummary };
+  'GET /pending/:id': { response: { pending: PendingDetail } };
+};
+```
+
+| `group` | Mostrar | `status` |
+|---|---|---|
+| `friends` | Solicitações de amizade | `awaiting_you` |
+| `proposals` | Propostas para responder | `awaiting_you` |
+| `monthly` | Divisões do mês | `awaiting_you` |
+| `answer` | Contas para aceitar | `awaiting_you` |
+| `decide` | Esperando sua decisão | `awaiting_you` |
+| `pay` | A pagar | `open` ou `overdue` |
+| `receive` | A receber | `open` ou `overdue` |
+| `waiting` | Esperando os outros | `awaiting_other` |
+| `upcoming` | Próximas | `upcoming` |
+
+Uma pendência some da lista quando é resolvida, em qualquer lugar: `GET /pending/:id` passa a responder `404`. O
+`summary` conta tudo o que combina com os filtros, e não só a página.
+
+## 10. Notificações
+
+O que **outra pessoa** fez e que interessa a esta. Ficam 90 dias, até 200. São as mesmas que chegam no WhatsApp, com um texto
+pronto e mais curto.
+
+```ts
+type Notice = {
+  id: string;                                  // cresce com o tempo: serve em `after` e `cursor`
+  type: NoticeType;                      // para escolher o ícone
+  text: string;                                // 'Carlos aceitou Pizza: R$ 33,33.'
+  person: Person | null;
+  amountCents: Cents | null;
+  at: Instant;
+  readAt: Instant | null;
+  resource: {                                  // o que abrir ao tocar. null: aquilo não existe mais
+    kind: 'charge' | 'friend' | 'friend_request' | 'payment' | 'settlement';
+    id: Id;
+    path: string;
+  } | null;
+};
+type NoticeType =
+  | 'amount_increase_accepted' | 'amount_increase_refused' | 'amount_increase_requested'
+  | 'charge_accepted' | 'charge_amount_changed' | 'charge_amount_kept' | 'charge_amount_lowered' | 'charge_cancelled'
+  | 'charge_contested' | 'charge_received' | 'charge_refused' | 'contest_approved' | 'debt_recorded'
+  | 'friend_invite_delivered' | 'friend_request_accepted' | 'friend_request_declined' | 'friend_request_received'
+  | 'invoice_closed' | 'invoices_closed'
+  | 'payment_confirmed' | 'payment_denied' | 'payment_not_recognized' | 'payment_promised' | 'payment_reported'
+  | 'payment_plan_agreed' | 'payment_plan_declined' | 'payment_plan_proposed'
+  | 'reminder' | 'settlement_accepted' | 'settlement_declined' | 'settlement_proposed';
+
+type NoticeRoutes = {
+  'GET /notifications': {
+    query: { after?: string; cursor?: string; limit?: number; unread?: boolean };
+    response: Page<Notice> & { latestId: string | null; unreadCount: number };
+  };
+  'POST /notifications/read': { body: { ids: string[] } | { all: boolean }; response: Change<'read'> & { readCount: number; unreadCount: number } };
+};
+```
+
+Vêm da mais nova para a mais antiga. `after` traz só o que chegou depois do último `latestId` que o painel já tem;
+`cursor` continua a lista para trás. Um tipo que o painel não conhece ainda pode ser mostrado com `text`: não esconda.
+
+## 11. Números e conversa
+
+```ts
+type Panel = Record<string, unknown>;          // o formato completo é o Panel de mobile/src/lib/types.ts, que já está certo
+type Expense = {
+  id: Id;                                      // com o mês, serve em POST /splits para dividir este gasto
+  date: Day | '';
+  description: string;
+  category: string;
+  cents: Cents;
+  source: string;                              // de onde veio: texto, áudio, foto, banco, fatura…
+  pending: boolean;                            // a parte de uma conta dividida que a pessoa aceitou e ainda não pagou
+  createdAt: Instant | '';
+};
+type ChatMessage = { at: Instant; from: 'bot' | 'me'; text: string };
+type AccessKey = { id: string; name: string; scopes: string[]; createdAt: Instant; expiresAt: Instant; lastUsedAt: Instant | null; expired: boolean };
+
+type DataRoutes = {
+  'GET /dashboard': { response: { painel: Panel } };
+  'POST /dashboard/actions': {
+    body: { tipo: 'categoria'; chave: string; categoria: string; nova?: boolean } | { tipo: 'revisar'; id: string; acao: string; alvo?: string | null } | { tipo: 'desfazer'; de: string };
+    response: { mensagem: string; desfazer?: string | null; painel: Panel };                       // desfazer: o que mandar em `de` para voltar atrás, se der
+  };
+  'GET /expenses': { query: { month?: Month }; response: { month: Month; totalCents: Cents; pendingCents: Cents; items: Expense[] } };
+  'GET /expenses/export': { query: { month: Month }; response: null };                            // um arquivo CSV, e não JSON
+  'GET /chat/messages': { response: { stored: boolean; messages: ChatMessage[] } };
+  'POST /chat/messages': { body: { text: string; clientMessageId: string }; response: { reply: string; duplicate: boolean } };
+  'GET /access-keys': { response: { keys: AccessKey[]; scopes: { id: string; description: string }[]; max: number; defaultDays: number; maxDays: number } };
+  'POST /access-keys': { body: { name?: string; scopes: string[]; days?: number }; response: { key: AccessKey; token: string } };
+  'DELETE /access-keys/:id': { response: null };                                                  // 204, sem corpo
+};
+```
+
+`totalCents` é o que já saiu do bolso, igual ao resumo do WhatsApp. O que a pessoa aceitou de uma conta dividida e ainda
+não pagou vem marcado com `pending` e somado em `pendingCents`. O valor de um gasto desses não se muda na lista de gastos:
+quem manda nele é a cobrança ([seção 7](#7-cobranças)).
+
+O detalhe de cada uma, com a previsão de saldo e as regras de repetição da conversa, está em [`api.md`](api.md). As
+chaves de acesso só existem com `FEATURE_PUBLIC_API=true` e estão em [`api-publica.md`](api-publica.md).
+
+**Frases que o painel pode mandar para a conversa** e que funcionam mesmo com a IA desligada: `pendentes`,
+`minhas pendências`, `quem me deve?`, `quanto eu devo?`, `a pagar`, `a receber`, `meus amigos`, `convites de amizade`,
+`contas que dividi`, `cobranças vencidas`, `pagamentos aguardando confirmação`, `histórico de pagamentos`,
+`quanto posso gastar?`, `como foi meu mês?`. Mas, para as telas de amigos e pendências, **prefira as rotas**: a
+conversa responde em texto, e as rotas trazem os botões.
+
+## 12. Manter a tela atualizada
+
+O que acontece no WhatsApp aparece no painel no pedido seguinte, e o contrário também: é a mesma conta e o mesmo banco.
+Ainda não há um fluxo de eventos. Por enquanto:
+
+1. **Depois de uma ação**, use o que voltou nela (`charge`, `payment`, `friend`…) e peça de novo `GET /pending/summary`.
+2. **Com a tela aberta**, a cada 30 segundos, `GET /notifications?after=<latestId>`. Se vier alguma, recarregue a lista
+   que a pessoa está vendo.
+3. **Quando a janela volta ao primeiro plano**, recarregue a tela. Isto também traz o que a própria pessoa fez pelo
+   WhatsApp, que não gera notificação.
+4. Um `409` já traz a versão nova ao lado do erro: troque na tela e diga que mudou.
+
+## 13. O que ainda não existe
+
+- Um fluxo de eventos ou uma sincronização incremental. Está planejado; até lá, [siga a seção 12](#12-manter-a-tela-atualizada).
+- Aviso no celular ou no navegador com o painel fechado. Quem avisa é o WhatsApp.
+- Rotas para criar, corrigir, apagar e recuperar gastos e receitas.
+- Rotas próprias de categorias, faturas, parcelamentos, assinaturas, metas, orçamentos, preferências e perfil. O que
+  existe hoje está dentro de `GET /dashboard`.
+- Grupos, agentes financeiros, simulações e integrações bancárias.
+- Áudio, foto e arquivo pela conversa do painel.
+- Criar conta sem WhatsApp.
+
+## 14. Mudanças
+
+Rotas e campos novos entram sem aviso: **ignore um campo que você não conhece** e mostre um texto neutro para um
+estado novo. Nada é renomeado ou removido em `/api/v1`.
+
+| Data | O que mudou |
+|---|---|
+| 2026-12-30 | Primeira versão: amigos, divisões, cobranças, pagamentos, pendências e notificações. O `id` de `GET /expenses` passou a ser um identificador público (`exp_…`), estável, e a lista separa o que ainda não foi pago (`pending`, `pendingCents`). O PIN de acesso passou a valer para o número digitado com ou sem o nono dígito |
+
+## 15. Tabelas
+
+### Ações
+
+```ts
+type ActionName =
+  | 'absorb' | 'accept' | 'accept_friend_request' | 'accept_payment_plan' | 'accept_settlement' | 'approve_value' | 'block' | 'cancel' | 'cancel_friend_request'
+  | 'cancel_settlement' | 'change' | 'confirm_payment' | 'contest' | 'decline_friend_request' | 'decline_payment_plan' | 'decline_settlement' | 'deny_payment'
+  | 'keep_value' | 'mute_reminders' | 'promise' | 'propose_payment_plan' | 'propose_value' | 'record_payment' | 'redistribute' | 'refuse' | 'remind'
+  | 'report_payment' | 'send' | 'skip' | 'stop' | 'unmute_reminders' | 'withdraw_payment_plan';
+```
+
+| `action` | Botão | O que perguntar antes |
+|---|---|---|
+| `accept` | Aceitar | Mostre o valor. Opcional: até quando pretende pagar (`promisedDate`) |
+| `refuse` | Não reconheço | Opcional: o motivo (`reason`) |
+| `contest` | Contestar o valor | Opcional: o valor certo (`amountCents`) e o motivo. Em parcelas, diga em `per` se o valor é de cada uma ou do total |
+| `report_payment` | Já paguei | Quanto. Com `Idempotency-Key` |
+| `record_payment` | Já recebi | Quanto. Com `Idempotency-Key` |
+| `confirm_payment` | Confirmar que recebi | Mostre o valor. Só mande `amountCents` se chegou menos |
+| `deny_payment` | Não recebi | Peça uma confirmação |
+| `promise` | Combinar uma data | O dia (`date`), até um ano à frente |
+| `approve_value` | Aceitar o valor sugerido | Mostre os dois valores |
+| `keep_value` | Manter o valor | |
+| `propose_value` | Corrigir o valor | O valor certo (`amountCents`) |
+| `absorb` | Assumir essa parte | Mostre quanto entra na parte da pessoa |
+| `redistribute` | Dividir entre quem ficou | Mostre `GET /charges/:id/redistribution` e mande o `planId` dele |
+| `remind` | Lembrar | |
+| `cancel` | Cancelar a cobrança, ou a conta inteira quando vem em uma divisão | Peça uma confirmação. Com pagamento já confirmado, só o que falta deixa de ser cobrado |
+| `mute_reminders`, `unmute_reminders` | Silenciar, voltar a lembrar | |
+| `propose_payment_plan` | Pagar em parcelas | Em quantas vezes (`count`) e, opcional, o primeiro dia. Mostre a prévia |
+| `accept_payment_plan`, `decline_payment_plan` | Aceitar, recusar as parcelas | Mostre as parcelas propostas |
+| `withdraw_payment_plan` | Desistir da proposta | |
+| `accept_settlement`, `decline_settlement`, `cancel_settlement` | Aceitar, recusar, desistir da compensação | Mostre quanto se compensa e o que sobra |
+| `accept_friend_request`, `decline_friend_request`, `cancel_friend_request` | Aceitar, recusar, cancelar | |
+| `block` | Bloquear | Peça uma confirmação |
+| `send` | Enviar a deste mês | O total do mês (`totalCents`), já preenchido com o do `body` |
+| `skip` | Pular este mês | |
+| `change` | Editar | O dia (`dayOfMonth`) ou o total (`totalCents`) das próximas |
+| `stop` | Parar de repetir | Peça uma confirmação. O que já foi enviado continua |
+
+### Códigos de erro
+
+```ts
+type ErrorCode =
+  | 'account_closed' | 'already_accepted' | 'already_paid' | 'amount_too_high' | 'awaiting_acceptance' | 'bad_request' | 'below_paid' | 'blocked_by_you' | 'busy'
+  | 'changed' | 'charge_cancelled' | 'charge_contested' | 'charge_refused' | 'daily_limit' | 'different_people' | 'duplicate' | 'expense_unavailable' | 'expired'
+  | 'idempotency_conflict' | 'idempotency_key_required' | 'in_progress' | 'installments_not_allowed' | 'internal' | 'invalid_amount' | 'invalid_fields'
+  | 'invalid_people' | 'invalid_shares' | 'key_limit' | 'limit_reached' | 'needs_amount' | 'nickname_taken' | 'no_account' | 'no_one_left' | 'not_allowed'
+  | 'not_due' | 'not_found' | 'not_friends' | 'not_your_role' | 'nothing_to_answer' | 'nothing_to_settle' | 'payment_awaiting_confirmation' | 'person_not_found'
+  | 'plan_limit' | 'proposal_open' | 'reminders_muted' | 'same_amount' | 'too_many_requests' | 'too_soon' | 'unauthorized' | 'yourself';
+```
+
+| Status | `code` | Quando |
+|---|---|---|
+| 400 | `invalid_fields` | Algum campo faltando, com nome ou formato errado. Veja `fields` |
+| 400 | `idempotency_key_required` | Faltou o cabeçalho em uma rota que exige |
+| 400, 413 | `bad_request` | JSON malformado ou grande demais; campo errado nas rotas de [`api.md`](api.md) |
+| 401 | `unauthorized` | Sem sessão, sessão encerrada ou PIN de acesso recusado |
+| 403 | `not_your_role` | Só a outra pessoa pode fazer isso |
+| 403 | `plan_limit` | A cota do plano acabou (planilhas) |
+| 404 | `not_found` | Não existe, ou não é desta pessoa |
+| 404 | `person_not_found` | PIN, número ou pessoa que não se encontra |
+| 404 | `no_account` | O número ainda não tem conta |
+| 409 | `changed` | O valor não é mais o que a pessoa viu |
+| 409 | `already_accepted`, `already_paid`, `charge_cancelled`, `charge_refused`, `charge_contested`, `awaiting_acceptance` | O estado da cobrança não permite isso agora. Veja `charge` |
+| 409 | `nothing_to_answer`, `expired` | O pedido já foi respondido, desfeito ou venceu |
+| 409 | `payment_awaiting_confirmation` | Há um pagamento informado esperando resposta |
+| 409 | `installments_not_allowed` | Não dá para parcelar agora. Veja `reason` |
+| 409 | `proposal_open` | Já há uma compensação esperando resposta. Veja `settlement` |
+| 409 | `nothing_to_settle` | Os dois não se devem ao mesmo tempo |
+| 409 | `no_one_left` | Não há com quem repartir a parte recusada |
+| 409 | `not_friends`, `blocked_by_you`, `not_allowed`, `account_closed` | A relação com a pessoa não permite |
+| 409 | `nickname_taken` | Outro amigo já tem esse apelido |
+| 409 | `reminders_muted` | Quem deve preferiu não receber lembretes desta cobrança |
+| 409 | `same_amount` | O valor proposto é o que já está lá |
+| 409 | `expense_unavailable` | O gasto mudou, foi apagado ou já é de uma divisão |
+| 409 | `not_due` | Ainda não é o dia dessa divisão de todo mês |
+| 409 | `limit_reached` | Máximo de 30 divisões de todo mês |
+| 409 | `idempotency_conflict` | A mesma chave em um pedido diferente |
+| 409 | `duplicate`, `key_limit` | Da conversa e das chaves de acesso. Veja [`api.md`](api.md) |
+| 422 | `invalid_shares` | As partes não fecham com o total |
+| 422 | `amount_too_high`, `below_paid`, `invalid_amount`, `needs_amount` | O valor não cabe. Veja `limitCents` ou `paidCents` |
+| 422 | `different_people`, `invalid_people`, `yourself` | A escolha de pessoas não vale |
+| 429 | `too_many_requests`, `daily_limit`, `too_soon` | Um limite. Veja `Retry-After` e `until` |
+| 500 | `internal` | Erro do servidor. Pode tentar de novo com a mesma `Idempotency-Key` |
+| 503 | `busy`, `in_progress` | Outra mudança terminando. Repita depois de `Retry-After` |
+
+### Passos do histórico
+
+```ts
+type HistoryType =
+  | 'accepted' | 'amount_changed' | 'amount_increase_refused' | 'amount_increase_requested' | 'amount_kept' | 'cancelled' | 'contested' | 'created'
+  | 'debt_recorded' | 'invoice_closed' | 'netted' | 'payment_confirmed' | 'payment_denied' | 'payment_not_recognized' | 'payment_plan_agreed'
+  | 'payment_plan_declined' | 'payment_plan_proposed' | 'payment_plan_withdrawn' | 'payment_promised' | 'payment_reported' | 'proposed' | 'refusal_absorbed'
+  | 'refusal_redistributed' | 'refused' | 'reminded' | 'sent';
+```
+
+| `type` | Mostrar |
+|---|---|
+| `created`, `debt_recorded` | Cobrança enviada · Dívida anotada |
+| `accepted`, `refused`, `contested` | Aceita · Recusada · Contestada, com o valor sugerido em `amountCents` |
+| `amount_changed` | Valor mudou de `fromCents` para `amountCents` |
+| `amount_kept` | Valor mantido por quem cobrou |
+| `amount_increase_requested`, `amount_increase_refused` | Pediu um valor maior · O valor maior foi recusado |
+| `refusal_absorbed`, `refusal_redistributed` | A parte recusada foi assumida · foi repartida |
+| `invoice_closed` | A fatura fechou |
+| `payment_reported`, `payment_confirmed`, `payment_denied` | Disse que pagou · Recebimento confirmado · Disse que não recebeu |
+| `payment_not_recognized` | Quem deve não reconheceu um pagamento anotado |
+| `payment_promised` | Combinou pagar em `date` |
+| `payment_plan_proposed`, `payment_plan_agreed`, `payment_plan_declined`, `payment_plan_withdrawn` | Parcelas propostas · combinadas · recusadas · proposta desfeita |
+| `netted` | Compensada, em `amountCents`, com uma dívida do outro lado |
+| `reminded` | Lembrete enviado |
+| `cancelled` | Cancelada |
+| `sent`, `proposed` | Só em solicitações de amizade e em propostas de compensação |

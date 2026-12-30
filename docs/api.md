@@ -3,18 +3,26 @@
 A API que o aplicativo e o site usam. Ela não tem regra de negócio própria: cada rota chama o mesmo
 serviço que atende o WhatsApp, com a mesma conta.
 
+> **Vai construir uma tela?** Comece por [`web-integration.md`](web-integration.md): ele tem todas as rotas, com
+> os formatos em TypeScript, os erros, os avisos e as regras de cada tela, e é conferido por máquina. Amigos,
+> divisões, cobranças, pagamentos, pendências e notificações estão só lá. Este documento guarda o detalhe das
+> rotas de entrar, da conta, dos números e da conversa.
+
 - **Endereço base:** `/api/v1`
 - **Ligada por:** `FEATURE_APP_API=true` (vem desligada). Desligada, todas as rotas respondem 404.
 - **Formato:** JSON em UTF-8. Corpo de até 64 kB.
-- **Situação:** testada com um servidor de verdade em `test/api-v1.test.js` e em um ensaio local de
-  ponta a ponta, com o [aplicativo](aplicativo.md) rodando no navegador. Ainda não foi ligada em
-  produção.
+- **Situação:** testada com um servidor de verdade em `test/api-*.test.js` e em um ensaio local de
+  ponta a ponta, com o [aplicativo](aplicativo.md) rodando no navegador. Em produção, depende de
+  alguém ligar.
+- **Para experimentar:** `npm run dev:api` sobe a API com um banco de memória e três pessoas
+  inventadas ([como usar](web-integration.md#2-testar-no-seu-computador)).
 
 ## Regras gerais
 
 **Sessão.** Depois de entrar, toda chamada leva `Authorization: Bearer <chave da sessão>`. Não há
-cookie. A chave é entregue uma única vez, no fim do pareamento, e o aplicativo deve guardá-la no
-cofre do aparelho (Keychain, Keystore). O servidor guarda só um resumo dela.
+cookie. A chave é entregue uma única vez, ao entrar com o PIN ou no fim do pareamento, e o
+aplicativo deve guardá-la no cofre do aparelho (Keychain, Keystore). O servidor guarda só um resumo
+dela.
 
 **De quem são os dados.** Nenhuma rota aceita telefone, código de conta ou id de outra pessoa. A conta
 vem sempre da sessão. Um id que pertence a outra conta responde 404, como se não existisse.
@@ -28,7 +36,8 @@ vem sempre da sessão. Um id que pertence a outra conta responde 404, como se n�
 | Status | `code` | Quando |
 |---|---|---|
 | 400 | `bad_request` | Campo faltando, formato errado, JSON malformado |
-| 401 | `unauthorized` | Sem sessão, sessão vencida ou desligada |
+| 401 | `unauthorized` | Sem sessão, sessão vencida ou desligada, ou PIN de acesso recusado |
+| 403 | `plan_limit` | A cota do plano acabou ([planos](planos.md)) |
 | 404 | `not_found` | Rota ou item que não existe para esta conta |
 | 409 | `duplicate` | Mensagem já processada antes de um reinício do servidor |
 | 409 | `key_limit` | A conta já tem o máximo de chaves de acesso valendo |
@@ -38,15 +47,20 @@ vem sempre da sessão. Um id que pertence a outra conta responde 404, como se n�
 | 503 | `busy` | Pareamentos demais em andamento |
 | 503 | `in_progress` | A tentativa anterior da mesma mensagem não terminou; `Retry-After` diz quando repetir |
 
+As rotas de amigos e de contas divididas têm outros códigos:
+[tabela completa](web-integration.md#códigos-de-erro).
+
 **Limites de uso.**
 
 | O quê | Limite | Contado por |
 |---|---|---|
-| Pedir código de pareamento | 10 a cada 10 minutos | Endereço de rede |
+| Entrar com o PIN ou pedir código de pareamento | 10 a cada 10 minutos | Endereço de rede |
 | Consultar o pareamento | 300 a cada 10 minutos | Endereço de rede |
 | Chamadas sem sessão válida | 30 a cada 10 minutos | Endereço de rede |
 | Chamadas com sessão | 240 por minuto | Aparelho |
 | Mensagens da conversa | 30 por minuto | Aparelho |
+| Convites, divisões, cobranças, pagamentos e compensações | 40 a cada 10 minutos | Aparelho |
+| Exportar planilha | 10 a cada 10 minutos | Aparelho |
 | Criar chave de acesso | 10 a cada 10 minutos | Aparelho |
 
 Os limites vivem na memória do servidor: valem para uma instância só e zeram quando ela reinicia.
@@ -60,6 +74,29 @@ o site saber quanto esperar depois de um 429. Aplicativos nativos não dependem 
 leva `Cache-Control: no-store`.
 
 ## Entrar
+
+São dois jeitos, e os dois dependem de a pessoa estar com o próprio WhatsApp na mão.
+
+### `POST /auth/pin`
+
+A pessoa manda *pin* para o bot, no WhatsApp dela, recebe oito números e digita no site junto com o
+número do celular. Não precisa de sessão.
+
+```json
+{ "phone": "5511900000000", "pin": "48291307", "device": "Painel web" }
+```
+
+- `phone`: só dígitos, com o 55 na frente. Com ou sem o nono dígito, a conta encontrada é a mesma.
+- `pin`: os oito dígitos. Vale por 5 minutos e uma vez só; cinco erros o inutilizam. Um novo pode
+  ser pedido a cada minuto, e invalida o anterior.
+- `device`: opcional, o nome que aparece em *aparelhos conectados*.
+
+Resposta `200`: `{ "token": "…" }`, a chave da sessão, entregue só esta vez. PIN errado, vencido, já
+usado ou de outro número respondem todos `401`, com a mesma mensagem: a resposta não diz se um número
+tem conta.
+
+O PIN de acesso não tem relação com o **PIN de amizade** (`SM-7K4P9X`), que serve para ser adicionado
+por alguém e não abre nada.
 
 ### `POST /auth/pairing`
 
@@ -191,9 +228,15 @@ da virada do mês, o relógio do servidor pode já estar no mês seguinte.
 {
   "month": "2026-09",
   "totalCents": 15340,
-  "items": [{ "id": "…", "date": "2026-09-25", "description": "mercado", "category": "Mercado", "cents": 4590, "source": "texto", "createdAt": "…" }]
+  "pendingCents": 5000,
+  "items": [{ "id": "exp_…", "date": "2026-09-25", "description": "mercado", "category": "Mercado", "cents": 4590, "source": "texto", "pending": false, "createdAt": "…" }]
 }
 ```
+
+`pending` marca a parte de uma conta dividida que a pessoa aceitou e ainda não pagou. Ela fica fora de
+`totalCents`, que é o que já saiu do bolso, e entra em `pendingCents`.
+
+O `id` não muda e, com o mês, serve para [dividir esse gasto](web-integration.md#6-dividir).
 
 ### `GET /expenses/export?month=AAAA-MM`
 
@@ -201,12 +244,13 @@ Os gastos de um mês em CSV, para abrir em planilha. `month` é obrigatório. A 
 (`text/csv`, com `Content-Disposition: attachment`), não JSON:
 
 ```
-data;descricao;categoria;valor;origem
-10/09/2026;mercado;Alimentação;312,45;anotado
+data;descricao;categoria;valor;origem;situacao
+10/09/2026;mercado;Alimentação;312,45;anotado;pago
 ```
 
 - Colunas separadas por ponto e vírgula, centavos com vírgula, UTF-8 com marca no começo.
-- `origem` é `anotado`, `banco` ou `fatura`.
+- `origem` é `anotado`, `banco` ou `fatura`. `situacao` é `pago`, ou `a pagar` na parte de uma conta
+  dividida que ainda não foi paga.
 - Um texto que viraria fórmula em planilha (começa com `=`, `+`, `-`, `@`) sai com um apóstrofo na
   frente e é lido como texto.
 - O arquivo pode ser importado de volta pelo WhatsApp (*prévia fatura*).
@@ -342,13 +386,16 @@ mandada de um canal para o outro. O que existe é a leitura da conversa recente 
 
 ## O que ainda não existe
 
-- Histórico da conversa para mostrar ao abrir o aplicativo.
-- Envio de áudio, foto e arquivo.
+- Envio de áudio, foto e arquivo pela conversa.
 - Respostas em fluxo (parte por parte).
-- Avisos no aparelho.
+- Avisos com o aplicativo fechado. Os avisos de dentro do painel existem: `GET /notifications`.
 - Criar conta sem WhatsApp.
 - Editar e apagar um gasto por rota própria. Hoje isso é feito pela conversa.
-- Paginação. As listas são de um mês ou dos 50 mais recentes.
+- Paginação nas rotas deste documento, que são de um mês ou dos 50 itens mais recentes. As de
+  [`web-integration.md`](web-integration.md) já têm páginas.
+
+A lista completa do que falta para o painel está
+[no guia de integração](web-integration.md#13-o-que-ainda-não-existe).
 
 Rotas novas entram em `/api/v1` sem quebrar as atuais. Mudança que quebre um contrato vai para
 `/api/v2`.

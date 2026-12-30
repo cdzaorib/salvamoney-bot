@@ -6,6 +6,7 @@ const express = require('express');
 const { DUPLICATE_MESSAGE_REPLY, UNFINISHED_MESSAGE_REPLY } = require('../../src/bot-service');
 const { registerApiRoutes } = require('../../src/platform/api-routes');
 const { ALL_FEATURES, createHarness } = require('./assistant-harness');
+const { followsGuide } = require('./contract');
 
 // Um servidor de verdade, em uma porta livre (ou na que for pedida), com o bot inteiro por trás e o banco de mentira.
 // `faults` deixa o teste derrubar o banco: `dieOn` é a operação em que ele cai, `down` é ele fora do ar.
@@ -48,7 +49,7 @@ async function withApi(work, { config = {}, faults = null, features = {}, harnes
     await once(server, 'listening');
   }
 
-  const call = async (path, { body, headers = {}, key, method = null, raw, token } = {}) => {
+  const call = async (path, { body, extras = false, headers = {}, key, method = null, raw, token } = {}) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`, {
       body: raw ?? (body && JSON.stringify(body)),
       headers: {
@@ -57,8 +58,12 @@ async function withApi(work, { config = {}, faults = null, features = {}, harnes
       method: method || (body || raw ? 'POST' : 'GET'),
     });
     const text = await response.text();
+    const json = text && /json/.test(response.headers.get('content-type') || '') ? JSON.parse(text) : null;
 
-    return { headers: response.headers, json: text && /json/.test(response.headers.get('content-type') || '') ? JSON.parse(text) : null, status: response.status, text };
+    // Todo pedido de todo teste da API é comparado com o guia de integração do painel.
+    followsGuide({ body, extras, json, method: method || (raw ? 'POST' : null), path, status: response.status });
+
+    return { headers: response.headers, json, status: response.status, text };
   };
   // O caminho completo de quem usa: pede o código no aplicativo, manda pelo WhatsApp, responde sim.
   const login = async (user, device = 'iPhone de Teste') => {
