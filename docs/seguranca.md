@@ -13,6 +13,7 @@ ausência de falhas.** Nenhum teste de invasão foi feito por terceiros.
 | Painel web (`/painel`) | Link pessoal pedido pelo WhatsApp, que vale 2 horas | A conta de quem pediu |
 | Página de conexão do banco | Link de uso único pedido pelo WhatsApp | Registrar uma conexão bancária naquela conta |
 | Rota antiga `/api/dashboard` | Uma chave única (`DASHBOARD_TOKEN`) | Ver "Riscos conhecidos" |
+| Operador (`/admin` e `/api/admin`) | Uma senha única (`ADMIN_TOKEN`, 32 caracteres ou mais). Sem ela configurada, a tela e as rotas não existem | Contagens do sistema e a troca de plano de uma conta. **Nenhum gasto, saldo, conversa ou memória.** Ver [`planos.md`](planos.md) |
 
 Regras que valem em todas:
 
@@ -131,6 +132,7 @@ Os testes rodam sozinhos no GitHub a cada envio, com um PostgreSQL de verdade.
 | **Conexão do WhatsApp por QR code.** A Evolution ligada por QR code usa o protocolo do WhatsApp Web, que não é a API oficial. O WhatsApp pode bloquear o número, e isso tira o bot do ar para todo mundo | O adaptador da API oficial está escrito e testado contra um servidor de mentira. Ligar depende de uma conta na Meta, de um número e de custo: decisão do dono. Para vender o serviço, é o caminho recomendado |
 | **Rota antiga `/api/dashboard`**: uma chave única para todos | Substituída pela API v1. Desligar quando o aplicativo estiver no ar |
 | **Limites de uso na memória do processo** | Valem para um servidor só e zeram ao reiniciar |
+| **Senha única do operador** | Não há conta por operador nem registro de quem fez a troca de plano. Quem tem a senha consegue descobrir se um número é cliente. A troca aparece na atividade da conta afetada |
 | **O servidor fala com o banco como dono de tudo** | O isolamento entre contas é garantido pelo código e pelos testes, não por regras do banco. A coluna de dono já existe para quando houver um leitor que justifique regras por linha |
 | **Dados em repouso** | A proteção é a do provedor de banco. Não há criptografia por campo |
 | **Dados agregados vão ao provedor de IA** | Escolher o provedor é escolher para onde vão. Ver [`provedores-de-ia.md`](provedores-de-ia.md) |

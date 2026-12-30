@@ -61,6 +61,7 @@ const NO_SAVES = new Set(['fatura_manual', 'investir', 'revisar']);
 function createCopilotService({
   audit = null,
   bank = {},
+  bankLimitFor = async () => null,
   dateUtils,
   db,
   env,
@@ -73,6 +74,7 @@ function createCopilotService({
   nodeEnv = 'development',
   notificationSender,
   now = () => new Date(),
+  onImported = () => {},
   panelUrl = '',
   pluggy = {},
   questions,
@@ -92,11 +94,11 @@ function createCopilotService({
   });
   // Quem liga o banco pelo link usa a mesma conciliação de quem foi cadastrado no servidor.
   const bankLink = createBankLinkService({
-    audit, baseUrl: panelUrl, db, enabled: features.bankLink === true, fetchImpl, firebaseOps, getSnapshot: bankSync.getSnapshot,
+    audit, bankLimitFor, baseUrl: panelUrl, db, enabled: features.bankLink === true, fetchImpl, firebaseOps, getSnapshot: bankSync.getSnapshot,
     hasOwnerSetup: bankSync.hasOwnerSetup, logger, notify, now, providers: bankProviders, settings: pluggy, userData,
   });
   const review = createReviewService({ dateUtils, financeData, now, rules });
-  const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, rules });
+  const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, onImported, rules });
   const expenseGuard = createExpenseGuard({
     balanceLine,
     dateUtils,

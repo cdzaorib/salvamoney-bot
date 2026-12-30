@@ -16,7 +16,7 @@ refatoração. Tudo está na branch `claude/bold-allen-5yv8h5`.
 | 3. Aplicativo | Não começou |
 | 4. Open Finance | Feito em parte. Interface comum, Pluggy e banco de demonstração: feito. Banco MCP: parcial, não lê dados, não pode ser escolhido. [`open-finance.md`](open-finance.md) |
 | 5. Inteligência financeira avançada | Feito em parte. Novo: importação de OFX, previsão com a natureza de cada número, exportação em CSV. Faltam Excel, PDF e regra livre. [`inteligencia-financeira.md`](inteligencia-financeira.md) |
-| 6. Comercialização | Não começou |
+| 6. Comercialização | Feito em parte, **sem cobrança**. Catálogo de planos, limites aplicados pelo servidor, cota de uso, métricas agregadas e tela do operador: feito e desligado por padrão. Pagamento: não existe. [`planos.md`](planos.md) |
 | 7. Expansão | Não começou |
 
 ## Fase 1: núcleo inteligente
@@ -61,9 +61,12 @@ Conferido só localmente:
 Não feito, de propósito:
 
 - **Tabelas relacionais por domínio** (contas, canais, transações em centavos, com chaves
-  estrangeiras). Entram junto com o primeiro recurso que precisar lê-las, na Fase 6 (métricas
-  agregadas para o painel de administração). Reescrever cerca de 130 arquivos de serviço antes disso
-  seria reescrita sem ganho.
+  estrangeiras). Continuam não feitas. A previsão era criá-las na Fase 6, para as métricas do
+  operador, mas as métricas acabaram sendo contadores simples no armazenamento que já existe, que
+  funciona igual no Firebase e no PostgreSQL. Uma cópia relacional dos gastos mantida em paralelo,
+  sem ninguém lendo, seria só mais um lugar para o número sair errado. Entram junto com o primeiro
+  recurso que precisar de consulta entre contas ou por período longo. Reescrever cerca de 130
+  arquivos de serviço antes disso seria reescrita sem ganho.
 - **Regras de isolamento por linha no banco.** Sem um papel de banco por pessoa, não protegeriam nada.
   A coluna de dono já existe.
 - **Modelos de mensagem aprovados** na API oficial do WhatsApp (para o bot iniciar conversa fora da
@@ -84,6 +87,8 @@ Nada disso foi feito, e nada disso será feito sem a sua autorização.
 | **Chave de um provedor de IA e rodar a avaliação** | Única forma de saber a qualidade e o custo reais da conversa | De centavos a alguns reais por rodada, conforme o modelo (estimativa). O relatório da avaliação mostra o custo exato: [`avaliacao-conversa.md`](avaliacao-conversa.md) |
 | **Conta na Meta, número e variáveis da API oficial** | Tirar o risco de bloqueio do número conectado por QR code | A Meta cobra por conversa. Preço atual não conferido |
 | **Liberar na rede desta sessão de trabalho** os sites `developers.facebook.com`, `banco.mcp.ai`, `mcp.ai` e `api.mcp.ai` | Para conferir os formatos direto na documentação oficial, em vez de por resumos de busca. Sem isso o Banco MCP não passa de parcial | Nenhum |
+| **Decidir os planos e contratar um meio de pagamento** | Os planos existem como hipótese e não cobram ninguém. A conta de cada plano está em [`planos.md`](planos.md): o Premium a R$ 39,90 com banco incluído fica apertado | Taxa do meio de pagamento, não cotada |
+| **Definir `ADMIN_TOKEN`** (32 caracteres ou mais) | Liga a tela do operador em `/admin` | Nenhum |
 | **Confirmar com o Banco MCP, por escrito, se o plano permite uso comercial** com várias pessoas, e o preço atual | Um plano pessoal não deve dar acesso bancário a clientes | Referência informada: R$ 199,90 por mês para dez conexões, R$ 9,90 por conexão extra (não conferido) |
 
 ## Pendências menores (da auditoria)

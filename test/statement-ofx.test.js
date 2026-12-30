@@ -116,7 +116,7 @@ test('extrato OFX: prévia sem gravar, pagamento de fatura e salário fora, conf
   assert.match(preview, /Linhas inválidas: 0\./);
   assert.equal(chat.expenses(ana).length, 0, 'a prévia não grava nada');
 
-  assert.match(await chat.say(ana, 'sim'), /Importei 4 compra\(s\)/);
+  assert.match(await chat.say(ana, 'sim'), /Importei 4 compra\(s\) do extrato/);
   assert.deepEqual(chat.expenses(ana).map(({ value }) => value).sort((a, b) => a - b), [4.4, 4.4, 32.9, 187.45]);
   assert.ok(chat.expenses(ana).every(({ origem }) => origem === 'fatura_csv'));
   assert.equal(chat.expenses(carlos).length, 0, 'nada na conta de outra pessoa');
@@ -129,7 +129,7 @@ test('extrato OFX: prévia sem gravar, pagamento de fatura e salário fora, conf
   assert.equal(chat.expenses(ana).length, 4);
 
   // Voltar atrás tira o lote inteiro.
-  assert.match(await chat.say(ana, 'desfazer importação do extrato'), /Desfiz a última importação/);
+  assert.match(await chat.say(ana, 'desfazer importação do extrato'), /Desfiz a última importação de extrato: 4 compra\(s\) saíram dos gastos/);
   assert.equal(chat.expenses(ana).length, 0);
 });
 

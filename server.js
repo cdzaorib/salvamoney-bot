@@ -16,6 +16,7 @@ const { config, validateEnv } = require('./src/config');
 const { createFirebaseDb, getFirebaseOps } = require('./src/firebase-db');
 const { createMessageDedupe } = require('./src/message-dedupe');
 const { registerPanelRoutes } = require('./src/panel/panel-routes');
+const { registerAdminRoutes } = require('./src/platform/admin-routes');
 const { registerApiRoutes } = require('./src/platform/api-routes');
 const { createPool } = require('./src/postgres-db');
 const { createPostgresStore } = require('./src/db/postgres-store');
@@ -40,7 +41,7 @@ app.disable('x-powered-by');
 // tem o próprio limite, bem menor.
 const webhookJson = express.json({ limit: config.jsonLimit, verify: keepRawBody });
 
-app.use((req, res, next) => (req.path.startsWith('/api/v1/') ? next() : webhookJson(req, res, next)));
+app.use((req, res, next) => (req.path.startsWith('/api/v1/') || req.path.startsWith('/api/admin/') ? next() : webhookJson(req, res, next)));
 
 const pool = config.storageBackend === 'postgres' ? createPool(config.databaseUrl) : null;
 // No PostgreSQL, o formato dos dados (linha única ou um documento por conta) é o que o próprio banco disser.
@@ -71,8 +72,9 @@ const aiGateway = config.features.conversationalAi
     costTracker,
     deepseekClient: createDeepseekClient({ config }),
     groqClient: rawGroq,
-    // Teto de uso de IA por pessoa, além do teto mensal do sistema.
-    usageLimits: createUsageLimits({ config, db, firebaseOps }),
+    // Teto de uso de IA por pessoa, além do teto mensal do sistema. Com os planos ligados, o teto
+    // de cada conta é o do plano dela.
+    usageLimits: createUsageLimits({ config, db, firebaseOps, limitsFor: async (tag) => await botService.platform.entitlements.aiLimitsFor(tag) }),
   })
   : null;
 const braveClient = config.features.investmentResearch ? createBraveClient({ config }) : null;
@@ -133,8 +135,17 @@ if (config.features.appApi) {
   registerApiRoutes({ app, botService, config, duplicateReply: DUPLICATE_MESSAGE_REPLY });
 }
 
+// Rotas do operador: contagens do sistema e troca de plano. Sem ADMIN_TOKEN, não existem.
+if (registerAdminRoutes({ app, botService, costTracker, token: config.adminToken })) {
+  console.log('🔐 Rotas do operador ligadas em /api/admin.');
+}
+
 let bankTimer = null;
 let memoryTimer = null;
+// As contagens ficam na memória e vão para o banco de dados uma vez por minuto.
+const metricsTimer = setInterval(() => botService.platform.metrics.flush().catch(() => null), 60 * 1000);
+
+metricsTimer.unref();
 
 if (config.features.bankLink) {
   registerBankRoutes({ app, bankLink: botService.bankLink, scriptUrl: config.pluggy.connectScriptUrl });
@@ -157,6 +168,8 @@ async function shutdown() {
   proactiveScheduler.stop();
   clearInterval(bankTimer);
   clearInterval(memoryTimer);
+  clearInterval(metricsTimer);
+  await botService.platform.metrics.flush().catch(() => null);
   await pool?.end();
   process.exit(0);
 }

@@ -113,7 +113,7 @@ function statementMessage(snapshot) {
 // Cada pessoa liga o próprio banco por um link enviado no WhatsApp. Aqui fica só quem é dono de
 // qual conexão: ler, conferir e lançar as compras é trabalho da conciliação.
 function createBankLinkService({
-  audit = null, baseUrl = '', db, enabled = false, fetchImpl = fetch, firebaseOps, getSnapshot, hasOwnerSetup, logger = console, notify,
+  audit = null, bankLimitFor = async () => null, baseUrl = '', db, enabled = false, fetchImpl = fetch, firebaseOps, getSnapshot, hasOwnerSetup, logger = console, notify,
   now = () => new Date(), providers = null, settings = {}, userData,
 }) {
   const { ref, update } = firebaseOps;
@@ -125,6 +125,14 @@ function createBankLinkService({
   const bankOf = async (tag) => (await userData.readChild(tag, NODE)) || {};
   // O aceite vale para a empresa nomeada no aviso: trocar de provedor pede o aceite de novo.
   const hasConsent = ({ consentimento }) => consentimento?.versao === CONSENT_VERSION && (consentimento.provedor || DEFAULT_PROVIDER) === provider.name;
+
+  // Quantos bancos esta conta pode ter: o limite técnico, ou o do plano quando os planos estão ligados.
+  // O plano limita conexões NOVAS; as que já existem continuam funcionando até a pessoa desconectar.
+  async function limitOf(tag) {
+    const plan = await bankLimitFor(tag).catch(() => null);
+
+    return plan ? { max: Math.min(MAX_ITEMS, plan.max), plano: plan.plano } : { max: MAX_ITEMS, plano: '' };
+  }
 
   // A conexão no formato que a conciliação usa. Só para o telefone que ligou o banco: a tag sozinha não basta.
   async function connectionFor(session, phone) {
@@ -210,7 +218,8 @@ function createBankLinkService({
       return { error: 'conexao_recusada', status: 403 };
     }
 
-    if (!data.itens?.[itemId] && items.length >= MAX_ITEMS) {
+    // O limite vale de novo aqui: o link pode ter sido criado antes de o plano mudar.
+    if (!data.itens?.[itemId] && items.length >= (await limitOf(link.tag)).max) {
       return { error: 'limite', status: 409 };
     }
 
@@ -296,8 +305,18 @@ function createBankLinkService({
   }
 
   async function connect(tag, phone, data, item = null) {
-    if (!item && itemsOf(data).length >= MAX_ITEMS) {
-      return `Você já tem ${MAX_ITEMS} bancos conectados, que é o limite. Para trocar: *desconectar banco*`;
+    const { max, plano } = await limitOf(tag);
+    const connected = itemsOf(data).length;
+
+    // Renovar a autorização de um banco já conectado (item) não conta como banco novo.
+    if (!item && connected >= max) {
+      if (!plano) {
+        return `Você já tem ${MAX_ITEMS} bancos conectados, que é o limite. Para trocar: *desconectar banco*`;
+      }
+
+      return max === 0
+        ? `A conexão com banco não faz parte do plano *${plano}*. Você continua podendo anotar os gastos e importar a fatura ou o extrato em arquivo.`
+        : `O plano *${plano}* inclui ${max} banco(s) conectado(s), e você já tem ${connected}. Para trocar: *desconectar banco*`;
     }
 
     return hasConsent(data) ? await createLink(tag, phone, item) : {

@@ -60,6 +60,9 @@ const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/week
 const welcome = require('./bot/welcome');
 const { couldBeAnAnswer, isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, pedidosJuntos, soundsLikeTalk } = require('./expense-parser');
 const { createAuditLog } = require('./platform/audit-log');
+const { createEntitlements } = require('./platform/entitlements');
+const { createMetrics } = require('./platform/metrics');
+const { DEFAULT_PLANS, resolvePlans } = require('./platform/plans');
 const { CODE: DEVICE_CODE, createDevicePairing } = require('./platform/device-pairing');
 const { createDeviceSessions } = require('./platform/device-sessions');
 const { createIdentity } = require('./platform/identity');
@@ -346,7 +349,8 @@ function createBotService({
         groqClient: groq,
         logger,
         usageLimits: typeof transaction === 'function'
-          ? createUsageLimits({ config, db, firebaseOps: { get, ref, transaction, update }, logger, now })
+          // Com os planos ligados, o teto de IA de cada conta é o do plano dela.
+          ? createUsageLimits({ config, db, firebaseOps: { get, ref, transaction, update }, limitsFor: async (tag) => await entitlements.aiLimitsFor(tag), logger, now })
           : null,
       })
       : null);
@@ -514,9 +518,25 @@ function createBotService({
   // O registro das operações sensíveis de cada conta, que a própria pessoa consulta.
   const platformOps = { get, push, ref, remove, set, transaction, update };
   const audit = createAuditLog({ db, firebaseOps: platformOps, now });
+  // O que cada conta pode fazer pelo plano dela. Desligado (o padrão), nada é limitado por plano.
+  const entitlements = createEntitlements({
+    audit,
+    db,
+    defaultPlan: config.plans?.defaultPlan,
+    enabled: config.plans?.enabled === true && typeof transaction === 'function',
+    firebaseOps: platformOps,
+    now,
+    pepper: config.webhookToken || '',
+    plans: resolvePlans(config.plans?.json).plans || DEFAULT_PLANS,
+    timeZone: TIME_ZONE,
+  });
+  // Contagens do sistema para o operador. Só números: nenhum valor, texto ou telefone.
+  const metrics = createMetrics({ db, firebaseOps: platformOps, logger, now, pepper: config.webhookToken || '', timeZone: TIME_ZONE });
   const copilot = createCopilotService({
     audit,
     bank: config.bank,
+    bankLimitFor: entitlements.bankLimitFor,
+    onImported: () => metrics.bump('importacoes'),
     dateUtils,
     db,
     env,
@@ -563,7 +583,7 @@ function createBotService({
     // O que cada parte guarda fora dos dados da pessoa e precisa sumir junto com a conta.
     bankDeletion: async (record) => ({
       ...await copilot.bankDeletion(record),
-      ...(record?.tag ? { ...await deviceSessions.deletionPaths(record.tag), ...await identity.deletionPaths(record.tag) } : {}),
+      ...(record?.tag ? { ...await deviceSessions.deletionPaths(record.tag), ...await identity.deletionPaths(record.tag), ...entitlements.deletionPaths(record.tag) } : {}),
     }),
     botPhone: () => ownPhone,
     braveClient,
@@ -996,6 +1016,9 @@ function createBotService({
 
     if (!existed) {
       await audit.record(tagOf(user), 'whatsapp_vinculado', { detalhe: `número com final ${String(phone).slice(-4)}` });
+      metrics.bump('contasNovas');
+      // Quem acabou de criar a conta já conta como conta ativa do dia.
+      metrics.seen(normalizeAccessTag(tagOf(user)));
     }
 
     return user;
@@ -1245,6 +1268,8 @@ function createBotService({
     }
 
     if (answer?.text) {
+      metrics.bump('respostasIa');
+
       return answer.text;
     }
 
@@ -1343,6 +1368,8 @@ function createBotService({
       // O áudio já chega aqui transcrito por dentro de outra mensagem: conta uma vez só.
       if (!options.nested) {
         await acompanharPergunta(phone, sessaoAtual?.pendingAction);
+        metrics.bump('mensagens');
+        metrics.seen(tagAtual);
       }
 
       return resposta;
@@ -1901,7 +1928,11 @@ function createBotService({
       audit,
       devicePairing,
       deviceSessions,
+      entitlements,
       identity,
+      metrics,
+      // A conta de um número, para o operador trocar o plano. Devolve só o código interno, ou ''.
+      tagOfPhone: async (phone) => normalizeAccessTag(tagOf(await userService.getUserByPhone(String(phone || '').replace(/\D/g, '')) || {})) || '',
       // Os gastos de um mês, do jeito que o banco guarda. `date` é qualquer dia do mês pedido.
       listExpenses: async (session, date) => await getGastosMesComIds(session.group, session.user, date),
       // O nome para mostrar no aplicativo: o que a pessoa pediu para ser chamada, o da sessão ou o do cadastro.

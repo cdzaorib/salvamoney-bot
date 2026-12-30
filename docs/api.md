@@ -195,6 +195,28 @@ data;descricao;categoria;valor;origem
 - O arquivo pode ser importado de volta pelo WhatsApp (*prévia fatura*).
 - Cada exportação fica registrada na atividade da conta (`dados_exportados`).
 - Limite próprio: 10 exportações a cada 10 minutos por aparelho.
+- Com os planos ligados, há uma cota mensal por conta. No limite, a resposta é `403`:
+
+```json
+{ "error": { "code": "plan_limit", "message": "Você chegou ao limite do seu plano neste mês." }, "limit": 2, "used": 2, "plan": "Grátis" }
+```
+
+### `GET /plan`
+
+O plano da conta, os limites dele e o que já foi usado no mês. Ver [`planos.md`](planos.md).
+
+```json
+{
+  "enabled": true,
+  "plan": { "id": "gratis", "name": "Grátis", "priceCents": 0, "since": null },
+  "limits": { "banks": 0, "exportsPerMonth": 2, "aiCallsPerDay": 40 },
+  "usage": { "month": "2026-09", "exportsThisMonth": 1 }
+}
+```
+
+Com os planos desligados no servidor: `{ "enabled": false, "plan": null, "limits": null, "usage": null }`.
+O aplicativo não deve mostrar tela de plano nesse caso. Não há rota de compra: o preço é só
+informação.
 
 ### Previsão dentro de `GET /dashboard`
 

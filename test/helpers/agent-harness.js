@@ -179,6 +179,8 @@ function createAgentHarness({
     config: { ...merged, timeZone: 'America/Sao_Paulo' },
     db: {},
     firebaseOps: harness.firebase.ops,
+    // Igual ao servidor de verdade: com os planos ligados, o teto de IA vem do plano da conta.
+    limitsFor: async (tag) => await harness.service.platform.entitlements.aiLimitsFor(tag),
     now: () => harness.clock.now,
   });
   harness.aiGateway = aiGateway;

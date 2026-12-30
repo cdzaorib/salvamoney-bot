@@ -10,6 +10,7 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 - O [guia do WhatsApp](docs/canais-whatsapp.md) explica os dois provedores (Evolution e API oficial).
 - [Open Finance](docs/open-finance.md) explica os provedores de dados bancários (Pluggy, demonstração e o estado do Banco MCP).
 - [Inteligência financeira](docs/inteligencia-financeira.md) mapeia importação de documentos, simulações, previsão e exportação.
+- [Planos, limites e métricas](docs/planos.md) descreve o catálogo de planos (sem cobrança), os limites de uso e a tela do operador.
 - [Segurança e privacidade](docs/seguranca.md) lista os controles e os riscos conhecidos.
 - O [roteiro](docs/roadmap.md) diz o que está feito, o que falta e o que depende do dono do projeto.
 

@@ -12,7 +12,7 @@ const MAX_DETAIL = 80;
 const TYPES = new Set([
   'aparelho_conectado', 'aparelho_recusado', 'aparelho_removido', 'aparelhos_removidos',
   'banco_conectado', 'banco_desconectado', 'dados_exportados', 'ia_aceita', 'ia_desligada',
-  'memoria_apagada', 'whatsapp_vinculado',
+  'memoria_apagada', 'plano_alterado', 'whatsapp_vinculado',
 ]);
 
 function createAuditLog({ db, firebaseOps, logger = console, now = () => new Date() }) {

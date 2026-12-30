@@ -29,13 +29,14 @@ const MESSAGES = {
   busy: 'Muitos pedidos ao mesmo tempo. Tente de novo em alguns minutos.',
   duplicate: 'Essa mensagem já foi processada.',
   internal: 'Erro interno.',
+  plan_limit: 'Você chegou ao limite do seu plano neste mês.',
   not_found: 'Não encontrado.',
   too_many_requests: 'Muitas tentativas. Espere um pouco.',
   unauthorized: 'Sessão inválida ou encerrada. Entre de novo.',
 };
 
 function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', limits = {}, logger = console, now = () => new Date() }) {
-  const { audit, devicePairing, deviceSessions, identity, listExpenses, nameOf } = botService.platform;
+  const { audit, devicePairing, deviceSessions, entitlements, identity, listExpenses, metrics, nameOf } = botService.platform;
   const router = express.Router();
   const allowedOrigins = new Set(config.http?.allowedOrigins || []);
   const clock = () => now().getTime();
@@ -181,6 +182,9 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
     return result ? res.json(result) : fail(res, 400, 'bad_request');
   }));
 
+  // O plano da conta, os limites dele e o que já foi usado no mês. Com os planos desligados: enabled false.
+  router.get('/plan', authed(async (req, res, { tag }) => res.json(await entitlements.view(tag))));
+
   // Os gastos de um mês, no formato que as duas rotas abaixo devolvem.
   async function monthExpenses(session, month) {
     // Meio-dia do dia 15: nenhum fuso horário empurra a data para o mês vizinho.
@@ -213,9 +217,18 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
       return fail(res, 400, 'bad_request');
     }
 
+    // Com os planos ligados, a exportação em planilha tem cota mensal. A cópia completa dos dados,
+    // pedida pelo WhatsApp (*exportar dados*), nunca tem cota: é um direito de quem é dono deles.
+    const quota = await entitlements.consume(tag, 'exportacoesPorMes');
+
+    if (!quota.allowed) {
+      return fail(res, 403, 'plan_limit', { limit: quota.limit, plan: quota.plano, used: quota.used });
+    }
+
     const csv = expensesCsv((await monthExpenses(session, month)).reverse());
 
     await audit.record(tag, 'dados_exportados', { canal: 'app', detalhe: `gastos de ${month} em CSV` });
+    metrics.bump('exportacoes');
     res.setHeader('Content-Disposition', `attachment; filename="salvamoney-${month}.csv"`);
 
     return res.type('text/csv; charset=utf-8').send(csv);

@@ -19,9 +19,14 @@ const UNDO_PATH = 'revisao/ultimaFatura';
 const NOTHING_NEW = { adjusted: [], already: 0, doubts: [], items: [], returned: [] };
 // As palavras da prévia mudam com o que foi enviado; o resto do caminho é o mesmo.
 const LABELS = {
-  csv: { excluded: 'Créditos/pagamentos', file: 'CSV', title: 'Prévia da fatura', unit: 'compra(s) nova(s)' },
-  extrato: { excluded: 'Entradas, pagamentos de fatura e aplicações, que não são gasto', file: 'arquivo', title: 'Prévia do extrato', unit: 'saída(s) nova(s)' },
-  fatura: { excluded: 'Créditos/pagamentos', file: 'arquivo', title: 'Prévia da fatura', unit: 'compra(s) nova(s)' },
+  csv: { excluded: 'Créditos/pagamentos', file: 'CSV', source: 'fatura', title: 'Prévia da fatura', unit: 'compra(s) nova(s)' },
+  extrato: { excluded: 'Entradas, pagamentos de fatura e aplicações, que não são gasto', file: 'arquivo', source: 'extrato', title: 'Prévia do extrato', unit: 'saída(s) nova(s)' },
+  fatura: { excluded: 'Créditos/pagamentos', file: 'arquivo', source: 'fatura', title: 'Prévia da fatura', unit: 'compra(s) nova(s)' },
+};
+// Como o texto chama o documento de onde as compras vieram.
+const SOURCES = {
+  extrato: { by: 'pelo extrato', from: 'do extrato', of: 'de extrato' },
+  fatura: { by: 'pela fatura', from: 'da fatura', of: 'de fatura' },
 };
 const EXAMPLE = 'Envie um CSV UTF-8 com a legenda “prévia fatura” ou cole “prévia fatura” numa linha, seguida do CSV. Colunas: data;descricao;valor. Valores positivos são compras.';
 
@@ -48,7 +53,7 @@ function toRefund(row) {
   return { ...toMovement(row), flow: 'entrada', key: fingerprint(row, 'estorno'), parcela: null, tipo: TIPOS.ESTORNO };
 }
 
-function createInvoiceImportService({ dateUtils, financeData, logger, now, rules }) {
+function createInvoiceImportService({ dateUtils, financeData, logger, now, onImported = () => {}, rules }) {
   const drafts = new Map();
 
   async function analyze(tag, movements) {
@@ -139,7 +144,7 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
       ...items.slice(0, 6).map((item) => `${formatDateBr(item.data)} · ${item.desc} · ${formatCents(toCents(item.valor))}`),
       items.length > 6 ? `Outras ${items.length - 6} compras incluídas no total.` : '',
       returned.length ? `↩️ Não entram, porque a loja devolveu: ${returned.map((row) => `${row.description} ${formatCents(row.cents)}`).join(', ')}.` : '',
-      ...exactValues(adjusted, 'pela fatura'),
+      ...exactValues(adjusted, SOURCES[labels.source].by),
     ].filter(Boolean);
 
     if (!items.length && !doubts.length && !adjusted.length) {
@@ -150,7 +155,7 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
       drafts.delete(drafts.keys().next().value);
     }
 
-    drafts.set(key, { code, expiresAt: now().getTime() + DRAFT_TTL, movements });
+    drafts.set(key, { code, expiresAt: now().getTime() + DRAFT_TTL, movements, source: labels.source });
 
     return {
       message: [
@@ -171,18 +176,23 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
     // Refaz a conta com o que está gravado agora: algo pode ter mudado desde a prévia.
     const { added, adjusted, changes, doubts, items } = await analyze(tag, draft.movements);
     const changed = items.length > 0 || adjusted.length > 0;
-    const done = items.length ? `Importei ${items.length} compra(s) da fatura` : 'Acertei os valores pela fatura';
+    const source = SOURCES[draft.source] || SOURCES.fatura;
+    const done = items.length ? `Importei ${items.length} compra(s) ${source.from}` : `Acertei os valores ${source.by}`;
 
     doubts.forEach(({ key: id, ...doubt }) => {
       changes[`revisao/pendentes/${id}`] = { ...doubt, criadoEm: now().toISOString() };
     });
-    await financeData.commit(tag, changes, changed ? { undoInfo: { importadas: added }, undoPath: UNDO_PATH } : {});
+    await financeData.commit(tag, changes, changed ? { undoInfo: { importadas: added, ...(draft.source === 'extrato' ? { origem: 'extrato' } : {}) }, undoPath: UNDO_PATH } : {});
     drafts.delete(key);
+
+    if (changed) {
+      onImported();
+    }
 
     return {
       clear: true,
       message: changed
-        ? [`✅ ${done}. Para voltar atrás: *desfazer importação*.`, ...exactValues(adjusted, 'pela fatura')].join('\n')
+        ? [`✅ ${done}. Para voltar atrás: *desfazer importação*.`, ...exactValues(adjusted, source.by)].join('\n')
         : 'As compras da prévia já constam no SalvaMoney ou precisam de revisão.',
       review: doubts.length > 0,
     };
@@ -192,14 +202,15 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, rules
     const record = await financeData.undo(tag, UNDO_PATH);
 
     if (!record) {
-      return 'Não há importação de fatura recente para desfazer.';
+      return 'Não há importação recente de fatura ou de extrato para desfazer.';
     }
 
     const removed = Object.values(record.importadas || {}).filter((id) => record.apagados.includes(id)).length;
+    const { of } = SOURCES[record.origem] || SOURCES.fatura;
 
     return removed
-      ? `↩️ Desfiz a última importação de fatura: ${removed} compra(s) saíram dos gastos.`
-      : '↩️ Desfiz a última importação de fatura. O que você anotou voltou a ficar como antes.';
+      ? `↩️ Desfiz a última importação ${of}: ${removed} compra(s) saíram dos gastos.`
+      : `↩️ Desfiz a última importação ${of}. O que você anotou voltou a ficar como antes.`;
   }
 
   async function process(session, phone, text, media) {

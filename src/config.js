@@ -1,8 +1,10 @@
 'use strict';
 
 const { resolveBankProvider } = require('./bank/providers/select');
+const { DEFAULT_PLAN, resolvePlans } = require('./platform/plans');
 
 const nodeEnv = process.env.NODE_ENV || 'production';
+const MIN_ADMIN_TOKEN = 32;
 
 const FEATURE_FLAG_ENV = {
   conversationalAi: 'FEATURE_CONVERSATIONAL_AI',
@@ -191,6 +193,15 @@ const config = {
   // Conexão do banco pelo link do WhatsApp: uma aplicação do Pluggy para todas as pessoas.
   // Qual provedor de dados bancários atende às novas conexões: pluggy (padrão) ou simulado (só fora de produção).
   bank: { provider: String(process.env.BANK_PROVIDER || '').trim().toLowerCase() || 'pluggy' },
+  // Planos (hipóteses de produto, sem cobrança). Só valem com PLANS_ENABLED=true, em qualquer
+  // ambiente: ligar os planos RESTRINGE o uso, então nunca acontece por padrão.
+  plans: {
+    defaultPlan: String(process.env.PLANS_DEFAULT || '').trim().toLowerCase() || DEFAULT_PLAN,
+    enabled: String(process.env.PLANS_ENABLED || '').trim().toLowerCase() === 'true',
+    json: String(process.env.PLANS_JSON || ''),
+  },
+  // Senha das rotas do operador (/api/admin). Vazia, as rotas não existem.
+  adminToken: String(process.env.ADMIN_TOKEN || '').trim(),
   pluggy: {
     clientId: String(process.env.PLUGGY_CLIENT_ID || '').trim(),
     clientSecret: String(process.env.PLUGGY_CLIENT_SECRET || '').trim(),
@@ -318,6 +329,26 @@ const config = {
   },
 };
 
+// O que impede de subir com planos ou senha de operador mal configurados. Devolve o texto do erro ou ''.
+function planSettingsProblem({ adminToken, plans }) {
+  const catalog = resolvePlans(plans.json);
+
+  if (catalog.error) {
+    return catalog.error;
+  }
+
+  if (!catalog.plans[plans.defaultPlan]) {
+    return `PLANS_DEFAULT deve ser um destes: ${Object.keys(catalog.plans).join(', ')}.`;
+  }
+
+  // Uma senha curta nas rotas do operador é pior do que rota nenhuma.
+  if (adminToken && adminToken.length < MIN_ADMIN_TOKEN) {
+    return `ADMIN_TOKEN deve ter pelo menos ${MIN_ADMIN_TOKEN} caracteres. Sem a variável, as rotas do operador ficam desligadas.`;
+  }
+
+  return '';
+}
+
 function validateEnv() {
   const requiredEnv = config.whatsapp.provider === 'cloud'
     ? ['WHATSAPP_CLOUD_ACCESS_TOKEN', 'WHATSAPP_CLOUD_API_VERSION', 'WHATSAPP_CLOUD_APP_SECRET', 'WHATSAPP_CLOUD_PHONE_NUMBER_ID', 'WHATSAPP_CLOUD_VERIFY_TOKEN']
@@ -346,6 +377,13 @@ function validateEnv() {
 
   if (bankProvider.error) {
     console.error(`❌ ${bankProvider.error}`);
+    process.exit(1);
+  }
+
+  const planProblem = planSettingsProblem(config);
+
+  if (planProblem) {
+    console.error(`❌ ${planProblem}`);
     process.exit(1);
   }
 
@@ -528,6 +566,7 @@ module.exports = {
   envFlag,
   featureWarnings,
   modelChainWarnings,
+  planSettingsProblem,
   resolveFeatureFlags,
   resolveGroqModel,
   resolveTextProvider,
