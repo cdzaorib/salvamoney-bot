@@ -16,6 +16,10 @@ const WEBHOOK_PATH = '/webhook/whatsapp';
 // Folga abaixo do limite de texto de uma mensagem.
 const MAX_TEXT = 4000;
 const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
+// Uma mensagem com botões aceita até 3, com títulos curtos, e um texto menor do que o de uma mensagem comum.
+const MAX_BUTTONS = 3;
+const MAX_BUTTON_TITLE = 20;
+const MAX_BUTTON_TEXT = 1024;
 // A Meta reenvia por até 7 dias o que não foi confirmado. Mais velho do que isso não é reenvio.
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const MEDIA_FAILED = 'Não consegui abrir o arquivo que você mandou. Tente de novo ou escreva em texto.';
@@ -51,33 +55,70 @@ function createCloudClient({ cloud, graphUrl = GRAPH_URL, http = axios, safeLog 
   const base = `${graphUrl}/${cloud.apiVersion}`;
   const headers = { Authorization: `Bearer ${cloud.accessToken}` };
 
-  async function sendMessage(phone, message) {
+  async function post(phone, content) {
+    const response = await http.post(`${base}/${cloud.phoneNumberId}/messages`, {
+      messaging_product: 'whatsapp', recipient_type: 'individual', to: digits(phone), ...content,
+    }, { headers: { ...headers, 'Content-Type': 'application/json' }, timeout: 15000, validateStatus: () => true });
+
+    // O corpo da resposta pode repetir telefone e texto: só o status e o código do erro vão para o log.
+    if (response.status >= 400) {
+      console.error('❌ WhatsApp recusou envio:', response.status, Number(response.data?.error?.code) || '');
+      return { id: null, ok: false };
+    }
+
+    return { id: response.data?.messages?.[0]?.id || null, ok: true };
+  }
+
+  // As respostas possíveis viram botões quando cabem nos limites da Meta. `text` é o texto sem as opções.
+  function buttonsContent({ buttons = [], text = '' } = {}) {
+    const fits = buttons.length && buttons.length <= MAX_BUTTONS && text && text.length <= MAX_BUTTON_TEXT &&
+      buttons.every(({ id, title }) => id && title && title.length <= MAX_BUTTON_TITLE);
+
+    return fits ? {
+      interactive: {
+        action: { buttons: buttons.map(({ id, title }) => ({ reply: { id, title }, type: 'reply' })) },
+        body: { text },
+        type: 'button',
+      },
+      type: 'interactive',
+    } : null;
+  }
+
+  async function tracked(phone, message, extra) {
     if (!message) {
       console.log('⚠️ sendMessage chamado sem mensagem.');
-      return false;
+      return { id: null, ok: false };
     }
 
     try {
       console.log(`📤 Tentando enviar para ${safeLog.maskPhone(phone)}: ${safeLog.logText(message)}`);
 
-      for (const body of splitText(message)) {
-        const response = await http.post(`${base}/${cloud.phoneNumberId}/messages`, {
-          messaging_product: 'whatsapp', recipient_type: 'individual', text: { body, preview_url: false }, to: digits(phone), type: 'text',
-        }, { headers: { ...headers, 'Content-Type': 'application/json' }, timeout: 15000, validateStatus: () => true });
+      const withButtons = extra && typeof extra === 'object' ? buttonsContent(extra) : null;
+      const sent = withButtons ? await post(phone, withButtons) : null;
 
-        // O corpo da resposta pode repetir telefone e texto: só o status e o código do erro vão para o log.
-        if (response.status >= 400) {
-          console.error('❌ WhatsApp recusou envio:', response.status, Number(response.data?.error?.code) || '');
-          return false;
+      if (sent?.ok) {
+        return sent;
+      }
+
+      let last = { id: null, ok: false };
+
+      // Sem botões, ou se eles não saíram, vai o texto, que já traz as opções por escrito.
+      for (const body of splitText(message)) {
+        last = await post(phone, { text: { body, preview_url: false }, type: 'text' });
+
+        if (!last.ok) {
+          return last;
         }
       }
 
-      return true;
+      return last;
     } catch (error) {
       console.error('Erro ao enviar msg:', error.response?.status || error.code || 'sem status');
-      return false;
+      return { id: null, ok: false };
     }
   }
+
+  const sendMessage = Object.assign(async (phone, message) => (await tracked(phone, message)).ok, { tracked });
 
   // O arquivo de uma mensagem: primeiro o endereço (vale 5 minutos), depois o conteúdo, os dois com a chave.
   async function fetchMedia(id) {
@@ -97,7 +138,11 @@ function createCloudClient({ cloud, graphUrl = GRAPH_URL, http = axios, safeLog 
 
 // Uma mensagem da Meta no formato que o bot entende. Devolve null para o que o bot não trata.
 async function toInbound(message, { botPhone, fetchMedia }) {
-  const base = { botPhone, mediaInfo: null, messageId: message.id, phone: digits(message.from), text: '' };
+  const base = {
+    botPhone, mediaInfo: null, messageId: message.id, phone: digits(message.from), text: '',
+    // A mensagem que a pessoa citou ao responder, ou aquela em que ela tocou no botão.
+    ...(typeof message.context?.id === 'string' ? { quotedId: message.context.id } : {}),
+  };
   const media = async (type, item, mimeType) => {
     const file = item?.id ? await fetchMedia(item.id).catch(() => null) : null;
 
@@ -127,7 +172,9 @@ async function toInbound(message, { botPhone, fetchMedia }) {
   }
 
   if (message.type === 'interactive' || message.type === 'button') {
-    return { ...base, text: String(message.interactive?.button_reply?.title || message.interactive?.list_reply?.title || message.button?.text || '') };
+    const reply = message.interactive?.button_reply || message.interactive?.list_reply;
+
+    return { ...base, ...(reply?.id ? { button: String(reply.id) } : {}), text: String(reply?.title || message.button?.text || '') };
   }
 
   if (message.type === 'contacts') {

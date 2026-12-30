@@ -145,6 +145,9 @@ function redactText(value, {
   text = text.replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '[documento]');
   text = text.replace(/\+?\d[\d\s().-]{8,}\d/g, (match) => (digitCount(match) >= 10 ? '[numero]' : match));
   text = text.replace(/\b(tag|codigo|código)\s*:?\s*#?\d{6}\b/gi, '$1 [tag]');
+  // O PIN de amizade, e qualquer PIN ou senha que a pessoa escreva por engano na conversa.
+  text = text.replace(/(?<![\p{L}\p{N}])SM[\s–—-]*(?=[\p{L}\p{N}]*\d)[\p{L}\p{N}]{6}(?![\p{L}\p{N}])/giu, '[pin de amizade]');
+  text = text.replace(/\b(pin|senha)\b([^\d\n]{0,20})\d[\d\s-]{2,10}\d\b/gi, '$1$2[numero]');
 
   knownTags
     .map((tag) => String(tag || '').replace(/\D/g, ''))

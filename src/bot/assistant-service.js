@@ -14,9 +14,10 @@ const { createConversationService } = require('./conversation-service');
 const { createFinanceData } = require('./finance-data');
 const { fromCents, normalizedCommand } = require('./finance-utils');
 const { goalGapCents } = require('./free-balance-service');
-const { createFriendService, readPhoneAnswer } = require('./friend-service');
+const { createFriendService } = require('./friend-service');
 const { createInvestmentResearchService } = require('./investment-research-service');
 const { monthGoal } = require('./month-goal');
+const { WHICH, createNoticeDesk } = require('./notice-desk');
 const { createNotifier } = require('./notifier');
 const { createObligationService } = require('./obligation-service');
 const { questionOf } = require('./open-question');
@@ -24,10 +25,11 @@ const { DEFAULT_PERSONALITY, PERSONALITIES, containsForbiddenWord, createPersona
 const { createPrivacyDataService } = require('./privacy-data-service');
 const { ACTION_DONE: DUPLICATE_MESSAGE, UNFINISHED: UNFINISHED_MESSAGE } = require('./repeated-message');
 const { createSplitService, splitIdOf } = require('./split-service');
-const { createUserDataStore, hasValidAccessSession, sessionTag } = require('./user-data');
+const { createUserDataStore, hasOpenQuestion, hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyReportComposer } = require('./weekly-report-composer');
 
 const PENDING_TTL_MS = 15 * 60 * 1000;
+const FRIEND_QUESTIONS = new Set(['friend_block', 'friend_invite', 'friend_number', 'friend_pick', 'friend_pin_new', 'friend_remove', 'friend_rename']);
 
 // Orquestra os recursos novos. Cada subsistema respeita a própria feature flag
 // e devolve null quando a mensagem não é dele, preservando o fluxo existente.
@@ -48,6 +50,7 @@ function createAssistantService({
   expenseService,
   firebaseOps,
   getSession = async () => null,
+  hasAccessPin = false,
   idempotencyStore,
   loadFacts,
   loadFreeBalance = async () => null,
@@ -96,11 +99,39 @@ function createAssistantService({
   };
   const consentService = createConsentService({ audit, config, conversationContext: everyContext, now, remember, userData });
   const personalityService = createPersonalityService({ now, remember, userData });
-  const privacyDataService = createPrivacyDataService({
-    audit, bankDeletion, clearMemory: async (tag) => await memory?.clearConversation(tag), conversationContext, db, firebaseOps, hasMemory: Boolean(memory), now, saveSession, userData,
-  });
   const friendService = createFriendService({
-    botPhone: botPhone || (() => config?.botPhone), db, firebaseOps, notify, now, remember, todayIso: () => dateUtils.todayIso(now()), userData,
+    botPhone: botPhone || (() => config?.botPhone),
+    dateOf: (iso) => dateUtils.todayIso(new Date(iso)),
+    db,
+    firebaseOps,
+    hasAccessPin,
+    hasOpenQuestion: async (phone) => hasOpenQuestion(await getSession(phone), now()),
+    logger,
+    notify,
+    now,
+    remember,
+    todayIso: () => dateUtils.todayIso(now()),
+    userData,
+  });
+  const privacyDataService = createPrivacyDataService({
+    audit,
+    bankDeletion,
+    clearMemory: async (tag) => await memory?.clearConversation(tag),
+    conversationContext,
+    db,
+    firebaseOps,
+    friendDeletion: friendService.social.deletionPaths,
+    hasMemory: Boolean(memory),
+    now,
+    saveSession,
+    userData,
+  });
+  const noticeDesk = createNoticeDesk({
+    // "Aceito" também responde ao aviso da IA, quando ele acabou de aparecer.
+    consentAsked: (tag) => Boolean(features.conversationalAi && consentService.hasPrompt(tag)),
+    inbox: friendService.inbox,
+    kinds: features.friends ? [friendService.notice] : [],
+    now,
   });
   const obligationService = createObligationService({ dateUtils, db, firebaseOps, friendService, notify, now, userData });
   const cardService = createCardService({
@@ -264,6 +295,11 @@ function createAssistantService({
       return result;
     }
 
+    // Um PIN sai com o texto exato, e não fica na conversa guardada para a IA.
+    if (result.literal) {
+      Object.assign(getContext() || {}, { literal: true });
+    }
+
     // Falta só um pedaço do pedido: a resposta seguinte completa o comando.
     if (result.template) {
       return await suggestCommand({ ...session, phone }, { message: result.message, template: result.template });
@@ -393,25 +429,27 @@ function createAssistantService({
       return await respond(phone, cleanSession, await advisorService.planOrAsk(cleanSession));
     }
 
-    // "Adicionar amigo", sem o número: a resposta seguinte é o WhatsApp da pessoa.
-    if (pending.tipo === 'friend_number') {
-      const number = readPhoneAnswer(text);
+    if (pending.tipo === WHICH) {
+      return await finishChoice(phone, session, await noticeDesk.choose(session, pending, { no, text }));
+    }
 
-      if (!number && !no) {
+    // As perguntas sobre amizades. Repetir a resposta não repete o convite: quem garante é o registro da amizade.
+    if (FRIEND_QUESTIONS.has(pending.tipo)) {
+      const result = await friendService.answer(session, pending, { no, text, yes });
+
+      if (result === null || result === undefined) {
         return null;
       }
 
-      await clearPending(phone, session);
-
-      if (!number) {
-        return 'Tudo bem, deixei para depois. Quando quiser: *adicionar amigo* e o WhatsApp da pessoa.';
+      if (!no) {
+        await markFinal(session);
       }
 
-      const message = await once(session, `pending:${pending.id}`, 'convite', () => friendService.inviteByPhone(session, number));
+      if (!result.pendingAction) {
+        await clearPending(phone, session);
+      }
 
-      await markFinal(session);
-
-      return message;
+      return await respond(phone, session, result);
     }
 
     if (!yes && !no) {
@@ -440,11 +478,7 @@ function createAssistantService({
 
     let message = null;
 
-    if (pending.tipo === 'friend_remove') {
-      message = await once(session, `pending:${pending.id}`, 'amizade', () => friendService.confirmRemoval(session, pending.friendTag));
-    } else if (pending.tipo === 'friend_invite') {
-      message = await once(session, `pending:${pending.id}`, 'convite', () => friendService.inviteByPhone(session, pending.numero));
-    } else if (['inform_payment', 'confirm_receipt', 'approve_suggestion', 'cancel_charge'].includes(pending.tipo)) {
+    if (['inform_payment', 'confirm_receipt', 'approve_suggestion', 'cancel_charge'].includes(pending.tipo)) {
       message = await once(session, `pending:${pending.id}`, pending.tipo, () => obligationService.executePending(session, pending));
     }
 
@@ -457,6 +491,56 @@ function createAssistantService({
     await clearPending(phone, session);
 
     return message;
+  }
+
+  // A pessoa escolheu a qual aviso estava respondendo. A pergunta que estava aberta antes volta a valer.
+  async function finishChoice(phone, session, choice) {
+    if (!choice) {
+      return null;
+    }
+
+    const { acted, consent, message, restore, result, retry } = choice;
+
+    if (acted) {
+      await markFinal(session);
+    }
+
+    if (result?.pendingAction || choice.pendingAction) {
+      return await respond(phone, session, result?.pendingAction ? result : choice);
+    }
+
+    await (restore ? savePending(phone, session, restore) : clearPending(phone, session));
+
+    if (retry) {
+      return await runCommand({ ...session, phone }, retry);
+    }
+
+    if (consent) {
+      return await processConsent(phone, { ...await getSession(phone), phone }, consent);
+    }
+
+    const said = result ? result.message ?? result : message;
+
+    return [said, restore?.pergunta && `Voltando ao que eu tinha perguntado:\n${restore.pergunta}`].filter(Boolean).join('\n\n');
+  }
+
+  // A resposta a um aviso de outra pessoa: um convite de amizade, uma cobrança. Null quando não é o caso.
+  async function answerNotice(phone, session, text, exact) {
+    if (!hasValidAccessSession(session)) {
+      return null;
+    }
+
+    const answered = await noticeDesk.answer(session, text, exact);
+
+    if (!answered) {
+      return null;
+    }
+
+    if (answered.acted) {
+      await markFinal(session);
+    }
+
+    return await respond(phone, session, answered.acted ? answered.result : answered);
   }
 
   async function processConsent(phone, session, text) {
@@ -570,6 +654,19 @@ function createAssistantService({
     return null;
   }
 
+  // Toda conta nova já nasce com o seu PIN de amizade. Se falhar aqui, ele é criado na primeira vez que for pedido.
+  async function createFriendPin(tag) {
+    if (!features.friends) {
+      return;
+    }
+
+    try {
+      await friendService.social.ensurePin(tag);
+    } catch {
+      logger.warn?.('[amizade] o PIN de uma conta nova ficou para depois.');
+    }
+  }
+
   // Um contato compartilhado na conversa vira um convite de amizade, depois do "sim".
   async function offerContact(phone, session, contacts) {
     if (!features.friends) {
@@ -582,13 +679,12 @@ function createAssistantService({
 
     // A pessoa acabou de pedir para adicionar alguém: o contato já é a resposta, sem perguntar de novo.
     if (justAsked && offer?.pendingAction?.numero) {
-      await clearPending(phone, session);
-
-      const message = await once(session, `pending:${pending.id}`, 'convite', () => friendService.inviteByPhone(session, offer.pendingAction.numero));
+      const message = await friendService.inviteByPhone(session, offer.pendingAction.numero);
 
       await markFinal(session);
+      await clearPending(phone, session);
 
-      return message;
+      return await respond(phone, session, message);
     }
 
     return await respond(phone, session, offer);
@@ -668,12 +764,16 @@ function createAssistantService({
   return {
     activeFriends: async (session) => (features.friends ? await friendService.activeFriends(sessionTag(session)) : []),
     agent,
+    answerNotice,
     anyEnabled,
     // Abre uma pergunta em nome de outra parte do sistema: guarda o que espera resposta e devolve o texto.
     ask: async (phone, session, result) => await respond(phone, session, result),
     composeWeeklyReport: (session, text) => weeklyComposer.compose(session, text),
     consentService,
+    createFriendPin,
     expenseComment,
+    // A pessoa escreveu: devolve os avisos que tinham chegado desde a última mensagem dela.
+    heard: async (tag) => (features.friends ? await friendService.inbox.heard(tag, getContext()?.canal) : new Set()),
     // Convites de amizade feitos para este número antes de a conta existir.
     invitesWaiting: async (session) => (features.friends ? await friendService.claimWaitingInvites(session) : ''),
     memory,
@@ -682,7 +782,9 @@ function createAssistantService({
     personalityService,
     process,
     processFallback,
+    remindNotice: async (phone, session) => await respond(phone, session, await noticeDesk.remind(session)),
     requestContext,
+    social: features.friends ? friendService.social : null,
   };
 }
 

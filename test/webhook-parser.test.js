@@ -169,3 +169,14 @@ test('um contato compartilhado chega com o nome e o número de WhatsApp do cart�
   assert.deepEqual(evolution.getMediaInfo(many).contacts, [{ name: 'Bia', phone: '5511933333333' }]);
   assert.equal(evolution.getMediaInfo({ data: { message: { contactMessage: { displayName: 'Vazio', vcard: '' } } } }).type, null);
 });
+
+test('a mensagem citada na resposta é reconhecida nos dois formatos da Evolution', () => {
+  const data = { key: { id: 'm2', remoteJid: '5511987654321@s.whatsapp.net' } };
+  const quoted = { stanzaId: 'AVISO-1' };
+
+  assert.equal(evolution.getQuotedId({ data: { ...data, message: { extendedTextMessage: { contextInfo: quoted, text: 'aceito' } } }, event: 'messages.upsert' }), 'AVISO-1');
+  assert.equal(evolution.getQuotedId({ data: { ...data, contextInfo: quoted, message: { conversation: 'aceito' } }, event: 'messages.upsert' }), 'AVISO-1');
+  assert.equal(evolution.getQuotedId(evolutionText()), '');
+  assert.equal(evolution.getQuotedId({ data: { ...data, contextInfo: { stanzaId: { a: 1 } }, message: { conversation: 'oi' } } }), '', 'só um texto vale como id');
+  assert.equal(evolution.getQuotedId({}), '');
+});

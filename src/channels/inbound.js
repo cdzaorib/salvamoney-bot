@@ -13,11 +13,12 @@ const FAILURE_REPLY = [
 
 // O caminho de uma mensagem recebida, igual para qualquer provedor de WhatsApp: descarta a
 // repetida, entrega ao bot e envia a resposta. Cada provedor só traduz o que recebeu para
-// { phone, text, mediaInfo, messageId, botPhone } e sabe enviar um texto.
+// { phone, text, mediaInfo, messageId, botPhone } e sabe enviar um texto. Quando a pessoa toca em um botão ou
+// responde citando uma mensagem, vêm também { button } e { quotedId }.
 function createInboundHandler({ botService, messageDedupe, safeLog, sendMessage }) {
   const { logText, maskPhone } = safeLog;
 
-  return async function handleInbound({ botPhone = '', mediaInfo = null, messageId, phone, text = '' }) {
+  return async function handleInbound({ botPhone = '', button = '', mediaInfo = null, messageId, phone, quotedId = '', text = '' }) {
     try {
       if (!phone) {
         console.log('⚠️ Webhook sem phone.');
@@ -40,7 +41,9 @@ function createInboundHandler({ botService, messageDedupe, safeLog, sendMessage 
 
       try {
         // O número do próprio bot vai junto: é com ele que o convite para um amigo ganha o link certo.
-        reply = await botService.processarMensagem(phone, text, mediaInfo, { ...(botPhone ? { botPhone } : {}), messageId });
+        reply = await botService.processarMensagem(phone, text, mediaInfo, {
+          ...(botPhone ? { botPhone } : {}), ...(button ? { button } : {}), messageId, ...(quotedId ? { quotedId } : {}),
+        });
       } catch (err) {
         console.error('Erro ao processar a mensagem:', errorSummary(err));
         // A mensagem não foi atendida: se o provedor entregar de novo, ela é processada. O registro

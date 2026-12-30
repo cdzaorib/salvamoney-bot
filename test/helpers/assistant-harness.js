@@ -73,18 +73,22 @@ function createHarness({
   costTracker = null,
   env = {},
   features = ALL_FEATURES,
+  // { optimisticTransactions: true } faz as transações disputarem de verdade, como no Firebase.
+  firebaseOptions = {},
   fetchImpl = async () => assert.fail('chamada externa não esperada no teste'),
   firebaseOpsOverrides = {},
   groq = {},
   logger = { error() {}, info() {}, warn() {} },
   now = new Date('2026-09-25T15:00:00.000Z'),
   seed = friendsSeed(),
+  // Recebe (telefone, mensagem, extra) e devolve o que o canal devolveria: true, false ou { id, ok }.
+  sendResult = () => true,
 } = {}) {
-  const firebase = createFakeFirebase(seed);
+  const firebase = createFakeFirebase(seed, firebaseOptions);
   const sessions = Object.fromEntries(Object.values(USERS).map((user) => [user.phone, sessionFor(user)]));
   const sent = [];
   const clock = { now };
-  const service = createBotService({
+  const build = () => createBotService({
     aiGateway,
     braveClient,
     config: {
@@ -103,9 +107,14 @@ function createHarness({
     firebaseOps: { ...firebase.ops, ...firebaseOpsOverrides },
     groq,
     logger,
-    notificationSender: async (phone, message) => {
-      sent.push({ message, phone });
-      return true;
+    notificationSender: async (phone, message, extra) => {
+      const result = sendResult(phone, message, extra);
+
+      if (result && result.ok !== false) {
+        sent.push({ message, phone });
+      }
+
+      return result;
     },
     now: () => clock.now,
     safeLog: { logMediaUrl: (value) => value, logText: (value) => value, maskPhone: (value) => value },
@@ -118,13 +127,19 @@ function createHarness({
       },
     },
   });
+  let service = build();
   let counter = 0;
 
   // `media` é o que o webhook entrega junto do texto: um áudio, uma foto ou um contato compartilhado.
-  async function say(user, text, { media = null, messageId } = {}) {
+  async function say(user, text, { media = null, messageId, ...options } = {}) {
     counter += 1;
 
-    return await service.processarMensagem(user.phone, text, media, { messageId: messageId || `msg-${counter}` });
+    return await service.processarMensagem(user.phone, text, media, { ...options, messageId: messageId || `msg-${counter}` });
+  }
+
+  // O servidor reiniciou: o que estava só na memória se perde, e o banco continua como estava.
+  function restart() {
+    service = build();
   }
 
   function takeSent() {
@@ -138,9 +153,12 @@ function createHarness({
   return {
     clock,
     firebase,
+    restart,
     say,
     sent,
-    service,
+    get service() {
+      return service;
+    },
     sessions,
     takeSent,
     userValue,

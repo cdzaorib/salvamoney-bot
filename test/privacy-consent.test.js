@@ -50,6 +50,20 @@ test('sanitização: o sobrenome da própria pessoa sai com um marcador e volta 
   assert.deepEqual(findSensitiveData(text, privacy), []);
 });
 
+test('sanitização: nenhum PIN nem senha segue para o modelo; valores e palavras parecidas ficam', () => {
+  for (const [typed, clean] of [
+    ['meu pin de amizade é SM-7K4P9X, anota aí', 'meu pin de amizade é [pin de amizade], anota aí'],
+    ['adiciona sm 7k4p9x', 'adiciona [pin de amizade]'],
+    ['meu pin é 48213097', 'meu pin é [numero]'],
+    ['a senha do banco é 4821 e gastei 50', 'a senha do banco é [numero] e gastei 50'],
+    ['comprei um smartphone por 1500', 'comprei um smartphone por 1500'],
+    ['smartwatch 900 em 10x', 'smartwatch 900 em 10x'],
+    ['gastei 120 no mercado', 'gastei 120 no mercado'],
+  ]) {
+    assert.equal(redactText(typed).text, clean, typed);
+  }
+});
+
 test('sanitização: com dez amigos ou mais, cada marcador volta para o nome certo', () => {
   const nicknames = ['Ana', 'Bia', 'Caio', 'Davi', 'Enzo', 'Fabi', 'Gabi', 'Hugo', 'Igor', 'Júlia', 'Kátia'];
   const placeholders = placeholdersFor({ nicknames });

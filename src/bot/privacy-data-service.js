@@ -67,6 +67,8 @@ function createPrivacyDataService({
   conversationContext,
   db,
   firebaseOps,
+  // O que as amizades guardam fora dos dados da pessoa: o PIN, os convites e o registro de cada relação.
+  friendDeletion = async () => ({}),
   hasMemory = false,
   now = () => new Date(),
   saveSession,
@@ -197,7 +199,7 @@ function createPrivacyDataService({
       [`shareTags/${tag}`]: null,
     };
 
-    Object.assign(multipath, await bankDeletion(data.record));
+    Object.assign(multipath, await bankDeletion(data.record), await friendDeletion(tag));
 
     if (data.record.painel?.acesso) {
       multipath[`${PANEL_ROOT}/${data.record.painel.acesso}`] = null;

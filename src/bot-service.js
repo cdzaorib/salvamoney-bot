@@ -487,15 +487,18 @@ function createBotService({
     remember,
   });
   // O que outra pessoa já recebeu não volta atrás. O aviso fica marcado para "desfazer" não mexer em outro gasto.
-  const notifyPerson = typeof notificationSender === 'function' ? async (...args) => {
+  const markNotified = (send) => async (...args) => {
     const context = getContext();
 
     if (context) {
       context.avisou = true;
     }
 
-    return await notificationSender(...args);
-  } : notificationSender;
+    return await send(...args);
+  };
+  const notifyPerson = typeof notificationSender === 'function' ? Object.assign(markNotified(notificationSender),
+    // O canal que informa o id da mensagem e mostra botões oferece também esta forma de enviar.
+    typeof notificationSender.tracked === 'function' ? { tracked: markNotified(notificationSender.tracked) } : {}) : notificationSender;
   const chargeService = createChargeService({
     dateUtils,
     db,
@@ -601,6 +604,8 @@ function createBotService({
     expenseService,
     firebaseOps: { get, push, ref, remove, set, transaction, update },
     getSession,
+    // O PIN de acesso (entrar no painel) é outra coisa. Quando ele existe, o bot sabe explicar a diferença.
+    hasAccessPin: typeof devicePairing.issuePin === 'function',
     idempotencyStore,
     loadFacts: copilot.moneyFacts,
     loadFreeBalance,
@@ -1029,6 +1034,7 @@ function createBotService({
       metrics.bump('contasNovas');
       // Quem acabou de criar a conta já conta como conta ativa do dia.
       metrics.seen(normalizeAccessTag(tagOf(user)));
+      await assistantService.createFriendPin(tagOf(user));
     }
 
     return user;
@@ -1336,6 +1342,7 @@ function createBotService({
       ...await assistantService.requestContext(sessaoAtual, options),
       // O tom acompanha o jeito de a pessoa escrever. O áudio transcrito chega por dentro, já contado.
       voice: options.nested ? currentStyle() : await voice.stateOf(tagAtual),
+      ...(options.nested ? { novos: getContext()?.novos } : {}),
     };
     const run = () => runWithContext(context, async () => {
       // Com o agente ligado para esta pessoa, o motor de regras avisa quando não reconhece o pedido
@@ -1345,6 +1352,11 @@ function createBotService({
 
       // O contexto que vale daqui para dentro é a cópia desta mensagem.
       Object.assign(getContext() || {}, { respondeIA: comAgente && iaPerguntou(phone) });
+
+      // Os avisos de outras pessoas que chegaram depois da última mensagem: esta pode ser a resposta a um deles.
+      if (!options.nested && tagAtual) {
+        Object.assign(getContext() || {}, { novos: await assistantService.heard(tagAtual) });
+      }
 
       const doMotor = await processarMensagemInterna(phone, texto, mediaInfo, { ...options, agentFallback: comAgente });
 
@@ -1563,6 +1575,15 @@ function createBotService({
       Object.assign(getContext() || {}, { literal: true });
 
       return await assistantService.ask(phone, sessionWithPhone(sessao, phone), aparelho);
+    }
+
+    // "1", "aceito" ou "recuso" depois de um aviso de outra pessoa: a resposta vai para o aviso certo.
+    const aviso = mediaInfo?.type || options.isPart || options.understood
+      ? null
+      : await assistantService.answerNotice(phone, sessionWithPhone(sessao, phone), typed, { button: options.button, quotedId: options.quotedId });
+
+    if (aviso) {
+      return aviso;
     }
 
     // Um desabafo sobre dinheiro: a resposta acolhe antes de mostrar os números da pessoa.
@@ -1878,8 +1899,11 @@ function createBotService({
       return conversa;
     }
 
-    // "Talvez" logo depois de uma pergunta é resposta para ela, não assunto novo para a IA.
-    const perguntaDeNovo = isShortAnswer(typed) ? await questions.repeat(phone, { onlyIfLast: true }) : null;
+    // "Talvez" logo depois de uma pergunta é resposta para ela, não assunto novo para a IA. E um "sim" sem
+    // pergunta nenhuma pode ser a resposta atrasada a um aviso de outra pessoa.
+    const perguntaDeNovo = isShortAnswer(typed)
+      ? await questions.repeat(phone, { onlyIfLast: true }) || await assistantService.remindNotice(phone, sessaoComPhone)
+      : null;
 
     if (perguntaDeNovo) {
       return perguntaDeNovo;
@@ -1971,6 +1995,8 @@ function createBotService({
       entitlements,
       identity,
       metrics,
+      // Amizades: PIN, convites e a lista, com as mesmas regras e avisos da conversa no WhatsApp.
+      social: assistantService.social,
       // A conta de um número, para o operador trocar o plano. Devolve só o código interno, ou ''.
       tagOfPhone: async (phone) => normalizeAccessTag(tagOf(await userService.getUserByPhone(String(phone || '').replace(/\D/g, '')) || {})) || '',
       // Os gastos de um mês, do jeito que o banco guarda. `date` é qualquer dia do mês pedido.

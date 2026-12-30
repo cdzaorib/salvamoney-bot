@@ -388,7 +388,7 @@ test('falha: só a anotação do gasto ficou presa em andamento; a resposta não
 test('falha: o banco cai no meio de outra confirmação (remover amigo); a pergunta continua aberta e o "sim" vale depois', async (t) => {
   captureLogs(t);
 
-  const { database, harness, later, start, take } = setup();
+  const { database, harness, start, take } = setup();
   const deliver = start();
   const friendship = () => harness.userValue(ana, `amigos/${USERS.carlos.tag}/estado`);
   const before = friendship();
@@ -401,13 +401,14 @@ test('falha: o banco cai no meio de outra confirmação (remover amigo); a pergu
   assert.deepEqual(take(), [FAILURE_REPLY]);
   assert.equal(friendship(), before);
 
+  // O registro da amizade aguenta a repetição sozinho: o novo "sim" termina o que ficou pela metade, sem espera.
   database.down = false;
   await deliver(incoming('sim', 'wamid-r3'));
-  assert.deepEqual(take(), [UNFINISHED]);
-  assert.equal(friendship(), before);
-
-  later(STALE_PROCESSING_MS);
-  await deliver(incoming('sim', 'wamid-r4'));
   assert.match(take().join('\n'), /Amizade com Carlos removida/);
-  assert.notEqual(friendship(), before);
+  assert.equal(friendship(), 'removida');
+  assert.equal(harness.userValue(USERS.carlos, `amigos/${ana.tag}/estado`), 'removida');
+
+  // E outro "sim" não encontra mais a pergunta.
+  await deliver(incoming('sim', 'wamid-r4'));
+  assert.doesNotMatch(take().join('\n'), /Amizade com Carlos/);
 });

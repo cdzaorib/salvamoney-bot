@@ -116,7 +116,7 @@ function created({ code = '', friends = false, name, showCode = false }) {
     '',
     'Para começar bem, me conte quanto você ganha e em que dia cai: _recebo 3000 todo dia 5_',
     'Com isso eu digo quanto dá para gastar e quanto é bom guardar.',
-    ...(friends ? ['', 'Quer dividir contas com alguém? Envie *adicionar amigo* e o WhatsApp da pessoa, com DDD.'] : []),
+    ...(friends ? ['', 'Quer dividir contas com alguém? Envie *adicionar amigo* e o WhatsApp da pessoa, com DDD. Ou passe o seu *PIN de amizade* para ela te adicionar.'] : []),
   ].join('\n');
 }
 

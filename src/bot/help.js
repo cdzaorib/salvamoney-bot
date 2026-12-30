@@ -142,12 +142,13 @@ const TOPICS = [
     title: '🗂️ *Categorias*',
   },
   {
-    // "Como adiciono um amigo?" não entra aqui: quem responde é a conversa de amigos, que já pergunta o número.
+    // "Como adiciono um amigo?" não entra aqui: quem responde é a conversa de amigos, que já pergunta quem é.
     ask: '(?:divid|rach|cobr)\\w* .*',
     // Na ordem em que se usa: primeiro a pessoa vira amiga, depois a conta é dividida, e por fim paga.
     lines: [
-      ['friends', 'adicionar amigo 11 98888-7777 (o WhatsApp da pessoa, com DDD)'],
-      ['friends', 'aceitar amigo · recusar amigo · meus amigos'],
+      ['friends', 'meu PIN de amizade (para passar a quem quer te adicionar)'],
+      ['friends', 'adicionar amigo SM-7K4P9X (o PIN da pessoa) ou adicionar amigo 11 98888-7777 (o WhatsApp dela, com DDD)'],
+      ['friends', 'meus amigos · convites recebidos · convites enviados · perfil do Carlos'],
       ['splits', 'dividir 150 com Carlos · dividir 200 por 4 com Carlos'],
       ['splits', 'a conta deu 300 e Carlos deve metade'],
       ['splits', 'cobrar 80 do Carlos pelo almoço · cobrar novamente Carlos'],
@@ -155,7 +156,7 @@ const TOPICS = [
       ['splits', 'cobranças (o que você paga e o que recebe) · balanço'],
       ['splits', 'aceitar cobrança 1 · paguei cobrança 1 · recebi cobrança 2'],
       ['!splits', 'cobranças recebidas · aceitar cobrança 1 · recebi cobrança 1'],
-      ['friends', 'renomear Carlos para Carlos trabalho · remover amigo Carlos'],
+      ['friends', 'renomear Carlos para Carlos trabalho · remover amigo Carlos · bloquear Carlos'],
     ],
     name: 'amigos',
     names: 'amig[oa]s?|dividir|divis(?:ao|oes)|cobrancas?|cobrar',

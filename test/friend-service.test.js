@@ -2,32 +2,58 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseFriendCommand, readPhoneAnswer, validateNickname } = require('../src/bot/friend-service');
+const { parseFriendCommand, readFriendAnswer, readPhoneAnswer, whoFrom } = require('../src/bot/friend-commands');
 const { phoneHash } = require('../src/bot/phone');
+const { validateNickname } = require('../src/social/nicknames');
 const { USERS, baseSeed, createHarness, friendsSeed } = require('./helpers/assistant-harness');
 
 const { ana, bia, carlos } = USERS;
 // Um número que ainda não tem conta.
 const NEW = { name: 'Cris', phone: '5511988887777' };
 
+const SENT_TO_CARLOS = 'Pronto, enviei o convite. Assim que *Carlos* aceitar, vocês já poderão dividir despesas por aqui.';
+
 function start(options = {}) {
   return createHarness({ configOverrides: { botPhone: '5511900001234' }, seed: baseSeed(), ...options });
+}
+
+// O pedido e o "sim" para quem o bot encontrou.
+async function invite(harness, user, typed) {
+  assert.match(await harness.say(user, `adicionar amigo ${typed}`), /^Encontrei \*/, typed);
+
+  return await harness.say(user, 'sim');
 }
 
 test('amigos: o convite vai pelo número de WhatsApp, em qualquer formato, e avisa sem mostrar o número inteiro', async () => {
   for (const typed of ['11 92222-2222', '(11) 92222-2222', '+55 11 92222-2222', '5511922222222', '11922222222', '92222-2222']) {
     const harness = start();
-    const reply = await harness.say(ana, `adicionar amigo ${typed}`);
-    const [notice] = harness.takeSent();
+    const found = await harness.say(ana, `adicionar amigo ${typed}`);
 
-    assert.equal(reply, 'Convite enviado para Carlos ✅ Assim que aceitar, vocês já podem dividir contas.', typed);
+    assert.equal(found, 'Encontrei *Carlos*! Quer enviar uma solicitação de amizade?', typed);
+    assert.deepEqual(harness.takeSent(), [], 'nada sai antes do sim');
+    assert.equal(harness.userValue(carlos, 'amigos'), undefined);
+
+    const reply = await harness.say(ana, 'sim');
+    const [notice, ...others] = harness.takeSent();
+
+    assert.equal(reply, SENT_TO_CARLOS, typed);
     assert.equal(harness.userValue(ana, 'amigos/222222/estado'), 'convite_enviado', typed);
     assert.equal(harness.userValue(carlos, 'amigos/111111/estado'), 'convite_recebido', typed);
-    assert.equal(notice.phone, carlos.phone);
-    assert.match(notice.message, /^👋 \*Ana\* \(WhatsApp com final 1111\) quer te adicionar como amigo/);
-    assert.match(notice.message, /Para aceitar, responda: \*aceitar amigo\*/);
-    assert.doesNotMatch(`${reply}${notice.message}`, /5511911111111|5511922222222|Souza|Lima|\btag\b/);
+    assert.deepEqual([notice.phone, others.length], [carlos.phone, 0]);
+    assert.match(notice.message, /^👋 \*Ana\* \(WhatsApp com final 1111\) quer adicionar você como amigo no SalvaMoney\.\n\nCom isso, vocês poderão dividir despesas/);
+    assert.match(notice.message, /\n\n1\. Aceitar\n2\. Recusar$/);
+    assert.doesNotMatch(`${found}${reply}${notice.message}`, /5511911111111|5511922222222|Souza|Lima|\btag\b/);
   }
+});
+
+test('amigos: um "não" depois de encontrar a pessoa não envia nada', async () => {
+  const harness = start();
+
+  await harness.say(ana, 'adicionar amigo 11 92222-2222');
+  assert.equal(await harness.say(ana, 'não'), 'Tudo bem, não enviei nada.');
+  assert.deepEqual(harness.takeSent(), []);
+  assert.equal(harness.userValue(ana, 'amigos'), undefined);
+  assert.equal(harness.userValue(carlos, 'amigos'), undefined);
 });
 
 test('amigos: o número vale com ou sem o 9 na frente, como o WhatsApp guarda as contas antigas', async () => {
@@ -41,7 +67,7 @@ test('amigos: o número vale com ou sem o 9 na frente, como o WhatsApp guarda as
   for (const typed of ['31 98888-7777', '31 8888-7777', '+55 31 98888 7777']) {
     const harness = createHarness({ seed });
 
-    assert.match(await harness.say(ana, `adicionar amigo ${typed}`), /^Convite enviado para Davi/, typed);
+    assert.match(await invite(harness, ana, typed), /^Pronto, enviei o convite\. Assim que \*Davi\*/, typed);
     assert.equal(harness.userValue(ana, 'amigos/444444/final'), '7777', typed);
   }
 });
@@ -50,7 +76,7 @@ test('amigos: só o final do número não serve, e o próprio número é recusad
   const harness = start();
 
   assert.match(await harness.say(ana, 'adicionar amigo 22222'), /^Preciso do número completo, com DDD\. Só o final não serve/);
-  assert.match(await harness.say(ana, 'adicionar amigo Carlos'), /^Para adicionar, eu preciso do número de WhatsApp da pessoa\./);
+  assert.match(await harness.say(ana, 'adicionar amigo Carlos'), /^Para adicionar, eu preciso do PIN de amizade ou do número de WhatsApp da pessoa\./);
   assert.equal(await harness.say(ana, 'adicionar amigo 11 91111-1111'), 'Esse é o seu próprio número. 🙂');
   assert.equal(harness.userValue(ana, 'amigos'), undefined);
   assert.deepEqual(harness.takeSent(), []);
@@ -59,66 +85,91 @@ test('amigos: só o final do número não serve, e o próprio número é recusad
 test('amigos: aceitar não pede código e cada lado já fica com o primeiro nome do outro', async () => {
   const harness = start();
 
-  await harness.say(ana, 'adicionar amigo 11 92222-2222');
+  await invite(harness, ana, '11 92222-2222');
   harness.takeSent();
 
   const accepted = await harness.say(carlos, 'aceitar amigo');
   const [notice] = harness.takeSent();
 
-  assert.match(accepted, /^Agora vocês são amigos ✅ Vou chamar essa pessoa de \*Ana\*\.\nPara dividir uma conta: \*dividir 100 com Ana\*/);
+  assert.equal(accepted, 'Pronto! Você e *Ana* agora são amigos por aqui. Para dividir uma conta: *dividir 100 com Ana*');
   assert.equal(notice.phone, ana.phone);
-  assert.equal(notice.message, '✅ Carlos aceitou seu convite! Já dá para dividir contas: *dividir 100 com Carlos*');
+  assert.equal(notice.message, '🎉 *Carlos* aceitou seu convite! Vocês já podem dividir despesas por aqui. Exemplo: *dividir 100 com Carlos*');
   assert.deepEqual([harness.userValue(carlos, 'amigos/111111/estado'), harness.userValue(carlos, 'amigos/111111/apelido')], ['ativa', 'Ana']);
   assert.deepEqual([harness.userValue(ana, 'amigos/222222/estado'), harness.userValue(ana, 'amigos/222222/apelido')], ['ativa', 'Carlos']);
   // A divisão já funciona, sem nenhum passo a mais.
   assert.match(await harness.say(ana, 'dividir 100 no pix com Carlos'), /Carlos: R\$ 50,00 a cobrar/);
-  assert.match(await harness.say(ana, 'renomear Carlos para Carlão'), /Vou chamar essa pessoa de Carlão/);
+  await harness.say(ana, 'cancelar');
+  assert.match(await harness.say(ana, 'renomear Carlos para Carlão'), /Vou chamar essa pessoa de \*Carlão\*/);
 });
 
 test('amigos: com dois convites, a pessoa escolhe pelo final do número ou pelo nome', async () => {
   const harness = start();
 
-  await harness.say(ana, 'adicionar amigo 11 92222-2222');
-  await harness.say(bia, 'adicionar amigo 11 92222-2222');
+  await invite(harness, ana, '11 92222-2222');
+  await invite(harness, bia, '11 92222-2222');
 
   const which = await harness.say(carlos, 'aceitar amigo');
 
-  assert.match(which, /^Você tem mais de um convite\. Qual deles\?\n- Ana \(final 1111\): \*aceitar amigo 1111\*\n- Beatriz \(final 3333\): \*aceitar amigo 3333\*$/);
+  assert.equal(which, 'Você tem mais de um convite. Quer aceitar o de quem?\n\n1. Ana (final 1111)\n2. Beatriz (final 3333)');
   assert.equal(harness.userValue(carlos, 'amigos/111111/estado'), 'convite_recebido');
-  assert.match(await harness.say(carlos, 'aceitar amigo 3333'), /Vou chamar essa pessoa de \*Beatriz\*/);
-  assert.match(await harness.say(carlos, 'aceitar convite da Ana'), /Vou chamar essa pessoa de \*Ana\*/);
-  assert.match(await harness.say(carlos, 'meus amigos'), /^👥 Seus amigos:\n1\. Ana\n2\. Beatriz/);
+  assert.match(await harness.say(carlos, 'aceitar amigo 3333'), /Você e \*Beatriz\* agora são amigos/);
+  assert.match(await harness.say(carlos, 'aceitar convite da Ana'), /Você e \*Ana\* agora são amigos/);
+  assert.match(await harness.say(carlos, 'meus amigos'), /^👥 \*Seus amigos\*\n1\. Ana\n2\. Beatriz/);
+});
+
+test('amigos: a escolha entre dois convites também vale pelo número da lista', async () => {
+  const harness = start();
+
+  await invite(harness, ana, '11 92222-2222');
+  await invite(harness, bia, '11 92222-2222');
+  await harness.say(carlos, 'recusar amigo');
+  assert.equal(await harness.say(carlos, '2'), 'Convite de Beatriz recusado. Se não quiser receber outro dessa pessoa: *bloquear Beatriz*');
+  assert.equal(harness.userValue(carlos, 'amigos/333333/estado'), 'recusada');
+  assert.equal(harness.userValue(carlos, 'amigos/111111/estado'), 'convite_recebido');
 });
 
 test('amigos: o código de 6 dígitos de antes continua valendo', async () => {
   const harness = start();
 
-  assert.match(await harness.say(ana, 'adicionar amigo 222222'), /Convite enviado para Carlos/);
-  assert.match(await harness.say(carlos, 'aceitar amigo 111111'), /Agora vocês são amigos/);
-  assert.match(await harness.say(ana, 'adicionar amigo 999999'), /^Não encontrei ninguém com esse código\./);
-  assert.equal(await harness.say(ana, 'adicionar amigo 111111'), 'Esse código é o seu. 🙂');
+  assert.equal(await invite(harness, ana, '222222'), SENT_TO_CARLOS);
+  assert.match(await harness.say(carlos, 'aceitar amigo 111111'), /agora são amigos/);
+  assert.match(await harness.say(ana, 'adicionar amigo 999999'), /^Não encontrei ninguém disponível com esse código\./);
+  assert.match(await harness.say(ana, 'adicionar amigo 111111'), /^Esse código é o seu\. 🙂/);
 });
 
-test('amigos: recusar avisa quem convidou, não cria amizade e segura um novo convite por 24 horas', async () => {
+test('amigos: recusar avisa quem convidou, não cria amizade e cada recusa aumenta a espera para convidar de novo', async () => {
   const harness = start();
+  const days = (count) => { harness.clock.now = new Date(harness.clock.now.getTime() + count * 24 * 60 * 60 * 1000 + 1000); };
 
-  await harness.say(ana, 'adicionar amigo 11 92222-2222');
+  await invite(harness, ana, '11 92222-2222');
   harness.takeSent();
 
-  assert.equal(await harness.say(carlos, 'recusar amigo'), 'Convite recusado. A pessoa foi avisada.');
+  assert.equal(await harness.say(carlos, 'recusar amigo'), 'Convite de Ana recusado. Se não quiser receber outro dessa pessoa: *bloquear Ana*');
   assert.deepEqual(harness.takeSent(), [{ message: 'O convite de amizade que você enviou para Carlos não foi aceito.', phone: ana.phone }]);
   assert.equal(harness.userValue(ana, 'amigos/222222/estado'), 'recusada');
-  assert.match(await harness.say(ana, 'adicionar amigo 11 92222-2222'), /24 horas/);
+  assert.equal(await invite(harness, ana, '11 92222-2222'), 'Carlos não aceitou o seu último convite. Dá para tentar de novo a partir de *26/09/2026*.');
+  assert.deepEqual(harness.takeSent(), []);
   assert.match(await harness.say(ana, 'dividir 50 no pix com Carlos'), /Não encontrei Carlos entre seus amigos/);
+
+  // Um dia depois pode. Recusado de novo, a espera passa a ser de uma semana.
+  days(1);
+  assert.equal(await invite(harness, ana, '11 92222-2222'), SENT_TO_CARLOS);
+  await harness.say(carlos, 'recuso');
+  harness.takeSent();
+  days(1);
+  assert.match(await invite(harness, ana, '11 92222-2222'), /a partir de \*03\/10\/2026\*/);
+  assert.deepEqual(harness.takeSent(), []);
 });
 
 test('amigos: convites cruzados viram amizade na hora', async () => {
   const harness = start();
 
-  await harness.say(ana, 'adicionar amigo 11 92222-2222');
+  await invite(harness, ana, '11 92222-2222');
+  harness.takeSent();
 
-  assert.match(await harness.say(carlos, 'adicionar amigo 11 91111-1111'), /Agora vocês são amigos/);
-  assert.match(await harness.say(ana, 'adicionar amigo 11 92222-2222'), /^Vocês já são amigos \(Carlos\)/);
+  assert.match(await harness.say(carlos, 'adicionar amigo 11 91111-1111'), /Você e \*Ana\* agora são amigos/);
+  assert.deepEqual(harness.takeSent().map(({ phone }) => phone), [ana.phone]);
+  assert.match(await harness.say(ana, 'adicionar amigo 11 92222-2222'), /^Você e \*Carlos\* já são amigos por aqui\./);
 });
 
 test('amigos: número sem conta guarda o convite sem guardar o número, e ele aparece quando a conta é criada', async () => {
@@ -127,11 +178,11 @@ test('amigos: número sem conta guarda o convite sem guardar o número, e ele ap
   const hash = phoneHash(NEW.phone);
 
   assert.match(reply, /^O número com final 7777 ainda não tem conta no SalvaMoney\.\nDeixei o convite guardado/);
-  assert.match(reply, /encaminhe esta mensagem para a pessoa:\n_Oi! [^]*https:\/\/wa\.me\/5511900001234\?text=oi\._$/);
+  assert.match(reply, /encaminhe esta mensagem para a pessoa:\n\nOi! [^]*https:\/\/wa\.me\/5511900001234\?text=oi$/, 'nada fica colado no link');
   assert.deepEqual(harness.takeSent(), [], 'quem não tem conta nunca recebe mensagem do bot');
   assert.equal(harness.firebase.getValue(`convitesAmizade/${hash}/111111`).em, harness.clock.now.toISOString());
   assert.doesNotMatch(JSON.stringify(harness.firebase.data.convitesAmizade) + JSON.stringify(harness.userValue(ana, 'convitesNumero')), /988887777/);
-  assert.match(await harness.say(ana, 'meus amigos'), /Convites que você enviou \(esperando resposta\):\n- número com final 7777 \(ainda sem conta\)/);
+  assert.match(await harness.say(ana, 'meus amigos'), /Convites que você enviou\*\n• número com final 7777 \(ainda sem conta\)/);
 
   await harness.say(NEW, 'oi');
   await harness.say(NEW, 'sim');
@@ -144,21 +195,21 @@ test('amigos: número sem conta guarda o convite sem guardar o número, e ele ap
   assert.deepEqual(harness.takeSent(), [{ message: '🎉 Cris criou a conta no SalvaMoney e já recebeu o seu convite de amizade.', phone: ana.phone }]);
   assert.equal(harness.firebase.getValue(`convitesAmizade/${hash}`) ?? null, null);
   assert.equal(harness.userValue(ana, `amigos/${tag}/estado`), 'convite_enviado');
-  assert.match(await harness.say(NEW, 'aceitar amigo'), /Vou chamar essa pessoa de \*Ana\*/);
+  assert.match(await harness.say(NEW, 'aceitar amigo'), /Você e \*Ana\* agora são amigos/);
   assert.equal(harness.userValue(ana, `amigos/${tag}/apelido`), 'Cris');
 });
 
 test('amigos: o link do convite usa o número do bot, da configuração ou aprendido com a mensagem recebida', async () => {
   const learned = createHarness({ seed: baseSeed() });
 
-  assert.match(await learned.say(ana, 'adicionar amigo 11 98888-7777'), /é só mandar um "oi" para o SalvaMoney no WhatsApp\._$/, 'sem saber o número, não inventa link');
+  assert.match(await learned.say(ana, 'adicionar amigo 11 98888-7777'), /é só mandar um "oi" para o SalvaMoney no WhatsApp\.$/, 'sem saber o número, não inventa link');
   await learned.service.processarMensagem(bia.phone, 'oi', null, { botPhone: '5511900009999', messageId: 'aprendeu' });
-  assert.match(await learned.say(ana, 'adicionar amigo 11 97777-6666'), /https:\/\/wa\.me\/5511900009999\?text=oi\._$/);
+  assert.match(await learned.say(ana, 'adicionar amigo 11 97777-6666'), /https:\/\/wa\.me\/5511900009999\?text=oi$/);
 
   const configured = start();
 
   await configured.service.processarMensagem(bia.phone, 'oi', null, { botPhone: '5511900009999', messageId: 'outro' });
-  assert.match(await configured.say(ana, 'adicionar amigo 11 98888-7777'), /https:\/\/wa\.me\/5511900001234\?text=oi\._$/, 'o número configurado vale mais');
+  assert.match(await configured.say(ana, 'adicionar amigo 11 98888-7777'), /https:\/\/wa\.me\/5511900001234\?text=oi$/, 'o número configurado vale mais');
 });
 
 test('amigos: convite para número sem conta perde a validade em 30 dias e pode ser cancelado', async () => {
@@ -181,7 +232,7 @@ test('amigos: convite para número sem conta perde a validade em 30 dias e pode 
 test('amigos: quem ainda não aceitou não é removido como amigo: o caminho é cancelar o convite', async () => {
   const harness = start();
 
-  await harness.say(ana, 'adicionar amigo 11 92222-2222');
+  await invite(harness, ana, '11 92222-2222');
   assert.equal(await harness.say(ana, 'remover amigo Carlos'), 'Carlos ainda não aceitou o seu convite. Para cancelar o convite: *cancelar convite Carlos*');
   assert.equal(await harness.say(ana, 'cancelar convite Carlos'), 'Convite cancelado.');
 });
@@ -189,9 +240,9 @@ test('amigos: quem ainda não aceitou não é removido como amigo: o caminho é 
 test('amigos: convite enviado pode ser cancelado, e há um limite de convites por dia', async () => {
   const harness = start();
 
-  await harness.say(ana, 'adicionar amigo 11 92222-2222');
+  await invite(harness, ana, '11 92222-2222');
   assert.equal(await harness.say(ana, 'cancelar convite'), 'Convite cancelado.');
-  assert.equal(harness.userValue(carlos, 'amigos/111111/estado'), 'removida');
+  assert.equal(harness.userValue(carlos, 'amigos/111111/estado'), 'cancelada');
   assert.equal(await harness.say(carlos, 'aceitar amigo'), 'Não encontrei convite de amizade esperando por você.');
 
   for (let index = 0; index < 14; index += 1) {
@@ -208,7 +259,7 @@ test('amigos: um contato compartilhado na conversa vira convite depois do sim', 
 
   assert.equal(question, 'Quer adicionar *Carlos* ((11) 92222-2222) como amigo?\nResponda *sim* para eu enviar o convite.');
   assert.deepEqual(harness.takeSent(), [], 'nada sai antes da confirmação');
-  assert.match(await harness.say(ana, 'sim'), /Convite enviado para Carlos/);
+  assert.equal(await harness.say(ana, 'sim'), SENT_TO_CARLOS);
   assert.equal(harness.takeSent().length, 1);
   assert.equal(harness.userValue(carlos, 'amigos/111111/estado'), 'convite_recebido');
 });
@@ -219,13 +270,14 @@ test('amigos: "adicionar amigo", sem o número, pergunta, e a resposta seguinte 
     const harness = start();
     const question = await harness.say(ana, ask);
 
-    assert.match(question, /^Claro! Qual é o WhatsApp da pessoa\? Me mande o número com DDD, assim: \*11 98888-7777\*\nSe preferir, compartilhe o contato/, ask);
+    assert.match(question, /^Claro! Me mande o PIN de amizade da pessoa, como \*SM-7K4P9X\*, ou o WhatsApp dela com DDD, como \*11 98888-7777\*\.\nSe preferir, compartilhe o contato/, ask);
     assert.deepEqual(harness.takeSent(), [], 'nada sai antes de saber o número');
-    assert.equal(await harness.say(ana, answer), 'Convite enviado para Carlos ✅ Assim que aceitar, vocês já podem dividir contas.', answer);
+    assert.equal(await harness.say(ana, answer), 'Encontrei *Carlos*! Quer enviar uma solicitação de amizade?', answer);
+    assert.equal(await harness.say(ana, 'sim'), SENT_TO_CARLOS, answer);
     assert.equal(harness.takeSent().length, 1);
     assert.equal(harness.userValue(carlos, 'amigos/111111/estado'), 'convite_recebido');
     // A pergunta fechou: outro número solto não vira outro convite.
-    assert.doesNotMatch(await harness.say(ana, '11 93333-3333') || '', /Convite enviado/);
+    assert.doesNotMatch(await harness.say(ana, '11 93333-3333') || '', /Encontrei|enviei o convite/);
     assert.equal(harness.userValue(bia, 'amigos'), undefined);
   }
 });
@@ -234,7 +286,7 @@ test('amigos: depois de "adicionar amigo", o contato compartilhado entra direto,
   const shared = start();
 
   await shared.say(ana, 'adicionar amigo');
-  assert.match(await shared.say(ana, '', { media: { contacts: [{ name: 'Carlos Lima', phone: carlos.phone }], type: 'contact' } }), /^Convite enviado para Carlos/);
+  assert.equal(await shared.say(ana, '', { media: { contacts: [{ name: 'Carlos Lima', phone: carlos.phone }], type: 'contact' } }), SENT_TO_CARLOS);
   assert.equal(shared.takeSent().length, 1);
 
   const other = start();
@@ -242,7 +294,7 @@ test('amigos: depois de "adicionar amigo", o contato compartilhado entra direto,
   await other.say(ana, 'adicionar amigo');
   assert.match(await other.say(ana, 'gastei 20 no uber'), /uber/);
   await other.say(ana, 'adicionar amigo');
-  assert.equal(await other.say(ana, 'deixa pra lá'), 'Tudo bem, deixei para depois. Quando quiser: *adicionar amigo* e o WhatsApp da pessoa.');
+  assert.equal(await other.say(ana, 'deixa pra lá'), 'Tudo bem, deixei para depois. Quando quiser: *adicionar amigo*');
   assert.deepEqual(other.takeSent(), []);
   assert.equal(other.userValue(ana, 'amigos'), undefined);
 
@@ -256,14 +308,14 @@ test('amigos: só "aceitar" ou "recusar" vale quando há um convite de amizade e
 
   // Sem convite, a palavra solta não é comigo.
   assert.doesNotMatch(await harness.say(carlos, 'aceitar') || '', /amig/i);
-  await harness.say(ana, 'adicionar amigo 11 92222-2222');
+  await invite(harness, ana, '11 92222-2222');
   harness.takeSent();
-  assert.match(await harness.say(carlos, 'aceitar'), /^Agora vocês são amigos ✅ Vou chamar essa pessoa de \*Ana\*\./);
+  assert.match(await harness.say(carlos, 'aceitar'), /^Pronto! Você e \*Ana\* agora são amigos/);
   assert.equal(harness.userValue(ana, 'amigos/222222/estado'), 'ativa');
 
-  await harness.say(ana, 'adicionar amigo 11 93333-3333');
+  await invite(harness, ana, '11 93333-3333');
   harness.takeSent();
-  assert.equal(await harness.say(bia, 'recusar'), 'Convite recusado. A pessoa foi avisada.');
+  assert.match(await harness.say(bia, 'recusar'), /^Convite de Ana recusado\./);
   assert.equal(harness.userValue(ana, 'amigos/333333/estado'), 'recusada');
 });
 
@@ -279,8 +331,9 @@ test('amigos: os comandos não roubam frases de cartão, categoria, meta ou gast
   ['quero adicionar um amigo', 'adicionar amigos', 'dá pra adicionar alguém?', 'adicionar novo amigo'].forEach((text) =>
     assert.deepEqual(parseFriendCommand(text), { action: 'invite_help' }, text));
   assert.deepEqual(parseFriendCommand('pode adicionar o 11 98888-7777?'), { action: 'invite', phone: '11 98888-7777' });
-  assert.deepEqual(parseFriendCommand('aceitar'), { action: 'accept', bare: true, who: null });
-  assert.deepEqual(parseFriendCommand('recuso'), { action: 'decline', bare: true, who: null });
+  // Sozinhas, estas palavras podem responder a uma cobrança também: quem decide é a mesa de avisos.
+  assert.equal(parseFriendCommand('aceitar'), null);
+  assert.equal(parseFriendCommand('recuso'), null);
   assert.deepEqual(parseFriendCommand('recusar amigo 1111'), { action: 'decline', who: { ending: '1111' } });
 });
 
@@ -293,7 +346,7 @@ test('amigos: nome repetido não vira "Carlos 2": a pessoa escolhe como chamar',
   const harness = createHarness({ seed });
   const accepted = await harness.say(ana, 'aceitar amigo');
 
-  assert.match(accepted, /^Agora vocês são amigos ✅\nVocê já tem alguém chamado Carlos\. Como quer chamar esta pessoa\? Envie: \*apelido Carlos trabalho\*$/);
+  assert.match(accepted, /^Pronto, agora vocês são amigos\.\nVocê já tem alguém chamado Carlos\. Como quer chamar esta pessoa\? Envie, por exemplo: \*apelido Carlos trabalho\*$/);
   assert.equal(harness.userValue(ana, 'amigos/444444/apelido'), undefined);
   assert.match(await harness.say(ana, 'apelido Carlos'), /já tem um amigo chamado Carlos/);
   assert.match(await harness.say(ana, 'apelido Carlos trabalho'), /Carlos Trabalho/);

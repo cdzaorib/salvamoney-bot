@@ -89,7 +89,9 @@ function registerRoutes({
         participant: maskPhone((body?.data || body)?.key?.participant),
       }).slice(0, 1500));
 
-      await handleInbound({ botPhone: webhookParser.getBotPhoneFromWebhook?.(body) || '', mediaInfo, messageId, phone, text: texto });
+      await handleInbound({
+        botPhone: webhookParser.getBotPhoneFromWebhook?.(body) || '', mediaInfo, messageId, phone, quotedId: webhookParser.getQuotedId?.(body) || '', text: texto,
+      });
     } catch (err) {
       console.error('Erro no webhook:', errorSummary(err));
     }

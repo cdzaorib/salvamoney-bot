@@ -10,9 +10,8 @@ test('integração: fluxo completo amigo → divisão no cartão → fechamento 
   const harness = createHarness({ seed: baseSeed() });
 
   await harness.say(USERS.ana, 'adicionar amigo 222222');
+  await harness.say(USERS.ana, 'sim');
   await harness.say(USERS.carlos, 'aceitar amigo 111111');
-  await harness.say(USERS.ana, 'apelido Carlos');
-  await harness.say(USERS.carlos, 'apelido Ana');
   await harness.say(USERS.ana, 'adicionar cartão Nubank fecha dia 3 vence dia 10');
   await harness.say(USERS.ana, 'dividir 200 do jantar com Carlos');
   await harness.say(USERS.ana, '3');

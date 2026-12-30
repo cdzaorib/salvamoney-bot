@@ -41,7 +41,7 @@ test('dinheiro emprestado que entrou é para devolver; o do banco é dívida', a
 
   assert.match(await chat.say('peguei 50 emprestado com o João'), /vai devolver, então não conta como renda[^]*\*devo 50 para João dia 28\*/);
   assert.match(await chat.say('peguei 5000 emprestado no banco'), /é uma dívida[^]*\*dívida empréstimo 5000/);
-  assert.match(await chat.say('João me deve 50'), /não consigo cobrar[^]*\*adicionar amigo\* e o WhatsApp da pessoa, com DDD/);
+  assert.match(await chat.say('João me deve 50'), /não consigo cobrar[^]*\*adicionar amigo\* e o PIN de amizade ou o WhatsApp da pessoa, com DDD/);
   assert.deepEqual(chat.spent(), []);
 });
 

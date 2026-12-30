@@ -30,6 +30,15 @@ test('o log detalhado mostra o pedido, mas não o valor, a tag nem o código', (
   }).forEach(([text, logged]) => assert.equal(detailed.logText(text), logged, text));
 });
 
+test('o PIN de amizade não aparece no log, nem com o log detalhado', () => {
+  for (const text of ['adicionar amigo SM-7K4P9X', 'adicionar amigo sm 7k4p9x', 'Seu PIN de amizade é *SM-7K4P9X*', 'https://wa.me/5511900001234?text=adicionar%20amigo%20SM-7K4P9X']) {
+    assert.doesNotMatch(detailed.logText(text, 500), /7\W?K|K4P|4P9X/i, text);
+  }
+
+  assert.equal(detailed.logText('adicionar amigo SM-7K4P9X'), 'adicionar amigo SM-••••••');
+  assert.equal(detailed.logText('comprei um smartphone'), 'comprei um smartphone');
+});
+
 test('nenhuma resposta com número da pessoa vai para o log detalhado', async () => {
   const chat = createHarness({
     seed: baseSeed({
@@ -60,4 +69,20 @@ test('o envio pelo WhatsApp segue a mesma regra', async (t) => {
   ), true);
   assert.ok(lines.length);
   assert.doesNotMatch(lines.join('\n'), /620|livres/);
+});
+
+test('o envio pela Evolution devolve o id da mensagem, que é o que liga uma resposta citada ao aviso', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+
+  const answers = [{ data: { key: { id: 'EVO-1' } }, status: 201 }, { data: {}, status: 201 }, { data: { key: { id: 'X' } }, status: 500 }];
+
+  t.mock.method(axios, 'post', async () => answers.shift());
+
+  const send = createSendMessage({ evolutionApiUrl: 'https://evolution.example', evolutionInstance: 'bot' }, detailed);
+
+  assert.deepEqual(await send.tracked('5521999990001', 'oi'), { id: 'EVO-1', ok: true });
+  assert.deepEqual(await send.tracked('5521999990001', 'oi'), { id: null, ok: true });
+  assert.deepEqual(await send.tracked('5521999990001', 'oi'), { id: null, ok: false });
+  assert.deepEqual(await send.tracked('5521999990001', ''), { id: null, ok: false });
 });

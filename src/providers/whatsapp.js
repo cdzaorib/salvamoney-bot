@@ -2,12 +2,17 @@
 
 const axios = require('axios');
 
+// Devolve se saiu (`sendMessage`) ou se saiu e com qual id (`sendMessage.tracked`): é pelo id que o bot
+// reconhece depois a que mensagem a pessoa respondeu. Os botões da Evolution não funcionam de forma estável
+// no WhatsApp comum, então quem vai é sempre o texto, que já traz as opções numeradas.
 function createSendMessage(config, safeLog) {
-  return async function sendMessage(phone, message) {
+  const failed = { id: null, ok: false };
+
+  async function tracked(phone, message) {
     try {
       if (!message) {
         console.log('⚠️ sendMessage chamado sem mensagem.');
-        return false;
+        return failed;
       }
 
       console.log(`📤 Tentando enviar para ${safeLog.maskPhone(phone)}: ${safeLog.logText(message)}`);
@@ -40,15 +45,21 @@ function createSendMessage(config, safeLog) {
       // O corpo da resposta pode repetir telefone e texto: nunca vai para o log.
       if (response.status >= 400) {
         console.error('❌ Evolution recusou envio:', response.status);
-        return false;
+        return failed;
       }
 
-      return true;
+      const id = response.data?.key?.id;
+
+      return { id: typeof id === 'string' && id ? id : null, ok: true };
     } catch (e) {
       console.error('Erro ao enviar msg:', e.response?.status || e.code || 'sem status');
-      return false;
+      return failed;
     }
-  };
+  }
+
+  return Object.assign(async function sendMessage(phone, message) {
+    return (await tracked(phone, message)).ok;
+  }, { tracked });
 }
 
 module.exports = {
