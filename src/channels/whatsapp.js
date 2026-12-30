@@ -20,7 +20,8 @@ const { WEBHOOK_PATH, createCloudClient, registerCloudWebhook } = require('./wha
 // `texto` é a mensagem completa, sempre com as opções numeradas, para quem não vê botões. `extra` é opcional:
 // - um texto: o id da mensagem que está sendo respondida;
 // - um objeto, em um aviso do bot: { buttons: [{ id, title }], text, kind?, params? }. `text` é a mensagem sem as
-//   opções; `kind` e `params` dizem o assunto e os dados (quem, valor, conta) para um modelo aprovado.
+//   opções; `kind` e `params` dizem o assunto e os dados (quem, valor, conta) para um modelo aprovado. O valor só vai
+//   quando o aviso é mesmo uma conta nova, um lembrete ou um pagamento: um pedido para mudar o valor tem os mesmos botões.
 // `reason` só aparece quando repetir a mesma mensagem não adianta: 'fora_da_janela' (pode sair assim que a pessoa escrever)
 // ou 'recusada' (não vai sair). Sem ele, a falha é passageira ou da conta, e vale tentar mais tarde.
 //

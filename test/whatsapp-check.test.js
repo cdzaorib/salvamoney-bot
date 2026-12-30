@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { check } = require('../scripts/whatsapp-check');
 const { channelSummary, checkCloudConfig } = require('../src/channels/cloud-check');
@@ -86,6 +87,31 @@ test('modelos aprovados: não há nome de fábrica, e um modelo com erro fica de
 
   ['{', '[]', '7', 'null', '"x"'].forEach((raw) => assert.deepEqual(readTemplates(raw), { problems: ['não é um JSON válido.'], templates: {} }, raw));
   assert.deepEqual(readTemplates('{"constructor":{"nome":"x","idioma":"pt_BR"}}').templates, {});
+});
+
+// Quem segue o guia não programa: um exemplo errado ali vira um modelo recusado pela Meta ou um aviso que não sai.
+test('guia do WhatsApp: os exemplos são configurações válidas, e os textos sugeridos cabem nas regras da Meta', () => {
+  const guide = readFileSync(join(ROOT, 'docs/canais-whatsapp.md'), 'utf8');
+  const examples = [...guide.matchAll(/```json\n([\s\S]*?)\n```/g)].map(([, json]) => json);
+  const isAllowed = (text) => !/^\{\{|\}\}$|\}\}\s*\{\{/.test(text) && text.length <= 1024;
+
+  assert.deepEqual(examples.map((json) => Object.keys(readTemplates(json).templates)), [['cobranca', 'convite', 'lembrete', 'pagamento', 'relatorio'], ['cobranca']]);
+  examples.forEach((json) => assert.deepEqual(readTemplates(json).problems, []));
+
+  // | `convite` | `texto` | quem | Aceitar (`aceitar`), Recusar (`recusar`) |
+  const rows = [...guide.matchAll(/^\| `([a-z]+)` \| `(Olá![^`]+)` \| ([^|]+) \| ([^|]+) \|$/gm)].map(([, kind, text, variables, buttons]) => ({
+    botoes: [...buttons.matchAll(/([^,(]+) \(`([a-z_]+)`\)/g)].map(([, label, action]) => ({ action, label: label.trim() })), kind, text, variaveis: variables.trim().split(', '),
+  }));
+
+  assert.deepEqual(rows.map(({ kind }) => kind).sort(), ['cobranca', 'convite', 'lembrete', 'pagamento']);
+  rows.forEach(({ botoes, kind, text, variaveis }) => {
+    const { problems, templates } = readTemplates(JSON.stringify({ [kind]: { botoes: botoes.map(({ action }) => action), idioma: 'pt_BR', nome: 'x', variaveis } }));
+
+    assert.deepEqual(problems, []);
+    assert.equal(templates[kind].isWhole, true, `${kind} vale como o próprio aviso`);
+    assert.deepEqual(text.match(/\{\{\d\}\}/g), variaveis.map((_, index) => `{{${index + 1}}}`), kind);
+    assert.ok(isAllowed(text) && botoes.every(({ label }) => label.length <= 25), kind);
+  });
 });
 
 test('conferência da configuração: sem pedir, nada sai da máquina', async () => {
