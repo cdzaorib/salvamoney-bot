@@ -25,7 +25,7 @@ function seed() {
 }
 
 // A API com o bot inteiro por trás (test/helpers/api-harness.js), com os gastos de duas pessoas.
-const withApi = (work, options = {}) => serveApi(work, { ...options, harness: { seed: seed() } });
+const withApi = (work, { seed: own = seed(), ...options } = {}) => serveApi(work, { ...options, harness: { seed: own } });
 
 test('api: entrar pelo aplicativo passa pelo sim no WhatsApp, e a sessão sai uma vez só', async () => {
   await withApi(async ({ call, say }) => {
@@ -485,6 +485,34 @@ test('PIN do WhatsApp vincula uma vez, só ao titular e fora do chat do app', as
     assert.equal((await call('/me', { token })).json.channels.whatsapp.ending, ana.phone.slice(-4));
     assert.match(await service.processarMensagem(ana.phone, 'pin', null, { channel: 'app' }), /conversa privada/);
   });
+});
+
+test('PIN: quem tem o WhatsApp sem o nono dígito entra digitando o número com ele, e o contrário também', async () => {
+  const dora = { name: 'Dora', phone: '553188887777', tag: '444444' };
+  const edu = { name: 'Edu', phone: '5511987654321', tag: '555555' };
+  const seed = baseSeed();
+
+  [dora, edu].forEach(({ name, phone, tag }) => {
+    seed.grupos.SALVAMONEY.usuarios[tag] = { nome: name, phone, tag };
+    seed.shareTags[tag] = { phone };
+    seed.users[phone] = { name, phone, shareTag: tag, tag };
+  });
+
+  await withApi(async ({ call, clock, say }) => {
+    const enter = async (user, phone) => {
+      const pin = (await say(user, 'pin')).match(/\d{8}/)[0];
+      const { json, status } = await call('/auth/pin', { body: { device: 'Navegador', phone, pin } });
+
+      clock.now = new Date(+clock.now + 61000);
+
+      return status === 200 ? (await call('/me', { token: json.token })).json.user.name.split(' ')[0] : status;
+    };
+
+    assert.equal(await enter(dora, '5531988887777'), 'Dora');
+    assert.equal(await enter(dora, dora.phone), 'Dora');
+    assert.equal(await enter(edu, '551187654321'), 'Edu');
+    assert.equal(await enter(dora, edu.phone), 401);
+  }, { seed });
 });
 
 test('PIN expira, é substituído e bloqueia depois de cinco erros', async () => {
