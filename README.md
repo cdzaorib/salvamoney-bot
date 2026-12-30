@@ -7,6 +7,7 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 - O [guia para colocar no ar](docs/colocar-no-ar.md) leva do backup até o primeiro teste no WhatsApp.
 - O [guia do banco de dados](docs/banco-de-dados.md) explica as migrações do PostgreSQL e o formato com uma linha por conta.
 - A [arquitetura](docs/arquitetura.md) mostra como as partes se encaixam; a [API](docs/api.md) traz os contratos do aplicativo e do navegador.
+- A [integração com o painel web](docs/web-integration.md) é o contrato completo de amigos, divisões, cobranças, pagamentos, pendências e notificações, com os tipos em TypeScript e um servidor de ensaio para testar no computador.
 - O [aplicativo](docs/aplicativo.md) (Android, iPhone e navegador) fica em [`mobile/`](mobile): o que ele faz, o que falta e como rodar.
 - O [guia do WhatsApp](docs/canais-whatsapp.md) explica os dois provedores (Evolution e API oficial).
 - [Open Finance](docs/open-finance.md) explica os provedores de dados bancários (Pluggy, demonstração e o estado do Banco MCP).
@@ -37,7 +38,10 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 
 **Com outras pessoas**
 
-- Amigos adicionados pelo número de WhatsApp, divisões de contas e cobranças com confirmação
+- Amigos adicionados pelo PIN de amizade ou pelo número de WhatsApp. Amigo não vê saldo, renda nem gastos
+- Divisões de contas iguais, por valor ou por percentual, parceladas ou de todo mês, com prévia antes de enviar
+- Cada um aceita, recusa ou contesta a própria parte. Nada é dívida antes do aceite, nem pago antes de quem recebe confirmar
+- Pagamento em partes, parcelas combinadas, compensação quando os dois se devem e uma lista única do que está pendente
 - Vários cartões com ciclo estimado de fatura e parcelamentos
 - Lembretes de fechamento e vencimento
 
@@ -327,7 +331,7 @@ Aceite, pagamento e fatura são três coisas separadas. Ligada a cartão, a cobr
 | `silenciar lembretes` · `reativar lembretes` · `me lembra 2 dias antes` | devedor | Controla lembretes |
 | `balanço` | ambos | Gasto líquido, a receber, a pagar, aguardando confirmação, parciais e compartilhados |
 
-Quem recebe um aviso pode responder do jeito que fala: `aceito`, `recuso`, `não aceito`, `paguei`, `chegou`, `recebi sim`, `não chegou`, `o Carlos pagou`, `contesto, era 50`. A resposta só é usada quando existe uma única cobrança esperando por ela (ou quando o aviso das últimas 48 horas aponta para uma) e não há outra pergunta em aberto; com mais de uma, o bot mostra as opções. `cobrar o Carlos de novo` e `lembrar Carlos` mandam o lembrete quando o Carlos tem cobrança aberta.
+Quem recebe um aviso pode responder do jeito que fala: `blz, aceito`, `eu nem fui nesse almoço`, `só comi 30`, `pago sexta`, `só chegou 20`, `não caiu ainda`, `que conta é essa?`. A resposta só é usada quando existe uma única cobrança esperando por ela (ou quando o aviso das últimas 48 horas aponta para uma) e não há outra pergunta em aberto; com mais de uma, o bot mostra as opções. `ok` e `beleza` podem ser só um "vi": para aceitar uma dívida, o bot mostra as opções de novo. Um valor diferente do que foi avisado também só vale depois do `sim`. `cobrar o Carlos de novo` e `lembrar Carlos` mandam o lembrete quando o Carlos tem cobrança aberta.
 
 O número de uma cobrança é a posição dela na lista. O número citado em um aviso continua valendo para aquela cobrança por 7 dias, mesmo que a lista ande; ao ver a lista de novo, valem os números dela.
 
@@ -385,6 +389,18 @@ Gastos, conciliação, revisão, fechamento, economia, investimentos, assinatura
 Mudanças só aditivas, sob `grupos/SALVAMONEY/usuarios/{tag}`: `amigos`, `cartoes`, `divisoes`, `privacidade`, `preferencias/personalidade`, `preferencias/lembretes`, `pesquisas`, `idempotencia` (hashes) e `migracoes`. Cobranças novas usam os caminhos existentes (`cobrancasEnviadas`/`cobrancasRecebidas`) com campos extras (`estado`, `valorOriginal`, `valorPago`, `pagamentos`, `fechamentoPrevisto`, `vencimento`...). O perfil financeiro ganha campos opcionais. Controle de custos em `sistema/custosIA`.
 
 As aulas e as preferências ficam em `preferencias/educacao` e `preferencias/perfil`. As conexões do link ficam em `bancos`; fora do usuário, `bankLinks` guarda o resumo do link em aberto e `pluggyPendingDeletes`, os encerramentos que o Pluggy ainda não confirmou.
+
+Amigos, divisões e cobranças também só acrescentam campos:
+
+| Caminho | O que guarda |
+|---|---|
+| `pinsAmizade/{PIN}` | De quem é cada PIN de amizade |
+| `amizades/{menor}_{maior}` | A relação entre duas contas: estado, datas e quem convidou. É ela que decide; a lista de cada pessoa é uma cópia |
+| `convitesAmizade` | Convite para um número que ainda não tem conta, sem o número (só um código embaralhado), por 30 dias |
+| `avisosPendentes` · `notificacoes` | Mensagens entre amigos que ainda não saíram, para tentar de novo, e a lista que o painel mostra (90 dias, 200 itens) |
+| `travas` | Impede duas mudanças ao mesmo tempo na mesma cobrança ou amizade |
+| No usuário: `pinAmizade` · `amigos` · `usoAmizade` | O próprio PIN, a cópia das amizades e os limites do dia |
+| No usuário: `divisoes` · `divisoesRecorrentes` · `cobrancasEnviadas` · `cobrancasRecebidas` · `acertos` | As contas divididas, as de todo mês, cada parte e as propostas de compensação |
 
 O assistente financeiro usa estes campos, também só aditivos:
 
@@ -492,9 +508,12 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/services/idempotency-store.js` | Chaves idempotentes (hash) para ações mutáveis |
 | `src/services/migration-service.js` | Migrações aditivas e idempotentes por usuário |
 | `src/bot/assistant-service.js` | Orquestra os recursos novos e as prévias pendentes |
-| `src/bot/split-parser.js` · `split-service.js` | Interpretação, prévia e gravação de divisões |
-| `src/bot/obligation-service.js` · `charge-state.js` | Máquina de estados de cobranças, pagamentos e lembretes |
-| `src/bot/friend-service.js` · `card-service.js` | Amigos/apelidos e cartões/ciclos |
+| `src/social/*` | Regras de amigos, divisões, cobranças, pagamentos, acertos e pendências. É a mesma regra para o WhatsApp e para o painel |
+| `src/platform/api/*` | As rotas de `/api/v1` que o painel usa para amigos, divisões, cobranças, pagamentos, pendências e notificações |
+| `src/bot/split-parser.js` · `split-service.js` | A conversa de uma divisão: ler o pedido, mostrar a prévia e pedir o sim |
+| `src/bot/obligation-service.js` · `charge-commands.js` · `charge-answers.js` | A conversa sobre cobranças e pagamentos: comandos e respostas do dia a dia |
+| `src/bot/notice-desk.js` | Descobre a qual aviso a pessoa está respondendo |
+| `src/bot/friend-service.js` · `card-service.js` | A conversa sobre amigos e apelidos, e cartões e ciclos |
 | `src/bot/advisor-service.js` · `financial-planner.js` | Perfil ampliado e plano determinístico |
 | `src/bot/investment-research-service.js` · `src/research/*` | Pesquisa com Brave, política de fontes e catálogo |
 | `src/bot/proactive-scheduler.js` | Lembretes de fechamento e vencimento |
@@ -527,6 +546,12 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 ```bash
 npm run check
 npm test
+```
+
+Para desenvolver o painel sem WhatsApp nem banco de dados, este comando sobe a API com três contas de mentira, e o terminal faz o papel do WhatsApp:
+
+```bash
+npm run dev:api
 ```
 
 ---

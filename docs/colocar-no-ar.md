@@ -110,7 +110,7 @@ Estes recursos funcionam sem nenhuma variável. Mande a mensagem de teste para c
 
 | Variável | Mensagem de teste |
 | --- | --- |
-| `FEATURE_FRIENDS` e `FEATURE_SPLITS` | `adicionar amigo 11 98888-7777`, com o WhatsApp de alguém que também tem conta. Depois que a pessoa responde `aceitar amigo`: `dividir 80 mercado com Carlos` |
+| `FEATURE_FRIENDS` e `FEATURE_SPLITS` | `adicionar amigo 11 98888-7777`, com o WhatsApp de alguém que também tem conta (ou o PIN de amizade da pessoa), e `sim`. Depois que ela responde `aceitar amigo`: `dividir 80 mercado com Carlos` e `sim`. Do outro celular, `aceito` e depois `paguei`; no seu, `recebi` |
 | `FEATURE_CARDS` | `adicionar cartão Nubank fecha dia 3 vence dia 10` |
 | `FEATURE_FINANCIAL_ADVISOR` | `orientação financeira` |
 | `FEATURE_SPENDING_INSIGHTS` | `quanto gastei com comida esse mês?` e `raio-x` |

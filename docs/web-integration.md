@@ -942,6 +942,7 @@ estado novo. Nada é renomeado ou removido em `/api/v1`.
 | Data | O que mudou |
 |---|---|
 | 2026-12-30 | Primeira versão: amigos, divisões, cobranças, pagamentos, pendências e notificações. O `id` de `GET /expenses` passou a ser um identificador público (`exp_…`), estável, e a lista separa o que ainda não foi pago (`pending`, `pendingCents`). O PIN de acesso passou a valer para o número digitado com ou sem o nono dígito |
+| 2026-12-30 | `POST /splits/:id/cancel` desiste da conta inteira, e `Split` ganhou `actions`. Em `POST /charges/:id/propose-value`, propor o mesmo valor que a pessoa sugeriu ao contestar agora fecha o acordo: `result` é `suggested_amount_approved`, e a cobrança já volta aceita |
 
 ## 15. Tabelas
 

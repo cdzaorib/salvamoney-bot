@@ -41,6 +41,33 @@ dentro dele, só aceita servidor com `https://`, não mostra texto de erro vindo
 Android, não pede permissão de arquivos nem entra na cópia de segurança do aparelho. Detalhes e
 limites em [`aplicativo.md`](aplicativo.md).
 
+## Amigos, divisões e cobranças
+
+Aqui duas contas se encontram, e cada uma só pode ver o que é das duas.
+
+- **Dois PINs que nunca se misturam.** O **PIN de acesso** (8 números, 5 minutos, uso único) só serve para
+  entrar no painel. O **PIN de amizade** (`SM-` e 6 letras e números) pode ser compartilhado e só serve para
+  convidar: não entra em conta nenhuma, e trocar por outro desliga o anterior na hora.
+- **Convite não é amizade.** Nada é dividido nem cobrado antes de a outra pessoa aceitar.
+- **O que um amigo vê:** o nome que a pessoa cadastrou, a data da amizade e as contas em que os dois estão.
+  Saldo, renda, gastos, cartões, telefone e outros amigos nunca saem. Os testes conferem isso no perfil do
+  amigo e procuram telefone e código interno em cada resposta da API.
+- **Adivinhar não compensa.** Por dia e por pessoa: 30 procuras, 10 PINs errados, 15 convites e 5 trocas de
+  PIN. A conta fica no banco: reiniciar o servidor não zera. O PIN que não existe e o de quem bloqueou dão a
+  mesma resposta.
+- **Bloquear** impede convites, divisões e cobranças novas, sem avisar a outra pessoa. O que já existia entre
+  as duas continua de pé: bloquear ou remover alguém não apaga dívida de ninguém.
+- **Cada ação confere de quem ela é.** Só quem deve aceita, recusa ou contesta. Só quem recebe confirma um
+  pagamento. A cobrança de outra pessoa responde "não existe".
+- **Identificadores.** Os da API são resumos feitos com uma chave do servidor (`chg_…`, `per_…`, `exp_…`).
+  O código interno da conta não aparece em nenhum deles, e dois amigos recebem códigos diferentes para uma
+  mesma terceira pessoa.
+- **O valor que a pessoa viu é o que vale.** Aceitar ou confirmar um valor que mudou depois de aparecer na
+  tela é recusado, com o valor novo na resposta.
+
+Limite conhecido: o bloqueio é da conta. Se a pessoa bloqueada apagar tudo e criar outra conta, precisa ser
+bloqueada de novo.
+
 ## Chaves de acesso de outros programas
 
 Vêm desligadas (`FEATURE_PUBLIC_API`). Com a opção ligada, a pessoa pode autorizar outro programa (um

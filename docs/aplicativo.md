@@ -104,7 +104,7 @@ no servidor, atendendo o WhatsApp) e depois da tela.
 | Metas | Só leitura, no Início | Pela conversa |
 | Simulador, investimentos | Não feito | Pela conversa |
 | Agentes e notificações | Não feito. Não há notificação no celular (push) | Avisos pelo WhatsApp |
-| Finanças compartilhadas (amigos, divisões) | Não feito | Pela conversa |
+| Finanças compartilhadas (amigos, divisões) | Sem tela. As rotas existem: [`web-integration.md`](web-integration.md) | Pela conversa |
 | Privacidade e memória (ver, corrigir, apagar) | Não feito | Pela conversa |
 | Assinatura | Só mostra o plano e o uso. Não há botão de compra, porque não existe cobrança | Não se aplica |
 | Editar ou apagar um lançamento na lista | Não feito | Pela conversa (*apagar último*, por exemplo) |

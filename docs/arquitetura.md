@@ -23,7 +23,10 @@ ao longo do texto. O retrato de antes da refatoração está em [`auditoria-2026
         └───────────────────────────────────────────────────────────────────────────────────────┘
                    │                               │
      serviços financeiros (gastos, cartões,   camada de IA: roteador de provedores,
-     divisão, metas, banco, investimentos)    limites, custo, privacidade
+     metas, banco, investimentos)             limites, custo, privacidade
+                   │
+     regras entre pessoas (src/social): amigos, divisões, cobranças, pagamentos, pendências
+     a API chama estas regras direto; o WhatsApp chega a elas pela conversa
                    │
         firebaseOps (get / set / update / transaction por caminho)
           │                    │                              │
@@ -77,6 +80,27 @@ resto do bot não sabe qual está ligado.
   é uma credencial separada: não entra na API do aplicativo, e a sessão não entra nas rotas de
   leitura.
 
+### Regras entre pessoas (`src/social/`)
+
+Amigos, divisões, cobranças, pagamentos, compensações e pendências. É a parte em que uma ação de uma
+conta muda a outra, então ela tem regras próprias:
+
+- **Uma regra só para os dois canais.** O WhatsApp (`src/bot/obligation-service.js` e vizinhos) lê a frase e
+  escreve a resposta; o painel (`src/platform/api/`) lê o pedido e devolve JSON. Os dois chamam a mesma função,
+  que decide pelo estado gravado.
+- **Uma mudança por vez.** Há uma trava curta no banco (`travas`) para as cobranças de quem recebe e outra para
+  cada amizade. Dois toques ao mesmo tempo, em canais diferentes, viram um resultado só, e a segunda resposta diz
+  que já estava feito.
+- **As duas cópias mudam juntas.** Cada lado tem a própria cópia da cobrança. As duas, o gasto de quem pagou e o
+  de quem deve são gravados na mesma operação.
+- **O aviso não depende da mudança.** A mensagem para a outra pessoa entra em uma fila no banco
+  (`avisosPendentes`) e é tentada de novo se o WhatsApp falhar. A mudança não é desfeita por isso.
+- **Contabilidade.** Quem deve não tem gasto nenhum antes de aceitar; depois, a parte não paga fica separada
+  ("ainda a pagar") e nunca soma no que já foi gasto. Quem pagou a conta só vê o próprio gasto líquido.
+
+O contrato das rotas está em [`web-integration.md`](web-integration.md); os controles, em
+[`seguranca.md`](seguranca.md).
+
 ### Leitura por outros programas
 
 Desligada por padrão. A API de leitura e o servidor MCP são duas portas para a mesma função: ambos
@@ -122,6 +146,10 @@ e-mails e números longos). O aplicativo a mostra ao abrir e a busca de novo qua
 para ele; as regras de quando a tela é trocada estão em [`aplicativo.md`](aplicativo.md). Não há
 envio de mensagens de um canal para o outro, nem atualização em tempo real.
 
+**Uma cobrança entre canais.** A pessoa aceita no painel; o WhatsApp já a trata como aceita na mensagem
+seguinte, e o amigo é avisado pelo WhatsApp. O contrário também vale: o que é resolvido na conversa some das
+pendências do painel. Não há cópia por canal para sincronizar.
+
 ### Quando algo cai no meio
 
 O que cada falha faz com uma mensagem, e o que a pessoa fica sabendo:
@@ -132,6 +160,7 @@ O que cada falha faz com uma mensagem, e o que a pessoa fica sabendo:
 | **Banco de dados**, depois de reservar a mensagem e antes de anotar | Nada é anotado. A reserva fica como "em andamento" e vence sozinha em 2 minutos | O mesmo aviso. Se a mesma mensagem chegar de novo antes de a reserva vencer, a resposta diz que a primeira vez não terminou. **Nunca** diz "já foi registrada" |
 | **Banco de dados**, depois de anotar e antes de gravar que terminou | O gasto fica anotado, uma vez. O processo lembra que terminou e grava isso quando o banco volta; nesse meio-tempo a mesma mensagem não é anotada de novo | A confirmação normal |
 | **Provedor de WhatsApp**, na hora de responder | O que foi anotado continua anotado. A resposta se perde: não há fila de reenvio | Nada. O log registra que a resposta não saiu |
+| **Provedor de WhatsApp**, ao avisar um amigo (convite, cobrança, pagamento) | A mudança vale, e o aviso fica na fila: nova tentativa em 10 e 30 minutos, 2, 6 e 12 horas, só durante o dia. Um aviso que perdeu o sentido não é mais enviado | O amigo recebe quando voltar. Quem agiu lê que o aviso ainda não foi entregue |
 | **Provedor de IA** | A conversa livre passa para o provedor reserva ou é pausada; os comandos continuam ([`provedores-de-ia.md`](provedores-de-ia.md)) | A resposta do comando, ou um aviso de que a conversa livre está fora |
 | **O servidor reinicia** no meio de uma mensagem | O que já foi gravado fica. A reserva "em andamento" vence em 2 minutos | Nada, a menos que o provedor entregue a mensagem de novo |
 
@@ -157,13 +186,16 @@ registro de conclusão sejam gravados na mesma operação, o que ainda não foi 
 | `src/panel/` | Painel web (`/painel`) |
 | `src/channels/` | Parte comum das mensagens recebidas e os provedores de WhatsApp |
 | `src/platform/` | Id global, sessões de aparelho, pareamento, registro de atividade, limite de uso, API v1, planos, chaves de acesso, API de leitura e servidor MCP |
+| `src/platform/api/` | Rotas do painel para amigos, divisões, cobranças, pagamentos, pendências e notificações |
+| `src/social/` | Regras de amigos, divisões, cobranças, pagamentos, compensações e pendências, usadas pelos dois canais |
 | `src/bot-service.js` | Ponto de entrada da conversa e montagem dos serviços |
-| `src/bot/` | Motor determinístico e os serviços de cada recurso; `src/bot/agent/` é o agente de IA |
+| `src/bot/` | Motor determinístico e os serviços de cada recurso |
+| `src/agent/` | O agente de IA: instruções, ferramentas, memória e a conferência da resposta |
 | `src/ai/` | Roteador de provedores, limites, custo, privacidade, contexto do pedido |
 | `src/services/` | Serviços de dados compartilhados (usuários, transações, chaves de repetição) |
 | `src/db/`, `migrations/` | Migrações, troca de formato e escolha do armazenamento PostgreSQL |
 | `src/postgres-db.js`, `src/postgres-docs-db.js` | Os dois formatos do PostgreSQL |
-| `scripts/` | Comandos de operação: migrar, trocar formato, avaliar a IA |
+| `scripts/` | Comandos de operação: migrar, trocar formato, avaliar a IA e subir a API de ensaio (`npm run dev:api`) |
 | `test/` | Testes automáticos (`node --test`) |
 
 ## Decisões da Fase 2 e alternativas descartadas

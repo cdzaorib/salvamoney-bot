@@ -3,10 +3,27 @@
 Atualizado ao fim de cada fase. "Feito" quer dizer escrito, com testes automáticos passando. Onde algo
 só foi ensaiado localmente, ou só documentado, está dito com essas palavras.
 
-**Nada do que está abaixo foi colocado no ar.** A versão em produção continua a de antes da
-refatoração. Tudo está na branch `claude/bold-allen-5yv8h5`.
+As fases 0 a 7 foram publicadas no fim de dezembro de 2026. Em produção, a API do aplicativo, a leitura
+por outros programas, a conexão com o banco e os lembretes automáticos continuam **desligados**. A evolução
+em andamento, logo abaixo, está em branches separadas e **não foi publicada**.
 
-## Situação por fase
+## Evolução em andamento: contas entre amigos, painel e IA
+
+| Parte | Situação |
+|---|---|
+| Amigos: PIN de amizade, convites, bloqueio, perfil | Feito |
+| Divisão de contas: igual, por valor, percentual, parcelada, de todo mês, com outro pagador | Feito |
+| Aceitar, recusar, contestar, pagar em partes, combinar parcelas, compensar | Feito |
+| Lista única do que está pendente, igual no WhatsApp e no painel | Feito |
+| Rotas para o painel web e o contrato delas. [`web-integration.md`](web-integration.md) | Feito para as partes acima. Falta o resto: gastos, categorias, cartões, metas, preferências |
+| Aviso instantâneo entre os canais | Não feito. O painel consulta a cada 30 segundos |
+| Grupos (viagem, apartamento) | Não feito |
+
+Conferido só localmente: o cenário inteiro de uma conta dividida (aceite, recusa, pagamentos em partes, avisos
+repetidos e reinício do servidor) rodou na conversa, nas rotas e em um PostgreSQL de verdade. **Nenhuma cobrança
+entre duas pessoas reais passou por esta versão.**
+
+## Situação das fases anteriores
 
 | Fase | Situação |
 |---|---|
@@ -164,7 +181,9 @@ serviço de verdade.
 | Importar documentos com repetição e com erros | **Parcial** | Extrato e fatura em OFX e fatura em CSV (`statement-ofx.test.js`). Excel e PDF não existem |
 | Documento ou texto malicioso | Automático, no que existe | `statement-ofx.test.js`, `agent-conversation.test.js`, `investment-research.test.js`, `public-api.test.js` |
 | Recuperar depois de uma falha | Automático, **com uma brecha conhecida** | `failure-recovery.test.js`: o banco de dados cai antes, durante e depois de cada gravação de um gasto, no meio de uma confirmação e junto com o WhatsApp; a pessoa é avisada, nunca ouve que algo foi anotado sem ter sido, e no fim há um registro só. `idempotency.test.js` cobre a peça por trás disso. Reinício do servidor: `agent-memory.test.js`, `bank-webhook.test.js`, `corrections.test.js`. Banco conectado fora do ar: `card-bills.test.js`. Ensaio com o servidor e o PostgreSQL de verdade, desligando o banco no meio da conversa: 17 de 17 conferências. A brecha e o que não tem reenvio estão em [`arquitetura.md`](arquitetura.md#quando-algo-cai-no-meio) |
-| Preservar o que já funcionava | Automático | O conjunto inteiro: 1438 testes do servidor e 110 do aplicativo |
+| Conta dividida entre três, com aceite, recusa, pagamento em partes, aviso repetido e reinício | Automático | `api-splits.test.js`, `api-backends.test.js` (em PostgreSQL), `charge-lifecycle.test.js`, `api-sync.test.js` |
+| Um amigo não vê a vida financeira do outro | Automático | `api-friends.test.js`, `social.test.js` |
+| Preservar o que já funcionava | Automático | O conjunto inteiro: 1815 testes do servidor e 110 do aplicativo |
 | Qualidade da conversa | Automático com modelo de mentira; **nunca medido com modelo de verdade** | `eval-ia.test.js` e `npm run eval:ia` (12 conversas fictícias). Ver [`avaliacao-conversa.md`](avaliacao-conversa.md) |
 
 ## O que depende de você
@@ -173,11 +192,11 @@ Nada disso foi feito, e nada disso será feito sem a sua autorização.
 
 | O quê | Por quê | Custo |
 |---|---|---|
-| **Autorizar a publicação** da branch na `main` e na branch que o Railway publica | Tudo o que está aqui só existe na branch de trabalho | Nenhum |
+| **Autorizar a publicação** das branches novas na `main` e na branch que o Railway publica | A evolução em andamento só existe nas branches de trabalho. A entrada do painel pelo PIN está na `main`, mas não na branch que o Railway publica | Nenhum |
 | **Cópia de segurança do banco** antes de publicar | É o caminho de volta se algo der errado | Depende do plano do Railway |
 | **Rodar as migrações em produção** (`npm run db:migrate -- --aplicar`) | Cria as tabelas do formato novo. Não apaga nem altera o que existe | Nenhum |
 | **Decidir quando trocar o formato do banco** (`npm run db:layout -- dividir --aplicar`) | Opcional. O bot funciona nos dois formatos. Tem volta (`juntar`) | Nenhum |
-| **Ligar a API do aplicativo** (`FEATURE_APP_API=true`) | O aplicativo e o site dependem dela. Sem isso só a demonstração funciona | Nenhum |
+| **Ligar a API do aplicativo** (`FEATURE_APP_API=true`) e liberar o endereço do painel (`API_ALLOWED_ORIGINS`) | O aplicativo e o painel dependem dela, e ela está desligada em produção. Sem isso só a demonstração funciona | Nenhum |
 | **Testar o aplicativo em um celular** | Ele nunca rodou em um. Passo a passo em [`aplicativo.md`](aplicativo.md) | Nenhum |
 | **Ícone, tela de abertura e identificadores do aplicativo** | Os identificadores não podem ser trocados depois de publicar, por isso ficaram em branco | Nenhum |
 | **Onde hospedar o site** e qual será o endereço | O site é uma pasta de arquivos prontos. O endereço entra em `API_ALLOWED_ORIGINS` | Existem opções gratuitas. Não cotado |
@@ -192,17 +211,14 @@ Nada disso foi feito, e nada disso será feito sem a sua autorização.
 
 ## Pendências menores (da auditoria)
 
-- Texto do aviso de cobrança entre amigos.
 - Cartão fecha um mês atrasado depois de "minha fatura fechou hoje".
-- Falta uma trava ao apagar o gasto de uma divisão que ainda tem cobrança aberta.
 - Relatório `balanço`.
-- Frases raras de divisão de conta lidas errado.
 - A reescrita antiga com IA (`rewriteWithAi`) pode deixar conteúdo de fora; só é usada com o agente
   desligado.
 - Desfazer a escolha de categoria no aplicativo ou no painel devolve os gastos que a escolha mudou,
   mas uma compra anotada entre a escolha e o desfazer continua na categoria nova.
 - Resposta que o provedor de WhatsApp não enviou não é reenviada: o que foi anotado continua anotado,
-  mas a confirmação se perde. Uma fila de reenvio curta resolveria as falhas passageiras.
+  mas a confirmação se perde. Os avisos entre amigos já têm uma fila que tenta de novo; as respostas, não.
 - Anotar exatamente uma vez tem uma brecha de três coincidências (o gasto entra, a gravação de
   "terminou" falha, o servidor reinicia e o provedor entrega a mesma mensagem minutos depois).
   Fecha-se gravando o gasto e a conclusão na mesma operação. [`arquitetura.md`](arquitetura.md#quando-algo-cai-no-meio)
