@@ -15,6 +15,7 @@
 // AI_TASK_ROLES, AI_TASK_MAX_TOKENS e AI_TASK_TIMEOUT_MS trocam um valor sem mexer aqui.
 const TASK_POLICIES = {
   agent_chat: { chat: true, deadline: 'chatDeadlineMs', effort: 'medium', maxTokens: 700, role: 'chat', timeoutMs: 12000 },
+  agent_concept: { chat: true, effort: 'low', maxTokens: 300, role: 'fast', timeoutMs: 6000 },
   agent_narrate: { chat: true, effort: 'low', maxTokens: 350, role: 'fast', timeoutMs: 6000 },
   // Roda depois da resposta, em segundo plano.
   agent_summary: { chat: true, effort: 'low', maxTokens: 400, role: 'fast', timeoutMs: 12000 },

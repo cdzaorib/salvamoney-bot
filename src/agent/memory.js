@@ -88,9 +88,8 @@ function createMemory({ aiGateway = null, audit = null, config = {}, listTags = 
     }
 
     const result = await aiGateway.chat({
-      effort: 'low',
       messages: [
-        { content: SUMMARIZE, role: 'system' },
+        { cache: true, content: SUMMARIZE, role: 'system' },
         {
           content: [
             `Resumo atual:\n${summaryOf(node) || '(vazio)'}`,
@@ -99,7 +98,6 @@ function createMemory({ aiGateway = null, audit = null, config = {}, listTags = 
           role: 'user',
         },
       ],
-      role: 'fast',
       task: 'agent_summary',
     });
 

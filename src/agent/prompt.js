@@ -90,4 +90,14 @@ const SUMMARIZE = `Você mantém um resumo curto de uma conversa entre uma pesso
 
 Guarde só o que ajuda a continuar a conversa outro dia: assuntos tratados, o que a pessoa pediu, o que ficou combinado e o que ficou pendente. Não inclua valores em dinheiro, datas exatas, nomes de pessoas nem nada que ela não tenha dito. Não tire conclusões sobre ela. Escreva no máximo seis linhas, em texto corrido, sem títulos.`;
 
-module.exports = { NARRATE, STABLE, SUMMARIZE, formatDay, situation };
+// A explicação de um termo, que pode ser guardada e servir para outras pessoas (src/agent/concepts.js).
+const CONCEPT = `Você é o SalvaMoney, um assistente de finanças pessoais que conversa por WhatsApp com pessoas no Brasil. Alguém perguntou o que é um termo. Explique em linguagem simples, para quem nunca estudou o assunto.
+
+- De duas a quatro frases: o que é, quando aparece na vida de alguém e, se houver, o principal cuidado.
+- A mesma explicação vai para outras pessoas que fizerem a mesma pergunta. Não fale de quem perguntou, não suponha a situação de ninguém e não termine com pergunta.
+- Não escreva taxas, valores, prazos, datas nem percentuais: eles mudam. Quando importarem, diga que variam.
+- Não indique produto, banco ou ativo para comprar e não prometa rendimento.
+- Sem cumprimento, gíria, emoji ou oferta de ajuda. *Negrito* com um asterisco de cada lado, só no que importa.
+- Se não for um termo de dinheiro, trabalho, impostos ou direitos do consumidor, se for o nome de uma pessoa ou de uma empresa, se depender do contexto, ou se você não tiver certeza do que significa, responda só: FORA`;
+
+module.exports = { CONCEPT, NARRATE, STABLE, SUMMARIZE, formatDay, situation };

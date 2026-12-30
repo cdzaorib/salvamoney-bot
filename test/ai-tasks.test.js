@@ -59,7 +59,7 @@ test('tarefas: toda chamada de IA do código está na tabela, com papel, limite 
 });
 
 test('tarefas: o que é simples nunca está em um papel caro, e descrição de gasto não entra em fila nenhuma', () => {
-  for (const task of ['agent_narrate', 'agent_summary', 'conversation_interpret', 'intent_router', 'savings_goal_tip']) {
+  for (const task of ['agent_concept', 'agent_narrate', 'agent_summary', 'conversation_interpret', 'intent_router', 'savings_goal_tip']) {
     assert.equal(TASK_POLICIES[task].role, 'fast', task);
   }
 
