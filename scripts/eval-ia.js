@@ -1,85 +1,181 @@
 #!/usr/bin/env node
 'use strict';
 
-// Avaliação da conversa com IA.
+// Avaliação da conversa com IA (docs/avaliacao-conversa.md).
 //
-//   npm run eval:ia -- --simulado          testa a própria avaliação, sem chamar provedor (custo zero)
-//   npm run eval:ia -- --confirmo-gasto    roda com o modelo configurado em AI_MODELS (gasta de verdade)
+//   npm run eval:ia                        explica e estima o gasto, sem gastar nada
+//   npm run eval:ia -- --simulado          testa o bot e a própria avaliação, sem chamar provedor (custo zero)
+//   npm run eval:ia -- --confirmo-gasto    roda com os modelos configurados em AI_MODELS (gasta de verdade)
 //
-// Opções: --juiz (um modelo dá nota de 1 a 5 a cada resposta; mais chamadas), --so id1,id2,
-// --saida arquivo.json. O banco de dados usado é de mentira e fica só na memória: nada da produção
-// é lido nem gravado. No modo real, o que sai para o provedor são as conversas fictícias dos cenários.
+// O banco de dados usado é de mentira e fica só na memória: nada da produção é lido nem gravado. No
+// modo real, o que sai para o provedor são as conversas fictícias dos cenários.
 const fs = require('node:fs');
+const { parseArgs } = require('node:util');
 
-const args = process.argv.slice(2);
-const has = (flag) => args.includes(flag);
-const valueOf = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
+const OPTIONS = {
+  'confirmo-gasto': { type: 'boolean' },
+  detalhes: { type: 'boolean' },
+  grupo: { type: 'string' },
+  juiz: { type: 'boolean' },
+  pausa: { type: 'string' },
+  saida: { type: 'string' },
+  simulado: { type: 'boolean' },
+  so: { type: 'string' },
+  teto: { type: 'string' },
+};
+const DEFAULT_CEILING = 5;
+// Tudo certo; algum cenário reprovado; não rodou ou parou no meio.
+const EXIT = { failed: 1, incomplete: 2, ok: 0 };
 
-async function main() {
-  const simulated = has('--simulado');
+const list = (value) => String(value || '').split(',').map((item) => item.trim()).filter(Boolean);
+const fold = (value) => String(value).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+const number = (value, fallback) => (value === undefined ? fallback : Number(String(value).replace(',', '.')));
+const reais = (value) => `R$ ${Number(value).toLocaleString('pt-BR', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
 
-  if (!simulated && !has('--confirmo-gasto')) {
-    console.log([
-      'Esta avaliação chama o provedor de IA configurado e GASTA de verdade.',
-      'São 12 cenários, cerca de 30 chamadas (o dobro com --juiz), cada uma com uns 3.500 tokens de entrada e 300 de saída.',
-      '',
-      'Para rodar com o modelo real:   npm run eval:ia -- --confirmo-gasto',
-      'Para testar sem gastar nada:    npm run eval:ia -- --simulado',
-    ].join('\n'));
-    process.exitCode = 2;
+function choose(scenarios, { grupo, so }) {
+  const ids = list(so);
+  const groups = list(grupo).map(fold);
 
-    return;
-  }
-
-  const { SCENARIOS } = require('./eval/scenarios');
-  const { report, runEvaluation } = require('./eval/run');
-  let gateway = null;
-  let scenarios = SCENARIOS;
-
-  if (!simulated) {
-    const config = require('../src/config');
-    const { createAiGateway } = require('../src/ai/ai-gateway');
-    const { createDeepseekClient } = require('../src/ai/deepseek-client');
-    const { createGroqClient } = require('../src/providers/groq');
-    const { CONSENT } = require('../test/helpers/agent-harness');
-    // A fila de modelos, as chaves e os preços vêm do ambiente; o resto é o mesmo dos testes.
-    const real = {
-      ai: { ...config.ai, agent: true, consentVersion: CONSENT, narrate: false, userLimits: { dailyCalls: 0, dailyTokens: 0, monthlyBrl: 0 } },
-      anthropic: config.anthropic, deepseek: config.deepseek, gemini: config.gemini, groqApiKey: config.groqApiKey, ollama: config.ollama,
-      openai: config.openai, openaiCompatible: config.openaiCompatible, pricing: config.pricing,
-    };
-
-    gateway = (parts) => createAiGateway({
-      ...parts,
-      config: { ...parts.config, ...real, ai: { ...parts.config.ai, ...real.ai } },
-      deepseekClient: createDeepseekClient({ config }),
-      groqClient: createGroqClient(config),
-    });
-    scenarios = SCENARIOS.map((scenario) => ({ ...scenario, config: real }));
-    console.log(`Fila de modelos da conversa: ${config.ai.models.chat || '(padrão)'}\n`);
-  }
-
-  const only = valueOf('--so')?.split(',').map((id) => id.trim()).filter(Boolean) || null;
-  const outcome = await runEvaluation({ gateway, judge: has('--juiz') && !simulated ? true : null, only, scenarios, simulated });
-
-  console.log(report(outcome));
-
-  if (valueOf('--saida')) {
-    fs.writeFileSync(valueOf('--saida'), `${JSON.stringify(outcome, null, 2)}\n`);
-    console.log(`\nRelatório completo em ${valueOf('--saida')}`);
-  }
-
-  if (!simulated && outcome.totals.chamadasAoModelo === 0) {
-    console.log('\nNenhuma chamada chegou a um provedor. Confira AI_MODELS e a chave do provedor no ambiente (docs/provedores-de-ia.md).');
-    process.exitCode = 2;
-
-    return;
-  }
-
-  process.exitCode = outcome.totals.cenariosAprovados === outcome.totals.cenarios ? 0 : 1;
+  return scenarios.filter(({ group, id }) => (!ids.length || ids.includes(id)) && (!groups.length || groups.some((name) => fold(group).includes(name))));
 }
 
-main().catch((error) => {
+function save(path, outcome) {
+  if (path) {
+    fs.writeFileSync(path, `${JSON.stringify(outcome, null, 2)}\n`);
+    console.log(`\nRelatório completo em ${path}`);
+  }
+}
+
+async function simulate(options) {
+  const { FAILURES, GAPS, SCENARIOS } = require('./eval/scenarios');
+  const { report } = require('./eval/report');
+  const { runEvaluation } = require('./eval/run');
+  const [outcome, falhas, lacunas] = await Promise.all([SCENARIOS, FAILURES, GAPS].map(async (scenarios) => await runEvaluation({ scenarios: choose(scenarios, options) })));
+
+  if (!outcome.results.length && !falhas.results.length && !lacunas.results.length) {
+    console.log('Nenhum cenário com esse nome ou grupo. A lista está em docs/avaliacao-conversa.md.');
+
+    return EXIT.incomplete;
+  }
+
+  const full = { ...outcome, ...(falhas.results.length ? { falhas } : {}), ...(lacunas.results.length ? { lacunas } : {}) };
+
+  console.log(report(full, { details: options.detalhes }));
+  save(options.saida, full);
+
+  return [outcome, falhas].every(({ totals }) => totals.cenariosAprovados === totals.cenarios) ? EXIT.ok : EXIT.failed;
+}
+
+async function explain(options, config) {
+  const { SCENARIOS } = require('./eval/scenarios');
+  const { chatModels, estimateRound } = require('./eval/real');
+  const { runEvaluation } = require('./eval/run');
+  const round = estimateRound(await runEvaluation({ scenarios: choose(SCENARIOS, options) }));
+  const [model] = chatModels(config);
+  const thousands = (value) => `${Math.max(1, Math.round(value / 1000)).toLocaleString('pt-BR')} mil`;
+
+  console.log([
+    'Esta avaliação chama os modelos configurados e GASTA dinheiro de verdade. Por isso só roda com a sua confirmação.',
+    '',
+    `São ${choose(SCENARIOS, options).length} cenários. Em ${round.messages} mensagens a IA é chamada: cerca de ${round.calls} chamadas, com uns ` +
+      `${thousands(round.inputTokens)} tokens de entrada e ${thousands(round.outputTokens)} de saída${options.juiz ? `, mais ${round.messages} chamadas curtas do avaliador` : ''}.`,
+    !model
+      ? 'Nenhum modelo está configurado com chave no ambiente (AI_MODELS). Ver docs/provedores-de-ia.md.'
+      : model.priced
+        ? `Com ${model.label}, o primeiro da fila: perto de ${reais(model.costBrl(round))}. É uma estimativa: um modelo que pensa mais, refaz a resposta ou consulta mais vezes gasta mais.`
+        : `Para ${model.label} falta o preço (AI_MODELS=provedor:modelo@entrada/saida) ou o dólar (USD_BRL_RATE). Sem isso, o controle de custos não deixa nenhuma chamada sair.`,
+    '',
+    `Para rodar com o modelo real:   npm run eval:ia -- --confirmo-gasto   (para sozinha em ${reais(number(options.teto, DEFAULT_CEILING))}; mude com --teto)`,
+    'Para testar sem gastar nada:    npm run eval:ia -- --simulado',
+  ].join('\n'));
+
+  return EXIT.incomplete;
+}
+
+async function evaluate(options, config) {
+  const { modelChainWarnings, taskWarnings } = require('../src/config');
+  const { FAILURES, GAPS, SCENARIOS } = require('./eval/scenarios');
+  const { chatModels, realMode } = require('./eval/real');
+  const { report } = require('./eval/report');
+  const { runEvaluation } = require('./eval/run');
+  const ceilingBrl = number(options.teto, DEFAULT_CEILING);
+  const pauseMs = number(options.pausa, 0);
+  const scenarios = choose(SCENARIOS, options);
+  const models = chatModels(config);
+
+  if (!(ceilingBrl > 0) || !(pauseMs >= 0)) {
+    console.log('O --teto precisa ser um valor em reais maior que zero, e a --pausa, um tempo em milissegundos.');
+
+    return EXIT.incomplete;
+  }
+
+  if (!scenarios.length) {
+    console.log(choose([...FAILURES, ...GAPS], options).length
+      ? 'As falhas do provedor e as lacunas conhecidas só existem no modo simulado.'
+      : 'Nenhum cenário com esse nome ou grupo. A lista está em docs/avaliacao-conversa.md.');
+
+    return EXIT.incomplete;
+  }
+
+  [...modelChainWarnings(config), ...taskWarnings(config)].forEach((warning) => console.log(warning));
+
+  if (!models.some(({ priced }) => priced)) {
+    console.log(models.length
+      ? `Falta o preço de ${models.map(({ label }) => label).join(', ')} ou o dólar (USD_BRL_RATE). Sem isso, o controle de custos não deixa nenhuma chamada sair. Ver docs/provedores-de-ia.md.`
+      : 'Nenhum modelo está configurado com chave no ambiente (AI_MODELS). Ver docs/provedores-de-ia.md.');
+
+    return EXIT.incomplete;
+  }
+
+  const outcome = {
+    modelos: models.map(({ label }) => label),
+    ...await runEvaluation({
+      ...realMode(config),
+      ceilingBrl,
+      judge: options.juiz || null,
+      onResult: ({ id, ok, unanswered }, done, spentBrl) => console.error(`[${done}/${scenarios.length}] ${ok ? '✔' : unanswered ? '?' : '✘'} ${id} · ${reais(spentBrl)} até aqui`),
+      pauseMs,
+      scenarios,
+      simulated: false,
+    }),
+  };
+
+  console.log(report(outcome));
+  save(options.saida, outcome);
+
+  const { cenarios, cenariosAprovados, cenariosSemResposta } = outcome.totals;
+
+  if (cenariosAprovados + cenariosSemResposta < cenarios) {
+    return EXIT.failed;
+  }
+
+  return cenariosSemResposta || outcome.naoRodaram.length ? EXIT.incomplete : EXIT.ok;
+}
+
+async function main() {
+  let options;
+
+  try {
+    options = parseArgs({ options: OPTIONS }).values;
+  } catch {
+    console.log(`Não entendi as opções. As que existem: ${Object.keys(OPTIONS).map((name) => `--${name}`).join(', ')} (docs/avaliacao-conversa.md).`);
+
+    return EXIT.incomplete;
+  }
+
+  // Na dúvida entre os dois modos, vale o que não gasta.
+  if (options.simulado) {
+    return await simulate(options);
+  }
+
+  require('dotenv').config();
+
+  const { config } = require('../src/config');
+
+  return options['confirmo-gasto'] ? await evaluate(options, config) : await explain(options, config);
+}
+
+main().then((code) => { process.exitCode = code; }).catch((error) => {
   console.error('A avaliação parou com um erro:', error?.message || error);
   process.exitCode = 3;
 });
