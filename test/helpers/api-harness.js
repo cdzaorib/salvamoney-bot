@@ -7,10 +7,10 @@ const { DUPLICATE_MESSAGE_REPLY, UNFINISHED_MESSAGE_REPLY } = require('../../src
 const { registerApiRoutes } = require('../../src/platform/api-routes');
 const { ALL_FEATURES, createHarness } = require('./assistant-harness');
 
-// Um servidor de verdade, em uma porta livre, com o bot inteiro por trás e o banco de mentira.
+// Um servidor de verdade, em uma porta livre (ou na que for pedida), com o bot inteiro por trás e o banco de mentira.
 // `faults` deixa o teste derrubar o banco: `dieOn` é a operação em que ele cai, `down` é ele fora do ar.
 // `harness` são as opções do bot (test/helpers/assistant-harness.js): os dados do começo, a hora, o WhatsApp que falha.
-async function withApi(work, { config = {}, faults = null, features = {}, harness: options = {}, limits = {} } = {}) {
+async function withApi(work, { config = {}, faults = null, features = {}, harness: options = {}, limits = {}, port = 0 } = {}) {
   let harness = null;
   const guarded = (name) => (...args) => {
     if (faults.dieOn === name) {
@@ -44,7 +44,7 @@ async function withApi(work, { config = {}, faults = null, features = {}, harnes
       unfinishedReply: UNFINISHED_MESSAGE_REPLY,
     });
 
-    server = app.listen(0, '127.0.0.1');
+    server = app.listen(port, '127.0.0.1');
     await once(server, 'listening');
   }
 
@@ -82,7 +82,7 @@ async function withApi(work, { config = {}, faults = null, features = {}, harnes
   await listen();
 
   try {
-    await work({ ...harness, call, errors, login, restartApi, routes });
+    await work({ ...harness, call, errors, login, restartApi, routes, url: () => `http://127.0.0.1:${server.address().port}` });
   } finally {
     server.close();
   }
