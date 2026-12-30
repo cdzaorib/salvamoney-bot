@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { parseSplitMessage, personReferences } = require('../src/bot/split-parser');
 const { ALL_FEATURES, USERS, createHarness, friendsSeed } = require('./helpers/assistant-harness');
 
-const NOT_A_FRIEND = 'Para dividir, a pessoa precisa ser sua amiga aqui. Envie *adicionar amigo* e o WhatsApp dela, com DDD.';
+const NOT_A_FRIEND = 'Para dividir, a pessoa precisa ser sua amiga aqui. Envie *adicionar amigo* com o PIN de amizade ou o WhatsApp dela, com DDD.';
 const FRIENDS = [
   { apelido: 'Carlos', estado: 'ativa', tag: '222222' },
   { apelido: 'Bia', estado: 'ativa', tag: '333333' },

@@ -451,6 +451,43 @@ test('nós quatro: conta quem fala e pergunta os nomes que faltam', () => {
   assert.match(read('divide 80 entre nós dois, João e Pedro').error, /^Você falou em 2 pessoas, mas contei 3/);
 });
 
+test('nós quatro: "para 4" conta pessoas, e "João pra 80" é a parte do João', () => {
+  for (const [text, expected, outsiders] of [
+    ['dividir 100 para 4 com João', { João: 2500, payer: 7500, total: 10000 }, 2],
+    ['rachar 100 para 4, João e Pedro', { João: 2500, payer: 5000, Pedro: 2500, total: 10000 }, 1],
+    ['dividir 100 com João, somos só 2', { João: 5000, payer: 5000, total: 10000 }, 0],
+    ['divide 200 com João e Pedro, João pra 80', { João: [8000, 'explicito'], payer: 6000, Pedro: 6000, total: 20000 }, 0],
+    ['divide 200 com João e Pedro: João para 80, Pedro para 50', { João: [8000, 'explicito'], payer: 7000, Pedro: [5000, 'explicito'], total: 20000 }, 0],
+    ['divide 20 com João e Pedro, João pra 8', { João: [800, 'explicito'], payer: 600, Pedro: 600, total: 2000 }, 0],
+    ['divide 200 com o João, a parte do João para 80', { João: [8000, 'explicito'], payer: 12000, total: 20000 }, 0],
+  ]) {
+    assert.deepEqual([summary(read(text)), read(text).draft.outsiders || 0], [expected, outsiders], text);
+  }
+
+  // Sem a palavra "pessoas" e longe de um nome, "pra 80" não dá para saber o que é.
+  assert.match(read('gastei 200 no bar, divide com João, pra 80').error, /^Vi mais de um valor: R\$ 200,00 e R\$ 80,00\./);
+});
+
+test('dia a dia: "eles pagam 50 cada", "quero pagar 30" e "a Bia pagando 30" dizem a parte de cada um', () => {
+  for (const [text, expected] of [
+    ['paguei 200, divide com João e Pedro, eles pagam 50 cada', { João: [5000, 'explicito'], payer: 10000, Pedro: [5000, 'explicito'], total: 20000 }],
+    ['divide 100 com o João, quero pagar 30', { João: 7000, payer: 3000, total: 10000 }],
+    ['divide 100 com a Bia pagando 30', { Bia: [3000, 'explicito'], payer: 7000, total: 10000 }],
+  ]) {
+    assert.deepEqual(summary(read(text)), expected, text);
+  }
+});
+
+test('dia a dia: em "no pix pelo Nubank", o Nubank é o banco, e não o cartão nem a compra', () => {
+  for (const [text, description] of [['dividir 100 com João no pix pelo Nubank', 'Divisão'], ['gastei 100 no uber no pix pelo Nubank, divide com João', 'Uber']]) {
+    const { draft } = read(text);
+
+    assert.deepEqual([draft.payment, draft.description], [{ cardId: null, cardName: null, tipo: 'pix' }, description], text);
+  }
+
+  assert.equal(read('gastei 100 no uber no Nubank, divide com João').draft.payment.cardId, 'c1');
+});
+
 // ---- Todo mês ----
 
 test('todo mês: o pedido que se repete vem marcado, com o dia quando ele foi dito', () => {

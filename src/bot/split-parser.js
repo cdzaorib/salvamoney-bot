@@ -375,12 +375,14 @@ function detectPayment(tokens, cards) {
   const sortedCards = [...(cards || [])]
     .map((card) => ({ card, parts: normalizeNickname(card.apelido).split(' ').filter(Boolean) }))
     .sort((a, b) => b.parts.length - a.parts.length);
+  const bank = [];
 
   for (let index = 0; index < tokens.length; index++) {
     const previous = tokens[index - 1]?.norm;
+    const lead = tokens[index - 2]?.norm || '';
 
     // "No Nubank", "no cartão Nubank" e "no cartão do Nubank".
-    if (!CARD_LEAD.has(previous) && !(/^d[oae]$/.test(previous || '') && /^(?:cartao|credito)$/.test(tokens[index - 2]?.norm || ''))) {
+    if (!CARD_LEAD.has(previous) && !(/^d[oae]$/.test(previous || '') && /^(?:cartao|credito)$/.test(lead))) {
       continue;
     }
 
@@ -388,6 +390,12 @@ function detectPayment(tokens, cards) {
       const slice = tokens.slice(index, index + parts.length).map((token) => normalizeNickname(token.norm));
 
       if (parts.length && slice.join(' ') === parts.join(' ')) {
+        // Em "no pix pelo Nubank", o nome é do banco: não é o cartão nem o que foi comprado.
+        if (/^(?:pix|debito)$/.test(lead)) {
+          bank.push(...span(index, index + parts.length - 1));
+          break;
+        }
+
         return {
           cardId: card.id,
           cardName: card.apelido,
@@ -400,11 +408,11 @@ function detectPayment(tokens, cards) {
 
   // "Meu pix é carlos@exemplo.com" é onde receber, e não como a conta foi paga.
   if (/(?<!\b(?:meu|minha|chave|seu) )\bpix\b/.test(folded)) {
-    return { indexes: [], tipo: 'pix' };
+    return { indexes: bank, tipo: 'pix' };
   }
 
   if (/\bdebito\b/.test(folded)) {
-    return { indexes: [], tipo: 'debito' };
+    return { indexes: bank, tipo: 'debito' };
   }
 
   if (/\b(cartao|credito)\b/.test(folded)) {
@@ -476,6 +484,9 @@ function headCountFrom(tokens, taken, mentioned) {
   const isPeople = (index, noun = PEOPLE) => noun.test(tokens[index]?.norm || '');
   const endsAt = (index, allowed) => index >= tokens.length || tokens[index - 1].ends || allowed.has(tokens[index].norm);
   const take = (from, to) => found.indexes.push(...span(from, to));
+  // "João pra 80" é a parte do João, e "para 80" não é gente que caiba em uma mesa. "Dividir 100 com João para 4" conta as pessoas.
+  const isTheirPart = (index, at) => ['para', 'pra'].includes(tokens[index].norm) && (numberAt(at) > 10 ||
+    (mentioned.has(index - 1) && tokens.some(({ norm }, other) => other < index - 1 && mentioned.has(other) && norm === tokens[index - 1].norm)));
   const isUs = (index) => /^n[oó](?:s|is)$/i.test(tokens[index]?.original || '') &&
     (/^n(?:ó|oi)/i.test(tokens[index].original) || ['entre', 'para', 'pra', 'por'].includes(tokens[index - 1]?.norm));
   // Sem "pessoas" depois, o número só conta gente quando vem depois do pedido de dividir e cabe na conta:
@@ -495,9 +506,9 @@ function headCountFrom(tokens, taken, mentioned) {
       found.isNamed = true;
       take(index, index + 1 + Number(isPeople(index + 2) || isPeople(index + 2, EVERYONE)));
     } else if (wePeople || ['por', 'em', 'entre', 'para', 'pra'].includes(norm)) {
-      const at = index + 1 + Number((wePeople ? ['em'] : ['os', 'as', 'nos']).includes(tokens[index + 1]?.norm));
+      const at = index + 1 + Number((wePeople ? ['em', 'so', 'soh', 'apenas', 'somente'] : ['os', 'as', 'nos']).includes(tokens[index + 1]?.norm));
       const isEnd = numberAt(at) >= 2 && !isUs(index + 1) && endsAt(at + 1, AFTER_HEAD_COUNT);
-      const alone = wePeople || (norm !== 'em' && fitsBill(index, at));
+      const alone = wePeople || (norm !== 'em' && fitsBill(index, at) && !isTheirPart(index, at));
 
       if (numberAt(at) >= 2 && !isUs(index + 1) && (isPeople(at + 1, EVERYONE) || (alone && isEnd))) {
         found.total = numberAt(at);
@@ -563,8 +574,8 @@ const PLURAL = /(?:^| )(?:pagam|pagamos|devem|devemos|ficam|ficamos|ficaram|entr
 // "Pagou 30" só é a parte de alguém depois do pedido de dividir. Fora dele, é um acerto que já aconteceu.
 const SETTLED = '(?:ja )?(?:me )?(?:pagou|pagaram|paguei|deu|deram|entrou com|entraram com|gastou|gastaram|consumiu)';
 const EACH = '(?: (?:pr[ao]|para|por|de|a|com))? cada(?: (?:um|uma|pessoa|qual|cabeca))?(?: (?:de nos|del[ea]s))?| por (?:pessoa|cabeca)';
-const MY_VERB = '(?:pago|banco|cubro|assumo|(?:fico|entro|arco) com|vou (?:pagar|bancar|assumir|cobrir|(?:ficar|entrar|arcar) com))';
-const OF_THEIRS = '(?: (?:eh?|de|foi|fica|ficou|deu|da|em|sera|seria|vai|ser|com|era|sendo|dar|[:=]))';
+const MY_VERB = '(?:pago|banco|cubro|assumo|(?:fico|entro|arco) com|(?:vou|quero) (?:pagar|bancar|assumir|cobrir|(?:ficar|entrar|arcar) com))';
+const OF_THEIRS = '(?: (?:eh?|de|foi|fica|ficou|deu|da|em|sera|seria|vai|ser|com|era|sendo|dar|para|pra|por|[:=]))';
 
 // Do mais explícito ao mais solto. `isStrong` marca as formas que falam de divisão mesmo sem a palavra "dividir".
 const PART_PATTERNS = [
@@ -578,7 +589,7 @@ const PART_PATTERNS = [
   // "Comprei uma TV de 3000, metade do João": sem o "é", só no fim do trecho. "Paguei metade do João" é outra coisa.
   { isStrong: true, source: `(?<=(?:[,;.]|e) )(?<part>#[pqr]\\d+) (?:d[oae]|pr[oa]) (?<who>[@%]\\w+)(?=$| [,;.]| e )` },
   // "A parte do Pedro é 80", "a dele é 30".
-  { isStrong: true, isWhole: true, source: `(?:partes?|cota|parcela) d[oae] (?<who>${OWNERS})${OF_THEIRS}{0,4} (?:(?:[oa]s?|uns|umas) )?(?<part>${PART})` },
+  { isStrong: true, isWhole: true, source: `(?:partes?|cota|parcela|valor) d[oae] (?<who>${OWNERS})${OF_THEIRS}{0,4} (?:(?:[oa]s?|uns|umas) )?(?<part>${PART})` },
   { isStrong: true, isWhole: true, source: `a d[oae] (?<who>${OWNERS})${OF_THEIRS}{1,4} (?:(?:[oa]s?|uns|umas) )?(?<part>${PART})` },
   // "O Pedro ficou de me devolver 80", "a Bia vai me dar 30", "eu fico com 100".
   { isStrong: true, source: `(?<who>${PEOPLE_LIST})(?<how>(?: ${LINK}){0,6} ${SHARE}(?: ${LINK}| ${SHARE}){0,5}) (?<part>${PART})` },
@@ -590,7 +601,7 @@ const PART_PATTERNS = [
 ];
 const SETTLED_PATTERN = { source: `(?<who>${PEOPLE_LIST})(?<how> ${SETTLED}) (?:(?:[oa]s?|uns|umas|su[ao]) )*(?<part>${PART})` };
 // Só o nome ao lado da parte: "Carlos 50 e Bia 30", "o Lucas 30%", "metade do João". Um valor assim também pode ser a conta inteira.
-const NAME_FIRST = { isLoose: true, source: `(?<who>(?:[oa] )?@\\w+)(?: (?:[:=]|com))? (?:(?:[oa]s?|uns|umas|outr[oa]|mais) )*(?<part>${PART})` };
+const NAME_FIRST = { isLoose: true, source: `(?<who>(?:[oa] )?@\\w+)(?: (?:[:=]|com|pra|para|pagando))? (?:(?:[oa]s?|uns|umas|outr[oa]|mais) )*(?<part>${PART})` };
 const PART_FIRST = [
   { isLoose: true, source: `(?<part>#[pqr]\\d+)${OF_WHOLE}(?: (?:${OF}|[oa]|:))? (?<who>@\\w+)` },
   { isLoose: true, source: `(?<part>#v\\d+)(?: (?:d[oae]|pr[oa]|para(?: [oa])?|ao|[oa]|:))? (?<who>@\\w+)` },
@@ -721,8 +732,10 @@ function withPart(reading, { first, groups, last }, { isEach, isLoose, isStrong,
     wholes: groups.whole ? [...reading.wholes, groups.whole.trim()] : reading.wholes,
   };
 
-  if (isEach && !groups.who) {
-    return { ...next, each: { index, isFriends: /(?:^| )(?:me|pr[ao] @eu|para @eu)(?: |$)/.test(how) || /del[ea]s(?: |$)/.test(reading.line.slice(first, last + 1).join(' ')) } };
+  if (isEach && (!groups.who || !names.length)) {
+    const isFriends = Boolean(groups.who) || /(?:^| )(?:me|pr[ao] @eu|para @eu)(?: |$)/.test(how) || /del[ea]s(?: |$)/.test(reading.line.slice(first, last + 1).join(' '));
+
+    return { ...next, each: { index, isFriends } };
   }
 
   // "João e Pedro pagam 50": cada um, ou a soma dos dois? O resto, sim, se divide entre eles.
@@ -846,7 +859,14 @@ function computeShares({ includePayer, outsiders = 0, own = null, people, totalC
   };
 }
 
-// O que dizer quando as partes não fecham. Com todas em percentual, a soma também sai em percentual.
+// Quanto as partes somam. Com todas em percentual, a soma também sai em percentual.
+function saidSum({ fixedSum, rules }) {
+  const percents = rules.map(({ percent }) => percent).filter((percent) => percent !== undefined && percent !== null);
+
+  return percents.length === rules.length ? `${plainValue(total(percents))}%` : formatCents(fixedSum);
+}
+
+// O que dizer quando as partes não fecham.
 function shareProblem({ error, fixedSum, missing = [], rules = [] }, { bill = 'o total', own }) {
   if (error === 'zero_share') {
     return 'Com esses valores a parte de alguém ficou zerada. Confira os valores e envie de novo.';
@@ -858,10 +878,7 @@ function shareProblem({ error, fixedSum, missing = [], rules = [] }, { bill = 'o
       : 'Para saber quanto é o resto, preciso das outras partes. Exemplo: *eu pago 50*.';
   }
 
-  const percents = rules.map(({ percent }) => percent).filter((percent) => percent !== undefined && percent !== null);
-  const sum = percents.length === rules.length ? `${plainValue(total(percents))}%` : formatCents(fixedSum).replace(/\s/g, ' ');
-
-  return `${own ? 'A sua parte e a dos amigos somam' : 'Os valores dos amigos somam'} ${sum}, ${
+  return `${own ? 'A sua parte e a dos amigos somam' : 'Os valores dos amigos somam'} ${saidSum({ fixedSum, rules })}, ${
     error === 'over_total' ? 'mais' : 'menos'} que ${bill}. Confira e envie de novo.`;
 }
 
@@ -1106,8 +1123,9 @@ function withoutPixKey(text) {
   }, text);
 }
 
-// Tudo o que dá para saber da frase antes de decidir o que responder.
-function readPhrase(typed, { cards, friends }) {
+// Tudo o que dá para saber da frase antes de decidir o que responder. `isSplit` diz que a conversa já é sobre uma divisão:
+// aí "João 80" é a parte dele, mesmo sem a palavra "dividir".
+function readPhrase(typed, { cards, friends, isSplit = false }) {
   const text = plainRequest(withoutPixKey(String(typed || '').normalize('NFC')));
   const tokens = tokensOf(text);
   const { ambiguous, matches } = findFriendMentions(text, friends, { requireVerb: false });
@@ -1142,7 +1160,7 @@ function readPhrase(typed, { cards, friends }) {
   const phrase = { ambiguous, asks, friends, headCount, hidden, installments, matches, mentions, payer, payment, recurring, text, tokens, typed: String(typed || '') };
   const pronoun = payer || (matches.length === 1 ? '@0' : null);
 
-  return { ...phrase, pronoun, reading: readParts(phrase, { isSplit: asks.split || asks.charge || asks.owe, pronoun }) };
+  return { ...phrase, pronoun, reading: readParts(phrase, { isSplit: isSplit || asks.split || asks.charge || asks.owe, pronoun }) };
 }
 
 // ---- Nomes ----
@@ -1436,7 +1454,9 @@ function eachShare({ index, isFriends }, parts, { cents, seats }) {
 
   const said = Number.isInteger(rule.explicitCents) ? formatCents(rule.explicitCents) : rule.percent !== undefined ? `${plainValue(rule.percent)}%` : `${rule.fraction.num}/${rule.fraction.den}`;
 
-  return { error: `${said} para cada uma das ${all} pessoas não fecha com a conta de ${formatCents(bill)}. Confira e envie de novo.` };
+  const problem = `${said} para cada uma das ${all} pessoas não fecha com a conta de ${formatCents(bill)}.`;
+
+  return { error: `${problem} Confira e envie de novo.`, problem };
 }
 
 // ---- Perguntas ----
@@ -1499,7 +1519,7 @@ function chargeWithoutFriend(tokens, friends) {
 const notFriends = (names) => ({ error: `Não encontrei ${names.join(', ')} entre seus amigos. ${INVITE}` });
 
 // O que a leitura das partes deixou em dúvida. Uma parte sem dono não pode sumir da conta.
-function readingDoubt(phrase, members) {
+function readingDoubt(phrase, members = []) {
   const { reading: { doubt, left, parts }, tokens } = phrase;
   const asWritten = ({ at, to }) => tokens.slice(at, to + 1).map(({ original }) => original).join(' ');
   const [first = '@0'] = members;
@@ -1826,6 +1846,10 @@ function settleTotal(phrase, lastExpense, { bill, members, reading, seats }) {
 const statedRule = ({ explicitCents, fraction, percent } = {}) => (Number.isInteger(explicitCents) ? { explicitCents }
   : percent !== undefined && percent !== null ? { percent } : fraction ? { fraction: { den: fraction.den, num: fraction.num } } : {});
 
+// A regra de cada parte fica guardada no rascunho: se o total mudar, dá para refazer a conta.
+const savedOwn = (own) => (own ? (takesRest(own) ? { mode: 'restante' } : statedRule(own)) : null);
+const savedPerson = ({ apelido, cents, mode, tag, ...rule }) => ({ apelido, cents, ...statedRule(rule), mode, tag });
+
 function draftOf(phrase, { bill, count, details, kind, members, own, reading, shares, totalCents }) {
   const { recurring, tokens } = phrase;
   const payment = details.payment || phrase.payment;
@@ -1839,9 +1863,8 @@ function draftOf(phrase, { bill, count, details, kind, members, own, reading, sh
     kind,
     // Pessoas da conta que não estão no app: a parte delas fica com quem pagou.
     ...(shares.outsiders > 0 ? { outsiders: shares.outsiders, outsidersCents: shares.outsidersCents } : {}),
-    // A regra de cada parte fica guardada: se o total mudar, dá para refazer a conta.
-    own: own ? (takesRest(own) ? { mode: 'restante' } : statedRule(own)) : null,
-    participants: shares.participants.map((person) => ({ apelido: person.apelido, cents: person.cents, ...statedRule(person), mode: person.mode, tag: person.tag })),
+    own: savedOwn(own),
+    participants: shares.participants.map(savedPerson),
     payerCents: shares.payerCents,
     payment: { cardId: payment.cardId || null, cardName: payment.cardName || null, tipo: payment.tipo || null },
     ...(recurring ? { recurring: { day: recurring.day } } : {}),
@@ -1967,7 +1990,7 @@ function parseSplitMessage(typed, { cards = [], friends = [], lastExpense, phone
 
   if (text === null) {
     return debtQuestion(phrase) === undefined && ((asks.split && !asks.shared) || asks.charge || asks.owe)
-      ? { error: `Para ${asks.split ? 'dividir' : 'cobrar'}, a pessoa precisa ser sua amiga aqui. Envie *adicionar amigo* e o WhatsApp dela, com DDD.` }
+      ? { error: `Para ${asks.split ? 'dividir' : 'cobrar'}, a pessoa precisa ser sua amiga aqui. Envie *adicionar amigo* com o PIN de amizade ou o WhatsApp dela, com DDD.` }
       : null;
   }
 
@@ -1983,8 +2006,26 @@ function parseSplitMessage(typed, { cards = [], friends = [], lastExpense, phone
 }
 
 module.exports = {
+  // As correções da prévia (split-adjust.js) leem com as mesmas regras.
+  ALL_FRIENDS,
+  MAX_INSTALLMENTS,
+  NOT_A_NAME,
+  NOT_A_PERSON,
+  PEOPLE_LIST,
+  SPEAKER,
+  STOP_WORDS,
   computeShares,
+  eachShare,
+  findWords,
   parseSplitMessage,
   personReferences,
+  readPhrase,
+  readingDoubt,
+  saidSum,
+  savedOwn,
+  savedPerson,
+  statedRule,
   tokenizeWithOriginal,
+  wordPattern,
+  wordsOf,
 };
