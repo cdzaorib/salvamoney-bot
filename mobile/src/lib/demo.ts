@@ -51,6 +51,7 @@ export function createDemoApi(now: () => Date = () => new Date()): Api {
     activity: async (): Promise<ActivityEvent[]> => [],
     claimPairing: fail,
     createAccessKey: fail,
+    loginPin: fail,
     startPairing: fail,
 
     async dashboard(): Promise<Panel> {

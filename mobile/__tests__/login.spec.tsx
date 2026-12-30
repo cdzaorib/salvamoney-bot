@@ -242,3 +242,16 @@ describe('sessão guardada', () => {
     expect(mockVault.has(TOKEN_KEY)).toBe(false);
   });
 });
+
+test('login com PIN preserva zero inicial e salva somente a sessão', async () => {
+  const user = userEvent.setup();
+  const server = createFakeServer();
+  server.on('POST /auth/pin', { json: { token: 'sessao-pin' } });
+  await render(<App fetchImpl={server.fetchImpl} />);
+  await user.type(await screen.findByLabelText('WhatsApp com DDD'), '21900000000');
+  await user.type(screen.getByLabelText('PIN de acesso'), '01234567');
+  await user.press(screen.getByRole('button', { name: 'Entrar com PIN' }));
+  expect(await screen.findByText('estado: signedIn')).toBeOnTheScreen();
+  expect(server.to('POST /auth/pin')[0].body).toMatchObject({ phone: '5521900000000', pin: '01234567' });
+  expect(mockVault.get(TOKEN_KEY)).toBe('sessao-pin');
+});
