@@ -406,3 +406,53 @@ test('api: o mês atual é o do fuso do bot, mesmo quando o relógio do servidor
     assert.deepEqual((await call('/expenses', { token })).json, { items: [], month: '2026-10', totalCents: 0 });
   });
 });
+
+test('api: a categoria escolhida no aplicativo vale no WhatsApp, só para a própria conta, e dá para desfazer', async () => {
+  await withApi(async ({ call, login, say, userValue }) => {
+    const { token } = await login(ana);
+    const { token: other } = await login(carlos);
+    const act = async (body, session = token) => await call('/dashboard/actions', { body, token: session });
+    const categories = () => Object.values(userValue(ana, 'gastos/2026_8') || {}).filter(({ desc }) => /banca do tonho/i.test(desc)).map(({ cat }) => cat);
+
+    // Um lugar que o bot não conhece: anotado pelo WhatsApp, cai em "Outros" e aparece no aplicativo para escolher.
+    await say(ana, 'gastei 20 na banca do tonho');
+    assert.deepEqual(categories(), ['Outros']);
+
+    const before = (await call('/dashboard', { token })).json.painel;
+
+    assert.deepEqual(before.semCategoria.map(({ chave }) => chave), ['banca do tonho']);
+
+    // Outra pessoa não consegue mexer no gasto da Ana: para a conta dela, esse lugar não existe.
+    const intruder = await act({ categoria: 'Feira', chave: 'banca do tonho', nova: true, tipo: 'categoria' }, other);
+
+    assert.deepEqual(categories(), ['Outros'], 'a ação de outra conta não mudou nada');
+    assert.ok(!JSON.stringify(intruder.json).includes('Banca do Tonho'));
+
+    const picked = await act({ categoria: 'Feira', chave: 'banca do tonho', nova: true, tipo: 'categoria' });
+
+    assert.equal(picked.status, 200);
+    assert.equal(picked.json.mensagem, '*Banca do Tonho* fica em *Feira*. As próximas compras também.');
+    assert.deepEqual(picked.json.painel.semCategoria, [], 'a resposta já traz o painel novo, calculado pelo servidor');
+    assert.deepEqual(categories(), ['Feira']);
+
+    // O WhatsApp já sabe: a próxima compra no mesmo lugar entra na categoria escolhida no aplicativo.
+    assert.match(await say(ana, 'gastei 15 na banca do tonho'), /Feira/);
+    assert.deepEqual(categories(), ['Feira', 'Feira']);
+    assert.match(await say(ana, 'quanto gastei com feira esse mês?'), /R\$ 35,00/);
+
+    // Ação que não existe: 400, sem mudar nada.
+    assert.equal((await act({ tipo: 'apagar-tudo' })).status, 400);
+    assert.deepEqual(categories(), ['Feira', 'Feira']);
+
+    // Desfazer pelo aplicativo também vale para o WhatsApp.
+    const undone = await act({ de: 'categoria', tipo: 'desfazer' });
+
+    assert.deepEqual([undone.status, undone.json.mensagem], [200, 'Desfiz. Está como antes.']);
+    // O gasto que a ação mudou volta a ser o que era. O que foi anotado depois dela, já na categoria
+    // nova, fica como foi anotado: desfazer não mexe no que não existia na hora da ação.
+    assert.deepEqual(categories(), ['Outros', 'Feira']);
+    assert.match(await say(ana, 'gastei 10 na banca do tonho'), /\(Outros\)/, 'a regra aprendida saiu: a próxima compra não vai mais para Feira');
+    assert.deepEqual((await call('/dashboard', { token })).json.painel.semCategoria.map(({ chave }) => chave), ['banca do tonho']);
+    assert.equal((await act({ de: 'categoria', tipo: 'desfazer' })).json.mensagem, 'Não há nada recente para desfazer.');
+  });
+});

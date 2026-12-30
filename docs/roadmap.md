@@ -133,6 +133,34 @@ Não feito:
 - **Escopo por carteira.** Não existe carteira compartilhada como entidade.
 - **Contador de leituras na tela do operador.**
 
+## Testes de aceitação do pedido
+
+Cada cenário pedido, e onde ele é conferido. "Automático" quer dizer que há teste em `test/`, que roda
+no GitHub a cada envio. Todos usam provedores de mentira (IA, banco, WhatsApp): nenhum fala com um
+serviço de verdade.
+
+| Cenário | Situação | Onde |
+|---|---|---|
+| Gasto anotado no WhatsApp aparece no aplicativo | Automático | `api-v1.test.js`; ensaio no navegador |
+| Categoria corrigida no aplicativo vale no WhatsApp | Automático | `api-v1.test.js`, `panel.test.js`; ensaio no navegador |
+| Continuar uma conversa entre os canais | **Parcial** | Uma pergunta aberta no WhatsApp pode ser respondida no aplicativo (`api-v1.test.js`), e a conversa guardada para a IA fica no banco (`agent-memory.test.js`). O texto do que foi dito em um canal não aparece na tela do outro |
+| A mesma mensagem duas vezes não duplica | Automático | `idempotency.test.js`, `everyday-conversation.test.js`, `api-v1.test.js`, `agent-conversation.test.js` |
+| Webhook bancário repetido não duplica | Automático, **para um provedor que ainda não lê dados** | `bank-webhook.test.js` (Banco MCP, parcial). Na Pluggy não há webhook: conferir de novo não duplica (`bank-sync.test.js`) |
+| Ninguém acessa a conexão bancária de outra pessoa | Automático | `bank-link.test.js`, `bank-providers.test.js` |
+| Compra anotada à mão é ligada à compra importada | Automático | `bank-engine.test.js`, `statement-ofx.test.js` |
+| Pagamento de fatura não conta duas vezes | Automático | `bank-engine.test.js`, `bank-sync.test.js` |
+| Simulações com contas exatas | Automático | `purchase-simulation.test.js`, `investment-guide.test.js`, `savings-simulation-command.test.js` |
+| Sem o dado, nenhum número inventado | Automático | `agent-conversation.test.js`, `forecast-view.test.js`, `public-api.test.js` |
+| Queda do provedor de IA | Automático | `ai-providers.test.js` (passa para o próximo modelo), `agent-conversation.test.js` (sem nenhum, os comandos seguem) |
+| Limites de uso e de plano | Automático | `plans.test.js` |
+| Revogar o acesso ao banco | Automático | `bank-link.test.js`, `bank-providers.test.js` |
+| Apagar memórias | Automático | `agent-memory.test.js`, `activity-log.test.js` |
+| Importar documentos com repetição e com erros | **Parcial** | Extrato e fatura em OFX e fatura em CSV (`statement-ofx.test.js`). Excel e PDF não existem |
+| Documento ou texto malicioso | Automático, no que existe | `statement-ofx.test.js`, `agent-conversation.test.js`, `investment-research.test.js`, `public-api.test.js` |
+| Recuperar depois de uma falha | **Parcial** | Reinício do servidor: `agent-memory.test.js`, `bank-webhook.test.js`, `corrections.test.js`. Banco conectado fora do ar: `card-bills.test.js`. Queda do banco de dados no meio de uma gravação não foi ensaiada |
+| Preservar o que já funcionava | Automático | O conjunto inteiro: 1416 testes do servidor e 87 do aplicativo |
+| Qualidade da conversa | Automático com modelo de mentira; **nunca medido com modelo de verdade** | `eval-ia.test.js` e `npm run eval:ia` (12 conversas fictícias). Ver [`avaliacao-conversa.md`](avaliacao-conversa.md) |
+
 ## O que depende de você
 
 Nada disso foi feito, e nada disso será feito sem a sua autorização.
@@ -165,6 +193,8 @@ Nada disso foi feito, e nada disso será feito sem a sua autorização.
 - Frases raras de divisão de conta lidas errado.
 - A reescrita antiga com IA (`rewriteWithAi`) pode deixar conteúdo de fora; só é usada com o agente
   desligado.
+- Desfazer a escolha de categoria no aplicativo ou no painel devolve os gastos que a escolha mudou,
+  mas uma compra anotada entre a escolha e o desfazer continua na categoria nova.
 - Dez falhas moderadas de dependências na cadeia do `firebase-admin`.
 - No aplicativo, 20 avisos moderados nas ferramentas de montagem do Expo e 4 altos nas de teste.
   Nenhum vai para o celular. [`aplicativo.md`](aplicativo.md)
