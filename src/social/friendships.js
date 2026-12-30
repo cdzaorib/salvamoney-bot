@@ -35,6 +35,9 @@ function noted(pair, at, action, by, changes) {
   return { ...pair, ...changes, atualizadoEm: at, historico: history.slice(-MAX_HISTORY) };
 }
 
+// Quando este convite foi feito. `criadoEm` é o começo da relação, e a mesma pessoa pode ser convidada mais de uma vez.
+const invitedAt = ({ criadoEm, expiraEm }) => (timeOf(expiraEm) ? new Date(timeOf(expiraEm) - INVITE_TTL_MS).toISOString() : criadoEm || null);
+
 // Um convite sem resposta perde a validade. Não há nada agendado para isso: vale na próxima leitura.
 function settled(pair, at) {
   return pair?.estado === 'pendente' && timeOf(pair.expiraEm) && timeOf(pair.expiraEm) <= timeOf(at)
@@ -340,4 +343,4 @@ function createFriendships({ db, firebaseOps, logger = console, now = () => new 
   return { between, change, deletionPaths, isUntold, list, markTold };
 }
 
-module.exports = { AFTER_DECLINE_MS, INVITE_TTL_MS, ROOT, STEPS, createFriendships, fromCopies, pairKey, settled, stateFor, waitUntil };
+module.exports = { AFTER_DECLINE_MS, INVITE_TTL_MS, ROOT, STEPS, createFriendships, fromCopies, invitedAt, pairKey, settled, stateFor, waitUntil };

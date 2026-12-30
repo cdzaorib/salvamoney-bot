@@ -123,7 +123,7 @@ test('R$ 100,00 entre três, na conversa: um aceita, o outro recusa, o pagamento
   // 7. O servidor volta, repete os avisos que ficaram na fila e recebe tudo de novo: nada muda.
   harness.takeSent();
   harness.restart();
-  await harness.service.platform.sharedBills.outbox.flush();
+  await harness.service.platform.outbox.flush();
   await harness.say(ana, 'aceito');
   await harness.say(carlos, 'recebi');
   assert.deepEqual(state(), settled);
@@ -171,8 +171,8 @@ test('o WhatsApp falha na hora do aviso: a resposta não promete o que não fez,
   isDown = false;
   harness.restart();
   harness.clock.now = new Date(harness.clock.now.getTime() + 15 * 60 * 1000);
-  await harness.service.platform.sharedBills.outbox.flush();
-  await harness.service.platform.sharedBills.outbox.flush();
+  await harness.service.platform.outbox.flush();
+  await harness.service.platform.outbox.flush();
 
   const late = harness.takeSent();
 

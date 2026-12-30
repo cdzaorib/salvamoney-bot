@@ -18,6 +18,16 @@ const isUnrecognized = (charge) => valorPagoCents(charge) > 0 && storedEstado(ch
 const awaitsAnswer = (charge) => aceiteDe(charge) === ACEITE.AGUARDANDO || isUnrecognized(charge) || Boolean(charge.ajuste && isOpen(charge));
 const paymentIdOf = (charge) => charge.pagamentoInformado?.id || charge.id;
 
+// O que um "aceito" confirma agora, e por quanto: o novo valor que alguém pediu ou o que ainda espera resposta. Quem
+// contestou e mudou de ideia também aceita, com o valor que estava. Null quando não há nada para aceitar.
+function askedIn(charges) {
+  const raised = charges.filter((charge) => charge.ajuste && isOpen(charge));
+  const waiting = charges.filter((charge) => isUnrecognized(charge) || isContested(charge) || storedEstado(charge) === ESTADOS.AGUARDANDO_ACEITE);
+
+  return raised.length ? { cents: sum(raised, ({ ajuste }) => toCents(ajuste.para)), charges: raised, isRaise: true }
+    : waiting.length ? { cents: sum(waiting, valorCobradoCents), charges: waiting, isRaise: false } : null;
+}
+
 function groupBy(items, keyOf) {
   const groups = new Map();
 
@@ -166,6 +176,7 @@ function balancesOf({ received = [], sent = [] }, day) {
   return totals;
 }
 
+// O dia que põe uma cobrança na fila: o combinado, o vencimento ou o da compra.
 const dueOf = (charge) => charge.promessa?.data || charge.vencimento || charge.data || '';
 const byDue = (a, b) => String(dueOf(a)).localeCompare(String(dueOf(b)));
 
@@ -175,8 +186,12 @@ function actionsFor(charge, viewer, day) {
   const open = isOpen(charge, day);
 
   if (charge.tagDestino === viewer) {
+    // Quem contestou e mudou de ideia ainda pode aceitar o valor que estava, ou recusar o que nunca aceitou.
+    const isDisputed = open && isContested(charge);
+
     return [
-      ...(awaitsAnswer(charge) ? ['accept', 'refuse'] : []),
+      ...(awaitsAnswer(charge) || isDisputed ? ['accept'] : []),
+      ...(awaitsAnswer(charge) || (isDisputed && !wasAccepted(charge)) ? ['refuse'] : []),
       ...(open && pagamento !== 'informado' ? ['contest'] : []),
       ...(isPayable(charge, day) ? ['report_payment', 'promise'] : []),
       ...(open ? ['mute_reminders'] : []),
@@ -208,11 +223,13 @@ function historyOf(charge) {
 }
 
 module.exports = {
-  actionsFor,
   SECTIONS,
+  actionsFor,
+  askedIn,
   awaitsAnswer,
   balancesOf,
   decisions,
+  dueOf,
   groupBy,
   historyOf,
   inOrder,

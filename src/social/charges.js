@@ -1,6 +1,6 @@
 'use strict';
 
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { byCreation, chargesIn, shareByWeight, shareOut } = require('../bot/charge-list');
 const {
   ESTADOS, baseEstado, hasInvoice, isOpen, isPayable, saldoCents, storedEstado, valorCobradoCents, valorPagoCents, wasAccepted,
@@ -11,7 +11,7 @@ const { createChargeEntries } = require('./charge-entries');
 const { requestIdOf, sum } = require('./charge-ledger');
 const { SUBJECT, createChargeNotices } = require('./charge-notices');
 const { dueCents, nextDue, replan } = require('./charge-plan');
-const { decisions, groupBy, inOrder, isContested, isInformed, isUnrecognized, paymentIdOf, viewRequest } = require('./charge-view');
+const { askedIn, decisions, groupBy, inOrder, isContested, isInformed, isUnrecognized, paymentIdOf, viewRequest } = require('./charge-view');
 
 // As cobranças entre amigos, do jeito que o WhatsApp e o painel web usam: as mesmas regras e os mesmos avisos.
 // Cada função devolve { code, ... } e nenhuma escreve texto para quem pediu. `me` vem sempre da sessão.
@@ -21,8 +21,11 @@ const { decisions, groupBy, inOrder, isContested, isInformed, isUnrecognized, pa
 const REMINDER_MS = 24 * 60 * 60 * 1000;
 const MAX_RESENDS = 3;
 const MAX_REASON = 140;
-const UNDECIDED = new Set(['below_paid', 'busy', 'invalid', 'limit', 'needs_scope', 'needs_value', 'not_found', 'not_friends', 'same_value', 'too_high']);
+const UNDECIDED = new Set(['below_paid', 'busy', 'changed', 'invalid', 'limit', 'needs_scope', 'needs_value', 'not_found', 'not_friends', 'same_value', 'too_high']);
 const newPaymentId = (date) => `pag_${date.getTime().toString(36)}${randomBytes(3).toString('hex')}`;
+// Este pagamento já está anotado em alguma destas cobranças, confirmado ou ainda esperando?
+const hasPayment = (charges, id) => Boolean(id) && charges.some((charge) => charge.pagamentoInformado?.id === id ||
+  Object.values(charge.pagamentos || {}).some((payment) => payment?.id === id));
 const cleanReason = (reason) => String(reason || '').replace(/\s+/g, ' ').trim().slice(0, MAX_REASON) || null;
 
 // Quanto voltou para o gasto de quem pagou a conta (ou saiu dele, se negativo). `created` diz que esse gasto nasceu
@@ -122,7 +125,16 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
     const [{ tagDestino, tagOrigem }] = found;
     const same = found.filter((charge) => charge.tagOrigem === tagOrigem && charge.tagDestino === tagDestino);
 
-    return await change({ creditor: tagOrigem, debtors: [tagDestino], ids: same.map((charge) => charge.id) }, decide);
+    // `seen` é a conta como estava quando o pedido chegou, antes de esperar a vez dele.
+    return await change({ creditor: tagOrigem, debtors: [tagDestino], ids: same.map((charge) => charge.id) }, async (work, tell) => await decide(work, tell, same));
+  }
+
+  // O pagamento que esperava resposta já foi respondido por outro caminho: dois toques, dois aparelhos, o WhatsApp e o
+  // painel. O que sobra na conta é outro dinheiro, e ninguém falou dele.
+  function wasAnswered(charges, seen) {
+    const waiting = seen.filter(isInformed).map(paymentIdOf);
+
+    return waiting.length > 0 && !charges.some((charge) => isInformed(charge) && waiting.includes(paymentIdOf(charge)));
   }
 
   // Uma linha do histórico da cobrança, para entrar junto com a mudança.
@@ -150,11 +162,22 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
   // ─── QUEM RECEBEU O PEDIDO ────────────────────────────────
   // Aceitar vale também para uma compra no cartão com a fatura aberta: reconhecer a despesa é uma coisa, e a hora
   // de pagar é outra. É o aceite que coloca a parte da pessoa nos gastos dela.
-  async function acceptIn(work, tell, me, { promised = null } = {}) {
+  //
+  // `expected` é o valor que a pessoa viu na tela. Se ele mudou enquanto ela decidia, o aceite era de outra conta.
+  async function acceptIn(work, tell, me, { expected = null, promised = null } = {}) {
     const { at, charges } = work;
-    const raised = charges.filter((charge) => charge.ajuste && isOpen(charge));
+    const asked = askedIn(charges);
 
-    if (raised.length) {
+    if (!asked) {
+      return whyNot(charges);
+    }
+
+    if (expected !== null && expected !== asked.cents) {
+      return { code: 'changed' };
+    }
+
+    if (asked.isRaise) {
+      const raised = asked.charges;
       const from = sum(raised, valorCobradoCents);
 
       for (const charge of raised) {
@@ -168,13 +191,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
       return { cents: to, code: 'adjusted' };
     }
 
-    // Quem contestou e mudou de ideia também aceita, com o valor que estava.
-    const waiting = charges.filter((charge) => isUnrecognized(charge) || isContested(charge) || storedEstado(charge) === ESTADOS.AGUARDANDO_ACEITE);
-
-    if (!waiting.length) {
-      return whyNot(charges);
-    }
-
+    const waiting = asked.charges;
     const recognized = waiting.every(isUnrecognized);
 
     for (const charge of waiting) {
@@ -330,6 +347,12 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
         return values;
       }
 
+      // Dizer a mesma coisa outra vez não é outra contestação: a pessoa já foi avisada desta.
+      if (open.every((charge, index) => isContested(charge) && charge.contestacao.motivo === cleanReason(reason) &&
+        (values.parts ? toCents(charge.contestacao.valorSugerido) === values.parts[index] : !charge.contestacao.valorSugerido))) {
+        return { charges: open, code: 'said_before' };
+      }
+
       for (const [index, charge] of open.entries()) {
         await work.move(charge, ESTADOS.CONTESTADA, {
           ajuste: null,
@@ -345,19 +368,24 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
     }), me, 'cobranca');
   }
 
-  // "Vou pagar amanhã": reconhece a despesa e combina um dia. O bot lembra a pessoa nesse dia.
-  async function promise(me, id, { date }) {
+  // "Vou pagar amanhã": reconhece a despesa e combina um dia. O bot lembra a pessoa nesse dia. Com `accepts: false`, uma
+  // conta que ainda espera resposta não é aceita junto.
+  async function promise(me, id, { accepts = true, date }) {
     return await finish(await act(me, id, 'devedor', async (work, tell) => {
       const { at, charges } = work;
 
       if (charges.some((charge) => charge.ajuste || storedEstado(charge) === ESTADOS.AGUARDANDO_ACEITE)) {
-        return await acceptIn(work, tell, me, { promised: date });
+        return accepts ? await acceptIn(work, tell, me, { promised: date }) : { code: 'awaiting_answer' };
       }
 
       const payable = openOf(charges).filter((charge) => isPayable(charge, todayIso()));
 
       if (!payable.length) {
         return whyNot(charges);
+      }
+
+      if (payable.every((charge) => charge.promessa?.data === date)) {
+        return { code: 'said_before', promised: date };
       }
 
       for (const charge of payable) {
@@ -389,9 +417,17 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
 
   // "Já paguei": quem cobrou ainda precisa confirmar que o dinheiro chegou. Sem dizer o valor, um pedido com
   // parcelas vale pela próxima; uma lista de cobranças vale por todas.
-  async function reportPayment(me, id, { cents = null } = {}) {
+  //
+  // `as` é o código que o pagamento vai ter, quando quem pede já tem um: o mesmo pedido, repetido, encontra o pagamento
+  // que já anotou, mesmo depois de um reinício.
+  async function reportPayment(me, id, { as = null, cents = null } = {}) {
     return await finish(await act(me, id, 'devedor', async (work, tell) => {
       const { at, charges } = work;
+
+      if (hasPayment(charges, as)) {
+        return { charges, code: 'registered_before', payment: as };
+      }
+
       const payable = byDue(charges.filter((charge) => isPayable(charge, todayIso())));
 
       if (!payable.length) {
@@ -409,7 +445,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
         return { balanceCents: total, code: 'too_high' };
       }
 
-      const payment = newPaymentId(now());
+      const payment = as || newPaymentId(now());
       const parts = allocate(payable, amount);
       // A outra pessoa apagou a conta dela: não há quem confirme, e o que vale é a palavra de quem pagou.
       const alone = !work.hasCreditor(payable[0]);
@@ -436,7 +472,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
         });
       }
 
-      return { amountCents: amount, code: alone ? 'settled_alone' : 'reported', paid: parts.map(({ charge }) => charge.id), remainingCents: total - amount };
+      return { amountCents: amount, code: alone ? 'settled_alone' : 'reported', paid: parts.map(({ charge }) => charge.id), payment, remainingCents: total - amount };
     }), me, 'cobranca');
   }
 
@@ -468,9 +504,18 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
 
   // O dinheiro chegou. Sem valor, vale o que a pessoa disse que pagou (ou o que falta, se ela não disse nada).
   // Vários pagamentos parciais somam até quitar.
-  async function confirmPayment(me, id, { cents = null } = {}) {
-    const result = await act(me, id, 'credor', async (work, tell) => {
+  async function confirmPayment(me, id, { as = null, cents = null } = {}) {
+    const result = await act(me, id, 'credor', async (work, tell, seen) => {
       const { charges } = work;
+
+      if (hasPayment(charges, as)) {
+        return { charges, code: 'registered_before', payment: as };
+      }
+
+      if (wasAnswered(charges, seen)) {
+        return { charges, code: 'answered_before' };
+      }
+
       const informed = charges.filter(isInformed);
       const target = byDue(informed.length ? informed : charges.filter((charge) => isPayable(charge, todayIso())));
 
@@ -491,7 +536,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
       }
 
       // Cada cobrança recebe primeiro o que foi informado para ela; o que sobrar segue para as próximas.
-      const payment = informed.length ? paymentIdOf(informed[0]) : newPaymentId(now());
+      const payment = informed.length ? paymentIdOf(informed[0]) : as || newPaymentId(now());
       const share = new Map();
       let left = amount;
 
@@ -536,8 +581,12 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
 
   async function denyPayment(me, id) {
     let payment = null;
-    const result = await act(me, id, 'credor', async (work, tell) => {
+    const result = await act(me, id, 'credor', async (work, tell, seen) => {
       const informed = work.charges.filter(isInformed);
+
+      if (wasAnswered(work.charges, seen)) {
+        return { charges: work.charges, code: 'answered_before' };
+      }
 
       if (!informed.length) {
         return whyNot(work.charges);
@@ -591,8 +640,9 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
   const resolved = (charge, at, resultado) => (charge.contestacao && !charge.contestacao.resolvidaEm
     ? { contestacao: { ...charge.contestacao, resolvidaEm: at, resultado } } : {});
 
-  // Concordar com o valor sugerido fecha o acordo: quem sugeriu já disse que aquele é o valor certo.
-  async function approve(me, id) {
+  // Concordar com o valor sugerido fecha o acordo: quem sugeriu já disse que aquele é o valor certo. `expected` é o valor
+  // que quem cobrou viu.
+  async function approve(me, id, { expected = null } = {}) {
     return await finish(await act(me, id, 'credor', async (work, tell) => {
       const { at, charges } = work;
       const contested = charges.filter(isContested);
@@ -607,6 +657,10 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
 
       const from = sum(contested, valorCobradoCents);
       const to = sum(contested, (charge) => toCents(charge.contestacao.valorSugerido));
+
+      if (expected !== null && expected !== to) {
+        return { code: 'changed' };
+      }
 
       if (to < sum(contested, valorPagoCents)) {
         return { code: 'below_paid', paidCents: sum(contested, valorPagoCents) };
@@ -663,6 +717,10 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
       const notice = { de: me.tag, para: first.tagDestino, pedido, valor: fromCents(values.cents) };
 
       if (accepted && values.cents > from) {
+        if (target.every((charge, index) => charge.ajuste && charge.ajuste.motivo === cleanReason(reason) && toCents(charge.ajuste.para) === parts[index])) {
+          return { charges: target, code: 'said_before' };
+        }
+
         for (const [index, charge] of target.entries()) {
           await work.move(charge, baseEstado(charge, todayIso()), {
             ajuste: { em: at, motivo: cleanReason(reason), para: fromCents(parts[index]) },
@@ -790,26 +848,35 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
     const cents = sum(refused, saldoCents);
     const joins = split?.pagadorParticipa !== false;
     const parts = shareOut(cents, others.length + (joins ? 1 : 0));
+    const mineCents = joins ? parts[0] : 0;
+    const changes = others.map((other, index) => ({
+      ...other,
+      addedCents: parts[index + (joins ? 1 : 0)],
+      fromCents: sum(other.charges, valorCobradoCents),
+      toCents: sum(other.charges, valorCobradoCents) + parts[index + (joins ? 1 : 0)],
+    }));
 
     return {
       cents,
       code: 'plan',
-      mineCents: joins ? parts[0] : 0,
-      others: others.map((other, index) => ({
-        ...other,
-        addedCents: parts[index + (joins ? 1 : 0)],
-        fromCents: sum(other.charges, valorCobradoCents),
-        toCents: sum(other.charges, valorCobradoCents) + parts[index + (joins ? 1 : 0)],
-      })),
+      // Muda quando qualquer valor mostrado muda: quem confirma diz com qual conta concordou.
+      key: createHash('sha256').update(JSON.stringify([cents, mineCents, changes.map(({ id: request, toCents }) => [request, toCents])])).digest('base64url').slice(0, 22),
+      mineCents,
+      others: changes,
       refused,
     };
   }
 
-  async function shareRefused(me, id) {
+  // `key` é a conta que a pessoa viu em planSharing: se ela mudou, nada é enviado.
+  async function shareRefused(me, id, { key = null } = {}) {
     const plan = await planSharing(me, id);
 
     if (plan.code !== 'plan') {
       return plan;
+    }
+
+    if (key && key !== plan.key) {
+      return { ...plan, code: 'changed' };
     }
 
     const ids = [...plan.refused, ...plan.others.flatMap(({ charges }) => charges)].map((charge) => charge.id);
@@ -954,11 +1021,13 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
   async function mute(me, id, value) {
     if (id) {
       return await act(me, id, 'devedor', async (work) => {
-        work.charges.forEach((charge, index) => {
-          work.charges[index] = work.editCharge(charge, { lembretesSilenciados: value, updatedAt: work.at });
+        const others = work.charges.filter((charge) => Boolean(charge.lembretesSilenciados) !== value);
+
+        others.forEach((charge) => {
+          work.charges[work.charges.indexOf(charge)] = work.editCharge(charge, { lembretesSilenciados: value, updatedAt: work.at });
         });
 
-        return { code: value ? 'muted' : 'unmuted' };
+        return { changed: others.length > 0, code: value ? 'muted' : 'unmuted' };
       });
     }
 

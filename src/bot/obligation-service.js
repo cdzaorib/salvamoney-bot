@@ -30,6 +30,7 @@ const OLD_QUESTIONS = new Set(['approve_suggestion', 'cancel_charge', 'confirm_r
 const RECENT_MS = 48 * 60 * 60 * 1000;
 const NOTHING_CHANGED = 'Tudo bem, não mudei nada.';
 const KEPT = 'Sem problema, fica guardado. Quando quiser resolver: *pendências*';
+const CHANGED = 'Essa conta mudou enquanto a gente conversava.';
 const GONE = 'Essa conta já foi resolvida. Para ver o que está em aberto: *cobranças*';
 
 // O nome de cada ação, do jeito que o leitor de frases (charge-commands.js) a chama.
@@ -148,16 +149,24 @@ function createObligationService({
     };
   }
 
+  // Quanto falta nas contas de uma pergunta. A pergunta guarda o que mostrou: se esse valor mudar antes da resposta (a
+  // conta foi paga pelo painel, por exemplo), o "sim" era sobre outra conta.
+  function balanceOf({ lists: all }, alvo) {
+    const codes = new Set([].concat(alvo));
+
+    return sum([...all.received, ...all.sent].filter((charge) => codes.has(charge.id) || codes.has(requestIdOf(charge)) || codes.has(charge.pagamentoInformado?.id)), saldoCents);
+  }
+
   // Uma linha `null` não aparece; uma linha vazia separa os assuntos.
-  const confirm = (action, alvo, dados, lines) => ({
+  const confirm = ({ world }, action, alvo, dados, lines) => ({
     message: lines.filter((line) => line !== null).join('\n'),
-    pendingAction: { acao: action, alvo, dados, tipo: 'charge_confirm' },
+    pendingAction: { acao: action, alvo, dados, saldo: balanceOf(world, alvo), tipo: 'charge_confirm' },
   });
 
   // Uma escolha entre poucos caminhos ("por parcela ou no total?"). `chave` permite responder com palavras.
-  const choose = (action, alvo, question, options, dados = {}) => ({
+  const choose = ({ world }, action, alvo, question, options, dados = {}) => ({
     message: `${question}\n\n${numberedLines(options)}`,
-    pendingAction: { acao: action, alvo, dados, opcoes: options, tipo: 'charge_choice' },
+    pendingAction: { acao: action, alvo, dados, opcoes: options, saldo: balanceOf(world, alvo), tipo: 'charge_choice' },
   });
 
   function askValue(entry, action, lead = null) {
@@ -196,22 +205,22 @@ function createObligationService({
     }).filter(Boolean);
   }
 
-  function confirmPayment(action, entries, cents, day, { unsure = false } = {}) {
+  function confirmPayment(ctx, action, entries, cents, { unsure = false } = {}) {
     const [{ view, who }] = entries;
-    const list = payableOf(entries, day);
+    const list = payableOf(entries, ctx.world.day);
     const total = sum(list, saldoCents);
     const ids = idsOf(entries);
     const several = list.length > 1;
     const unanswered = action === 'recebi' && list.some((charge) => !wasAccepted(charge));
 
     return action === 'paguei'
-      ? confirm(action, ids, { cents }, [
+      ? confirm(ctx, action, ids, { cents }, [
         several ? `Informar pagamento de ${formatCents(cents)} para ${who}?` : `Informar pagamento de ${formatCents(cents)} em ${named(view, who)} (saldo ${formatCents(total)})?`,
         ...(several ? spread(list, cents) : []),
         unsure ? `Se foi um gasto seu, é só me dizer o valor, como *50 de ${view.title.toLowerCase()}*.` : null,
         'Responda SIM para avisar quem recebe ou CANCELAR.',
       ])
-      : confirm(action, ids, { cents }, [
+      : confirm(ctx, action, ids, { cents }, [
         `Confirmar recebimento de ${formatCents(cents)} de ${who}?`,
         ...(several ? spread(list, cents) : [`${view.title}: saldo ${formatCents(total)} → ${formatCents(total - cents)}${total === cents ? ' (quitada)' : ''}`]),
         unanswered ? `${who} ainda não respondeu a essa cobrança e vai poder dizer se reconhece o pagamento.` : null,
@@ -260,7 +269,7 @@ function createObligationService({
       }
 
       if (all && cents === null && isOnePerson) {
-        return confirmPayment(action, entries, total, day);
+        return confirmPayment(ctx, action, entries, total);
       }
 
       if (half) {
@@ -312,7 +321,7 @@ function createObligationService({
       const next = saldoCents(list[0]);
       const verb = action === 'paguei' ? 'Você pagou' : `${entry.who} pagou`;
 
-      return choose(action, idsOf(entries), `${verb} só a próxima parcela de *${entry.view.description}* ou tudo o que falta?`, [
+      return choose(ctx, action, idsOf(entries), `${verb} só a próxima parcela de *${entry.view.description}* ou tudo o que falta?`, [
         { cents: next, chave: 'uma', nome: `Só a próxima: ${formatCents(next)}` },
         { cents: balance, chave: 'todas', nome: `Tudo: ${formatCents(balance)}` },
       ]);
@@ -326,7 +335,7 @@ function createObligationService({
 
     // Um valor sem dizer a conta, metade, ou dinheiro que chegou sem ninguém avisar: confirma antes.
     if (!sure && (half || unsure || action === 'recebi' || (cents !== null && !explicit) || (!explicit && !data.name && !isRecent(entry) && !hasListOpen(ctx.session)))) {
-      return confirmPayment(action, entries, amount, day, { unsure });
+      return confirmPayment(ctx, action, entries, amount, { unsure });
     }
 
     return say(ctx, await core(ctx.world.me, target, { cents: amount }));
@@ -349,7 +358,7 @@ function createObligationService({
     }
 
     if (unsure && !sure) {
-      return confirm(action, entry.alvo ?? entry.ref, { cents, per }, [
+      return confirm(ctx, action, entry.alvo ?? entry.ref, { cents, per }, [
         action === 'contestar' ? `Quer contestar, dizendo que a sua parte em *${entry.view.title}* é ${formatCents(cents)}?` : `Quer cobrar ${formatCents(cents)} de ${entry.who} em *${entry.view.title}*?`,
         'Responda SIM ou CANCELAR.',
       ]);
@@ -361,7 +370,7 @@ function createObligationService({
     if (result.code === 'needs_scope') {
       const typed = result.options.find((option) => option.per === 'total').cents;
 
-      return choose(action, entry.alvo ?? entry.ref, `${formatCents(typed)} por parcela ou no total?`, result.options.map((option) => ({
+      return choose(ctx, action, entry.alvo ?? entry.ref, `${formatCents(typed)} por parcela ou no total?`, result.options.map((option) => ({
         cents: option.cents,
         chave: option.per === 'total' ? 'todas' : 'uma',
         nome: option.per === 'total' ? `No total: ${formatCents(option.cents)}` : `Por parcela: ${result.count}x de ${formatCents(typed)} (${formatCents(option.cents)} no total)`,
@@ -393,7 +402,7 @@ function createObligationService({
     }
 
     if (!confirmed) {
-      return confirm('parcelar', alvo, { count, first }, [
+      return confirm(ctx, 'parcelar', alvo, { count, first }, [
         accepting ? `Aceitar *${view.title}*, de ${who}, e propor o acerto em ${planned.parcels.length} vezes:` : `Acertar ${named(view, who)} em ${planned.parcels.length} vezes:`,
         ...parcelLines(planned.parcels),
         '',
@@ -428,7 +437,7 @@ function createObligationService({
 
       // Uma parcela de uma compra maior: só ela, ou tudo o que ainda falta?
       if (whole === null && mine.length < request.length) {
-        return choose('cancelar', entry.ref, `Cancelar só essa parcela de *${entry.view.description}* ou todas as que faltam?`, [
+        return choose(ctx, 'cancelar', entry.ref, `Cancelar só essa parcela de *${entry.view.description}* ou todas as que faltam?`, [
           { alvo: mine.map(({ id }) => id), chave: 'uma', nome: `Só ${chargeTitle(mine[0])}: ${formatCents(sum(mine, saldoCents))}` },
           { alvo: request.map(({ id }) => id), chave: 'todas', nome: `Todas as ${request.length} que faltam: ${formatCents(sum(request, saldoCents))}` },
         ]);
@@ -437,7 +446,7 @@ function createObligationService({
       const paid = sum(mine, (charge) => valorCobradoCents(charge) - saldoCents(charge));
       const informed = informedCents(mine.filter(isInformed));
 
-      return confirm('cancelar', idsOf(entry), {}, [
+      return confirm(ctx, 'cancelar', idsOf(entry), {}, [
         `Cancelar a cobrança ${named(entry.view, entry.who)} (saldo ${formatCents(sum(mine, saldoCents))})?`,
         informed ? `${entry.who} já disse que pagou ${formatCents(informed)}.` : null,
         paid ? `Os ${formatCents(paid)} que você já recebeu continuam no histórico.` : null,
@@ -467,24 +476,24 @@ function createObligationService({
     recusar: async (ctx, entry, { reason = null }) => say(ctx, await charges.refuse(ctx.world.me, idOf(entry), { reason }), { why: reason }),
 
     // Repartir o que alguém recusou entre quem ficou. Quem já tinha aceitado precisa concordar com o novo valor.
-    async redistribuir(ctx, entry, { confirmed = false }) {
+    async redistribuir(ctx, entry, { confirmed = false, plano = null }) {
       const { me, names } = ctx.world;
       const request = requestIdOf(entry.charges[0]);
-      const result = confirmed ? await charges.shareRefused(me, request) : await charges.planSharing(me, request);
+      const result = confirmed ? await charges.shareRefused(me, request, { key: plano }) : await charges.planSharing(me, request);
 
       if (result.code === 'no_one') {
         return 'Não há mais ninguém com a conta em aberto para dividir essa parte. Você pode *deixar com você* ou *cobrar outro valor*.';
       }
 
       if (result.code === 'changed') {
-        return 'A conta mudou enquanto a gente conversava. Veja como ficou em *pendências*.';
+        return `${CHANGED} Veja como ficou em *pendências*.`;
       }
 
       if (result.code !== 'plan') {
         return say(ctx, result);
       }
 
-      return confirm('redistribuir', entry.ref, {}, [
+      return confirm(ctx, 'redistribuir', entry.ref, { plano: result.key }, [
         `Dividindo os ${formatCents(result.cents)} de *${entry.view.title}* entre quem ficou:`,
         '',
         ...(result.mineCents ? [`• Você: mais ${formatCents(result.mineCents)}`] : []),
@@ -797,7 +806,7 @@ function createObligationService({
       return waiting.length ? await ACTIONS.aceitar(ctx, waiting[0]) : NOTHING_TO.aceitar;
     }
 
-    return confirm('aceitar_todas', waiting.map(({ ref }) => ref), {}, [
+    return confirm(ctx, 'aceitar_todas', waiting.map(({ ref }) => ref), {}, [
       `Aceitar estas ${waiting.length} cobranças?`, ...waiting.map((entry) => `• ${itemLine(entry, entry.view, entry.who)}`), 'Responda SIM para confirmar ou CANCELAR.',
     ]);
   }
@@ -947,6 +956,18 @@ function createObligationService({
       return result?.busy ? { message: result.message, pendingAction: { ...pending, id: undefined } } : result ?? GONE;
     };
 
+    // A resposta só vale para a conta que a pergunta mostrou. Uma pergunta feita antes desta regra não tem `saldo`.
+    const ifSame = (work) => async (ctx) => {
+      if (pending.saldo === undefined || pending.saldo === balanceOf(ctx.world, pending.alvo)) {
+        return await work(ctx);
+      }
+
+      const found = merged(ctx.world, currentOf(ctx.world, pending.alvo));
+
+      return found.length > 1 ? await pick(ctx, 'abrir', found, { lead: `${CHANGED} Agora está assim. Qual delas você quer ver?` })
+        : found.length ? await openEntry(ctx, found[0], { lead: `${CHANGED} Agora ela está assim:` }) : GONE;
+    };
+
     if (OLD_QUESTIONS.has(pending.tipo)) {
       return no ? NOTHING_CHANGED : said.yes ? await act((ctx) => executeOld(ctx, pending)) : null;
     }
@@ -964,7 +985,7 @@ function createObligationService({
     if (pending.tipo === 'charge_choice') {
       const option = readChoice(pending, command);
 
-      return option ? await act((ctx) => again(ctx, pending, option.alvo || pending.alvo, { ...pending.dados, cents: option.cents ?? null, per: 'total', sure: true, whole: true }))
+      return option ? await act(ifSame((ctx) => again(ctx, pending, option.alvo || pending.alvo, { ...pending.dados, cents: option.cents ?? null, per: 'total', sure: true, whole: true })))
         : no ? NOTHING_CHANGED : null;
     }
 
@@ -992,7 +1013,7 @@ function createObligationService({
     }
 
     if (said.yes || isEcho(pending, command)) {
-      return await act((ctx) => again(ctx, pending, pending.alvo, { ...pending.dados, confirmed: true, sure: true }));
+      return await act(ifSame((ctx) => again(ctx, pending, pending.alvo, { ...pending.dados, confirmed: true, sure: true })));
     }
 
     // "Não, foi 40": o mesmo pagamento, com o valor certo.
@@ -1068,7 +1089,7 @@ function createObligationService({
     const same = merged(ctx.world, found.filter(({ kind }) => kind === pending.assunto));
 
     if (same.length !== 1) {
-      return found.length ? await openEntry(ctx, found[0], { lead: 'Essa conta mudou enquanto a gente conversava. Agora ela está assim:' }) : GONE;
+      return found.length ? await openEntry(ctx, found[0], { lead: `${CHANGED} Agora ela está assim:` }) : GONE;
     }
 
     return await respond(ctx, same[0], reading, Object.values(pending.acoes || {}));

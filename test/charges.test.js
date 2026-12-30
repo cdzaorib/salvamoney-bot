@@ -829,6 +829,7 @@ test('tudo o que uma cobrança mostra na tela sai das mesmas regras: decisões e
   assert.deepEqual(actions('carlos'), ['confirm_payment', 'propose_value', 'remind', 'cancel']);
   await world.charges.contest(world.me('gabriel'), id, { cents: 5000 });
   assert.deepEqual(actions('carlos'), ['approve_value', 'keep_value', 'propose_value', 'cancel']);
+  assert.deepEqual(actions('gabriel'), ['accept', 'refuse', 'contest', 'mute_reminders'], 'quem contestou ainda pode mudar de ideia; pagar vem depois que o valor for combinado');
   await world.charges.approve(world.me('carlos'), id);
   assert.deepEqual(actions('gabriel'), ['contest', 'report_payment', 'promise', 'mute_reminders']);
   await world.charges.reportPayment(world.me('gabriel'), id);

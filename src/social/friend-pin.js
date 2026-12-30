@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { saidAmounts } = require('../bot/amount-text');
 const { userPath } = require('../bot/user-data');
 const { normalizeAccessTag } = require('../services/user-service');
 
@@ -51,8 +52,9 @@ function createFriendPins({ db, firebaseOps, now = () => new Date(), randomInt =
   function draw() {
     let code = '';
 
-    // Pelo menos uma letra e um número: um PIN nunca parece um valor nem uma palavra.
-    while (!isMixed(code)) {
+    // Pelo menos uma letra e um número, e nada que a conversa leia como dinheiro ("…69K" seria 69 mil): um PIN nunca
+    // parece um valor nem uma palavra.
+    while (!isMixed(code) || saidAmounts(code) !== code) {
       code = Array.from({ length: SIZE }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
     }
 
@@ -107,7 +109,8 @@ function createFriendPins({ db, firebaseOps, now = () => new Date(), randomInt =
     return view(snapshot.val());
   }
 
-  // Um PIN novo. O anterior para de funcionar na mesma gravação; as amizades continuam como estão.
+  // Um PIN novo. O anterior para de funcionar na mesma gravação (resolve confere o registro da pessoa); as amizades
+  // continuam como estão. A troca é uma só por vez: cada uma sabe qual PIN substituiu, e nenhum fica sem dono.
   async function regenerate(rawTag) {
     const tag = normalizeAccessTag(rawTag);
 
@@ -116,22 +119,20 @@ function createFriendPins({ db, firebaseOps, now = () => new Date(), randomInt =
     }
 
     const criadoEm = now().toISOString();
-    const previous = await read(ownPath(tag));
     const codigo = await reserve(tag, criadoEm);
+    let previous = null;
 
-    await update(ref(db), {
-      ...(previous?.codigo ? { [`${ROOT}/${previous.codigo}`]: null } : {}),
-      [ownPath(tag)]: { codigo, criadoEm },
+    await transaction(ref(db, ownPath(tag)), (value) => {
+      previous = value?.codigo || null;
+
+      return { codigo, criadoEm };
     });
 
-    const kept = await read(ownPath(tag));
-
-    // Duas trocas ao mesmo tempo: fica a última, e a outra não deixa um PIN órfão.
-    if (kept?.codigo !== codigo) {
-      await release(codigo);
+    if (previous) {
+      await release(previous);
     }
 
-    return view(kept || { codigo, criadoEm });
+    return view({ codigo, criadoEm });
   }
 
   // De quem é este PIN. Devolve null para o que não existe e para o que já foi trocado.

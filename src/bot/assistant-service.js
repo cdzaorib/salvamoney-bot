@@ -13,6 +13,7 @@ const { createPaymentPlans } = require('../social/payment-plans');
 const { createPendingCenter } = require('../social/pending-center');
 const { createRecurringSplits } = require('../social/recurring-splits');
 const { createSettlements } = require('../social/settlements');
+const { createSplitSource } = require('../social/split-source');
 const { createSplits } = require('../social/splits');
 const { createAdvisorService } = require('./advisor-service');
 const { parseAgreementCommand, readRecurring } = require('./agreement-commands');
@@ -121,6 +122,8 @@ function createAssistantService({
     return hour >= (config?.schedulers?.reminderHour ?? 9) && hour < (config?.schedulers?.quietHourStart ?? 21);
   }
 
+  // O que uma pessoa precisa saber porque outra agiu: a central de notificações do painel e a fila do WhatsApp.
+  const outbox = createOutbox({ canRetry: isDaytime, db, firebaseOps, logger, now });
   const friendService = createFriendService({
     botPhone: botPhone || (() => config?.botPhone),
     dateOf: (iso) => dateUtils.todayIso(new Date(iso)),
@@ -131,6 +134,7 @@ function createAssistantService({
     logger,
     notify,
     now,
+    outbox,
     relationship: async (tag, friendTag) => (features.splits ? await obligationService.relationship(tag, friendTag) : null),
     remember,
     todayIso,
@@ -138,7 +142,6 @@ function createAssistantService({
   });
   // As contas entre amigos. As regras ficam em src/social: a conversa do WhatsApp e o painel web usam as mesmas.
   const isFriend = async (tag, friendTag) => Boolean(await friendService.findActiveFriendByTag(tag, friendTag));
-  const outbox = createOutbox({ canRetry: isDaytime, db, firebaseOps, logger, now });
   const charges = createCharges({
     dateUtils,
     db,
@@ -179,6 +182,7 @@ function createAssistantService({
   });
   const plans = createPaymentPlans({ charges, todayIso });
   const recurring = createRecurringSplits({ dateUtils, db, firebaseOps, now, splits, todayIso, userData });
+  const splitSource = createSplitSource({ dateUtils, now, todayIso, userData });
   const pendingCenter = createPendingCenter({
     charges, dateOf: (iso) => dateUtils.todayIso(new Date(iso)), nicknamesOf: friendService.nicknamesOf, now, plans, recurring, settlements, social: friendService.social, todayIso,
   });
@@ -255,6 +259,7 @@ function createAssistantService({
     now,
     recurring,
     reminds,
+    source: splitSource,
     splits,
     userData,
   });
@@ -913,6 +918,8 @@ function createAssistantService({
     ask: async (phone, session, result) => await respond(phone, session, result),
     composeWeeklyReport: (session, text) => weeklyComposer.compose(session, text),
     consentService,
+    // Os cartões da pessoa, só com o apelido e os dias da fatura.
+    cardsOf: async (tag) => (features.cards ? await cardService.listCards(tag) : []),
     createFriendPin,
     expenseComment,
     // A pessoa escreveu: devolve os avisos que tinham chegado desde a última mensagem dela.
@@ -922,6 +929,8 @@ function createAssistantService({
     memory,
     offerContact,
     obligationService,
+    // Os avisos entre amigos, inclusive os que ainda não saíram: o servidor tenta de novo a cada minuto.
+    outbox: features.friends ? outbox : null,
     personalityService,
     process,
     processFallback,
@@ -930,8 +939,7 @@ function createAssistantService({
     requestContext,
     social: features.friends ? friendService.social : null,
     // As contas entre amigos, com as mesmas regras e avisos da conversa. Null com a parte de divisão desligada.
-    // `outbox` guarda também os avisos que ainda não saíram: o servidor tenta de novo a cada minuto.
-    sharedBills: features.friends && features.splits ? { charges, outbox, pendingCenter, plans, recurring, settlements, splits } : null,
+    sharedBills: features.friends && features.splits ? { charges, pendingCenter, plans, recurring, settlements, source: splitSource, splits } : null,
   };
 }
 

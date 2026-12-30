@@ -216,7 +216,7 @@ Sem `month`, o mês atual no fuso do bot. A resposta diz qual é.
   "count": 5,
   "total": { "cents": 27180, "formatted": "R$ 271,80" },
   "items": [
-    { "id": "o2", "date": "2026-12-19", "description": "Casa do Zé", "category": "Outros", "source": "texto", "cents": 4200, "formatted": "R$ 42,00" }
+    { "id": "exp_yaTRyUjheqSvlSUk9pxOiw", "date": "2026-12-19", "description": "Casa do Zé", "category": "Outros", "source": "texto", "cents": 4200, "formatted": "R$ 42,00" }
   ]
 }
 ```

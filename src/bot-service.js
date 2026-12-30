@@ -68,6 +68,7 @@ const { DEFAULT_PLANS, resolvePlans } = require('./platform/plans');
 const { CODE: DEVICE_CODE, createDevicePairing } = require('./platform/device-pairing');
 const { createDeviceSessions } = require('./platform/device-sessions');
 const { createIdentity } = require('./platform/identity');
+const { createPublicIds } = require('./platform/api/public-ids');
 const { createIdempotencyStore } = require('./services/idempotency-store');
 const { createTransactionStore } = require('./services/transaction-store');
 const {
@@ -579,6 +580,7 @@ function createBotService({
   // Contas fora do WhatsApp: id global, aparelhos conectados e o registro das operações sensíveis.
   // Só o pareamento depende da API do aplicativo estar ligada; ver e remover aparelhos vale sempre.
   const identity = createIdentity({ db, firebaseOps: platformOps, now });
+  const publicIds = createPublicIds({ db, firebaseOps: platformOps, now });
   const deviceSessions = createDeviceSessions({ db, firebaseOps: platformOps, getSession, now });
   const devicePairing = createDevicePairing({ audit, botPhone: () => ownPhone, db, deviceSessions, firebaseOps: platformOps, getSession, now });
   // Chaves que a pessoa cria para outro programa ler os dados dela. Ver e revogar vale sempre.
@@ -1234,9 +1236,9 @@ function createBotService({
   }
 
   // Uma falha aqui não pode custar a resposta que a pessoa já tem.
-  async function acompanharPergunta(phone, pergunta) {
+  async function acompanharPergunta(phone, pergunta, resposta) {
     try {
-      await questions.afterMessage(phone, pergunta);
+      await questions.afterMessage(phone, pergunta, resposta);
     } catch {
       logger.error?.('[conversa] falha ao atualizar a pergunta em aberto.');
     }
@@ -1398,7 +1400,7 @@ function createBotService({
 
       // O áudio já chega aqui transcrito por dentro de outra mensagem: conta uma vez só.
       if (!options.nested) {
-        await acompanharPergunta(phone, sessaoAtual?.pendingAction);
+        await acompanharPergunta(phone, sessaoAtual?.pendingAction, resposta);
         metrics.bump('mensagens');
         metrics.seen(tagAtual);
       }
@@ -1995,6 +1997,7 @@ function createBotService({
     platform: {
       accessKeys,
       audit,
+      cardsOf: assistantService.cardsOf,
       // A conversa recente da pessoa, do jeito que o assistente a guarda para reler: as últimas
       // mensagens, de qualquer canal, com prazo e com documentos, e-mails e números longos
       // mascarados. `stored: false` quer dizer que nada é guardado: a IA está desligada no servidor,
@@ -2016,16 +2019,23 @@ function createBotService({
       },
       // O mês atual no fuso do bot (AAAA-MM): é o que vale quando ninguém pede um mês.
       currentMonth: () => todayIso().slice(0, 7),
+      dateUtils,
       devicePairing,
       deviceSessions,
       entitlements,
+      // O que garante que um pedido repetido não rode duas vezes. É o mesmo registro das mensagens do WhatsApp.
+      idempotency: idempotencyStore,
       identity,
       metrics,
-      // Contas entre amigos (divisões, cobranças, pagamentos) e os avisos sobre elas. Null com a divisão desligada.
+      // O que cada pessoa precisa saber porque um amigo agiu: a lista do painel e a fila de avisos. Null sem amigos.
+      outbox: assistantService.outbox,
+      publicIds,
+      // Contas entre amigos: divisões, cobranças, pagamentos, pendências. Null com a divisão desligada.
       sharedBills: assistantService.sharedBills,
       // Amizades: PIN, convites e a lista, com as mesmas regras e avisos da conversa no WhatsApp.
       social: assistantService.social,
       // A conta de um número, para o operador trocar o plano. Devolve só o código interno, ou ''.
+      todayIso,
       tagOfPhone: async (phone) => normalizeAccessTag(tagOf(await userService.getUserByPhone(String(phone || '').replace(/\D/g, '')) || {})) || '',
       // Os gastos de um mês, do jeito que o banco guarda. `date` é qualquer dia do mês pedido.
       listExpenses: async (session, date) => await getGastosMesComIds(session.group, session.user, date),

@@ -61,7 +61,8 @@ function createRecurringSplits({ dateUtils, db, firebaseOps, now = () => new Dat
       return { code: 'limit' };
     }
 
-    const { date, expenseRef: _expenseRef, id: _id, installmentMode: _mode, installments: _count, recurring: _recurring, ...modelo } = draft;
+    // O gasto que a primeira divisão aproveitou é só dela: as próximas não apontam para ele.
+    const { date, expenseRef: _expenseRef, expenseRefs: _refs, id: _id, installmentMode: _mode, installments: _count, recurring: _recurring, ...modelo } = draft;
     const rule = { ativa: true, criadaEm: now().toISOString(), dia: day, id, modelo: JSON.parse(JSON.stringify(modelo)), ultimoMes: from ? shiftMonth(from, -1) : monthOf(date || todayIso()) };
 
     await update(ref(db), { [pathOf(me.tag, id)]: rule });
@@ -155,9 +156,10 @@ function createRecurringSplits({ dateUtils, db, firebaseOps, now = () => new Dat
       return { code: rule ? 'not_due' : 'not_found', rule };
     }
 
-    await advance(me.tag, id, rule.month);
+    // Pular o mesmo mês duas vezes, em dois aparelhos, pula um mês só.
+    const changed = await advance(me.tag, id, rule.month);
 
-    return { code: 'skipped', rule: await get(me.tag, id) };
+    return { changed, code: 'skipped', rule: await get(me.tag, id) };
   }
 
   async function stop(me, id) {

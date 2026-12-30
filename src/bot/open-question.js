@@ -38,6 +38,8 @@ function isShortAnswer(text) {
 
 // ─── A PERGUNTA EM ABERTO ─────────────────────────────────
 const MAX_MESSAGES = 3;
+const NUMBERED = /^\*?\d{1,2}\. /m;
+const BARE_NUMBER = /^(?:(?:o|a|item|numero|opcao) )*\d{1,2}[ªº]?$/;
 
 // Só a pergunta, com as opções dela. Sem pergunta no texto, vale a mensagem inteira.
 function questionOf(message) {
@@ -61,13 +63,15 @@ function createOpenQuestion({ getSession, now = () => new Date(), saveSession })
 
   // Lê a resposta para a pergunta em aberto. Depois de outro assunto, um "sim" ou um "ok" pode ser de
   // outra conversa: o bot mostra a pergunta de novo em vez de lançar, ou de responder "combinado" sem
-  // ter feito nada. O "não" só preocupa quando também grava alguma coisa.
+  // ter feito nada. O "não" só preocupa quando também grava alguma coisa, e um número solto, quando a
+  // última resposta foi uma lista numerada: "1" pode ser o primeiro item, e não um real.
   function read(phone, pending, text, { noSaves = false } = {}) {
-    const { moved } = stateOf(phone, pending);
+    const { listed = false, moved } = stateOf(phone, pending);
     const answer = readAnswer(text, { justAsked: !moved });
     const { agreed, later, leave, no, sure } = answer;
+    const isItem = listed && BARE_NUMBER.test(normalizedCommand(text));
 
-    return { ...answer, justAsked: !moved, unclear: moved && !later && !leave && (sure || agreed || (no && noSaves)) };
+    return { ...answer, justAsked: !moved, unclear: moved && !later && !leave && (sure || agreed || isItem || (no && noSaves)) };
   }
 
   // A pergunta foi a última coisa dita na conversa?
@@ -96,8 +100,8 @@ function createOpenQuestion({ getSession, now = () => new Date(), saveSession })
     return `🤔 ${moved ? 'Só para eu não errar, é sobre isto?' : 'Não entendi. Esta pergunta ficou em aberto:'}\n\n${pending.pergunta}\n\nPara deixar para lá, responda *cancelar*.`;
   }
 
-  // Chamado depois de cada mensagem da pessoa, com a pergunta que estava aberta antes dela.
-  async function afterMessage(phone, before) {
+  // Chamado depois de cada mensagem da pessoa, com a pergunta que estava aberta antes dela e o que o bot respondeu.
+  async function afterMessage(phone, before, reply = '') {
     const { pendingAction: pending, ...rest } = (before && await getSession(phone)) || {};
 
     if (!pending || JSON.stringify(pending) !== JSON.stringify(before)) {
@@ -108,7 +112,7 @@ function createOpenQuestion({ getSession, now = () => new Date(), saveSession })
     const { expiresAt, kept = false, messages } = stateOf(phone, pending);
 
     if (kept || messages + 1 < MAX_MESSAGES) {
-      waiting.set(phone, { expiresAt, messages: messages + 1, moved: !kept });
+      waiting.set(phone, { expiresAt, listed: !kept && NUMBERED.test(String(reply || '')), messages: messages + 1, moved: !kept });
       return;
     }
 

@@ -159,8 +159,8 @@ metricsTimer.unref();
 
 // Avisos entre amigos que não saíram na hora (o WhatsApp caiu, o servidor reiniciou). São respostas que alguém
 // espera: não dependem das mensagens proativas.
-const noticesTimer = botService.platform.sharedBills && setInterval(() => {
-  botService.platform.sharedBills.outbox.flush().catch(() => console.error('[avisos] falha ao repetir avisos.'));
+const noticesTimer = botService.platform.outbox && setInterval(() => {
+  botService.platform.outbox.flush().catch(() => console.error('[avisos] falha ao repetir avisos.'));
 }, 60 * 1000);
 
 noticesTimer?.unref();

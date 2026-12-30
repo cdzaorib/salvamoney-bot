@@ -5,13 +5,17 @@ const { errorSummary } = require('../error-summary');
 const { bearerToken } = require('../security');
 const { STALE_PROCESSING_MS } = require('../services/idempotency-store');
 const { DEFAULTS: KEY_DEFAULTS, SCOPES } = require('./access-keys');
+const { registerSharedRoutes } = require('./api');
+const { ApiError } = require('./api/kit');
 const { expensesCsv } = require('./csv-export');
 const { MONTH, createExpenseReader } = require('./expense-view');
 const { createRateLimiter } = require('./rate-limit');
 
 // A API do aplicativo e do navegador. Ela não tem regra de negócio própria: cada rota chama o mesmo
 // serviço que atende o WhatsApp, com a mesma conta. O que é de cada pessoa só sai com a sessão do
-// aparelho dela; nenhuma rota aceita telefone, código de conta ou id de outra pessoa como parâmetro.
+// aparelho dela: nenhuma rota recebe o código de uma conta, e de outra pessoa só aparece o que ela
+// divide com quem pediu (src/platform/api). A única que aceita um telefone é a de adicionar um amigo,
+// com limite diário.
 const BODY_LIMIT = '64kb';
 const MAX_TEXT = 2000;
 const CLIENT_ID = /^[\w-]{8,64}$/;
@@ -25,6 +29,8 @@ const LIMITS = {
   authFailures: { max: 30, windowMs: 10 * MINUTE },
   chat: { max: 30, windowMs: MINUTE },
   claim: { max: 300, windowMs: 10 * MINUTE },
+  // Criar algo que chega em outra pessoa: divisões, cobranças, pagamentos e convites.
+  create: { max: 40, windowMs: 10 * MINUTE },
   export: { max: 10, windowMs: 10 * MINUTE },
   keys: { max: 10, windowMs: 10 * MINUTE },
   pairing: { max: 10, windowMs: 10 * MINUTE },
@@ -44,8 +50,8 @@ const MESSAGES = {
 };
 
 function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', limits = {}, logger = console, now = () => new Date(), unfinishedReply = '' }) {
-  const { accessKeys, audit, currentMonth, devicePairing, deviceSessions, entitlements, identity, listExpenses, metrics, nameOf } = botService.platform;
-  const expenses = createExpenseReader({ currentMonth, listExpenses, now });
+  const { accessKeys, audit, currentMonth, devicePairing, deviceSessions, entitlements, identity, listExpenses, metrics, nameOf, publicIds } = botService.platform;
+  const expenses = createExpenseReader({ currentMonth, listExpenses, now, publicIds });
   const router = express.Router();
   const allowedOrigins = new Set(config.http?.allowedOrigins || []);
   const clock = () => now().getTime();
@@ -54,6 +60,14 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
   const running = new Map();
 
   const fail = (res, status, code, extra = {}) => res.status(status).json({ error: { code, message: MESSAGES[code] || MESSAGES.internal }, ...extra });
+  // As respostas das rotas entre pessoas já trazem a mensagem, os campos com problema e quanto esperar.
+  const refuse = (res, { code, extra, fields, message, retryAfterSeconds, status }) => {
+    if (retryAfterSeconds) {
+      res.setHeader('Retry-After', String(retryAfterSeconds));
+    }
+
+    return res.status(status).json({ error: { code, message, ...(fields ? { fields } : {}) }, ...extra });
+  };
   const tooMany = (res, { retryAfterSeconds }) => {
     res.setHeader('Retry-After', String(retryAfterSeconds));
 
@@ -72,8 +86,8 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
     // sites podem ler a resposta dentro do navegador.
     if (origin && allowedOrigins.has(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Idempotency-Key');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
       // Sem isto o navegador esconde do aplicativo quanto tempo esperar depois de um 429.
       res.setHeader('Access-Control-Expose-Headers', 'Retry-After');
       res.setHeader('Access-Control-Max-Age', '600');
@@ -88,6 +102,10 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
     try {
       await work(req, res);
     } catch (error) {
+      if (error instanceof ApiError && !res.headersSent) {
+        return refuse(res, error);
+      }
+
       logger.error('Erro na API:', errorSummary(error));
 
       if (!res.headersSent) {
@@ -204,14 +222,14 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
   router.get('/plan', authed(async (req, res, { tag }) => res.json(await entitlements.view(tag))));
 
   // Os gastos de um mês. Sem `month`, o mês atual do servidor, e a resposta diz qual é.
-  router.get('/expenses', authed(async (req, res, { session }) => {
+  router.get('/expenses', authed(async (req, res, { session, tag }) => {
     const month = String(req.query.month || '');
 
     if (month && !MONTH.test(month)) {
       return fail(res, 400, 'bad_request');
     }
 
-    return res.json(await expenses.month(session, month));
+    return res.json(await expenses.month({ session, tag }, month));
   }));
 
   // Os gastos de um mês em CSV, para abrir em planilha. Só os da própria conta, e o pedido fica
@@ -231,7 +249,7 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
       return fail(res, 403, 'plan_limit', { limit: quota.limit, plan: quota.plano, used: quota.used });
     }
 
-    const csv = expensesCsv((await expenses.month(session, month)).items.reverse());
+    const csv = expensesCsv((await expenses.month({ session, tag }, month)).items.reverse());
 
     await audit.record(tag, 'dados_exportados', { canal: 'app', detalhe: `gastos de ${month} em CSV` });
     metrics.bump('exportacoes');
@@ -332,6 +350,9 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
 
     return res.json({ duplicate: !first, reply: reply || '' });
   }, { limit: 'chat' }));
+
+  // ─── AMIGOS E CONTAS DIVIDIDAS ────────────────────────────
+  registerSharedRoutes({ authed, now, platform: botService.platform, router });
 
   router.use((req, res) => fail(res, 404, 'not_found'));
   // JSON malformado ou grande demais.

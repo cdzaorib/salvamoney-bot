@@ -1,8 +1,7 @@
 'use strict';
 
-const { isCountableExpense, isImported, isShared } = require('../services/transaction-store');
 const { amountText, shortDate } = require('../social/charge-texts');
-const { partsOf, safeId } = require('../social/splits');
+const { partsOf, safeId, settleDraft } = require('../social/splits');
 const { computeCycle } = require('./card-cycle');
 const { detectarCategoria } = require('./categories');
 const { firstName, formatCents, formatDateBr, joinNames, normalizedCommand, parsePositiveMoney, plainValue, fromCents, toCents } = require('./finance-utils');
@@ -55,6 +54,8 @@ function createSplitService({
   recurring = null,
   // Este servidor envia mensagens sozinho? Só então o bot diz que vai perguntar no dia.
   reminds = false,
+  // As compras que já estão anotadas (src/social/split-source.js), para "divide essa última compra".
+  source,
   splits,
   userData,
 }) {
@@ -81,38 +82,11 @@ function createSplitService({
     return phones.length ? parseSplitMessage(text, { ...known, phoneOwners: await phoneOwners(session, phones) }) : parsed;
   }
 
-  // ─── A ÚLTIMA COMPRA ──────────────────────────────────────
-  // "Divide essa última compra com a Júlia": o gasto que a pessoa contou por último, ou o mais novo que o banco trouxe.
-  // Uma compra parcelada volta inteira. O gasto anotado passa a valer só a parte dela: nada entra duas vezes.
+  // A última compra da pessoa, com o nome do cartão para a prévia.
   async function lastExpense(tag, cards) {
-    const date = now();
-    const months = [dateUtils.monthKey(date), dateUtils.monthKey(new Date(`${today().slice(0, 8)}01T12:00:00.000Z`).getTime() - 86400000)];
-    const rowsOf = (monthKey, items) => Object.entries(items || {}).filter(([, item]) => item).map(([id, item]) => ({ ...item, id, monthKey }));
-    const recent = (await Promise.all([...new Set(months)].map(async (monthKey) => rowsOf(monthKey, await userData.readChild(tag, `gastos/${monthKey}`))))).flat();
-    const momentOf = (item) => String(isImported(item) ? `${item.date}T12:00:00.000Z` : item.createdAt || `${item.date}T00:00:00.000Z`);
-    const [last] = recent
-      .filter((item) => isCountableExpense(item) && !isShared(item) && Number(item.value) > 0 && String(item.date || '') <= today())
-      .sort((a, b) => momentOf(b).localeCompare(momentOf(a)));
+    const last = await source.last(tag);
 
-    if (!last) {
-      return null;
-    }
-
-    const rows = last.parcelaId
-      ? Object.entries((await userData.readChild(tag, 'gastos')) || {}).flatMap(([monthKey, items]) => rowsOf(monthKey, items))
-        .filter((item) => item.parcelaId === last.parcelaId).sort((a, b) => Number(a.parcelaNum) - Number(b.parcelaNum))
-      : [last];
-
-    return {
-      cardId: last.cartaoId || null,
-      cardName: cards.find(({ id }) => id === last.cartaoId)?.apelido || null,
-      cents: rows.reduce((total, { value }) => total + toCents(value), 0),
-      date: rows[0].date,
-      description: String(last.desc || '').replace(/\s*\(\d+\/\d+x?\)$/i, ''),
-      installments: rows.length > 1 ? rows.length : null,
-      paymentType: last.meioPagamento || null,
-      ref: rows.map(({ id, monthKey }) => ({ id, monthKey })),
-    };
+    return last && { ...last, cardName: cards.find(({ id }) => id === last.cardId)?.apelido || null };
   }
 
   // ─── O PEDIDO ─────────────────────────────────────────────
@@ -158,22 +132,9 @@ function createSplitService({
 
   // O que falta saber antes de mostrar como ficou. O resto a pessoa corrige na própria prévia ("foi no pix").
   async function nextStep(session, wanted) {
-    const draft = { ...wanted, payment: { ...wanted.payment } };
+    const { draft, small } = settleDraft(wanted);
 
-    if (draft.kind === 'charge') {
-      Object.assign(draft, { installments: null, payment: { cardId: null, cardName: null, tipo: null } });
-    }
-
-    // No Pix e no débito não há parcela.
-    if (draft.installments && ['debito', 'pix'].includes(draft.payment.tipo)) {
-      draft.installments = null;
-    }
-
-    draft.installmentMode = draft.installments ? (draft.installmentMode === 'total' ? 'total' : 'parcela') : 'unica';
     draft.recurring = repeatOf(draft);
-
-    // Cada parcela vira uma cobrança, e nenhuma pode sair zerada.
-    const small = draft.installmentMode === 'parcela' ? draft.participants.find(({ cents }) => cents < draft.installments) : null;
 
     if (small) {
       return `O valor é pequeno demais para ${draft.installments} parcelas: a parte de ${small.apelido} (${formatCents(small.cents)}) daria menos de R$ 0,01 por parcela. Envie de novo sem parcelar ou com menos parcelas.`;

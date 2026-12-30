@@ -89,6 +89,13 @@ function createPaymentPlans({ charges, todayIso }) {
         return { code: 'alone' };
       }
 
+      const { planoProposto: open_ } = charge;
+
+      // A mesma proposta outra vez: a pessoa já foi avisada dela.
+      if (open_?.por === me.tag && JSON.stringify(parcelsOf(open_)) === JSON.stringify(parcelsOf({ parcelas }))) {
+        return { charges: open, code: 'said_before', parcels: parcelsOf({ parcelas }) };
+      }
+
       put(work, charge, { planoProposto: { em: work.at, parcelas, por: me.tag }, ...charges.logged(charge, 'plano_proposto', me.tag, { parcelas: count }) });
       tell({ dados: { lado: other.lado }, de: me.tag, para: other.tag, pedido: requestIdOf(charge), tipo: 'plano_proposto', valor: fromCents(saldoCents(charge)) });
 
@@ -96,13 +103,18 @@ function createPaymentPlans({ charges, todayIso }) {
     });
   }
 
-  // A resposta de quem recebeu a proposta. Quem propôs não responde por ele.
-  async function answer(me, id, agreed) {
+  // A resposta de quem recebeu a proposta. Quem propôs não responde por ele. `isSame` confere se a proposta ainda é a que
+  // a pessoa viu.
+  async function answer(me, id, agreed, { isSame = () => true } = {}) {
     return await act(me, id, async ({ open, other, tell, work }) => {
       const charge = open.find(({ planoProposto }) => planoProposto && planoProposto.por !== me.tag);
 
       if (!charge) {
         return { charges: work.charges, code: open.some(({ planoProposto }) => planoProposto) ? 'own_proposal' : 'no_proposal' };
+      }
+
+      if (!isSame(charge)) {
+        return { charges: work.charges, code: 'changed' };
       }
 
       const notice = { dados: { lado: other.lado }, de: me.tag, para: other.tag, pedido: requestIdOf(charge) };
@@ -164,6 +176,8 @@ function createPaymentPlans({ charges, todayIso }) {
 
   return {
     answer,
+    // Por que uma dívida não pode ser parcelada agora, ou null. O painel usa isto para saber se mostra o botão.
+    obstacle: (list) => obstacle(list.filter((charge) => isOpen(charge, todayIso()))),
     preview,
     propose,
     // As propostas que esta pessoa fez, e as que esperam a resposta dela.

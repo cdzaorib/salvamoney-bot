@@ -106,6 +106,26 @@ test('um sim depois de outro assunto confirma a pergunta antes de lançar', asyn
   assert.equal(names(chat).includes('Padaria do Ze'), false);
 });
 
+test('um número solto depois de uma lista numerada não vira valor', async () => {
+  const chat = createHarness({ now: NOW, seed: friendsSeed() });
+
+  await chat.say(ana, 'cobrar 20 do Carlos pelo Uber');
+  await chat.say(ana, 'sim');
+  await chat.say(ana, 'cobrar 30 da Bia pelo cinema');
+  await chat.say(ana, 'sim');
+  assert.match(await chat.say(ana, 'dividir a pizza com o Carlos'), /Qual foi o valor total\?/);
+  assert.match(await chat.say(ana, 'pendências'), /^1\. [^]*^2\. /m);
+  // "2" pode ser o segundo item da lista. Só depois de ver a pergunta de novo ele é o valor.
+  assert.match(await chat.say(ana, '2'), /é sobre isto\?\n\nQual foi o valor total\?/);
+  assert.match(await chat.say(ana, '80'), /Total: R\$ 80,00/);
+
+  // Sem lista no meio, o número responde à pergunta mesmo depois de outra mensagem.
+  await chat.say(ana, 'cancelar');
+  assert.match(await chat.say(ana, 'dividir o jantar com o Carlos'), /Qual foi o valor total\?/);
+  await chat.say(ana, 'obrigada');
+  assert.match(await chat.say(ana, '90'), /Total: R\$ 90,00/);
+});
+
 test('na revisão, sim tira o que sobra e não mantém os dois', async () => {
   const twice = { a: spent('2026-12-20', 'Farmácia', 80), b: spent('2026-12-20', 'farmacia', 80) };
   const same = start({ gastos: { '2026_11': twice } });

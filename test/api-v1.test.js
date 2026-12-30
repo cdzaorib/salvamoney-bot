@@ -2,13 +2,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { once } = require('node:events');
-const express = require('express');
-const { DUPLICATE_MESSAGE_REPLY, UNFINISHED_MESSAGE_REPLY } = require('../src/bot-service');
+const { DUPLICATE_MESSAGE_REPLY } = require('../src/bot-service');
 const { parseInvoiceCsv } = require('../src/bot/invoice-csv');
-const { registerApiRoutes } = require('../src/platform/api-routes');
 const { expensesCsv, moneyCell, textCell } = require('../src/platform/csv-export');
-const { ALL_FEATURES, USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
+const { withApi: serveApi } = require('./helpers/api-harness');
+const { USERS, baseSeed } = require('./helpers/assistant-harness');
 
 const { ana, carlos } = USERS;
 const spent = (user, date, desc, value, cat = 'Alimentação') => ({ cat, createdAt: `${date}T12:00:00.000Z`, date, desc, user: user.tag, value });
@@ -26,68 +24,8 @@ function seed() {
   });
 }
 
-// Um servidor de verdade, em uma porta livre, com o bot inteiro por trás e o banco de mentira.
-// `faults` deixa o teste derrubar o banco: `dieOn` é a operação em que ele cai, `down` é ele fora do ar.
-async function withApi(work, { config = {}, faults = null, limits = {} } = {}) {
-  let harness = null;
-  const guarded = (name) => (...args) => {
-    if (faults.dieOn === name) {
-      Object.assign(faults, { dieOn: null, down: true });
-    }
-
-    return faults.down ? Promise.reject(Object.assign(new Error('banco fora do ar'), { code: 'ECONNRESET' })) : harness.firebase.ops[name](...args);
-  };
-
-  harness = createHarness({
-    features: { ...ALL_FEATURES, appApi: true },
-    firebaseOpsOverrides: faults ? Object.fromEntries(['get', 'push', 'remove', 'set', 'transaction', 'update'].map((name) => [name, guarded(name)])) : {},
-    seed: seed(),
-  });
-
-  const errors = [];
-  const app = express();
-
-  registerApiRoutes({
-    app,
-    botService: harness.service,
-    config: { features: { appApi: true, cards: true }, http: { allowedOrigins: ['https://app.salvamoney.example'] }, ...config },
-    duplicateReply: DUPLICATE_MESSAGE_REPLY,
-    limits,
-    logger: { error: (...args) => errors.push(args.join(' ')) },
-    now: () => harness.clock.now,
-    unfinishedReply: UNFINISHED_MESSAGE_REPLY,
-  });
-
-  const server = app.listen(0, '127.0.0.1');
-
-  await once(server, 'listening');
-
-  const call = async (path, { body, headers = {}, raw, method = body || raw ? 'POST' : 'GET', token } = {}) => {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`, {
-      body: raw ?? (body && JSON.stringify(body)),
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body || raw ? { 'Content-Type': 'application/json' } : {}), ...headers },
-      method,
-    });
-    const text = await response.text();
-
-    return { headers: response.headers, json: text && /json/.test(response.headers.get('content-type') || '') ? JSON.parse(text) : null, status: response.status, text };
-  };
-  // O caminho completo de quem usa: pede o código no aplicativo, manda pelo WhatsApp, responde sim.
-  const login = async (user, device = 'iPhone de Teste') => {
-    const { json: pairing } = await call('/auth/pairing', { body: { device } });
-
-    await harness.say(user, pairing.code);
-    await harness.say(user, 'sim');
-
-    return (await call('/auth/pairing/claim', { body: { id: pairing.id, secret: pairing.secret } })).json;
-  };
-
-  try {
-    await work({ ...harness, call, errors, login });
-  } finally {
-    server.close();
-  }
-}
+// A API com o bot inteiro por trás (test/helpers/api-harness.js), com os gastos de duas pessoas.
+const withApi = (work, options = {}) => serveApi(work, { ...options, harness: { seed: seed() } });
 
 test('api: entrar pelo aplicativo passa pelo sim no WhatsApp, e a sessão sai uma vez só', async () => {
   await withApi(async ({ call, say }) => {
@@ -387,7 +325,8 @@ test('api: só os sites da lista leem a resposta no navegador', async () => {
     assert.equal(allowed.headers.get('access-control-allow-origin'), 'https://app.salvamoney.example');
     // O aplicativo no navegador precisa ler quanto tempo esperar depois de um 429.
     assert.equal(allowed.headers.get('access-control-expose-headers'), 'Retry-After');
-    assert.equal(allowed.headers.get('access-control-allow-headers'), 'Authorization, Content-Type');
+    assert.equal(allowed.headers.get('access-control-allow-headers'), 'Authorization, Content-Type, Idempotency-Key');
+    assert.equal(allowed.headers.get('access-control-allow-methods'), 'GET, POST, PATCH, DELETE, OPTIONS');
     assert.equal(allowed.headers.get('access-control-allow-credentials'), null);
 
     const other = await call('/auth/pairing', { headers: { Origin: 'https://outro.example' }, method: 'OPTIONS' });

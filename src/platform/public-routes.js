@@ -112,11 +112,11 @@ function buildTools({ account, expenses, snapshot }) {
 }
 
 function registerPublicRoutes({ app, botService, config = {}, limits = {}, logger = console, now = () => new Date(), version = '0' }) {
-  const { accessKeys, currentMonth, listExpenses, nameOf } = botService.platform;
+  const { accessKeys, currentMonth, listExpenses, nameOf, publicIds } = botService.platform;
   const allowedOrigins = new Set(config.http?.allowedOrigins || []);
   const clock = () => now().getTime();
   const limiter = Object.fromEntries(Object.entries({ ...LIMITS, ...limits }).map(([name, settings]) => [name, createRateLimiter({ ...settings, now: clock })]));
-  const reader = createExpenseReader({ currentMonth, listExpenses, now });
+  const reader = createExpenseReader({ currentMonth, listExpenses, now, publicIds });
   const caller = (req) => String(req.ip || req.socket?.remoteAddress || 'desconhecido');
 
   // As três leituras, usadas igual pela API e pelas ferramentas do MCP.
@@ -125,7 +125,7 @@ function registerPublicRoutes({ app, botService, config = {}, limits = {}, logge
     user: { name: cleanText(await nameOf(session) || '', 40) },
   });
   const snapshot = async ({ phone, session }) => summaryView(await botService.panel.snapshot(session, phone));
-  const expenses = async ({ session }, month) => expensesView(await reader.month(session, month));
+  const expenses = async ({ session, tag }, month) => expensesView(await reader.month({ session, tag }, month));
   const mcp = createMcpServer({ instructions: INSTRUCTIONS, logger, name: 'salvamoney', title: 'SalvaMoney', tools: buildTools({ account, expenses, snapshot }), version });
 
   const headers = (req, res, next) => {

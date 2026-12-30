@@ -53,6 +53,14 @@ test('PIN de amizade: dois pedidos ao mesmo tempo criam um só, e um sorteio rep
   assert.equal(await pins.resolve('SM-234BCD'), ana.tag);
 });
 
+test('PIN de amizade: um código que a conversa leria como dinheiro nunca é sorteado', async () => {
+  // "69K" é 69 mil, e "RS2345" é "R$ 2345": quem recebesse um PIN assim não conseguiria usá-lo no WhatsApp.
+  const draws = [...'5PB69K', ...'RS2345', ...'4RS567', ...'7K4P9X'].map((letter) => ALPHABET.indexOf(letter));
+  const pins = createFriendPins({ db: {}, firebaseOps: createFakeFirebase(baseSeed()).ops, randomInt: () => draws.shift() });
+
+  assert.equal((await pins.ensure(ana.tag)).pin, 'SM-7K4P9X');
+});
+
 test('PIN de amizade: trocar invalida o anterior na hora e não desfaz nenhuma amizade', async () => {
   const world = start({ seed: friendsSeed() });
   const old = (await world.social.myPin(me(carlos))).pin;
@@ -347,7 +355,7 @@ test('aviso que não saiu: o convite vale, quem convidou fica sabendo, e pedir d
   const { pin } = await world.social.myPin(me(carlos));
 
   await world.say(ana, `adicionar amigo ${pin}`);
-  assert.equal(await world.say(ana, 'sim'), 'O convite para *Carlos* ficou registrado, mas o aviso no WhatsApp não saiu agora. Ele aparece quando Carlos abrir *meus convites* por aqui.');
+  assert.equal(await world.say(ana, 'sim'), 'O convite para *Carlos* ficou registrado, mas o aviso no WhatsApp não saiu agora. Vou tentar de novo daqui a pouco, e ele também aparece em *meus convites* para Carlos.');
   assert.equal(stateOf(world, carlos, ana), 'convite_recebido');
   assert.match(await world.say(carlos, 'meus convites'), /Convites que você recebeu\*\n• Ana: \*aceitar amigo\* ou \*recusar amigo\*/);
 
@@ -357,6 +365,58 @@ test('aviso que não saiu: o convite vale, quem convidou fica sabendo, e pedir d
   await world.social.request(me(ana), carlos.tag);
   assert.deepEqual(world.takeSent(), [], 'e não se repete');
   assert.equal(world.firebase.getValue(`${PAIR}/historico`).length, 1);
+});
+
+test('aviso que não saiu: a fila tenta de novo sozinha, uma vez só, e desiste do que já não vale', async () => {
+  let online = false;
+  const world = start({ sendResult: () => online });
+  const { outbox } = world.service.platform;
+  const later = (minutes) => { world.clock.now = new Date(world.clock.now.getTime() + minutes * 60 * 1000); };
+
+  assert.equal((await world.social.request(me(ana), carlos.tag)).notified, false);
+  assert.deepEqual([await outbox.flush(), world.takeSent()], [{ sent: 0 }, []], 'ainda não é hora de repetir');
+  online = true;
+  later(11);
+  assert.deepEqual(await outbox.flush(), { sent: 1 });
+  assert.match(world.takeSent()[0].message, /\*Ana\* quer adicionar você como amigo/);
+  later(60);
+  assert.deepEqual([await outbox.flush(), world.takeSent()], [{ sent: 0 }, []]);
+
+  // Desta vez quem convidou repete o pedido antes da fila: o aviso sai uma vez só.
+  online = false;
+  assert.equal((await world.social.request(me(bia), carlos.tag)).notified, false);
+  online = true;
+  assert.equal((await world.social.request(me(bia), carlos.tag)).notified, true);
+  later(11);
+  assert.deepEqual([await outbox.flush(), world.takeSent().length], [{ sent: 0 }, 1]);
+
+  // E um convite cancelado antes de o aviso sair não é mais anunciado.
+  online = false;
+  await world.social.request(me(ana), bia.tag);
+  await world.social.cancel(me(ana), bia.tag);
+  online = true;
+  later(11);
+  assert.deepEqual([await outbox.flush(), world.takeSent()], [{ sent: 0 }, []]);
+  assert.deepEqual(Object.values(world.firebase.data.avisosPendentes || {}).filter(Boolean), [], 'a fila fica vazia');
+});
+
+test('notificações: o convite, o aceite e a recusa aparecem na lista de quem precisa saber', async () => {
+  const world = start();
+  const { outbox } = world.service.platform;
+  const typesOf = async (user) => (await outbox.list(user.tag)).items.map(({ de, tipo }) => [tipo, de]);
+
+  await world.social.request(me(ana), carlos.tag);
+  await world.social.request(me(ana), carlos.tag);
+  assert.deepEqual(await typesOf(carlos), [['amizade_pedida', ana.tag]], 'repetir o pedido não repete a notificação');
+  await world.social.accept(me(carlos), ana.tag);
+  await world.social.request(me(bia), ana.tag);
+  await world.social.decline(me(ana), bia.tag);
+  assert.deepEqual(await typesOf(ana), [['amizade_pedida', bia.tag], ['amizade_aceita', carlos.tag]]);
+  assert.deepEqual(await typesOf(bia), [['amizade_recusada', ana.tag]]);
+  // Bloquear e desfazer não contam nada para a outra pessoa.
+  await world.social.remove(me(ana), carlos.tag);
+  await world.social.block(me(ana), carlos.tag);
+  assert.deepEqual(await typesOf(carlos), [['amizade_pedida', ana.tag]]);
 });
 
 test('queda no meio da gravação: as cópias dos dois lados são refeitas a partir do registro', async () => {

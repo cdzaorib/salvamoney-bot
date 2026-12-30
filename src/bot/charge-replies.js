@@ -40,6 +40,7 @@ function whyNot({ result, view, who }) {
   const name = view ? which(view, who) : '';
 
   switch (result.code) {
+    case 'answered_before': return `Você já tinha respondido sobre esse pagamento. ${name}: pago ${formatCents(view.paidCents)}, saldo ${formatCents(view.remainingCents)}.`;
     case 'busy': return 'Outra mudança nessa conta ainda está em andamento. Tente de novo em alguns segundos.';
     case 'cancelled': return `Essa cobrança já foi cancelada: ${name}.`;
     case 'refused_before': return mine ? `Você já tinha recusado essa cobrança: ${name}.` : `${who} não reconheceu essa cobrança: ${name}.`;
@@ -87,6 +88,7 @@ function planProblem({ day, result, view, who }) {
     case 'in_installments': return `*${view.title}* já é uma compra em parcelas, cada uma com a sua data.`;
     case 'invalid_count': return `Dá para combinar de 2 a ${result.max} parcelas, de pelo menos um centavo cada. Em quantas vezes?`;
     case 'invalid_date': return 'A primeira parcela precisa ficar entre hoje e daqui a um ano. A partir de que dia?';
+    case 'said_before': return `Essa proposta já foi enviada. Falta ${who} responder.`;
     case 'invoice_open': return `A fatura dessa compra ainda não fechou${result.closesOn && result.closesOn > day ? ` (fecha por volta de ${shortDate(result.closesOn)})` : ''}. Depois disso, dá para combinar as parcelas.`;
     case 'value_open': return `O valor de ${which(view, who)} ainda está em discussão. Resolvendo isso, dá para parcelar.`;
     default: return whyNot({ result, view, who });
@@ -197,6 +199,9 @@ const REPLIES = {
       movedLine(result, view),
     );
   },
+  said_before: ({ result, view, who }) => (result.promised
+    ? `Já estava combinado ✅ ${named(view, who)}, para ${shortDate(result.promised)}.`
+    : `Isso já estava registrado ✅ ${named(view, who)}. Falta ${who} responder.`),
   settled_alone: ({ result, view, who }) => `Pagamento de ${formatCents(result.amountCents)} anotado ✅ ${which(view, who)}. Essa pessoa não tem mais conta aqui, então já considerei pago.`,
   shared: (context) => told(context, 'Pronto, enviei os novos valores ✅ Quem já tinha aceitado precisa concordar com a diferença, e eu te aviso das respostas.'),
   silenced: ({ who }) => `🔕 ${who} silenciou os lembretes dessa cobrança, e continua vendo a pendência em *cobranças*.`,

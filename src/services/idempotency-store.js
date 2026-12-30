@@ -44,15 +44,18 @@ function createIdempotencyStore({
       : `sistema/idempotencia/${hash(scope)}/${hashed}`;
   }
 
+  // A mesma chave com outro conteúdo não é uma repetição: é um pedido diferente que reaproveitou a chave.
+  const isAnother = (record, content) => Boolean(content && record?.conteudo && record.conteudo !== content);
+
   // Devolve se a chave ficou com esta chamada e, quando não ficou, se o motivo é outra tentativa
   // que ainda consta como em andamento (em vez de uma que já terminou).
-  async function claim(path, tipo) {
+  async function claim(path, tipo, content) {
     const startedAt = now();
     let seen = null;
     const result = await transaction(ref(db, path), (current) => {
-      seen = current?.estado || null;
+      seen = current || null;
 
-      if (current?.estado === 'concluido') {
+      if (current?.estado === 'concluido' || isAnother(current, content)) {
         return undefined;
       }
 
@@ -65,6 +68,7 @@ function createIdempotencyStore({
       }
 
       return {
+        ...(content ? { conteudo: content } : {}),
         em: startedAt.toISOString(),
         estado: 'processando',
         tipo: String(tipo || 'acao').slice(0, 40),
@@ -72,8 +76,9 @@ function createIdempotencyStore({
     });
 
     const claimed = result?.committed === true;
+    const mismatch = !claimed && isAnother(seen, content);
 
-    return { claimed, unfinished: !claimed && seen === 'processando' };
+    return { claimed, mismatch, unfinished: !claimed && !mismatch && seen?.estado === 'processando' };
   }
 
   // Grava que a ação terminou. Se a ação apagou os dados da pessoa (ex.: "apagar meus dados"), o
@@ -101,7 +106,9 @@ function createIdempotencyStore({
 
   // `finished(resultado)` diz se a ação aconteceu de fato. Quando ela só esbarrou em outra tentativa
   // ainda em andamento, a chave não pode ficar como concluída: seria afirmar o que não se sabe.
-  async function run({ execute, finished = () => true, key, scope, tipo }) {
+  // `content` é o resumo do que foi pedido, para quem recebe a chave de fora (a API): a mesma chave com outro
+  // conteúdo volta com `mismatch`, e nada roda.
+  async function run({ content = null, execute, finished = () => true, key, scope, tipo }) {
     if (!key || !scope) {
       return {
         duplicate: false,
@@ -112,6 +119,10 @@ function createIdempotencyStore({
     const path = pathFor(scope, key);
 
     if (unmarked.has(path)) {
+      if (isAnother(unmarked.get(path), content)) {
+        return { duplicate: true, mismatch: true, result: null, unfinished: false };
+      }
+
       // A ação já foi feita por este processo: não roda de novo. Aproveita para gravar a conclusão;
       // enquanto ela não estiver gravada, a lembrança fica.
       if (await markDone(path, unmarked.get(path)).catch(() => false)) {
@@ -121,12 +132,12 @@ function createIdempotencyStore({
       return { duplicate: true, result: null, unfinished: false };
     }
 
-    const { claimed, unfinished } = await claim(path, tipo);
+    const { claimed, mismatch, unfinished } = await claim(path, tipo, content);
 
     if (!claimed) {
       // `unfinished`: a outra tentativa não terminou (está rodando agora ou parou no meio). Quem
       // chama não pode dizer à pessoa que a ação foi registrada.
-      return { duplicate: true, result: null, unfinished };
+      return { duplicate: true, ...(mismatch ? { mismatch } : {}), result: null, unfinished };
     }
 
     let result;
@@ -145,6 +156,7 @@ function createIdempotencyStore({
     }
 
     const done = {
+      ...(content ? { conteudo: content } : {}),
       concluidoEm: now().toISOString(),
       estado: 'concluido',
       tipo: String(tipo || 'acao').slice(0, 40),

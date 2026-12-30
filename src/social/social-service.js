@@ -6,7 +6,8 @@ const { userPath } = require('../bot/user-data');
 const { normalizeAccessTag } = require('../services/user-service');
 const { createDailyLimits } = require('./daily-limits');
 const { createFriendPins, normalizeFriendPin } = require('./friend-pin');
-const { STEPS, createFriendships } = require('./friendships');
+const { STEPS, createFriendships, pairKey } = require('./friendships');
+const { createLocks } = require('./locks');
 const { firstNickname, ownerOfNickname, validateNickname } = require('./nicknames');
 
 // Amizades, do jeito que o WhatsApp e o painel web usam: as mesmas regras, os mesmos avisos para a outra
@@ -33,6 +34,10 @@ function createSocialService({
   logger = console,
   notify,
   now = () => new Date(),
+  locks = createLocks({ db, firebaseOps, now }),
+  // A fila de avisos: guarda o que aconteceu para o painel e tenta de novo o que o WhatsApp não recebeu. Sem ela, o
+  // aviso só sai na hora.
+  outbox = null,
   randomInt,
   todayIso = () => new Date().toISOString().slice(0, 10),
   userData,
@@ -76,7 +81,7 @@ function createSocialService({
     return { ...own, share: shareOf(own.pin) };
   }
 
-  async function newPin(me) {
+  async function changePin(me) {
     if (!(await limits.spend(me.tag, 'pins'))) {
       return { code: 'limit', ...(await myPin(me)) };
     }
@@ -84,6 +89,17 @@ function createSocialService({
     const own = await pins.regenerate(me.tag);
 
     return { code: 'changed', ...own, share: shareOf(own.pin) };
+  }
+
+  // Dois toques no botão são uma troca só: os dois recebem o PIN que ficou valendo.
+  const changingPin = new Map();
+
+  async function newPin(me) {
+    if (!changingPin.has(me.tag)) {
+      changingPin.set(me.tag, changePin(me).finally(() => changingPin.delete(me.tag)));
+    }
+
+    return await changingPin.get(me.tag);
   }
 
   // ─── ACHAR UMA PESSOA ─────────────────────────────────────
@@ -147,47 +163,92 @@ function createSocialService({
     ].join('\n');
   }
 
-  async function tellInvite(from, to, origin) {
-    // Um limite por dia também para quem recebe: o convite fica guardado, mas o WhatsApp não vira um spam.
-    if (!(await limits.spend(to.tag, 'recebidos'))) {
-      return false;
+  // O aviso de cada momento da amizade: em que situação ele ainda faz sentido e como sai.
+  const ANNOUNCE = {
+    amizade_aceita: {
+      estado: 'ativa',
+      send: async ({ from, to }) => {
+        const copy = await copyOf(to.tag, from.tag);
+        const name = from.firstName || 'Seu amigo';
+
+        return await notify(to.phone, copy?.apelido
+          ? `🎉 *${name}* aceitou seu convite! Vocês já podem dividir despesas por aqui. Exemplo: *dividir 100 com ${copy.apelido}*`
+          : `🎉 *${name}* aceitou seu convite!\nVocê já tem alguém com esse nome na sua lista. Como quer chamar esta pessoa? Envie, por exemplo: *apelido ${name} trabalho*`);
+      },
+    },
+    amizade_pedida: {
+      estado: 'pendente',
+      // Um limite por dia também para quem recebe: o convite fica guardado, mas o WhatsApp não vira um spam.
+      send: async ({ from, pair, to }) => await limits.spend(to.tag, 'recebidos') &&
+        await inbox.ask(to, { id: from.tag, kind: KIND, options: INVITE_OPTIONS, text: inviteText(from, BY_NUMBER.has(pair.origem)) }),
+    },
+    amizade_recusada: {
+      estado: 'recusada',
+      send: async ({ from, to }) => await notify(to.phone, `O convite de amizade que você enviou para ${from.firstName || 'essa pessoa'} não foi aceito.`),
+    },
+    // Quem foi convidado pelo número criou a conta. O convite em si apareceu nas boas-vindas dele.
+    convite_entregue: {
+      estado: 'pendente',
+      isExtra: true,
+      send: async ({ from, to }) => await notify(to.phone, `🎉 ${from.firstName || 'A pessoa que você convidou'} criou a conta no SalvaMoney e já recebeu o seu convite de amizade.`),
+    },
+  };
+
+  // Escreve e envia um aviso, uma vez por mudança. Devolve se saiu, ou null quando não há mais o que avisar: ele já
+  // saiu, ou a situação mudou enquanto esperava na fila.
+  async function sendNow({ de, para, pedido, tipo }) {
+    const [pair, from, to] = await Promise.all([friendships.between(de, para), userData.getContact(de), userData.getContact(para)]);
+    const { estado, isExtra, send: write } = ANNOUNCE[tipo] || {};
+
+    if (!write || !to?.phone || !from || pair?.id !== pedido || pair.estado !== estado || (!isExtra && !friendships.isUntold(pair))) {
+      return null;
     }
 
-    return await inbox.ask(to, { id: from.tag, kind: KIND, options: INVITE_OPTIONS, text: inviteText(from, BY_NUMBER.has(origin)) });
-  }
+    const sent = Boolean(await write({ from, pair, to }));
 
-  // Avisa a outra pessoa uma vez por mudança. Se o aviso não saiu, a próxima tentativa de quem pediu avisa.
-  // Devolve se saiu agora, ou undefined quando não havia o que avisar.
-  async function tellOnce(pair, send) {
-    if (!pair || !friendships.isUntold(pair)) {
-      return undefined;
-    }
-
-    const sent = await send();
-
-    if (sent) {
+    if (sent && !isExtra) {
       await friendships.markTold(pair);
     }
 
     return sent;
   }
 
-  // As duas pessoas ficam sabendo que a amizade começou. Devolve o que quem acabou de agir precisa saber.
-  async function tellAccepted(me, other, pair) {
-    const [mine, theirs, who, contact] = await Promise.all([
-      copyOf(me.tag, other), copyOf(other, me.tag), userData.getContact(me.tag), userData.getContact(other),
-    ]);
-    const name = who?.firstName || 'Seu amigo';
+  // Um aviso por vez entre as mesmas duas pessoas. Quem toca duas vezes em "aceitar" chega aqui antes de o primeiro envio
+  // terminar: o segundo espera, vê que o aviso já saiu e não manda outro.
+  const send = async (notice) => await locks.run(`amizade_${pairKey(notice.de, notice.para)}`, async () => await sendNow(notice));
 
+  outbox?.register(KIND, send);
+
+  // Outro pedido ainda está enviando este mesmo aviso: ele cuida disso.
+  function whenBusy(error) {
+    if (error.code !== 'busy') {
+      throw error;
+    }
+  }
+
+  // A outra pessoa fica sabendo do que mudou. O que acabou de acontecer (`isNew`) entra também na central de
+  // notificações dela e na fila de avisos. Repetir um pedido só tenta de novo o aviso que ainda não saiu. Devolve se saiu agora,
+  // ou undefined quando não havia o que avisar.
+  async function announce(tipo, { from, isNew, pair, to }) {
+    const notice = { de: from, para: to, pedido: pair?.id, tipo };
+
+    if (!pair || !isNew || !outbox) {
+      return pair ? await send(notice).catch(whenBusy) ?? undefined : undefined;
+    }
+
+    const { changes, records: [record] } = await outbox.prepare([{ ...notice, subject: KIND }]);
+
+    await update(ref(db), changes);
+
+    return await outbox.deliver(record);
+  }
+
+  // As duas pessoas ficam sabendo que a amizade começou. Devolve o que quem acabou de agir precisa saber.
+  async function tellAccepted(me, other, pair, isNew) {
     await inbox.close(me.tag, KIND, other);
     await inbox.close(other, KIND, me.tag);
 
-    return {
-      friend: mine,
-      notified: await tellOnce(pair, async () => await notify(contact?.phone, theirs?.apelido
-        ? `🎉 *${name}* aceitou seu convite! Vocês já podem dividir despesas por aqui. Exemplo: *dividir 100 com ${theirs.apelido}*`
-        : `🎉 *${name}* aceitou seu convite!\nVocê já tem alguém com esse nome na sua lista. Como quer chamar esta pessoa? Envie, por exemplo: *apelido ${name} trabalho*`)),
-    };
+    return { friend: await copyOf(me.tag, other), notified: await announce('amizade_aceita', { from: me.tag, isNew, pair, to: other }) };
   }
 
   // Pede a amizade de alguém que já foi encontrado. Repetir o pedido não manda dois convites.
@@ -207,11 +268,11 @@ function createSocialService({
     const { code, pair, until } = await change('request', me, other, { origin });
 
     if (code === 'accepted') {
-      return { code, ...(await tellAccepted(me, other, pair)) };
+      return { code, ...(await tellAccepted(me, other, pair, true)) };
     }
 
     const notified = ['sent', 'sent_before'].includes(code)
-      ? await tellOnce(pair, async () => await tellInvite(await userData.getContact(me.tag), contact, pair.origem))
+      ? await announce('amizade_pedida', { from: me.tag, isNew: code === 'sent', pair, to: other })
       : undefined;
 
     return {
@@ -238,7 +299,7 @@ function createSocialService({
       [`${userPath(me.tag)}/convitesNumero/${hash}`]: { em, final },
     });
 
-    return { code: 'waiting', final };
+    return { code: 'waiting', final, hash };
   }
 
   // Os convites que a pessoa fez para números sem conta e que ainda valem.
@@ -248,7 +309,7 @@ function createSocialService({
 
     return Object.entries(waiting)
       .filter(([, value]) => value && Date.parse(value.em) > limit)
-      .map(([hash, value]) => ({ em: value.em, final: value.final, hash }));
+      .map(([hash, value]) => ({ em: value.em, expiraEm: new Date(Date.parse(value.em) + WAITING_INVITE_MS).toISOString(), final: value.final, hash }));
   }
 
   async function cancelWaiting(me, hash) {
@@ -265,7 +326,6 @@ function createSocialService({
     const hash = phoneHash(me.phone);
     const waiting = (await userData.read(`${WAITING_NODE}/${hash}`)) || {};
     const limit = now().getTime() - WAITING_INVITE_MS;
-    const who = await userData.getContact(me.tag);
     const invited = [];
 
     if (!Object.keys(waiting).length) {
@@ -278,7 +338,7 @@ function createSocialService({
       const { code, pair } = inviter ? await change('request', { tag }, me.tag, { origin: 'espera' }) : {};
 
       if (code === 'sent') {
-        invited.push(inviter);
+        invited.push({ ...inviter, pair });
         // O convite aparece nas boas-vindas de quem acabou de criar a conta, sem outra mensagem.
         await friendships.markTold(pair);
       }
@@ -289,8 +349,8 @@ function createSocialService({
       ...Object.fromEntries(Object.keys(waiting).map((tag) => [`${userPath(tag)}/convitesNumero/${hash}`, null])),
     });
 
-    for (const inviter of invited) {
-      await notify(inviter.phone, `🎉 ${who?.firstName || 'A pessoa que você convidou'} criou a conta no SalvaMoney e já recebeu o seu convite de amizade.`);
+    for (const { pair, tag } of invited) {
+      await announce('convite_entregue', { from: me.tag, isNew: true, pair, to: tag });
     }
 
     return invited;
@@ -299,9 +359,10 @@ function createSocialService({
   async function accept(me, other) {
     const { code, pair } = await change('accept', me, other);
     // "Já são amigos" também é a resposta de quem aceitou, viu a mensagem de falha e tentou de novo.
-    const isMine = code === 'accepted' || (code === 'friends' && pair?.para === me.tag && friendships.isUntold(pair));
+    const isNew = code === 'accepted';
+    const isMine = isNew || (code === 'friends' && pair?.para === me.tag && friendships.isUntold(pair));
 
-    return isMine ? { code: 'accepted', ...(await tellAccepted(me, other, pair)) } : { code, friend: await copyOf(me.tag, other) };
+    return isMine ? { code: 'accepted', isNew, ...(await tellAccepted(me, other, pair, isNew)) } : { code, friend: await copyOf(me.tag, other) };
   }
 
   async function decline(me, other) {
@@ -312,15 +373,9 @@ function createSocialService({
       return { code, friend };
     }
 
-    const [who, contact] = await Promise.all([userData.getContact(me.tag), userData.getContact(other)]);
-
     await inbox.close(me.tag, KIND, other);
 
-    return {
-      code,
-      friend,
-      notified: await tellOnce(pair, async () => await notify(contact?.phone, `O convite de amizade que você enviou para ${who?.firstName || 'essa pessoa'} não foi aceito.`)),
-    };
+    return { code, friend, notified: await announce('amizade_recusada', { from: me.tag, isNew: code === 'declined', pair, to: other }) };
   }
 
   async function cancel(me, other) {

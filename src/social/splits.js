@@ -26,6 +26,25 @@ function partsOf({ installmentMode, installments, participants, payerCents }) {
   return { count, owed, own };
 }
 
+// O que vale para toda divisão, venha ela de uma frase ou do painel. `small` é quem ficaria com uma parcela zerada: cada
+// parcela vira uma cobrança, e nenhuma pode sair sem valor.
+function settleDraft(wanted) {
+  const draft = { ...wanted, payment: { ...wanted.payment } };
+
+  if (draft.kind === 'charge') {
+    Object.assign(draft, { installments: null, payment: { cardId: null, cardName: null, tipo: null } });
+  }
+
+  // No Pix e no débito não há parcela.
+  if (draft.installments && ['debito', 'pix'].includes(draft.payment.tipo)) {
+    draft.installments = null;
+  }
+
+  draft.installmentMode = draft.installments ? (draft.installmentMode === 'total' ? 'total' : 'parcela') : 'unica';
+
+  return { draft, small: draft.installmentMode === 'parcela' ? draft.participants.find(({ cents }) => cents < draft.installments) || null : null };
+}
+
 function createSplits({ cardOf = async () => null, categoryFor = async (me, text) => detectarCategoria(text), charges, dateUtils, isFriend, now = () => new Date(), todayIso, userData }) {
   const monthKeyFor = (iso) => dateUtils.monthKey(new Date(`${iso}T12:00:00.000Z`));
 
@@ -320,4 +339,4 @@ function createSplits({ cardOf = async () => null, categoryFor = async (me, text
   return { create, declareDebt, get, list };
 }
 
-module.exports = { MAX_INSTALLMENTS, MAX_PEOPLE, createSplits, partsOf, safeId };
+module.exports = { MAX_INSTALLMENTS, MAX_PEOPLE, createSplits, partsOf, safeId, settleDraft };

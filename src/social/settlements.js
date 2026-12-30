@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomBytes } = require('node:crypto');
+const { byCreation } = require('../bot/charge-list');
 const { hasInvoice, isPayable, saldoCents, wasAccepted } = require('../bot/charge-state');
 const { formatCents, fromCents, toCents } = require('../bot/finance-utils');
 const { userPath } = require('../bot/user-data');
@@ -26,7 +27,7 @@ function createSettlements({ charges, db, firebaseOps, inbox, isBlocked = async 
   // esperando confirmação fica de fora: esse valor ainda pode mudar.
   const isReady = (charge) => wasAccepted(charge) && isPayable(charge, todayIso()) && !isContested(charge) && !charge.ajuste &&
     !(hasInvoice(charge) && String(charge.fechamentoPrevisto) > todayIso());
-  const byDue = (a, b) => String(a.vencimento || a.data || '').localeCompare(String(b.vencimento || b.data || '')) || String(a.id).localeCompare(String(b.id));
+  const byDue = (a, b) => String(a.vencimento || a.data || '').localeCompare(String(b.vencimento || b.data || '')) || byCreation(a, b);
 
   function planFor(me, other, { received, sent }) {
     const iOwe = received.filter((charge) => charge.tagOrigem === other && isReady(charge)).sort(byDue);
@@ -80,15 +81,23 @@ function createSettlements({ charges, db, firebaseOps, inbox, isBlocked = async 
     return Object.fromEntries(old.map(({ id }) => [pathOf(tag, id), null]));
   }
 
-  async function propose(me, other) {
+  // Já há uma proposta entre os dois esperando resposta, de um lado ou do outro?
+  async function openWith(me, other) {
+    const [open] = (await list(me.tag)).filter((record) => isWaiting(record) && [record.de, record.para].includes(other));
+
+    return open ? { code: open.de === me.tag ? 'already_sent' : 'answer_theirs', record: open } : null;
+  }
+
+  // `expected` é quanto se compensaria na prévia que a pessoa viu. Se as contas mudaram depois, nada é enviado.
+  async function propose(me, other, { expected = null } = {}) {
     if (await isBlocked(me.tag, other)) {
       return { code: 'not_allowed' };
     }
 
-    const [open] = (await list(me.tag)).filter((record) => isWaiting(record) && [record.de, record.para].includes(other));
+    const open = await openWith(me, other);
 
     if (open) {
-      return { code: open.de === me.tag ? 'already_sent' : 'answer_theirs', record: open };
+      return open;
     }
 
     const [mine, theirs] = await Promise.all([userData.getContact(me.tag), userData.getContact(other)]);
@@ -98,8 +107,19 @@ function createSettlements({ charges, db, firebaseOps, inbox, isBlocked = async 
     }
 
     return await withBoth(me, other, null, async ({ plan, tell }) => {
+      // Dois toques no mesmo botão, ou os dois propondo ao mesmo tempo: a primeira proposta é a que fica.
+      const made = await openWith(me, other);
+
+      if (made) {
+        return made;
+      }
+
       if (!plan.offsetCents) {
         return { code: plan.toPayCents || plan.toReceiveCents ? 'one_way' : 'nothing', ...plan };
+      }
+
+      if (expected !== null && expected !== plan.offsetCents) {
+        return { code: 'changed', ...plan };
       }
 
       const at = now();
@@ -204,7 +224,7 @@ function createSettlements({ charges, db, firebaseOps, inbox, isBlocked = async 
       await update(ref(db), changes);
 
       for (const record of records) {
-        await outbox.deliver(record);
+        result.notified = await outbox.deliver(record);
       }
     }
 
@@ -268,4 +288,4 @@ function createSettlements({ charges, db, firebaseOps, inbox, isBlocked = async 
   return { accept, decline, deletionPaths, describe, find, list, preview, propose, sentBy, waitingOn, withdraw: async (me, id) => await close(me, id, 'cancelado') };
 }
 
-module.exports = { SUBJECT, createSettlements };
+module.exports = { EXPIRES_MS, SUBJECT, createSettlements };

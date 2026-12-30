@@ -40,18 +40,20 @@ function createAgreementService({ board, charges, friendService, openNotice = as
   const restLine = ({ restCents, restDebtor }, me, who) => (restCents
     ? restDebtor === me ? `você paga *${formatCents(restCents)}* para ${who}` : `${who} te paga *${formatCents(restCents)}*` : 'vocês ficam quites');
 
-  function showPlan(world, other, plan) {
+  function showPlan(world, other, plan, lead = null) {
     const who = nameIn(world, other);
 
     return {
       message: [
+        ...(lead ? [lead, ''] : []),
         `Hoje você deve ${formatCents(plan.toPayCents)} para ${who} (${titles(plan.iOwe)}) e tem ${formatCents(plan.toReceiveCents)} a receber (${titles(plan.theyOwe)}).`,
         '',
         `Juntando tudo, ${restLine(plan, world.tag, who)}.`,
         '',
         `Só vale quando ${who} concordar, e cada conta continua no histórico. Posso mandar a proposta?`,
       ].join('\n'),
-      pendingAction: { pessoa: other, tipo: 'agreement_send' },
+      // `compensa` é o valor que a pessoa viu: a proposta só sai se ele continuar o mesmo.
+      pendingAction: { compensa: plan.offsetCents, pessoa: other, tipo: 'agreement_send' },
     };
   }
 
@@ -99,10 +101,10 @@ function createAgreementService({ board, charges, friendService, openNotice = as
       : 'Para juntar, precisa haver contas nos dois sentidos com a mesma pessoa, e hoje não há nenhuma assim.';
   }
 
-  async function sendNetting(session, other) {
+  async function sendNetting(session, { compensa: expected = null, pessoa: other }) {
     const world = await board.load(session);
     const who = nameIn(world, other);
-    const result = await settlements.propose(world.me, other);
+    const result = await settlements.propose(world.me, other, { expected });
 
     switch (result.code) {
       case 'proposed': return told(result, `Proposta enviada para ${who} ✅ Eu te conto a resposta. Até lá, nada muda.`);
@@ -111,6 +113,7 @@ function createAgreementService({ board, charges, friendService, openNotice = as
       case 'alone': return `${who} não tem mais conta aqui, então não há com quem combinar.`;
       case 'not_allowed': return `Não dá para combinar isso com ${who} agora.`;
       case 'busy': return { busy: true, message: BUSY };
+      case 'changed': return showPlan(world, other, result, 'Essas contas mudaram enquanto a gente conversava. Agora está assim:');
       default: return noPlan(world, other, result);
     }
   }
@@ -318,7 +321,7 @@ function createAgreementService({ board, charges, friendService, openNotice = as
     };
 
     if (pending.tipo === 'agreement_send') {
-      return said.no ? NOTHING_CHANGED : said.yes ? await act(async () => await sendNetting(session, pending.pessoa)) : null;
+      return said.no ? NOTHING_CHANGED : said.yes ? await act(async () => await sendNetting(session, pending)) : null;
     }
 
     const option = optionOf(pending, normalizedCommand(said.text));

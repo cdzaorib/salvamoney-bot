@@ -6,7 +6,8 @@ const { firstName, toCents } = require('../bot/finance-utils');
 const { inPeriod } = require('../bot/period-text');
 const { requestIdOf, sum } = require('./charge-ledger');
 const { dueCents } = require('./charge-plan');
-const { actionsFor, historyOf, isInformed, isUnrecognized, linesIn, openItems, viewRequest } = require('./charge-view');
+const { actionsFor, dueOf, historyOf, isInformed, isUnrecognized, linesIn, openItems, viewRequest } = require('./charge-view');
+const { invitedAt } = require('./friendships');
 
 // A central de pendências: tudo o que espera a pessoa, ou espera outra por ela, em uma lista só. Junta as solicitações
 // de amizade, as cobranças, os pagamentos, as propostas e as divisões de todo mês. Só lê: quem muda alguma coisa são os
@@ -81,6 +82,17 @@ function mergedHistory(charges) {
 
 const latest = (...dates) => dates.flat().filter(Boolean).sort().at(-1) || null;
 
+// A ordem da lista: por assunto e, dentro dele, o que vence primeiro. O que não tem dia para vencer vem antes, do mais
+// antigo para o mais novo.
+const orderOf = ({ createdAt, dates, entry, group, rule }) => [GROUPS.indexOf(group), entry ? dueOf(entry.charges[0]) : rule ? dates.due : '', createdAt || ''];
+
+function byOrder(a, b) {
+  const [first, second] = [[...orderOf(a), a.id], [...orderOf(b), b.id]];
+  const index = first.findIndex((value, position) => value !== second[position]);
+
+  return index < 0 ? 0 : first[index] < second[index] ? -1 : 1;
+}
+
 function createPendingCenter({ charges, dateOf, nicknamesOf, now = () => new Date(), plans, recurring, settlements, social, todayIso }) {
   const dayOf = (at) => (at ? dateOf(at) : null);
   const base = (group, type, id, fields) => ({
@@ -90,17 +102,21 @@ function createPendingCenter({ charges, dateOf, nicknamesOf, now = () => new Dat
   // ─── AMIZADES ─────────────────────────────────────────────
   async function friendItems(me) {
     const { received, sent, waiting } = await social.overview(me);
-    const invite = (friend, group, type, actions) => base(group, type, `${friend.tag}_${friend.criadoEm || ''}`, {
-      actions, createdAt: friend.criadoEm || null, dates: { created: dayOf(friend.criadoEm), due: null, purchase: null }, expiresAt: friend.expiraEm || null, friend,
-      history: friend.criadoEm ? [{ at: friend.criadoEm, by: group === 'friends' ? friend.tag : me.tag, type: 'enviada' }] : [],
-      person: { name: social.nameOf(friend), tag: friend.tag }, ref: `amizade:${friend.tag}`, updatedAt: friend.atualizadoEm || friend.criadoEm || null,
-    });
+    const invite = (friend, group, type, actions) => {
+      const at = invitedAt(friend);
+
+      return base(group, type, `${friend.tag}_${at || ''}`, {
+        actions, createdAt: at, dates: { created: dayOf(at), due: null, purchase: null }, expiresAt: friend.expiraEm || null, friend,
+        history: at ? [{ at, by: group === 'friends' ? friend.tag : me.tag, type: 'enviada' }] : [],
+        person: { name: social.nameOf(friend), tag: friend.tag }, ref: `amizade:${friend.tag}`, updatedAt: friend.atualizadoEm || at,
+      });
+    };
 
     return [
       ...received.map((friend) => invite(friend, 'friends', 'friend_request', ['accept', 'decline', 'block'])),
       ...sent.map((friend) => invite(friend, 'waiting', 'friend_request_sent', ['cancel'])),
       ...waiting.map(({ em, final, hash }) => base('waiting', 'friend_invite', hash, {
-        actions: ['cancel'], createdAt: em, dates: { created: dayOf(em), due: null, purchase: null }, ending: final, history: [{ at: em, by: me.tag, type: 'enviada' }],
+        actions: ['cancel'], createdAt: em, dates: { created: dayOf(em), due: null, purchase: null }, ending: final, hash, history: [{ at: em, by: me.tag, type: 'enviada' }],
         person: null, updatedAt: em,
       })),
     ];
@@ -182,9 +198,8 @@ function createPendingCenter({ charges, dateOf, nicknamesOf, now = () => new Dat
     const others = [...friends, ...await proposalItems(me, names), ...monthly].filter(({ dates }) => fits(dates));
     const entries = linesIn(openItems(found, { day, nowMs: now().getTime() }), ({ createdAt, data, vencimento }) =>
       fits({ created: dayOf(createdAt), due: vencimento || null, purchase: data || null }));
-    const items = [...others, ...entries.map((entry) => chargeItem(me, names, day, entry))];
 
-    return { day, items: GROUPS.flatMap((group) => items.filter((item) => item.group === group)) };
+    return { day, items: [...others, ...entries.map((entry) => chargeItem(me, names, day, entry))].sort(byOrder) };
   }
 
   return { list };
@@ -208,4 +223,4 @@ function countPending(items) {
   return { awaitingYou: items.filter(({ status }) => status === 'awaiting_you').length, groups, overdue: items.filter(({ status }) => status === 'overdue').length, total: items.length };
 }
 
-module.exports = { GROUPS, STATUSES, TYPES, countPending, createPendingCenter, mergedHistory, selectPending };
+module.exports = { GROUPS, STATUSES, TYPES, countPending, createPendingCenter, mergedHistory, orderOf, selectPending };
