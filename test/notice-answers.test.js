@@ -119,7 +119,7 @@ test('respostas do dia a dia: aceitar, com ou sem o dia do pagamento', async () 
 });
 
 test('respostas do dia a dia: "ok" e "beleza" podem ser só um "vi": o bot mostra as opções de novo', async () => {
-  await each(['ok', 'blz', 'beleza', 'tá certo', 'confere', 'tudo certo', 'tudo bem', 'show', 'perfeito', 'entendi', 'vi aqui', 'pago 50 agora'], async (phrase) => {
+  await each(['ok', 'blz', 'beleza', 'tá certo', 'confere', 'tudo certo', 'tudo bem', 'show', 'perfeito', 'entendi', 'vi aqui', 'pode deixar', 'deixa comigo', 'pago 50 agora'], async (phrase) => {
     const { charge, noted, reply } = await answering('cobranca', phrase);
 
     assert.equal(charge.estado, 'aguardando_aceite', phrase);

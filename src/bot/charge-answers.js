@@ -18,7 +18,7 @@ const THANKS = /[,!.\s]+(?:muito )?(?:valeu|vlw|obrigad[oa]|brigad[oa]|brigad[ã
 const OPENING = '(?:(?:ok|sim|ta bom|tudo bem|certo|claro|pode ser)[, ]+)?(?:eu )?';
 const PATTERNS = {
   accept: new RegExp(`^${OPENING}(?:aceit(?:o|ar|a|ei)|reconheco|quero aceitar|pode aceitar)${THIS}(?: sim)?(?:,? pode (?:colocar|por|botar|lancar|anotar))?$`),
-  acceptBare: new RegExp(`^${OPENING}(?:confirmo|concordo|participei|pode (?:colocar|por|botar|lancar|anotar|deixar)|(?:essa )?(?:e|eh) minha|(?:e|eh) isso)${THIS}(?: sim| mesmo| ai)?$`),
+  acceptBare: new RegExp(`^${OPENING}(?:confirmo|concordo|participei|pode (?:colocar|por|botar|lancar|anotar)|(?:essa )?(?:e|eh) minha|(?:e|eh) isso)${THIS}(?: sim| mesmo| ai)?$`),
   agree: new RegExp(`^${OPENING}(?:aceit(?:o|ar|a)|aprov(?:o|ar|ado)|pode aceitar)${THIS}(?: sim)?$`),
   agreeLoose: new RegExp(`^${OPENING}(?:concordo|pode ser|(?:pode ser|fica) (?:esse|assim)|pode (?:ajustar|alterar|arrumar|baixar|corrigir|mudar|trocar)|(?:por mim )?(?:esta|ta) (?:certo|bom|otimo)|por mim (?:tudo )?(?:bem|certo|ok|beleza)|justo)${THIS}(?: sim| entao)?$`),
   cancel: /^(?:pode )?(?:cancel(?:ar?|o|e)|apagar?|excluir)(?: (?:a |essa )?(?:cobranca|conta|tudo))?$/,
