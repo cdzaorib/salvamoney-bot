@@ -1,6 +1,6 @@
 'use strict';
 
-const { redactText, restorePlaceholders, sanitizeMessages } = require('./privacy');
+const { redactPlainText, redactText, restorePlaceholders, sanitizeMessages } = require('./privacy');
 const { isTimeout } = require('./providers/provider-error');
 const { contextPrivacy, getContext } = require('./request-context');
 
@@ -171,17 +171,18 @@ function createAiProviderRouter({
       }
     }
 
-    let legacyMessages = resolvedMessages;
+    const conversational = Boolean(aiGateway?.isEnabled?.());
 
-    // Com a IA conversacional ativa, o Groq legado segue as mesmas regras:
-    // só com consentimento e sempre com o conteúdo sanitizado.
-    if (aiGateway?.isEnabled?.()) {
-      if (getContext()?.aiConsent !== true) {
-        return resolveFallback(fallback);
-      }
-
-      legacyMessages = sanitizeMessages(resolvedMessages, privacy);
+    // Com a IA que conversa ligada, a chamada antiga à Groq segue as mesmas regras: só com o aceite da pessoa.
+    if (conversational && getContext()?.aiConsent !== true) {
+      return resolveFallback(fallback);
     }
+
+    // Sem ela, os dados calculados seguem como sempre seguiram, mas segredos, contatos, documentos e o
+    // código da conta saem do texto do mesmo jeito.
+    const legacyMessages = conversational
+      ? sanitizeMessages(resolvedMessages, privacy)
+      : resolvedMessages.map((message) => ({ ...message, content: redactPlainText(message.content, { knownTags: [getContext()?.tag] }) }));
 
     // O teto de uso da pessoa vale para qualquer chamada, inclusive as deste caminho.
     if (!hasGroq() || await aiGateway?.personalLimit?.()) {

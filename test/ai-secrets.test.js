@@ -8,7 +8,7 @@ const { redactText, sanitizeChatMessages } = require('../src/ai/privacy');
 const { redactSecrets } = require('../src/ai/secret-filter');
 const { newCode, newToken } = require('../src/platform/secrets');
 const { ALPHABET } = require('../src/social/friend-pin');
-const { USERS } = require('./helpers/assistant-harness');
+const { ALL_FEATURES, USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
 const { createAgentHarness, everythingSent, say } = require('./helpers/agent-harness');
 
 const { ana } = USERS;
@@ -150,4 +150,46 @@ test('segredos: no bot inteiro, nada do que abre a conta chega ao provedor nem �
   assert.match(sent, /olha a chave \[chave\]/);
   assert.match(kept, /"texto":"a senha do banco é \[senha\]"/);
   assert.match(kept, /to meio perdido com grana/);
+});
+
+test('segredos: com a IA que conversa desligada, a chamada antiga à Groq também não leva segredo, contato nem documento', async () => {
+  const sent = [];
+  const harness = createHarness({
+    configOverrides: { groqApiKey: 'chave-de-teste' },
+    // Com os amigos ligados, quem responde a mensagem com o PIN de amizade são as regras. Desligados, ela segue.
+    features: { ...ALL_FEATURES, conversationalAi: false, friends: false },
+    groq: {
+      chamarIA: async (messages) => {
+        sent.push(JSON.stringify(messages));
+
+        return '{"intent":"unknown","confidence":0.1}';
+      },
+    },
+    seed: baseSeed(),
+  });
+  const key = `smk_${newToken()}`;
+  const typed = {
+    'a chave é [chave], serve?': `a chave é ${key}, serve?`,
+    'esse é o pin da amiga [pin de amizade]': 'esse é o pin da amiga SM-K2W7ST',
+    'guarda pra mim: a senha do banco é [senha]': 'guarda pra mim: a senha do banco é gato#24',
+    'meu cpf é [documento] e o zap [numero]': 'meu cpf é 123.456.789-09 e o zap 11 92222-2222',
+    'meu pin de acesso é [numero]': 'meu pin de acesso é 4821 7730',
+    'minha tag é a [tag] mesmo, confere?': `minha tag é a ${ana.tag} mesmo, confere?`,
+  };
+
+  for (const text of Object.values(typed)) {
+    await harness.say(ana, text);
+  }
+
+  const everything = sent.join('\n');
+
+  // As mensagens passaram mesmo por este caminho, cada uma já sem o que não pode sair.
+  for (const [cleaned, text] of Object.entries(typed)) {
+    assert.ok(everything.includes(cleaned), `não chegou limpa: ${cleaned}`);
+    assert.ok(!everything.includes(text), `chegou inteira: ${text}`);
+  }
+
+  for (const secret of [key, 'K2W7ST', 'gato#24', '123.456.789-09', '92222-2222', '4821', '7730', ana.tag]) {
+    assert.ok(!everything.includes(secret), `chegou ao provedor: ${secret}`);
+  }
 });
