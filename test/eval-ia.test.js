@@ -277,12 +277,14 @@ test('avaliação: o comando só gasta com a confirmação, usa o modelo do ambi
 
   const env = { AI_COMPAT_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`, AI_MODELS: 'compat:modelo-de-teste@1/5', USD_BRL_RATE: '5' };
   const chosen = ['--so', 'pagamento,limite-emprestimo,giria-conto'];
-  const [asked, both, unpriced, onlySimulated, misspelt] = await Promise.all([
+  const [asked, both, unpriced, onlySimulated, misspelt, unknown, noCeiling] = await Promise.all([
     runCommand(chosen, { cwd, env }),
     runCommand(['--simulado', '--confirmo-gasto', ...chosen], { cwd, env }),
     runCommand(['--confirmo-gasto', ...chosen], { cwd, env: { ...env, USD_BRL_RATE: '' } }),
     runCommand(['--confirmo-gasto', '--so', 'falha-429'], { cwd, env }),
     runCommand(['--confirma-gasto'], { cwd, env }),
+    runCommand(['--confirmo-gasto', '--so', 'pagamento,nao-existe'], { cwd, env }),
+    runCommand(['--confirmo-gasto', '--teto', 'zero'], { cwd, env }),
   ]);
 
   assert.match(asked.stdout, /GASTA dinheiro de verdade/);
@@ -292,7 +294,9 @@ test('avaliação: o comando só gasta com a confirmação, usa o modelo do ambi
   assert.match(unpriced.stdout, /Falta o preço de compat:modelo-de-teste ou o dólar/);
   assert.match(onlySimulated.stdout, /só existem no modo simulado/);
   assert.match(misspelt.stdout, /Não entendi as opções/);
-  assert.deepEqual([asked, both, unpriced, onlySimulated, misspelt].map(({ code }) => code), [2, 0, 2, 2, 2]);
+  assert.match(unknown.stdout, /Não existe cenário com este nome: nao-existe/);
+  assert.match(noCeiling.stdout, /O --teto precisa ser um valor em reais maior que zero/);
+  assert.deepEqual([asked, both, unpriced, onlySimulated, misspelt, unknown, noCeiling].map(({ code }) => code), [2, 0, 2, 2, 2, 2, 2]);
   assert.deepEqual(received, [], 'até aqui, nenhuma chamada saiu');
 
   const real = await runCommand(['--confirmo-gasto', '--juiz', '--saida', 'relatorio.json', ...chosen], { cwd, env });

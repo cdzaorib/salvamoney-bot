@@ -27,6 +27,8 @@ const DEFAULT_CEILING = 5;
 // Tudo certo; algum cenário reprovado; não rodou ou parou no meio.
 const EXIT = { failed: 1, incomplete: 2, ok: 0 };
 
+const NOT_FOUND = 'Os nomes e os grupos aparecem no relatório de npm run eval:ia -- --simulado.';
+
 const list = (value) => String(value || '').split(',').map((item) => item.trim()).filter(Boolean);
 const fold = (value) => String(value).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 const number = (value, fallback) => (value === undefined ? fallback : Number(String(value).replace(',', '.')));
@@ -37,6 +39,23 @@ function choose(scenarios, { grupo, so }) {
   const groups = list(grupo).map(fold);
 
   return scenarios.filter(({ group, id }) => (!ids.length || ids.includes(id)) && (!groups.length || groups.some((name) => fold(group).includes(name))));
+}
+
+// O que há de errado nas opções, ou null. Conferido antes de qualquer coisa rodar.
+function problemWith({ ceilingBrl, grupo, pauseMs, so }) {
+  const { FAILURES, GAPS, SCENARIOS } = require('./eval/scenarios');
+  const all = [...SCENARIOS, ...FAILURES, ...GAPS];
+  const unknown = list(so).filter((id) => !all.some((scenario) => scenario.id === id));
+
+  if (!(ceilingBrl > 0) || !(pauseMs >= 0)) {
+    return 'O --teto precisa ser um valor em reais maior que zero, e a --pausa, um tempo em milissegundos.';
+  }
+
+  if (unknown.length) {
+    return `Não existe cenário com este nome: ${unknown.join(', ')}. ${NOT_FOUND}`;
+  }
+
+  return choose(all, { grupo, so }).length ? null : `Nenhum cenário com esse grupo. ${NOT_FOUND}`;
 }
 
 function save(path, outcome) {
@@ -51,13 +70,6 @@ async function simulate(options) {
   const { report } = require('./eval/report');
   const { runEvaluation } = require('./eval/run');
   const [outcome, falhas, lacunas] = await Promise.all([SCENARIOS, FAILURES, GAPS].map(async (scenarios) => await runEvaluation({ scenarios: choose(scenarios, options) })));
-
-  if (!outcome.results.length && !falhas.results.length && !lacunas.results.length) {
-    console.log('Nenhum cenário com esse nome ou grupo. A lista está em docs/avaliacao-conversa.md.');
-
-    return EXIT.incomplete;
-  }
-
   const full = { ...outcome, ...(falhas.results.length ? { falhas } : {}), ...(lacunas.results.length ? { lacunas } : {}) };
 
   console.log(report(full, { details: options.detalhes }));
@@ -85,7 +97,7 @@ async function explain(options, config) {
         ? `Com ${model.label}, o primeiro da fila: perto de ${reais(model.costBrl(round))}. É uma estimativa: um modelo que pensa mais, refaz a resposta ou consulta mais vezes gasta mais.`
         : `Para ${model.label} falta o preço (AI_MODELS=provedor:modelo@entrada/saida) ou o dólar (USD_BRL_RATE). Sem isso, o controle de custos não deixa nenhuma chamada sair.`,
     '',
-    `Para rodar com o modelo real:   npm run eval:ia -- --confirmo-gasto   (para sozinha em ${reais(number(options.teto, DEFAULT_CEILING))}; mude com --teto)`,
+    `Para rodar com o modelo real:   npm run eval:ia -- --confirmo-gasto   (para sozinha em ${reais(options.ceilingBrl)}; mude com --teto)`,
     'Para testar sem gastar nada:    npm run eval:ia -- --simulado',
   ].join('\n'));
 
@@ -94,28 +106,13 @@ async function explain(options, config) {
 
 async function evaluate(options, config) {
   const { modelChainWarnings, taskWarnings } = require('../src/config');
-  const { FAILURES, GAPS, SCENARIOS } = require('./eval/scenarios');
+  const { SCENARIOS } = require('./eval/scenarios');
   const { chatModels, realMode } = require('./eval/real');
   const { report } = require('./eval/report');
   const { runEvaluation } = require('./eval/run');
-  const ceilingBrl = number(options.teto, DEFAULT_CEILING);
-  const pauseMs = number(options.pausa, 0);
+  const { ceilingBrl, pauseMs } = options;
   const scenarios = choose(SCENARIOS, options);
   const models = chatModels(config);
-
-  if (!(ceilingBrl > 0) || !(pauseMs >= 0)) {
-    console.log('O --teto precisa ser um valor em reais maior que zero, e a --pausa, um tempo em milissegundos.');
-
-    return EXIT.incomplete;
-  }
-
-  if (!scenarios.length) {
-    console.log(choose([...FAILURES, ...GAPS], options).length
-      ? 'As falhas do provedor e as lacunas conhecidas só existem no modo simulado.'
-      : 'Nenhum cenário com esse nome ou grupo. A lista está em docs/avaliacao-conversa.md.');
-
-    return EXIT.incomplete;
-  }
 
   [...modelChainWarnings(config), ...taskWarnings(config)].forEach((warning) => console.log(warning));
 
@@ -163,9 +160,25 @@ async function main() {
     return EXIT.incomplete;
   }
 
+  Object.assign(options, { ceilingBrl: number(options.teto, DEFAULT_CEILING), pauseMs: number(options.pausa, 0) });
+
+  const problem = problemWith(options);
+
+  if (problem) {
+    console.log(problem);
+
+    return EXIT.incomplete;
+  }
+
   // Na dúvida entre os dois modos, vale o que não gasta.
   if (options.simulado) {
     return await simulate(options);
+  }
+
+  if (!choose(require('./eval/scenarios').SCENARIOS, options).length) {
+    console.log('As falhas do provedor e as lacunas conhecidas só existem no modo simulado.');
+
+    return EXIT.incomplete;
   }
 
   require('dotenv').config();

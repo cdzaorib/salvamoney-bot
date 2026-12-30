@@ -34,7 +34,7 @@ ficarem sem resposta do provedor.
 | Opção | O que faz |
 |---|---|
 | `--grupo parcelamentos,girias` | Só os grupos citados (sem acento também serve) |
-| `--so id1,id2` | Só os cenários citados |
+| `--so id1,id2` | Só os cenários citados. Os nomes aparecem no relatório do modo simulado |
 | `--teto 10` | Quanto a rodada pode gastar, em reais |
 | `--juiz` | O modelo também dá nota de 1 a 5 a cada resposta. Uma chamada curta a mais por resposta |
 | `--pausa 2000` | Espera, em milissegundos, depois de cada mensagem que usou a IA. Para contas com limite de uso baixo |
