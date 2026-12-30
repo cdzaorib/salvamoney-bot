@@ -133,7 +133,7 @@ export function Screen({ children, onRefresh, refreshing = false, scroll = true,
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const content = (
-    <View style={[styles.content, !scroll && styles.fill]}>
+    <View style={[styles.content, Platform.OS === 'web' && testID === 'tela-inicio' && { maxWidth: 1216 }, Platform.OS === 'web' && testID === 'tela-entrar' && { maxWidth: 520 }, !scroll && styles.fill]}>
       <DemoBanner />
       <View style={styles.titleRow}>
         <Txt part="label" role="header" size="title">{title}</Txt>
