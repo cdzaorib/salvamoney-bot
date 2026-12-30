@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { phoneHash } = require('../src/bot/phone');
 const { createCloudClient } = require('../src/channels/whatsapp-cloud');
-const { CALL_AGAIN_MS, NODE, WINDOW_MS, createWindowTracker } = require('../src/channels/cloud-window');
+const { CALL_AGAIN_MS, HOLD_MS, NODE, WINDOW_MS, createWindowTracker } = require('../src/channels/cloud-window');
 const { createSafeLog } = require('../src/safe-log');
 const { createFakeFirebase } = require('./helpers/fake-firebase');
 const { DATABASE_URL, createSchema } = require('./helpers/pg-schema');
@@ -143,6 +143,16 @@ test('API oficial, recusa definitiva: quem mandou fica sabendo que não adianta 
   assert.deepEqual(await resultOf(refusal(131042)), NOT_SENT);
   assert.deepEqual(await resultOf(refusal(424242, { status: 403 })), NOT_SENT);
 
+  // O número configurado não existe, ou a chave não enxerga ele. Um aviso não pode ser descartado por um erro de quem configurou.
+  for (const answer of [refusal(100, { type: 'GraphMethodException' }), refusal(803, { status: 404 }), refusal(33), refusal(424242, { status: 404 })]) {
+    assert.deepEqual(await resultOf(answer), NOT_SENT, JSON.stringify(answer));
+  }
+
+  assert.deepEqual(await resultOf(refusal(100, { type: 'OAuthException' })), { ...NOT_SENT, reason: 'recusada' }, 'o mesmo 100 é também o de um campo errado');
+  assert.deepEqual(await resultOf(refusal(131030)), { ...NOT_SENT, reason: 'recusada' });
+
+  assert.ok(logs.some((line) => /recusou envio: 400 100 \(identificador errado, ou a chave de acesso não tem permissão para ele\)/.test(line)));
+  assert.ok(logs.some((line) => /recusou envio: 400 131030 \(o número de teste da Meta só fala com os telefones cadastrados no painel\)/.test(line)));
   assert.ok(logs.some((line) => /recusou envio: 401 190 \(chave de acesso vencida ou inválida\)/.test(line)));
   assert.doesNotMatch(logs.join('\n'), new RegExp([CLOUD.accessToken, ANA, 'um texto da Meta', 'Bia informou'].join('|')));
 });
@@ -396,20 +406,59 @@ test('API oficial, modelo que não saiu: a falha passageira fica para mais tarde
 
   const params = { conta: 'Restaurante', quem: 'Carlos', valor: 'R$ 50,00' };
   const invite = { buttons: [{ id: 'amizade:222222:aceitar', title: 'Aceitar' }], text: 'Carlos quer adicionar você.' };
-  let answer = refusal(131016, { status: 503 });
+  let answer = null;
   const { send, sent } = sender({ answer: () => answer, cloud: { templates: TEMPLATES } });
 
-  assert.deepEqual(await send(ANA, FULL, { ...NOTICE, params }), NOT_SENT);
-  assert.deepEqual(await send(ANA, 'x', invite), NOT_SENT);
+  // Serviço fora do ar, ou pagamento pendente na conta: isso se resolve, e a pessoa não tem nada com o problema.
+  for (answer of [refusal(131016, { status: 503 }), refusal(131042)]) {
+    assert.deepEqual(await send(ANA, FULL, { ...NOTICE, params }), NOT_SENT);
+    assert.deepEqual(await send(ANA, 'x', invite), NOT_SENT);
+  }
+
   // O chamado que não saiu não conta: o próximo aviso tenta de novo.
   answer = null;
   assert.deepEqual(await send(ANA, 'x', invite), CLOSED);
-  assert.equal(sent().filter(({ template }) => template.name === 'novo_convite').length, 2);
+  assert.equal(sent().filter(({ template }) => template.name === 'novo_convite').length, 3);
 
   // Modelo pausado, ou pessoa que não pode receber propaganda agora: o aviso em si ainda pode sair na conversa.
   for (const code of [132015, 131049]) {
     answer = refusal(code);
     assert.deepEqual(await send(ANA, FULL, { ...NOTICE, params }), CLOSED);
+  }
+});
+
+test('API oficial, modelo recusado ou sem resposta da Meta: a mesma pessoa fica um tempo sem receber outro', async (t) => {
+  captureLogs(t);
+
+  const BIA = '5511888888888';
+  const notice = { ...NOTICE, params: { conta: 'Restaurante', quem: 'Carlos', valor: 'R$ 50,00' } };
+  const invite = { buttons: [{ id: 'amizade:222222:aceitar', title: 'Aceitar' }], text: 'Carlos quer adicionar você.' };
+
+  // Quem não quer receber é deixado em paz por uma semana. Sem resposta da Meta, o modelo pode ter saído, e outro seria cobrado.
+  for (const [answer, wait] of [[refusal(131050), CALL_AGAIN_MS], [refusal(132015), HOLD_MS], [timeout, HOLD_MS]]) {
+    for (const [message, other] of [[notice, invite], [invite, notice]]) {
+      const { clock, send, sent, windows } = sender({ answer: () => answer, clock: { now: NOW }, cloud: { templates: TEMPLATES } });
+
+      assert.deepEqual(await send(ANA, 'x', message), CLOSED);
+      // A limpeza de quem saiu da janela não pode apagar esta espera.
+      windows.heard(BIA, NOW - 25 * HOUR, 'wamid.ONTEM');
+      clock.now += wait - 1;
+      assert.deepEqual(await send(ANA, 'x', message), CLOSED);
+      assert.deepEqual(await send(ANA, 'x', other), CLOSED);
+      assert.equal(sent().length, 1);
+
+      // Vale só para esta pessoa.
+      await send(BIA, 'x', notice);
+      assert.equal(sent().length, 2);
+      clock.now += 1;
+      await send(ANA, 'x', message);
+      assert.equal(sent().length, 3);
+
+      // Se ela escreve antes, a conversa segue sem modelo.
+      windows.heard(ANA, clock.now, 'wamid.CHEGOU1');
+      await send(ANA, FULL, NOTICE);
+      assert.equal(sent().find(({ to, type }) => to === ANA && type === 'interactive').to, ANA);
+    }
   }
 });
 

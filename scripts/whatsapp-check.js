@@ -69,7 +69,7 @@ async function askMeta({ account, env, http, print, templates }) {
     const code = Number(data?.error?.code) || 0;
 
     if (status !== 200) {
-      problems.push(`${what}: a Meta respondeu ${[status, code || '', explain(code)].filter(Boolean).join(' ')}`);
+      problems.push(`${what}: a Meta respondeu ${[status, code || '', explain(code, data?.error?.type)].filter(Boolean).join(' ')}`);
     }
 
     return status === 200 ? data : null;

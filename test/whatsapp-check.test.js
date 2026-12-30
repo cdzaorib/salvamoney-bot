@@ -156,7 +156,7 @@ test('conferência na Meta: só leitura, e cada diferença entre a configuraçã
       if (url.endsWith('/100200300')) {
         return world.number === 200
           ? { data: { display_phone_number: '+55 11 90000-1234', quality_rating: 'GREEN', status: world.situation, verified_name: 'SalvaMoney' }, status: 200 }
-          : { data: { error: { code: 190, message: 'texto com chave-secreta-de-teste' } }, status: world.number };
+          : { data: { error: { code: 190, message: 'texto com chave-secreta-de-teste', ...world.error } }, status: world.number };
       }
 
       return url.endsWith('/subscribed_apps') ? { data: { data: world.apps }, status: 200 }
@@ -186,7 +186,7 @@ test('conferência na Meta: só leitura, e cada diferença entre a configuraçã
     assert.equal(isRight, false);
     assert.match(text, expected);
     assert.doesNotMatch(text, SECRETS);
-    Object.assign(world, { apps: [{}], charge, number: 200, situation: 'CONNECTED' });
+    Object.assign(world, { apps: [{}], charge, error: null, number: 200, situation: 'CONNECTED' });
   };
 
   await wrong({ apps: [] }, /nenhum app está inscrito/);
@@ -198,6 +198,7 @@ test('conferência na Meta: só leitura, e cada diferença entre a configuraçã
   await wrong({ charge: { ...charge, components: [CHARGE[0], { buttons: [{ text: 'Site', type: 'URL' }, { text: 'Aceitar', type: 'QUICK_REPLY' }], type: 'BUTTONS' }] } }, /precisa ter 2 botões de resposta rápida/);
   await wrong({ charge: { ...charge, components: [{ format: 'IMAGE', type: 'HEADER' }, ...CHARGE] } }, /cabeçalho com arquivo ou variável/);
   await wrong({ number: 401 }, /Número: a Meta respondeu 401 190 \(chave de acesso vencida ou inválida\)/);
+  await wrong({ error: { code: 100, type: 'GraphMethodException' }, number: 400 }, /Número: a Meta respondeu 400 100 \(identificador errado, ou a chave de acesso não tem permissão para ele\)/);
 
   const offline = await run({ args: ['--consultar-meta'], env: FULL, http: { get: async () => { throw Object.assign(new Error('x'), { code: 'ENOTFOUND' }); } } });
 

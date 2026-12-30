@@ -76,6 +76,24 @@ test('API oficial, entrega: a falha por janela fechada fecha a janela, menos par
   assert.equal(graph.sent().at(-1).text.body, 'Anotado ✅');
 });
 
+test('API oficial, entrega: quando a Meta avisa depois que a pessoa não pode receber, os modelos param e a conversa continua', async (t) => {
+  captureLogs(t);
+
+  const templates = JSON.stringify({ convite: { botoes: ['aceitar'], idioma: 'pt_BR', nome: 'novo_convite', variaveis: ['quem'] } });
+  const { channel, graph, post } = await startCloud(t, { cloud: { templates } });
+  const invite = async () => await channel.sendMessage.tracked(ANA, 'x', { buttons: [{ id: 'amizade:222222:aceitar', title: 'Aceitar' }], params: { quem: 'Carlos' }, text: 'x' });
+
+  // A Meta aceita o modelo, e só depois avisa que ele não chegou.
+  assert.deepEqual(await invite(), { id: 'wamid.SAIU1', ok: true });
+  await post(payload({ statuses: [status({ errors: [{ code: 131049 }], id: 'wamid.SAIU1', status: 'failed' })] }));
+  assert.deepEqual(await invite(), { id: null, ok: false, reason: 'fora_da_janela' });
+  assert.equal(graph.sent().length, 1);
+
+  await post(payload({ messages: [message()] }));
+  assert.equal(graph.sent().at(-1).text.body, 'Anotado ✅');
+  assert.equal((await invite()).ok, true);
+});
+
 test('API oficial, janela: reação, mensagem de sistema e tipo desconhecido não abrem a janela; figurinha e localização abrem', async (t) => {
   captureLogs(t);
 

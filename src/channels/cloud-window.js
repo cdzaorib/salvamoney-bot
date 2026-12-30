@@ -15,8 +15,10 @@ const HOUR = 60 * 60 * 1000;
 const WINDOW_MS = 24 * HOUR - 5 * 60 * 1000;
 // Gravar a cada mensagem pesaria no banco. Depois de um reinício, a janela pode parecer até uma hora menor, nunca maior.
 const SAVE_EVERY_MS = HOUR;
-// Quem não respondeu a um chamado não recebe outro tão cedo.
+// Quem não respondeu a um chamado, ou não pode receber modelos, não é procurado de novo tão cedo.
 const CALL_AGAIN_MS = 7 * 24 * HOUR;
+// Modelo recusado por outro motivo, ou que pode ter saído sem a Meta responder: repetir logo incomoda e custa.
+const HOLD_MS = 24 * HOUR;
 const PURGE_EVERY_MS = 6 * HOUR;
 
 function createWindowTracker({ db = null, firebaseOps = null, now = () => Date.now() } = {}) {
@@ -25,7 +27,8 @@ function createWindowTracker({ db = null, firebaseOps = null, now = () => Date.n
 
   const isInside = ({ heardAt }) => now() - heardAt < WINDOW_MS;
   const isCalled = ({ calledAt, heardAt }) => calledAt > heardAt && now() - calledAt < CALL_AGAIN_MS;
-  const isOver = (person) => !isInside(person) && !isCalled(person);
+  const isOnHold = ({ heldUntil = 0 }) => now() < heldUntil;
+  const isOver = (person) => !isInside(person) && !isCalled(person) && !isOnHold(person);
   const fromSaved = (saved) => ({ calledAt: Date.parse(saved?.chamadoEm) || 0, heardAt: Date.parse(saved?.ultimaEm) || 0 });
   const iso = (at) => new Date(at).toISOString();
   const nodeOf = ({ hash }) => firebaseOps.ref(db, `${NODE}/${hash}`);
@@ -34,7 +37,7 @@ function createWindowTracker({ db = null, firebaseOps = null, now = () => Date.n
     const hash = phoneHash(phone);
 
     if (!people.has(hash)) {
-      people.set(hash, { calledAt: 0, hash, heardAt: 0, latest: '', savedAt: 0 });
+      people.set(hash, { calledAt: 0, hash, heardAt: 0, heldUntil: 0, latest: '', savedAt: 0 });
     }
 
     return people.get(hash);
@@ -119,6 +122,13 @@ function createWindowTracker({ db = null, firebaseOps = null, now = () => Date.n
     return sent;
   }
 
+  const isHeld = (phone) => isOnHold(personOf(phone));
+
+  // Nenhum modelo para esta pessoa por um tempo. Fica só na memória: um reinício libera uma tentativa.
+  function hold(phone, isPersonal) {
+    personOf(phone).heldUntil = now() + (isPersonal ? CALL_AGAIN_MS : HOLD_MS);
+  }
+
   // A pessoa já mandou outra mensagem depois desta?
   function hasNewer(phone, messageId) {
     const { latest } = personOf(phone);
@@ -139,7 +149,7 @@ function createWindowTracker({ db = null, firebaseOps = null, now = () => Date.n
     }
   }
 
-  return { callOnce, close, hasNewer, heard, isOpen };
+  return { callOnce, close, hasNewer, heard, hold, isHeld, isOpen };
 }
 
-module.exports = { CALL_AGAIN_MS, NODE, SAVE_EVERY_MS, WINDOW_MS, createWindowTracker };
+module.exports = { CALL_AGAIN_MS, HOLD_MS, NODE, SAVE_EVERY_MS, WINDOW_MS, createWindowTracker };

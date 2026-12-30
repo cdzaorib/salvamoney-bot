@@ -128,9 +128,15 @@ O log mostra o número do erro e o que ele quer dizer, sem telefone, texto nem c
 |---|---|---|
 | Falha passageira | 130429, 131016, 131056 | Na resposta a quem escreveu, tenta mais 2 vezes em segundos. Um aviso fica para a fila |
 | Fora das 24 horas | 131047 | Para de enviar até a pessoa escrever |
-| Problema na sua conta | 190 (chave vencida), 131042 (pagamento), 133010 (número não registrado) | Não insiste. Alguém precisa resolver no painel da Meta |
+| Problema na sua conta ou na configuração | 190 (chave vencida), 100 ou 803 (identificador errado), 131042 (pagamento), 133010 (número não registrado) | Não insiste. Alguém precisa resolver no painel da Meta ou nas variáveis |
 | A pessoa não pode receber, ou a Meta não aceita o conteúdo | 131026, 131049, 132015 | Não repete |
-| A Meta não respondeu a tempo | | Não repete: a mensagem pode ter saído, e a pessoa receberia duas |
+| A Meta não respondeu a tempo | | Não repete a resposta, porque ela pode ter saído. Um aviso fica para a fila: em um caso raro, a pessoa o recebe duas vezes |
+
+Um modelo recusado, ou sem resposta da Meta, também não se repete: a mesma pessoa fica um dia sem receber outro, ou
+uma semana se ela não pode ou não quer receber.
+
+Se vier um número sem explicação, a [lista da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes/)
+diz o que ele é.
 
 A Meta às vezes aceita a mensagem e só depois avisa que ela não chegou. O bot anota no log de que assunto ela
 era e **nunca reenvia sozinho**.
@@ -219,6 +225,8 @@ Os comandos com a chave preenchida não vão para conversa, print nem repositór
 | Divida uma conta com um amigo que escreveu ao bot hoje | O aviso chega com botões, e o toque em "Aceitar" aceita aquela conta |
 | Divida uma conta com quem não escreve há mais de 24 horas | Chega o modelo. Sem modelo, não chega nada, e o log diz "Fora das 24 horas" |
 
+Com o número de teste, o erro 131030 no log quer dizer que aquele telefone ainda não foi cadastrado no painel do app.
+
 ## Como voltar para a Evolution
 
 1. No Railway, mude `WHATSAPP_PROVIDER` para `evolution`. Por isso, não apague as variáveis `EVOLUTION_*`.
@@ -254,7 +262,7 @@ dele foi lido pelos resumos da busca, e não nas páginas: vale abrir os links a
 | Conferência do endereço e assinatura | Código da Meta em [`WhatsApp-Nodejs-SDK`](https://github.com/WhatsApp/WhatsApp-Nodejs-SDK) e [`whatsapp-business-jaspers-market`](https://github.com/fbsamples/whatsapp-business-jaspers-market) |
 | Regra das 24 horas | Resumo de [mensagens de atendimento](https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-messages/) |
 | Repetição por até 7 dias e tamanho do pedido (3 MB) | Resumo de [webhooks](https://developers.facebook.com/docs/whatsapp/cloud-api/guides/set-up-webhooks/) |
-| Números dos erros, e o que é passageiro | Resumo de [códigos de erro](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes/) |
+| Números dos erros, e o que é passageiro | Resumos de [códigos de erro](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes/) e das [novidades](https://developers.facebook.com/documentation/business-messaging/whatsapp/changelog/) |
 | Ordem e repetição das confirmações de entrega | Resumo de [confirmações](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/status) |
 | Limites, revisão e categorias dos modelos | Resumos de [componentes](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components.md), [revisão](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-review) e [categorias](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-categorization) |
 | Tamanho do texto (4.096) e dos arquivos | Resumos de [texto](https://developers.facebook.com/docs/whatsapp/cloud-api/messages/text-messages) e [arquivos](https://developers.facebook.com/docs/whatsapp/cloud-api/reference/media/) |
@@ -269,6 +277,8 @@ dele foi lido pelos resumos da busca, e não nas páginas: vale abrir os links a
 - Se nomes de botão com acento são aceitos nos modelos. A página fala em "alfanuméricos".
 - Se o app precisa de verificação da empresa ou de política de privacidade para ficar em modo ao vivo.
 - Se o número de teste também precisa do passo 5. O comando do passo 11 responde.
+- Se o número de teste aceita celulares brasileiros que, no WhatsApp, estão sem o nono dígito. Se o erro 131030
+  aparecer com um telefone já cadastrado, cadastre-o também sem o 9.
 - O sentido exato do erro 131048, sobre o qual as páginas se contradizem. O bot não insiste.
 
 ## Limites conhecidos

@@ -29,6 +29,8 @@ const REPLY_WAITS_MS = [1000, 4000];
 const NOT_CONNECTED = ['EAI_AGAIN', 'ECONNREFUSED', 'ENOTFOUND'];
 // Os problemas em que repetir a mesma mensagem não adianta. Os outros são passageiros ou da conta.
 const REASON_OF = { [PROBLEM.CLOSED]: REASON.CLOSED, [PROBLEM.CONTENT]: REASON.REFUSED, [PROBLEM.PERSON]: REASON.REFUSED };
+// Com estes, um modelo com certeza não saiu e ainda pode sair mais tarde.
+const MAY_PASS = [PROBLEM.ACCOUNT, PROBLEM.PASSING];
 
 const notSent = (reason) => ({ id: null, ok: false, ...(reason ? { reason } : {}) });
 const isNotice = (extra) => Boolean(extra) && typeof extra === 'object';
@@ -80,11 +82,12 @@ function createCloudClient({
       return { id, ok: true };
     }
 
-    const code = Number(response.data?.error?.code) || 0;
-    const problem = classify({ code, status: response.status, transient: response.data?.error?.is_transient === true });
+    const { is_transient: isTransient, type, ...error } = response.data?.error || {};
+    const code = Number(error.code) || 0;
+    const problem = classify({ code, status: response.status, transient: isTransient === true, type });
 
     // O corpo da resposta pode repetir telefone e texto: só o status e o código do erro vão para o log.
-    console.error('❌ WhatsApp recusou envio:', response.status, code || '', explain(code));
+    console.error('❌ WhatsApp recusou envio:', response.status, code || '', explain(code, type));
 
     if (problem === PROBLEM.CLOSED) {
       await windows?.close(phone);
@@ -138,8 +141,8 @@ function createCloudClient({
   async function sendTemplate(phone, extra) {
     const template = isNotice(extra) ? templates.contentFor(extra) : null;
 
-    if (!template) {
-      console.log('ℹ️ Fora das 24 horas e sem modelo aprovado para isto: a mensagem não foi enviada.');
+    if (!template || windows.isHeld(phone)) {
+      console.log(`ℹ️ Fora das 24 horas${template ? ', e o último modelo para esta pessoa não saiu' : ' e sem modelo aprovado para isto'}: a mensagem não foi enviada.`);
       return notSent(REASON.CLOSED);
     }
 
@@ -151,8 +154,15 @@ function createCloudClient({
       return { id: sent.id, ok: true };
     }
 
-    // Um problema passageiro ou da conta: o mesmo modelo ainda pode sair mais tarde.
-    return notSent(sent && !sent.ok && !REASON_OF[sent.problem] ? '' : REASON.CLOSED);
+    if (MAY_PASS.includes(sent?.problem)) {
+      return notSent();
+    }
+
+    if (sent?.ok === false) {
+      windows.hold(phone, sent.problem === PROBLEM.PERSON);
+    }
+
+    return notSent(REASON.CLOSED);
   }
 
   async function tracked(phone, message, extra) {
@@ -248,6 +258,11 @@ function registerCloudWebhook({ app, client, cloud, deliveries = createDeliveryL
 
     if (problem === PROBLEM.CLOSED && phone) {
       await windows?.close(phone, Number(status.timestamp) * 1000);
+    }
+
+    // Só os modelos param. Quem está conversando com o bot continua recebendo as respostas.
+    if (problem === PROBLEM.PERSON && phone) {
+      windows?.hold(phone, true);
     }
 
     await onStatus({ ...news, phone, ...(REASON_OF[problem] ? { reason: REASON_OF[problem] } : {}) });
