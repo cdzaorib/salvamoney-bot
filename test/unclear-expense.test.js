@@ -55,6 +55,17 @@ test('"seguro 12x 150" pergunta se é a parcela ou o total; com "de", não preci
   assert.match(await chat.say('seguro 12x de 150'), /parcelado![^]*Total: R\$ 1\.800,00/);
 });
 
+test('"2 livros de 40" pergunta se é o preço de cada um ou o total', async () => {
+  for (const [answer, value] of [['1', 80], ['cada um', 80], ['2', 40], ['é o total', 40]]) {
+    const chat = chatWith();
+
+    assert.match(await chat.say('comprei 2 livros de 40 reais'), /\*2 livros\*: R\$ 40,00 é o preço de cada ou o total\?[^]*De cada: R\$ 80,00 no total[^]*O total: R\$ 40,00/);
+    assert.deepEqual(chat.spent(), [], 'nada é anotado antes da resposta');
+    await chat.say(answer);
+    assert.match(chat.spent().join('; '), new RegExp(`^2 livros ${value} \\S+$`), answer);
+  }
+});
+
 test('entrada e parcelas na mesma frase: o bot mostra como anotar cada uma', async () => {
   for (const text of ['moto 1000 de entrada e 10x de 300', 'comprei uma moto, 1.000 de entrada e 10x de R$ 300', 'moto com entrada de R$ 1.000 mais 10x de 300']) {
     const chat = chatWith();

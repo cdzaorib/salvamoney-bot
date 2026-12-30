@@ -79,7 +79,7 @@ const PAID_LATE = /[\s,]+(?:que\s+)?(?:j[aá]\s+)?(?:(?:estava|tava)\s+)?(?:venc
 const ABOUT = /^(?:uns|umas|cerca de|mais ou menos|quase|s[oó]|por volta de|em torno de)\s+(?=(?:R\$\s*)?\d)/i;
 // Sem "gastei" na frente, "35 uber" é um gasto. "Agora ganho 4000", "tenho que pagar 900 de IPTU",
 // "emprestei 50 pro Carlos" e "50 reais é muito?" têm valor, mas falam de outra coisa.
-const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:errei|na verdade|quis dizer|correcao)\\b(?! d[eoa]\\b)|\\b(?:${[
+const NOT_SPENT = new RegExp(`\\?\\s*$|^(?:foi|deu|custou|ficou|saiu) \\S+$|^(?:(?:nos|a gente) )?(?:eramos|somos|fomos|estavamos)(?: em| so| apenas)* \\d{1,2}(?: pessoas?)?$|^(?:errei|na verdade|quis dizer|correcao)\\b(?! d[eoa]\\b)|\\b(?:${[
   'ganh(?:o|a|ei|ar|ando)', 'receb(?:o|e|i|er|endo)', 'salarios?', 'rendas?(?! (?:para|de) [a-z])', 'emprego', 'promovid[oa]', 'entrou', 'sobrou', 'sobra',
   'tenho', 'tem', 'preciso', 'precisa', 'vou', 'vai', 'vamos', 'quero', 'queria', 'pretendo', 'devo', 'posso', 'consigo', 'amanha',
   'lembr(?:a|ar|e|ete)', 'avis(?:a|ar|e)', 'guard(?:ei|ar|ando)', 'junt(?:ei|ar|ando)', 'economiz(?:ei|ar|ando)', 'poup(?:ei|ar)',
@@ -158,8 +158,27 @@ function isDate(before, amount) {
 const QUANTITY = '(?:1\\s|\\d{1,3}\\s+(?=\\p{L}+s\\s)|\\d+(?:[.,]\\d+)?\\s*(?=(?:kg|g|ml|l|un|lt)\\s))\\s*(?!(?:[dn]?[oa]s?|de|pr[ao]s?|para|com|em|uns|umas)\\s)';
 const SEVERAL = new RegExp(`^(${QUANTITY}.+?)\\s+(?:(de|por|deu|custou|custaram)\\s+)?(${MONEY})(?:\\s+(${PLACE}\\s+.+))?$`, 'iu');
 
+// "3 camisetas de 50 cada" e "duas pizzas a 40 cada uma": o preço é o de uma, e o gasto é o de todas.
+const COUNTS = { cinco: 5, dez: 10, dois: 2, doze: 12, duas: 2, nove: 9, oito: 8, quatro: 4, seis: 6, sete: 7, tres: 3 };
+const NOT_ITEMS = '(?:amig[oa]s?|colegas?|dias?|m[eê]s|meses|parcelas?|pessoas?|semanas?|vezes)\\b';
+const UNIT_PRICE = new RegExp(`^(\\d{1,3}|${Object.keys(COUNTS).join('|').replace('tres', 'tr[eê]s')})\\s+((?!${NOT_ITEMS})\\p{L}\\D*?)\\s+(?:(?:a|custando|custou|custaram|de|deu|foi|por|saiu)\\s+)?` +
+  `(${MONEY})\\s+(?:cada(?:\\s+uma?)?|(?:a|por)\\s+unidade)(?:\\s+(${PLACE}\\s+.+))?$`, 'iu');
+
+function readUnitPrice(text) {
+  const [, count, item, price, place] = text.match(UNIT_PRICE) || [];
+  const many = COUNTS[normalizeText(count || '')] || Number(count);
+
+  return many > 0 ? { desc: [count, item, place].filter(Boolean).join(' '), valor: Math.round(parseMoney(price) * 100) * many / 100 } : null;
+}
+
 function amountAndName(said, isExplicit) {
   const text = cleanText(said);
+  const ofEach = readUnitPrice(text);
+
+  if (ofEach) {
+    return ofEach;
+  }
+
   const several = text.match(SEVERAL);
 
   if (several) {
@@ -420,7 +439,7 @@ function parsearVariosGastos(texto, hoje = '') {
   const expenses = parts.map((part) => {
     const { said, verb: own } = readVerb(part);
     const text = readDate(said, hoje).rest;
-    const isClear = CLEAR_AMOUNT.test(text) || APP_99.test(text) || saidInReais(text);
+    const isClear = CLEAR_AMOUNT.test(text) || APP_99.test(text) || saidInReais(text) || readUnitPrice(cleanText(text));
 
     return isClear ? parsearGasto(verb || own ? `gastei ${said}` : said, hoje) : null;
   });
@@ -503,6 +522,21 @@ function parsearParcelaIncerta(texto, hoje = '') {
   return readings.every(({ valor }) => valor > 0) ? readings : null;
 }
 
+// "2 livros de 40" não diz se 40 é o preço de cada um ou dos dois. Devolve as duas leituras.
+const SOME_PRICE = new RegExp(`^(.*?\\d{1,3} (?!${NOT_ITEMS})\\p{L}+s(?: \\D*?)?) de (${MONEY})(?: reais)?( \\D+)?$`, 'iu');
+
+function parsearPrecoIncerto(texto, hoje = '') {
+  const [, items, price, end = ''] = String(texto || '').replace(/\s+/g, ' ').trim().match(SOME_PRICE) || [];
+
+  if (!price || parsearGasto(texto, hoje)) {
+    return null;
+  }
+
+  const readings = [`${items} de ${price} cada${end}`, `${items} por ${price}${end}`].map((text) => ({ ...parsearGasto(text, hoje), texto: text }));
+
+  return readings.every(({ valor }) => valor > 0) ? readings : null;
+}
+
 // "Paguei 60 e recebi 10 de troco" fala de um gasto só.
 const SAME_DEAL = /\b(?:troco|desconto|cashback|reembolso|de volta)\b/i;
 const NAMED_AMOUNT = new RegExp(`^(?:${MONEY})(?:\\s+reais)?\\s+${PLACE}\\s`, 'i');
@@ -562,6 +596,7 @@ module.exports = {
   parsearListaIncerta,
   parsearParcelaIncerta,
   parsearParcelamento,
+  parsearPrecoIncerto,
   parsearVariosGastos,
   pedidosJuntos,
   couldBeAnAnswer, soundsLikeTalk,

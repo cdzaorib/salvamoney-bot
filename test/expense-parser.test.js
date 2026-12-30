@@ -56,6 +56,33 @@ test('com dois números, o valor é o que tem "reais" ou o que não é do nome',
   }
 });
 
+test('"cada" depois do preço: o gasto é a quantidade vezes o preço', () => {
+  for (const [text, desc, valor] of [
+    ['comprei 3 camisetas de 50 cada', '3 camisetas', 150],
+    ['2 ingressos por 150 cada', '2 ingressos', 300],
+    ['duas pizzas a 40 cada uma', 'duas pizzas', 80],
+    ['três cervejas 9 cada', 'três cervejas', 27],
+    ['2 cafés 8,50 cada na padaria', '2 cafés na padaria', 17],
+    ['3 pães de queijo a R$ 4,90 cada', '3 pães de queijo', 14.7],
+    ['3 camisetas 50 a unidade', '3 camisetas', 150],
+  ]) {
+    assert.deepEqual(parsearGasto(text), { desc, valor }, text);
+  }
+
+  assert.deepEqual(parsearVariosGastos('comprei 3 camisetas de 50 cada e 2 calças de 100 cada'), [{ desc: '3 camisetas', valor: 150 }, { desc: '2 calças', valor: 200 }]);
+
+  // Parcelas e pessoas têm leitura própria.
+  for (const text of ['10 parcelas de 50 cada', '4 pessoas 50 cada', 'camiseta 50 cada']) {
+    assert.equal(parsearGasto(text), null, text);
+  }
+});
+
+test('quantas pessoas estavam na conta não é um gasto', () => {
+  for (const text of ['éramos 4', 'somos 4', 'nós éramos em 5 pessoas', 'fomos só 3']) {
+    assert.equal(parsearGasto(text), null, text);
+  }
+});
+
 test('traço, igual e dois-pontos não entram no nome', () => {
   for (const text of ['mercado - 50', 'mercado - 50 reais', '- mercado 50', '50 - mercado', 'mercado = 50', 'mercado: 50', 'mercado – 50', '-50 mercado']) {
     assert.deepEqual(parsearGasto(text), { desc: 'mercado', valor: 50 }, text);
