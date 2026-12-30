@@ -22,6 +22,7 @@ const { registerPublicRoutes } = require('./src/platform/public-routes');
 const { createPool } = require('./src/postgres-db');
 const { createPostgresStore } = require('./src/db/postgres-store');
 const { createGroqClient } = require('./src/providers/groq');
+const { channelSummary } = require('./src/channels/cloud-check');
 const { createWebhookJson, createWhatsAppChannel } = require('./src/channels/whatsapp');
 const { createInboundHandler } = require('./src/channels/inbound');
 const { createBraveClient } = require('./src/research/brave-client');
@@ -206,6 +207,7 @@ async function start() {
   app.listen(config.port, () => {
   console.log(`🚀 SalvaMoney v5.5 · porta ${config.port} · provider: ${whatsapp.name}`);
   console.log(`🌐 Site: ${config.siteUrl}`);
+  channelSummary(whatsapp.name).forEach((line) => console.log(line));
 
   if (config.groqApiKey) {
     console.log('✅ Groq AI ativado (texto + áudio + imagem)');
