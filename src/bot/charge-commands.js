@@ -1,0 +1,343 @@
+'use strict';
+
+const { normalizedCommand, parsePositiveMoney } = require('./finance-utils');
+
+// O que a pessoa pede ou responde sobre as contas com os amigos, do jeito que ela escreve. Aqui só se lê a frase:
+// quem sabe se existe mesmo uma cobrança para ela é obligation-service.js. Marcas que vão junto da leitura:
+//   natural   "aceito", "chegou": não diz de qual cobrança, só vale quando dá para saber
+//   soft      também pode ser outro assunto: sem cobrança para ela, a frase segue para o resto do bot
+const MONEY = '(?:r\\$\\s*)?\\d{1,3}(?:\\.\\d{3})*(?:,\\d{1,2})?|(?:r\\$\\s*)?\\d+(?:[.,]\\d{1,2})?';
+const CHARGE_INDEX = '(?:cobranca|conta|numero|n|#)?\\s*(\\d{1,3})';
+
+function parseIndex(command) {
+  const match = command.match(/\b(?:cobranca|#)\s*(\d{1,3})\b/) || command.match(/#(\d{1,3})\b/);
+
+  return match ? Number(match[1]) : null;
+}
+
+function parseReason(original) {
+  const match = String(original || '').match(/\b(?:motivo|porque|pois)\s*:?\s*(.+)$/i);
+
+  return match ? match[1].trim().slice(0, 140) : '';
+}
+
+const amountOf = (text) => (text ? parsePositiveMoney(text) : null);
+const cleanName = (name) => String(name || '').replace(/^(?:o|a)\s+/, '').trim();
+const PRONOUN = /^(?:el[ea]|essa pessoa)$/;
+// "Ele me mandou 20": a pessoa é a da última conta, e quem decide é a conversa.
+const personOf = (name) => (PRONOUN.test(cleanName(name)) ? { name: null, pronoun: true } : { name: cleanName(name) });
+
+// "30 daqueles 100", "30 dos 100 que ele devia": quanto foi agora e de quanto a pessoa está falando.
+const PART_OF = `(?:\\s+(?:d(?:aqueles|esses|os|aquele|esse)|de um total de)\\s+(${MONEY})(?:\\s+reais)?(?:\\s+que\\s+.+)?)?`;
+
+function parsePaymentForms(command, { bareVerbs, connectors, friendVerbs }) {
+  let match = command.match(new RegExp(`^${bareVerbs}(?:\\s+(?:a\\s+)?cobranca)?$`));
+
+  if (match) {
+    return { amount: null, index: null, name: null };
+  }
+
+  match = command.match(new RegExp(`^${bareVerbs}\\s+(?:a\\s+)?metade$`));
+
+  if (match) {
+    return { amount: null, half: true, index: null, name: null };
+  }
+
+  match = command.match(new RegExp(`^${bareVerbs}\\s+(?:a\\s+)?(cobranca\\s+|#)?(\\d{1,3})$`));
+
+  if (match) {
+    // "recebi 2" (legado) indica o número da cobrança; se não existir, vira valor.
+    return { ambiguousNumber: !match[1], amount: null, index: Number(match[2]), name: null };
+  }
+
+  match = command.match(new RegExp(`^${bareVerbs}\\s+(${MONEY})(?:\\s+reais)?(?:\\s+(?:da|na|de)\\s+cobranca\\s+(\\d{1,3}))?$`));
+
+  if ((match && /r\$|[.,]\d{1,2}$|reais/.test(match[0])) || (match && match[2])) {
+    return { amount: amountOf(match[1]), index: match[2] ? Number(match[2]) : null, name: null };
+  }
+
+  match = command.match(new RegExp(`^${bareVerbs}\\s+(${MONEY})(?:\\s+reais)?\\s+(?:d(?:aqueles|esses|os))\\s+(${MONEY})(?:\\s+reais)?$`));
+
+  if (match) {
+    return { amount: amountOf(match[1]), index: null, name: null, of: amountOf(match[2]) };
+  }
+
+  match = command.match(new RegExp(`^${friendVerbs}(?:\\s+(${MONEY})(?:\\s+reais)?)?${PART_OF}\\s+${connectors}\\s+(.+)$`));
+
+  if (match && !/\d/.test(match[3])) {
+    return { amount: amountOf(match[1]), index: null, ...personOf(match[3]), ...(match[2] ? { of: amountOf(match[2]) } : {}) };
+  }
+
+  return null;
+}
+
+// ─── VER ──────────────────────────────────────────────────
+const PENDING = /^(?:(?:ver |mostrar |quais (?:sao )?)?(?:as )?(?:minhas )?pendencias|pendentes?|(?:eu )?tenho (?:alguma |algo |alguma coisa |alguma conta |alguma cobranca )?pendentes?|(?:eu )?tenho (?:alguma )?pendencias?|o que (?:e que )?(?:eu )?tenho (?:de )?pendente|o que (?:esta|ta|ficou) pendente|central de pendencias|tem (?:algo|alguma coisa) (?:pendente|esperando)(?: (?:pra|para) mim)?)$/;
+const LISTS = [
+  [/^(?:cobrancas|minhas cobrancas|(?:minhas )?contas com (?:os )?(?:meus )?amigos|acertos|meus acertos)$/, {}],
+  [/^(?:cobrancas recebidas|a pagar|valores a pagar|o que (?:eu )?tenho a pagar|quanto (?:eu )?devo|(?:para|pra) quem (?:eu )?devo|quem (?:eu )?devo|quanto (?:eu )?devo (?:para|pros|aos) (?:os )?(?:meus )?amigos)$/, { role: 'devedor' }],
+  [/^(?:cobrancas enviadas|a receber|valores a receber|o que (?:eu )?tenho a receber|quem (?:esta |ta )?me dev(?:e|endo)|quem (?:e que )?me deve|quanto (?:e que )?me devem|quanto (?:eu )?tenho a receber(?: dos (?:meus )?amigos)?)$/, { role: 'credor' }],
+  [/^(?:cobrancas|pagamentos|contas) (?:aguardando|esperando|para|pra|a) confirm(?:acao|ar)$|^(?:confirmacoes pendentes|pagamentos (?:para|pra|a) confirmar)$/, { filter: 'confirmacao' }],
+  [/^(?:minhas )?cobrancas (?:vencidas|atrasadas|em atraso)$/, { filter: 'vencidas' }],
+  [/^(?:meus )?pagamentos pendentes$/, { filter: 'pagamentos' }],
+  [/^cobrancas (?:aguardando|esperando) (?:o )?(?:meu )?aceite$|^(?:cobrancas|contas) (?:para|pra|a) (?:aceitar|responder)$/, { filter: 'aceite' }],
+];
+const SPLITS = /^(?:(?:minhas |ver (?:as )?(?:minhas )?)?divisoes|(?:as )?contas (?:que (?:eu )?(?:ja )?dividi|divididas)|(?:o que|quais contas) (?:eu )?(?:ja )?dividi)$/;
+const HISTORY = /^(?:ver (?:o )?)?(?:meu )?historico (?:de pagamentos?|d[ae]s? cobrancas?|d[oe]s? (?:acertos|pagamentos))(?: (?:com|d[oae]) (?:o |a )?(\D+))?$|^(?:meus )?pagamentos (?:feitos|recebidos|confirmados)$/;
+
+function readList(command) {
+  if (PENDING.test(command)) {
+    return { action: 'pending' };
+  }
+
+  const [, extra] = LISTS.find(([pattern]) => pattern.test(command)) || [];
+
+  if (extra) {
+    return { action: 'list', ...extra };
+  }
+
+  if (SPLITS.test(command)) {
+    return { action: 'splits' };
+  }
+
+  const history = command.match(HISTORY);
+
+  if (history) {
+    return { action: 'history', name: history[1] ? cleanName(history[1]) : null };
+  }
+
+  const withName = command.match(/^(?:cobrancas|extrato|pendencias|historico|contas|acertos)\s+com\s+(.+)$/);
+
+  if (withName) {
+    return { action: 'list_with', name: cleanName(withName[1]) };
+  }
+
+  const one = command.match(/^(?:(?:ver |mostrar |quero ver )?(?:os )?detalhes(?: d[ae])?|ver|abrir|mostrar|historico d[ae])\s+(?:a\s+)?cobranca\s+(\d{1,3})$|^cobranca\s+(\d{1,3})$|^detalhes\s+(\d{1,3})$/);
+
+  return one ? { action: 'details', index: Number(one[1] || one[2] || one[3]) } : null;
+}
+
+// ─── O VALOR CERTO ────────────────────────────────────────
+// "Minha parte era 50", "o certo é 50", "contesto, era 50". Por parcela só quando a pessoa diz.
+const RIGHT_VALUE = new RegExp(`\\b(?:minha parte|a minha|meu|o (?:valor )?certo|(?:o )?valor(?: certo| correto)?|na verdade|sugiro|sugestao)\\b[^\\d]{0,24}?(${MONEY})(?:\\s+reais)?(?:\\s+(por (?:mes|parcela)|cada parcela|no total|ao todo))?`);
+const WAS_VALUE = new RegExp(`\\b(?:era|foi|seria|deu|e|eh|sao|eram)\\s+(?:so\\s+|de\\s+|uns\\s+)?(${MONEY})(?:\\s+reais)?(?:\\s+(por (?:mes|parcela)|cada parcela|no total|ao todo))?`);
+const perOf = (text) => (/mes|parcela/.test(text || '') ? 'parcela' : text ? 'total' : null);
+
+// O valor dentro da frase, sem confundir com o número da cobrança.
+function readValue(command) {
+  const plain = command.replace(/\b(?:cobranca|#)\s*\d{1,3}\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const match = plain.match(RIGHT_VALUE) || plain.match(WAS_VALUE) || plain.match(new RegExp(`(${MONEY})(?:\\s+reais)?(?:\\s+(por (?:mes|parcela)|cada parcela|no total|ao todo))?$`));
+
+  return match ? { amount: amountOf(match[1]), per: perOf(match[2]) } : { amount: null, per: null };
+}
+
+function readContest(command, original) {
+  const match = command.match(/^(?:quero\s+)?contest(ar|o)\b,?(?:\s+(?:a\s+)?cobranca\s+(\d{1,3}))?/);
+
+  if (match) {
+    const { amount, per } = readValue(command.replace(/\b(?:motivo|porque|pois)\b.*$/, ''));
+
+    return {
+      action: 'contest',
+      index: match[2] ? Number(match[2]) : null,
+      reason: parseReason(original),
+      suggested: amount,
+      ...(per ? { per } : {}),
+      ...(match[1] === 'o' ? { soft: true } : {}),
+    };
+  }
+
+  // "Minha parte era 50" não diz "cobrança", mas só pode ser sobre uma conta dividida.
+  if (/^(?:nao,? )?(?:mas )?(?:a )?minha parte (?:nao (?:e|eh|era|foi) (?:ess[ea]|isso|tudo isso),? )?(?:(?:na verdade )?(?:e|eh|era|foi|seria|deu|devia ser|deveria ser|tinha que ser)|na verdade|so)\b/.test(command)) {
+    const { amount, per } = readValue(command);
+
+    return amount ? { action: 'contest', index: null, reason: parseReason(original), soft: true, suggested: amount, ...(per ? { per } : {}) } : null;
+  }
+
+  return null;
+}
+
+// Quem cobrou muda o valor: "mudar a cobrança 2 para 50", "a parte do Gabriel é 50".
+function readProposal(command, original) {
+  const change = command.match(new RegExp(`^(?:mudar|alterar|corrigir|trocar|atualizar|ajustar|reduzir|baixar|aumentar)\\s+(?:o\\s+valor\\s+(?:d[ae]\\s+)?)?(?:a\\s+)?cobranca\\s+(.+?)\\s+(?:para|pra|por)\\s+(${MONEY})(?:\\s+reais)?(?:\\s+(por (?:mes|parcela)|cada parcela|no total|ao todo))?(?:\\s+(?:motivo|porque|pois)\\b.*)?$`));
+
+  if (change) {
+    const byNumber = /^\d{1,3}$/.test(change[1]);
+
+    return {
+      about: byNumber ? '' : change[1], action: 'propose', amount: amountOf(change[2]), index: byNumber ? Number(change[1]) : null,
+      per: perOf(change[3]), reason: parseReason(original),
+    };
+  }
+
+  const part = command.match(new RegExp(`^(?:na verdade,? )?a parte d(?:o|a|e)\\s+(\\D+?)\\s+(?:na verdade\\s+)?(?:e|eh|era|foi|seria|deu)\\s+(?:so\\s+|de\\s+)?(${MONEY})(?:\\s+reais)?(?:\\s+(por (?:mes|parcela)|cada parcela|no total|ao todo))?$`));
+
+  return part ? { about: '', action: 'propose', amount: amountOf(part[2]), index: null, name: cleanName(part[1]), per: perOf(part[3]), reason: '', soft: true } : null;
+}
+
+// "Vou pagar o Carlos amanhã". Sem o nome, só vale logo depois do aviso, e quem lê é a mesa de avisos.
+const PROMISE = /^(?:eu )?(?:(?:so )?vou (?:te )?(?:pagar|acertar|transferir|mandar(?: o pix)?|fazer o pix)|(?:so )?(?:te )?pago|acerto|pagarei|faco o pix|mando o pix|consigo (?:te )?pagar|posso (?:te )?pagar)\b\s*(.*)$/;
+
+function readPromise(command) {
+  const match = command.match(PROMISE);
+
+  return match ? { rest: match[1] } : null;
+}
+
+// ─── A FRASE INTEIRA ──────────────────────────────────────
+function parseObligationCommand(text) {
+  const original = String(text || '').trim();
+  const command = normalizedCommand(original);
+  const list = readList(command);
+  let match;
+
+  if (list) {
+    return list;
+  }
+
+  // Comando antigo "marcar cobrança N como paga": segue o fluxo de confirmação.
+  match = command.match(/^marcar\s+(?:a\s+)?cobranca\s+(\d{1,3})\s+como\s+paga$/) ||
+    command.match(/^marcar\s+como\s+paga\s+(\d{1,3})$/);
+
+  if (match) {
+    return { action: 'mark_paid_auto', index: Number(match[1]) };
+  }
+
+  match = command.match(/^(?:cobrar novamente|lembrar|cobrar de novo|(?:re)?enviar (?:um )?lembrete(?: (?:para|pro|pra))?|mandar (?:um )?lembrete(?: (?:para|pro|pra))?)\s+(?:o\s+|a\s+|para\s+)?(.+)$/);
+
+  if (match) {
+    const index = parseIndex(match[1]);
+
+    // "Lembrar Carlos" também pode ser um pedido sobre uma conta: sem cobrança aberta para ele, a frase segue adiante.
+    return { action: 'remind', index, name: index ? null : match[1], ...(!index && /^lembrar\b/.test(command) ? { soft: true } : {}) };
+  }
+
+  // "Cobrar o Carlos de novo" e "cobrar Carlos", sem valor: havendo cobrança aberta para ele, é o lembrete dela.
+  match = command.match(/^cobrar\s+(?:o\s+|a\s+)?(\D+?)(?:\s+(?:de novo|novamente|outra vez|mais uma vez))?$/);
+
+  if (match) {
+    return { action: 'remind', index: null, name: match[1], soft: true };
+  }
+
+  if (/^silenciar\s+lembretes?\b|^(?:parar|para) de (?:me )?lembrar\s+(?:d[ae]\s+)?cobranca\b/.test(command)) {
+    return { action: 'silence', index: parseIndex(command), value: true };
+  }
+
+  if (/^(reativar|ativar)\s+lembretes?\b/.test(command)) {
+    return { action: 'silence', index: parseIndex(command), value: false };
+  }
+
+  if (/^(nao recebi|ainda nao recebi)\b/.test(command)) {
+    return { action: 'deny_receipt', index: parseIndex(command) };
+  }
+
+  match = command.match(/^(aprovar|aceitar|aceito)\s+(?:a\s+)?sugestao(?:\s+(?:da\s+)?(?:cobranca\s+)?(\d{1,3}))?$/);
+
+  if (match) {
+    return { action: 'approve_suggestion', index: match[2] ? Number(match[2]) : null };
+  }
+
+  match = command.match(/^manter\s+(?:a\s+)?cobranca\s+(\d{1,3})$/);
+
+  if (match) {
+    return { action: 'keep', index: Number(match[1]) };
+  }
+
+  // "Aceitar 1" e "aceitar cobrança": sem o número, vale a cobrança que estiver esperando resposta.
+  match = command.match(/^aceitar(?:\s+(?:a\s+)?(cobranca))?(?:\s+(\d{1,3}))?$/);
+
+  if (match && (match[1] || match[2])) {
+    return { action: 'accept', index: match[2] ? Number(match[2]) : null };
+  }
+
+  if (/^aceit(?:ar|o)\s+(?:todas?(?: as cobrancas)?|tudo)$/.test(command)) {
+    return { action: 'accept', all: true, index: null };
+  }
+
+  match = command.match(/^recusar(?:\s+(?:a\s+)?(cobranca))?(?:\s+(\d{1,3})\b|(?=$|\s+(?:motivo|porque|pois)\b))/);
+
+  if (match && (match[1] || match[2])) {
+    return { action: 'refuse', index: match[2] ? Number(match[2]) : null, reason: parseReason(original) };
+  }
+
+  // "Aceitar a do Carlos", "recusar o cinema", "aceito a cobrança do Carlos".
+  match = command.match(/^(aceitar|aceito|recusar|recuso)\s+(?:a|o)\s+(?:cobranca\s+|conta\s+)?(?:(d[oae]s?)\s+)?(\D{2,40})$/);
+
+  if (match && !/^(?:amigo|amizade|convite|termos|sugestao|ia|valor|privacidade)/.test(match[3])) {
+    return { about: `${match[2] ? `${match[2]} ` : ''}${match[3]}`, action: match[1].startsWith('aceit') ? 'accept' : 'refuse', index: null, reason: '', soft: true };
+  }
+
+  // Respostas do jeito que a pessoa fala, sem o número (`natural`): só valem quando dá para saber de qual
+  // cobrança ela fala. Em qualquer outro caso a frase segue para o resto do bot.
+  if (/^(?:(?:ok|sim|ta bom|tudo bem)[, ]+)?(?:eu )?aceito(?: sim)?$|^aceitar$/.test(command)) {
+    return { action: 'accept', index: null, natural: true };
+  }
+
+  if (/^(?:(?:eu )?(?:recuso|nao aceito)|recusar)(?=$|\s+(?:motivo|porque|pois)\b)/.test(command)) {
+    return { action: 'refuse', index: null, natural: true, reason: parseReason(original) };
+  }
+
+  const value = readContest(command, original) || readProposal(command, original);
+
+  if (value) {
+    return value;
+  }
+
+  // Cancelar, apagar ou excluir a cobrança: pelo número, pelo nome dela ou pelo nome do amigo.
+  match = command.match(/^(?:cancelar|apagar|excluir|remover)\s+(?:a\s+)?cobranca(?:\s+(.+))?$/);
+
+  if (match) {
+    const byNumber = /^\d{1,3}$/.test(match[1] || '');
+
+    return { about: byNumber ? '' : (match[1] || '').trim(), action: 'cancel', index: byNumber ? Number(match[1]) : null };
+  }
+
+  // Devedor informa pagamento (formas explícitas para não confundir com gastos).
+  const payment = parsePaymentForms(command, {
+    friendVerbs: '(?:eu\\s+)?(?:ja\\s+)?(?:paguei|fiz o pix|fiz um pix de|mandei o pix|mandei|transferi)',
+    bareVerbs: '(?:eu\\s+)?(?:ja\\s+)?(?:paguei|fiz o pix|mandei o pix|transferi)',
+    connectors: '(?:pro|pra|para o|para a|para|ao|a|o)',
+  });
+
+  if (payment) {
+    return { action: 'inform_payment', ...payment, raw: original };
+  }
+
+  // Credor confirma recebimento. "Recebi o pagamento da cobrança 1" é o mesmo que "recebi cobrança 1".
+  const receipt = parsePaymentForms(command.replace(/^((?:ja\s+)?recebi)\s+o\s+pagamento(?=$|\s)/, '$1').replace(/^((?:ja\s+)?recebi)\s+da\s+cobranca\b/, '$1 cobranca'), {
+    friendVerbs: '(?:ja\\s+)?recebi',
+    bareVerbs: '(?:ja\\s+)?recebi',
+    connectors: '(?:do|da|de)',
+  });
+
+  if (receipt) {
+    return { action: 'confirm_receipt', ...receipt, raw: original };
+  }
+
+  match = command.match(new RegExp(`^(.+?)\\s+(?:ja\\s+)?me\\s+(?:pagou|pagaram|transferiu|mandou|devolveu|fez (?:o|um) pix(?: de)?)(?:\\s+(?:o pix de\\s+)?(${MONEY})(?:\\s+reais)?${PART_OF})?$`));
+
+  if (match) {
+    return { action: 'confirm_receipt', amount: amountOf(match[2]), index: null, ...personOf(match[1]), ...(match[3] ? { of: amountOf(match[3]) } : {}), raw: original };
+  }
+
+  // Quem cobrou responde ao aviso de pagamento: "recebi sim", "chegou", "não chegou", "o Carlos pagou".
+  if (/^(?:(?:sim|ja)[, ]+)?(?:recebi sim|(?:chegou|caiu)(?: sim| aqui)?)$|^sim[, ]+recebi$|^(?:o )?(?:pix|pagamento|dinheiro) (?:ja )?(?:chegou|caiu)$|^(?:ja )?(?:chegou|caiu) o (?:pix|pagamento|dinheiro)$/.test(command)) {
+    return { action: 'confirm_receipt', amount: null, index: null, name: null, natural: true, raw: original };
+  }
+
+  if (/^(?:ainda )?nao (?:chegou|caiu)(?: nada| ainda)?$|^(?:o )?(?:pix|pagamento|dinheiro) (?:ainda )?nao (?:chegou|caiu)$|^(?:ainda )?nao (?:chegou|caiu) o (?:pix|pagamento|dinheiro)$/.test(command)) {
+    return { action: 'deny_receipt', index: null, natural: true };
+  }
+
+  match = command.match(/^(?:o |a )?(\D+?) (?:ja )?pagou$/);
+
+  if (match) {
+    return { action: 'confirm_receipt', amount: null, index: null, name: match[1], natural: true, raw: original };
+  }
+
+  const promise = readPromise(command);
+
+  return promise?.rest ? { action: 'promise', raw: original, soft: true } : null;
+}
+
+module.exports = { CHARGE_INDEX, MONEY, parseIndex, parseObligationCommand, readPromise, readValue };

@@ -5,11 +5,12 @@ const { userPath } = require('../bot/user-data');
 // Um aviso que espera resposta ("Carlos dividiu uma conta com você: 1. Aceitar 2. Recusar") chega no meio da
 // conversa de outra pessoa. Aqui fica o que é preciso para a resposta achar o caminho de volta:
 //
-//   usuarios/{tag}/avisosAbertos/{chave}   { em, id, tipo, mensagem?, novo? }
+//   usuarios/{tag}/avisosAbertos/{chave}   { em, id, tipo, itens?, mensagem?, novo? }
 //
 // `mensagem` é o id da mensagem do WhatsApp, para quem responde citando o aviso. `novo` diz que a pessoa ainda
 // não escreveu nada desde que ele chegou: é a ele que um "1" ou um "sim" responde. O que está ou não esperando
-// resposta quem sabe é cada assunto (o convite, a cobrança). Isto é só o endereço.
+// resposta quem sabe é cada assunto (o convite, a cobrança). `itens` são as cobranças de que o aviso falou. Isto é
+// só o endereço.
 const NODE = 'avisosAbertos';
 const KEEP_MS = 45 * 24 * 60 * 60 * 1000;
 const keyOf = (kind, id) => `${kind}_${String(id).replace(/[.#$[\]/\s]/g, '_')}`;
@@ -29,7 +30,7 @@ function createInbox({ db, firebaseOps, hasOpenQuestion = async () => false, not
 
   // Envia o aviso com as opções. Quem está no meio de outra pergunta recebe as opções em palavras, sem
   // números: "1" continua respondendo só à pergunta que já estava aberta.
-  async function ask(person, { id, kind, options, text }) {
+  async function ask(person, { id, itens = null, kind, options, text }) {
     const key = keyOf(kind, id);
     const busy = await hasOpenQuestion(person.phone).catch(() => false);
     const choices = options.map(({ label, say }, index) => (busy ? `• ${label}: *${say}*` : `${index + 1}. ${label}`));
@@ -38,7 +39,7 @@ function createInbox({ db, firebaseOps, hasOpenQuestion = async () => false, not
 
     await update(ref(db), {
       ...Object.fromEntries(old.map((notice) => [`${userPath(person.tag)}/${NODE}/${notice.key}`, null])),
-      [`${userPath(person.tag)}/${NODE}/${key}`]: { em, id, tipo: kind },
+      [`${userPath(person.tag)}/${NODE}/${key}`]: { em, id, tipo: kind, ...(itens ? { itens } : {}) },
     });
 
     const { id: messageId, ok } = await notify.tracked(person.phone, [text, '', ...choices].join('\n'), {
@@ -90,7 +91,10 @@ function createInbox({ db, firebaseOps, hasOpenQuestion = async () => false, not
     return notice ? { id: notice.id, kind: notice.tipo } : null;
   }
 
-  return { ask, close, heard, quoted, shown };
+  // Os avisos de um assunto que ainda não foram respondidos.
+  const open = async (tag, kind) => (await list(tag)).filter(({ tipo }) => tipo === kind);
+
+  return { ask, close, heard, open, quoted, shown };
 }
 
 module.exports = { createInbox, keyOf };

@@ -82,6 +82,26 @@ function shareByWeight(cents, weights) {
   });
 }
 
+// Reparte a parte de cada pessoa entre as parcelas da compra. Cada linha soma a parte da pessoa, e cada parcela
+// soma o valor que vem na fatura. Valores pequenos demais para isso são repartidos pessoa por pessoa.
+function shareInInstallments(people, count) {
+  const total = people.reduce((sum, cents) => sum + cents, 0);
+  const parts = people.map(() => []);
+  let [billed, before] = [0, people.map(() => 0)];
+
+  shareOut(total, count).forEach((installment) => {
+    billed += installment;
+
+    const until = shareByWeight(billed, people);
+
+    until.forEach((cents, index) => parts[index].push(cents - before[index]));
+    before = until;
+  });
+
+  return parts.map((row, index) => (parts.every((other) => other.every((cents) => cents >= 0)) && row.every((cents) => cents > 0 || !people[index])
+    ? row : shareOut(people[index], count)));
+}
+
 // O número de uma cobrança é a posição dela na lista, e a lista anda quando uma cobrança fecha. O número que um
 // aviso mostrou continua valendo para a cobrança daquele aviso, até a pessoa ver a lista de novo.
 function createChargeNumbers({ db, firebaseOps, now, today }) {
@@ -165,5 +185,6 @@ module.exports = {
   createChargeNumbers,
   numberOpen,
   shareByWeight,
+  shareInInstallments,
   shareOut,
 };
