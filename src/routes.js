@@ -227,7 +227,7 @@ function registerRoutes({
     status: 'ok',
     bot: 'SalvaMoney',
     version: '5.5.0',
-    provider: 'evolution',
+    provider: config.whatsapp?.provider || 'evolution',
     site: config.siteUrl,
     features: {
       text: true,
