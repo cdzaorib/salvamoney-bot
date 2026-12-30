@@ -81,7 +81,7 @@ function decisions({ received = [], sent = [] }, { day, nowMs }) {
 // Uma parcela que ainda não é hora de pagar: a fatura está aberta ou, sem cartão, ela só vence depois da próxima.
 function isFuture(charge, day) {
   return hasInvoice(charge) ? String(charge.fechamentoPrevisto) > day
-    : Number(charge.parcelaTotal) > 1 && Boolean(charge.vencimento) && Date.parse(charge.vencimento) - Date.parse(day) > NEXT_INSTALLMENT_MS;
+    : (Number(charge.parcelaTotal) > 1 || Boolean(charge.plano)) && Boolean(charge.vencimento) && Date.parse(charge.vencimento) - Date.parse(day) > NEXT_INSTALLMENT_MS;
 }
 
 // Tudo o que está em aberto, uma linha por assunto e na ordem em que importa. Cada linha tem um `kind` (o que

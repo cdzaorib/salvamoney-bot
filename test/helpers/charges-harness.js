@@ -8,6 +8,9 @@ const { splitLedger } = require('../../src/social/charge-ledger');
 const { createInbox } = require('../../src/social/inbox');
 const { createLocks } = require('../../src/social/locks');
 const { createOutbox } = require('../../src/social/outbox');
+const { createPaymentPlans } = require('../../src/social/payment-plans');
+const { createRecurringSplits } = require('../../src/social/recurring-splits');
+const { createSettlements } = require('../../src/social/settlements');
 const { createSplits } = require('../../src/social/splits');
 const { createFakeFirebase } = require('./fake-firebase');
 
@@ -66,7 +69,14 @@ function chargesWorld({ cards = {}, delivers = () => true, optimistic = false, s
     });
     const splits = createSplits({ cardOf: async (tag, id) => cards[id] || null, charges, dateUtils, isFriend, now, todayIso, userData });
 
-    built = { charges, inbox, outbox, splits, userData };
+    const settlements = createSettlements({
+      charges, db, firebaseOps, inbox, isBlocked: async (a, b) => strangers.some((pair) => pair.includes(a) && pair.includes(b)), nicknamesOf: async () => new Map(), notify, now, outbox, todayIso, userData,
+    });
+
+    built = {
+      charges, inbox, outbox, plans: createPaymentPlans({ charges, todayIso }), recurring: createRecurringSplits({ db, firebaseOps, now, splits, todayIso, userData }),
+      settlements, splits, userData,
+    };
   }
 
   build();
@@ -122,8 +132,11 @@ function chargesWorld({ cards = {}, delivers = () => true, optimistic = false, s
     ledger,
     me,
     get outbox() { return built.outbox; },
+    get plans() { return built.plans; },
+    get recurring() { return built.recurring; },
     requestId,
     restart: build,
+    get settlements() { return built.settlements; },
     split,
     get splits() { return built.splits; },
     takeMessages: () => messages.splice(0),

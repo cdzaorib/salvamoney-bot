@@ -10,6 +10,7 @@ const { userPath } = require('../bot/user-data');
 const { createChargeEntries } = require('./charge-entries');
 const { requestIdOf, sum } = require('./charge-ledger');
 const { SUBJECT, createChargeNotices } = require('./charge-notices');
+const { dueCents, nextDue, replan } = require('./charge-plan');
 const { decisions, groupBy, inOrder, isContested, isInformed, isUnrecognized, paymentIdOf, viewRequest } = require('./charge-view');
 
 // As cobranças entre amigos, do jeito que o WhatsApp e o painel web usam: as mesmas regras e os mesmos avisos.
@@ -62,23 +63,33 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
   // ─── MUDAR ────────────────────────────────────────────────
   // Toda mudança passa por aqui. Com a conta de quem cobrou travada, lê tudo de novo, decide e grava de uma vez
   // só. Os avisos entram na mesma gravação e saem depois, sem segurar a trava.
-  async function change({ creditor, debtors, ids }, decide) {
+  const change = async (side, decide) => await changeAll([side], async ([work], tell) => await decide(work, tell));
+
+  // Uma mudança nos dois sentidos (as contas que cada um cobrou do outro) trava as duas pessoas e grava junto.
+  async function changeAll(sides, decide) {
     let prepared = { records: [] };
     let result;
 
     try {
-      result = await locks.run([].concat(creditor).map((tag) => `cobrancas_${tag}`), async () => {
+      result = await locks.run(sides.map(({ creditor }) => `cobrancas_${creditor}`), async () => {
         const told = [];
-        const work = await entries.open({ creditor: [].concat(creditor)[0], debtors, ids });
-        const answer = await decide(work, (notice) => told.push({ subject: SUBJECT, ...notice }));
+        const works = [];
+
+        for (const side of sides) {
+          works.push(await entries.open(side));
+        }
+
+        const answer = await decide(works, (notice) => told.push({ subject: SUBJECT, ...notice }));
 
         if (told.length) {
           prepared = await outbox.prepare(told);
         }
 
-        await work.save(prepared.changes);
+        const [first, ...others] = works;
 
-        return { ...answer, charges: answer.charges || inOrder(work.charges) };
+        await first.save(Object.assign({}, ...others.map((work) => work.changes()), answer.saves, prepared.changes));
+
+        return { ...answer, charges: answer.charges || inOrder(works.flatMap(({ charges }) => charges)), saves: undefined };
       });
     } catch (error) {
       if (error.code === 'busy') {
@@ -388,7 +399,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
       }
 
       const total = sum(payable, saldoCents);
-      const amount = cents ?? (Array.isArray(id) ? total : saldoCents(payable[0]));
+      const amount = cents ?? (Array.isArray(id) ? total : dueCents(payable[0]));
 
       if (!(amount > 0)) {
         return { code: 'invalid' };
@@ -430,7 +441,8 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
   }
 
   // Anota um pagamento confirmado em uma cobrança. Quem ainda não aceitou não ganha gasto nenhum por isso.
-  async function settle(work, charge, part, { by, fields = {}, payment }) {
+  // `netted` é o acerto em que as contas dos dois lados se compensaram, sem dinheiro trocar de mão.
+  async function settle(work, charge, part, { by, fields = {}, netted = null, payment }) {
     const { at } = work;
     const paid = valorPagoCents(charge) + part;
     const done = paid >= valorCobradoCents(charge);
@@ -443,10 +455,14 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
       ajuste: null,
       estadoAnterior: null,
       pagamentoInformado: null,
-      ...(done ? { paidAt: at, promessa: null } : {}),
-      [`pagamentos/${paymentId}`]: { confirmadoEm: at, id: payment, informadoEm: charge.pagamentoInformado?.em || null, valor: fromCents(part) },
+      ...(done ? { paidAt: at, promessa: null } : nextDue(charge, next)),
+      // O que foi pago muda o saldo de que a proposta de parcelas falava.
+      ...(charge.planoProposto ? { planoProposto: null } : {}),
+      [`pagamentos/${paymentId}`]: {
+        confirmadoEm: at, id: payment, informadoEm: charge.pagamentoInformado?.em || null, valor: fromCents(part), ...(netted ? { acertoId: netted } : {}),
+      },
       valorPago: fromCents(paid),
-      ...logged(charge, 'pagamento_confirmado', by, { valor: fromCents(part) }),
+      ...logged(charge, netted ? 'compensada' : 'pagamento_confirmado', by, { valor: fromCents(part) }),
     }, { paymentId });
   }
 
@@ -463,7 +479,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
       }
 
       const total = sum(target, saldoCents);
-      const said = sum(informed, (charge) => toCents(charge.pagamentoInformado?.valor)) || (Array.isArray(id) ? total : saldoCents(target[0]));
+      const said = sum(informed, (charge) => toCents(charge.pagamentoInformado?.valor)) || (Array.isArray(id) ? total : dueCents(target[0]));
       const amount = cents ?? Math.min(said, total);
 
       if (!(amount > 0)) {
@@ -563,6 +579,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
       estadoAnterior: null,
       ...fields,
       ...(target === ESTADOS.PAGA && !charge.paidAt ? { paidAt: work.at } : {}),
+      ...(charge.plano || charge.planoProposto ? { plano: replan(charge, cents), planoProposto: null } : {}),
       [`historicoValores/h${number}_${now().getTime().toString(36)}`]: { de: fromCents(from), em: work.at, para: fromCents(cents) },
       valorCobrado: fromCents(cents),
       valorOriginal: charge.valorOriginal ?? charge.valorCobrado,
@@ -904,6 +921,35 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
     });
   }
 
+  // Como a pessoa quer ser lembrada do que deve: quantos dias antes, e de quantos em quantos dias depois de vencer.
+  // Zero é "não". Sem escolher nada, ela recebe só o lembrete do dia.
+  async function reminderSettings(tag) {
+    const saved = (await userData.readChild(tag, 'preferencias/lembretes')) || {};
+
+    return { before: Number(saved.antes) || 0, muted: saved.silenciados === true, repeat: Number(saved.repetir) || 0 };
+  }
+
+  async function setReminders(me, { before = null, muted = null, repeat = null }) {
+    const isDay = (value, max) => value === null || (Number.isInteger(value) && value >= 0 && value <= max);
+
+    if (!isDay(before, 15) || !isDay(repeat, 30)) {
+      return { code: 'invalid' };
+    }
+
+    const base = `${userPath(me.tag)}/preferencias/lembretes`;
+    const changes = { ...(before === null ? {} : { [`${base}/antes`]: before }), ...(repeat === null ? {} : { [`${base}/repetir`]: repeat }) };
+
+    if (Object.keys(changes).length) {
+      await update(ref(db), changes);
+    }
+
+    if (muted !== null) {
+      await mute(me, null, muted);
+    }
+
+    return { code: 'saved', settings: await reminderSettings(me.tag) };
+  }
+
   // Quem deve pode calar os lembretes de uma cobrança, ou de todas. A pendência continua aparecendo nas listas.
   async function mute(me, id, value) {
     if (id) {
@@ -984,21 +1030,39 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
   }
 
   // Um lembrete no dia do vencimento, e outro no dia que a própria pessoa combinou. Se o servidor ficou parado
-  // nesse dia, vale o seguinte. Depois disso, só quem cobrou lembra.
+  // nesse dia, vale o seguinte. Quem quiser recebe também alguns dias antes, e de novo enquanto estiver atrasado.
   async function dueReminders(tag) {
     const day = todayIso();
     const { sent } = await listOf(tag);
     const lateness = (iso) => Math.round((Date.parse(`${day}T12:00:00Z`) - Date.parse(`${iso}T12:00:00Z`)) / 86400000);
     const isToday = (iso) => Boolean(iso) && [0, 1].includes(lateness(iso));
     const ready = (charge) => wasAccepted(charge) && isPayable(charge, day);
+    const wishes = new Map(await Promise.all([...new Set(sent.filter(ready).map(({ tagDestino }) => tagDestino))].map(async (debtor) => [debtor, await reminderSettings(debtor)])));
+    const isEarly = (charge) => {
+      const { before } = wishes.get(charge.tagDestino);
+
+      return Boolean(before && charge.vencimento) && lateness(charge.vencimento) < 0 && lateness(charge.vencimento) >= -before && !charge.lembretes?.antesEnviadoEm;
+    };
+    const isLate = (charge) => {
+      const { repeat } = wishes.get(charge.tagDestino);
+      const last = Math.max(...['atrasoEnviadoEm', 'vencimentoEnviadoEm', 'ultimoManualEm'].map((field) => Date.parse(charge.lembretes?.[field]) || 0));
+
+      return Boolean(repeat && charge.vencimento) && lateness(charge.vencimento) > 1 && !(charge.promessa?.data >= day) &&
+        now().getTime() - last > repeat * REMINDER_MS - 12 * 60 * 60 * 1000;
+    };
     let count = 0;
 
-    for (const [field, motivo, dateOf] of [['vencimentoEnviadoEm', 'vencimento', (charge) => charge.vencimento], ['promessaEnviadaEm', 'promessa', (charge) => charge.promessa?.data]]) {
-      const due = sent.filter((charge) => ready(charge) && isToday(dateOf(charge)) && !charge.lembretes?.[field]);
+    for (const [field, motivo, fits] of [
+      ['vencimentoEnviadoEm', 'vencimento', (charge) => isToday(charge.vencimento) && !charge.lembretes?.vencimentoEnviadoEm],
+      ['promessaEnviadaEm', 'promessa', (charge) => isToday(charge.promessa?.data) && !charge.lembretes?.promessaEnviadaEm],
+      ['antesEnviadoEm', 'antes', isEarly],
+      ['atrasoEnviadoEm', 'atraso', isLate],
+    ]) {
+      const due = sent.filter((charge) => ready(charge) && fits(charge));
 
       for (const [debtor, charges] of groupBy(due, ({ tagDestino }) => tagDestino)) {
         const result = await change({ creditor: tag, debtors: [debtor], ids: charges.map(({ id }) => id) }, async (work, tell) => {
-          const chosen = work.charges.filter((charge) => ready(charge) && !charge.lembretes?.[field]);
+          const chosen = work.charges.filter((charge) => ready(charge) && fits(charge));
 
           if (!chosen.length || await silencedBy(chosen[0])) {
             return { code: 'skipped' };
@@ -1043,6 +1107,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
     approve,
     cancel,
     change,
+    changeAll,
     closeInvoices,
     confirmPayment,
     contest,
@@ -1059,8 +1124,11 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
     propose,
     refuse,
     remind,
+    reminderSettings,
     reportPayment,
     reschedule,
+    setReminders,
+    settle,
     shareRefused,
     view: (charges, viewer) => viewRequest(charges, viewer, todayIso()),
     waitingOn,

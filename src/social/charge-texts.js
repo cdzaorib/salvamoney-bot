@@ -6,6 +6,7 @@ const { ACEITE, ESTADOS, aceiteDe, hasInvoice, saldoCents, storedEstado, valorCo
 const { formatCents, formatDateBr, toCents } = require('../bot/finance-utils');
 const { emojiFor } = require('../bot/spending-insights');
 const { requestIdOf, sum } = require('./charge-ledger');
+const { dueCents, parcelsOf, planOf } = require('./charge-plan');
 const { historyOf, isContested, isFuture, isInformed, isUnrecognized } = require('./charge-view');
 
 // As palavras das cobranças: o pedido, a pergunta, a linha da lista e os detalhes. Só recebe dados prontos e
@@ -152,6 +153,33 @@ function requestText(view, who, day) {
   ].join('\n');
 }
 
+// As parcelas de um combinado, uma por linha. Muitas parcelas iguais viram "e mais 9, uma por mês".
+function parcelLines(parcels, max = 6) {
+  const shown = parcels.length > max ? parcels.slice(0, 3) : parcels;
+
+  return [
+    ...shown.map(({ cents, date, leftCents }) => `• ${formatDateBr(date)}: ${formatCents(cents)}${leftCents === 0 ? ' ✅' : ''}`),
+    ...(parcels.length > shown.length ? [`• e mais ${parcels.length - shown.length}, uma por mês, até ${formatDateBr(parcels.at(-1).date)}`] : []),
+  ];
+}
+
+const AGREE_OPTIONS = [{ action: 'concordar', label: 'Concordar', say: 'concordo' }, { action: 'recusar', label: 'Não concordar', say: 'não concordo' }];
+
+// A proposta de acertar uma dívida em parcelas, para quem vai responder.
+function planText(charge, viewer, who) {
+  const parcels = parcelsOf(charge.planoProposto);
+  const title = `*${chargeTitle(charge)}*`;
+
+  return [
+    charge.tagDestino === viewer
+      ? `🗓️ *${who}* propôs que você acerte ${title} em ${parcels.length} vezes:`
+      : `🗓️ *${who}* quer acertar ${title} em ${parcels.length} vezes:`,
+    ...parcelLines(parcels),
+    '',
+    `O total continua ${formatCents(saldoCents(charge))}. Você concorda?`,
+  ].join('\n');
+}
+
 const reasonLine = (text) => (text ? [`Motivo: ${text}`] : []);
 
 // A decisão que está com a pessoa, escrita para ela. Serve para o aviso e para quando o bot pergunta de novo.
@@ -292,6 +320,12 @@ function itemLine({ charges, day, kind, section }, view, who) {
     return `${who}: ${title}, ${charges.length === 1 ? formatCents(remaining) : `faltam ${charges.length} parcelas (${formatCents(remaining)})`}${whenText(first, day)}`;
   }
 
+  const plan = charges.length === 1 ? planOf(first) : null;
+
+  if (plan) {
+    return `${who}: ${title}, parcela ${plan.number} de ${plan.count}: ${formatCents(plan.current.leftCents)}${whenText(first, day)} (faltam ${formatCents(remaining)} no total)`;
+  }
+
   return `${who}: ${title}, ${view.paidCents ? `faltam ${formatCents(remaining)} de ${formatCents(askedCents(charges))}` : formatCents(remaining)}${whenText(first, day)}`;
 }
 
@@ -332,6 +366,10 @@ const WHAT_HAPPENED = {
   aceita: (quem) => `${quem} aceitou`,
   ajuste_pedido: (quem, valor) => `${quem} pediu para mudar para ${valor}`,
   ajuste_recusado: (quem) => `${quem} preferiu manter o valor`,
+  compensada: (quem, valor) => `as contas de vocês se compensaram${valor ? ` em ${valor}` : ''}`,
+  plano_combinado: (quem) => `${quem} concordou em parcelar`,
+  plano_proposto: (quem) => `${quem} propôs parcelar`,
+  plano_recusado: (quem) => `${quem} não concordou em parcelar`,
   assumida: (quem) => `${quem} ficou com essa parte`,
   cancelada: (quem) => `${quem} cancelou`,
   contestada: (quem, valor) => `${quem} contestou${valor ? ` e sugeriu ${valor}` : ''}`,
@@ -374,6 +412,7 @@ function detailsText(view, who, { dateOf = (iso) => String(iso).slice(0, 10), da
   const total = view.values.reduce((all, value) => all + value, 0);
   const lines = history ? historyLines(view.charges, viewer, who, { dateOf }) : [];
   const { next } = view;
+  const plan = view.open.length === 1 ? planOf(next) : null;
 
   return [
     `🧾 ${named(view, who)}`,
@@ -383,6 +422,7 @@ function detailsText(view, who, { dateOf = (iso) => String(iso).slice(0, 10), da
     ...(view.date ? [`📅 Data: ${formatDateBr(view.date)}`] : []),
     ...(view.open.length && hasInvoice(next) && String(next.fechamentoPrevisto) > day
       ? [`🗓️ A ${view.open.length > 1 ? 'próxima ' : ''}fatura fecha por volta de ${shortDate(next.fechamentoPrevisto)}${next.vencimento ? ` e vence em ${shortDate(next.vencimento)}` : ''}`]
+      : plan ? [`🗓️ Combinado em ${plan.count} vezes:`, ...parcelLines(plan.rows)]
       : view.open.length && next.vencimento && next.vencimento >= day ? [`🗓️ Vence em ${shortDate(next.vencimento)}`] : []),
     ...(view.open.length && next.promessa?.data >= day ? [`🤝 Pagamento combinado para ${shortDate(next.promessa.data)}`] : []),
     `📌 Situação: ${statusText(view, who, day)}`,
@@ -391,16 +431,20 @@ function detailsText(view, who, { dateOf = (iso) => String(iso).slice(0, 10), da
 }
 
 module.exports = {
+  AGREE_OPTIONS,
   PAY_OPTIONS,
   WHAT_HAPPENED,
   amountText,
   askedCents,
   decisionText,
   detailsText,
+  dueCents,
   informedCents,
   itemLine,
   named,
   optionsFor,
+  parcelLines,
+  planText,
   raisedCents,
   sectionTitle,
   shortDate,

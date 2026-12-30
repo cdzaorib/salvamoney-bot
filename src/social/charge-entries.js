@@ -322,11 +322,13 @@ function createChargeEntries({ dateUtils, db, firebaseOps, now = () => new Date(
       editCharge,
       hasCreditor: (charge) => sides.get(charge.id).sent,
       hasDebtor: (charge) => sides.get(charge.id).received,
+      // Tudo o que esta mudança grava, para quem precisa juntar duas mudanças em uma gravação só.
+      changes: () => ({ ...multipath, ...Object.fromEntries(created) }),
       move,
       // Todas as cobranças de quem cobrou, como estavam ao abrir: servem para ver o resto da mesma divisão.
       sent,
       async save(extra = {}) {
-        const changes = { ...multipath, ...Object.fromEntries(created), ...extra };
+        const changes = { ...this.changes(), ...extra };
 
         if (Object.keys(changes).length) {
           await update(ref(db), changes);

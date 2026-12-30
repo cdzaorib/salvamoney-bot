@@ -4,7 +4,8 @@ const { chargeTitle, chargesIn } = require('../bot/charge-list');
 const { ESTADOS, isOpen, isPayable, saldoCents, storedEstado, wasAccepted } = require('../bot/charge-state');
 const { firstName, formatCents } = require('../bot/finance-utils');
 const { requestIdOf, sum } = require('./charge-ledger');
-const { PAY_OPTIONS, amountText, askedCents, decisionText, detailsText, optionsFor, shortDate } = require('./charge-texts');
+const { AGREE_OPTIONS, PAY_OPTIONS, amountText, askedCents, decisionText, detailsText, dueCents, optionsFor, parcelLines, planText, shortDate } = require('./charge-texts');
+const { parcelsOf } = require('./charge-plan');
 const { awaitsAnswer, isContested, isInformed, isUnrecognized, paymentIdOf, viewRequest } = require('./charge-view');
 
 // O que uma pessoa lê quando a outra mexe em uma conta das duas. O texto é escrito na hora de enviar, com a
@@ -13,8 +14,12 @@ const SUBJECT = 'cobranca';
 // O que está em andamento não é uma decisão: a pessoa vê como a conta está e o que dá para fazer com ela.
 const STANDING = new Set(['acerto', 'receber']);
 
-// "• Gabriel: TV (1/10), R$ 150,00", para um aviso que fala de várias cobranças.
-const listed = (charges, withWho) => charges.map((charge) => `• ${withWho(charge)}${chargeTitle(charge)}: ${formatCents(saldoCents(charge))}`);
+// "• Gabriel: TV (1/10), R$ 150,00", para um aviso que fala de várias cobranças. Uma dívida em parcelas mostra a da vez.
+const listed = (charges, withWho) => charges.map((charge) => {
+  const due = dueCents(charge);
+
+  return `• ${withWho(charge)}${chargeTitle(charge)}: ${formatCents(due)}${due < saldoCents(charge) ? ` (parcela da vez, faltam ${formatCents(saldoCents(charge))} no total)` : ''}`;
+});
 
 function createChargeNotices({ canShare = () => false, inbox, nicknamesOf, notify, today, userData }) {
   async function nameFor(viewer, charge) {
@@ -92,8 +97,12 @@ function createChargeNotices({ canShare = () => false, inbox, nicknamesOf, notif
         return await askAbout(contact, 'cobranca', id, waiting, [dados.motivo === 'fatura' ? '🔔 A fatura desta compra já fechou, e falta a sua resposta.' : `🔔 *${who}* ainda espera a sua resposta.`]);
       }
 
+      const due = open[0]?.vencimento;
+
       return open.length ? await askToPay(contact, id, open, [
-        dados.motivo === 'vencimento' ? `📅 Hoje vence o acerto com *${who}*:`
+        dados.motivo === 'antes' ? `📅 O acerto com *${who}* vence em ${shortDate(due)}:`
+          : dados.motivo === 'atraso' ? `📅 O acerto com *${who}* venceu em ${shortDate(due)} e continua em aberto:`
+          : dados.motivo === 'vencimento' ? `📅 Hoje vence o acerto com *${who}*:`
           : dados.motivo === 'promessa' ? `📅 Você combinou de pagar hoje para *${who}*:`
             : `🔔 *${who}* pediu para lembrar:`,
       ]) : null;
@@ -116,6 +125,19 @@ function createChargeNotices({ canShare = () => false, inbox, nicknamesOf, notif
     ]),
     valor_aceito: async ({ contact, dados, title, who }) => await tell(contact, [
       `✅ *${who}* concordou com você: a sua parte em ${title} ficou em *${formatCents(dados.para)}*.`,
+    ]),
+
+    // ─── Para os dois ───
+    plano_combinado: async ({ charges, contact, title, who }) => await tell(contact, [
+      `✅ *${who}* concordou: ${title} fica em ${parcelsOf(charges[0].plano).length} vezes.`, ...parcelLines(parcelsOf(charges[0].plano)),
+    ]),
+    plano_proposto: async ({ charges, contact, id, who }) => {
+      const charge = charges.find(({ planoProposto }) => planoProposto && planoProposto.por !== contact.tag);
+
+      return charge ? await inbox.ask(contact, { id, kind: 'prazo', options: AGREE_OPTIONS, text: planText(charge, contact.tag, who) }) : null;
+    },
+    plano_recusado: async ({ contact, title, who }) => await tell(contact, [
+      `*${who}* não concordou em parcelar ${title}. A conta continua como estava. Dá para propor de outro jeito.`,
     ]),
 
     // ─── Para quem cobrou ───
