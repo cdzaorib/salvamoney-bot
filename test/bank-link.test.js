@@ -171,6 +171,11 @@ test('desconectar encerra no Pluggy, mantém as compras lançadas e tenta de nov
   assert.match(await chat.say(ana, 'saldo bancário'), /ainda não tem banco conectado/);
   assert.match(JSON.stringify(chat.userValue(ana, 'gastos')), /18\.5/);
 
+  // A atividade da conta mostra a conexão (feita na página) e a desconexão (pedida na conversa).
+  assert.deepEqual(Object.values(chat.userValue(ana, 'auditoria') || {}).filter(Boolean).map(({ canal, detalhe, tipo }) => [tipo, canal, detalhe]), [
+    ['banco_conectado', 'web', 'Nubank'], ['banco_desconectado', 'whatsapp', 'Nubank'],
+  ]);
+
   await chat.service.bankLink.retryDeletes();
   assert.ok(chat.world.items[NUBANK]);
   chat.world.fail = () => false;

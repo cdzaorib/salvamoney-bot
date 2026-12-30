@@ -104,7 +104,7 @@ function statementMessage(snapshot) {
 // Cada pessoa liga o próprio banco por um link enviado no WhatsApp. Aqui fica só quem é dono de
 // qual conexão: ler, conferir e lançar as compras é trabalho da conciliação.
 function createBankLinkService({
-  baseUrl = '', db, enabled = false, fetchImpl = fetch, firebaseOps, getSnapshot, hasOwnerSetup, logger = console, notify,
+  audit = null, baseUrl = '', db, enabled = false, fetchImpl = fetch, firebaseOps, getSnapshot, hasOwnerSetup, logger = console, notify,
   now = () => new Date(), settings = {}, userData,
 }) {
   const { ref, update } = firebaseOps;
@@ -210,6 +210,8 @@ function createBankLinkService({
       [`${userPath(link.tag)}/${NODE}/link`]: null,
       [`${userPath(link.tag)}/${NODE}/telefone`]: link.phone,
     });
+    // A conexão é feita na página do link, fora da conversa.
+    await audit?.record(link.tag, 'banco_conectado', { canal: 'web', detalhe: banco });
     await notify(link.phone, [
       `🏦 *${banco}* conectado ✅`,
       'O banco pode levar alguns minutos para mandar tudo. Depois envie:',
@@ -397,6 +399,7 @@ function createBankLinkService({
       ...(isLast ? { [`${root}/consentimento`]: null, [`${root}/itens`]: null, [`${root}/telefone`]: null }
         : Object.fromEntries(closing.map(({ id }) => [`${root}/itens/${id}`, null]))),
     });
+    await audit?.record(sessionTag(session), 'banco_desconectado', { detalhe: closing.map(({ nome }) => nome).join(', ') });
 
     return {
       clear: true,

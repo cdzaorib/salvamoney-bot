@@ -511,7 +511,11 @@ function createBotService({
   const questions = createOpenQuestion({ getSession, now, saveSession });
   const voice = createVoice({ logger, now, userData: createUserDataStore({ db, firebaseOps: { get, ref, update } }) });
   const lastMessage = createLastMessage({ isLastQuestion: questions.isLast, now });
+  // O registro das operações sensíveis de cada conta, que a própria pessoa consulta.
+  const platformOps = { get, push, ref, remove, set, transaction, update };
+  const audit = createAuditLog({ db, firebaseOps: platformOps, now });
   const copilot = createCopilotService({
+    audit,
     dateUtils,
     db,
     env,
@@ -545,13 +549,12 @@ function createBotService({
   });
   // Contas fora do WhatsApp: id global, aparelhos conectados e o registro das operações sensíveis.
   // Só o pareamento depende da API do aplicativo estar ligada; ver e remover aparelhos vale sempre.
-  const platformOps = { get, push, ref, remove, set, transaction, update };
-  const audit = createAuditLog({ db, firebaseOps: platformOps, now });
   const identity = createIdentity({ db, firebaseOps: platformOps, now });
   const deviceSessions = createDeviceSessions({ db, firebaseOps: platformOps, getSession, now });
   const devicePairing = createDevicePairing({ audit, botPhone: () => ownPhone, db, deviceSessions, firebaseOps: platformOps, now });
   const assistantService = createAssistantService({
     afterIncome: copilot.afterIncome,
+    audit,
     afterSplit: copilot.afterSplit,
     aiGateway,
     askExpense: copilot.askExpense,
@@ -984,8 +987,20 @@ function createBotService({
     }
   }
 
+  // Cria a conta do número (ou devolve a que já existe). A criação entra na atividade da conta.
+  async function criarContaDoNumero(phone, data) {
+    const existed = Boolean(await userService.getUserByPhone(phone));
+    const user = await userService.getOrCreateUserByPhone(phone, data);
+
+    if (!existed) {
+      await audit.record(tagOf(user), 'whatsapp_vinculado', { detalhe: `número com final ${String(phone).slice(-4)}` });
+    }
+
+    return user;
+  }
+
   async function createAccountAndSession(phone, sessao, name, options = {}) {
-    const user = await userService.getOrCreateUserByPhone(phone, { name });
+    const user = await criarContaDoNumero(phone, { name });
     const tag = tagOf(user);
 
     await saveSession(phone, {
@@ -1128,7 +1143,7 @@ function createBotService({
         ].join('\n');
       }
 
-      const user = await userService.getOrCreateUserByPhone(phone, {
+      const user = await criarContaDoNumero(phone, {
         name: sessao.pendingName,
         email: sessao.pendingEmail,
       });

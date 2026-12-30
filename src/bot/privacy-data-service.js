@@ -61,6 +61,7 @@ function deletionPhrase(tag) {
 }
 
 function createPrivacyDataService({
+  audit = null,
   bankDeletion = async () => ({}),
   clearMemory = async () => {},
   conversationContext,
@@ -234,6 +235,7 @@ function createPrivacyDataService({
     if (command.action === 'clear_context') {
       conversationContext?.clear(sessionTag(session));
       await clearMemory(sessionTag(session));
+      await audit?.record(sessionTag(session), 'memoria_apagada', { detalhe: 'conversa' });
 
       return 'Contexto da conversa apagado ✅';
     }
@@ -244,9 +246,13 @@ function createPrivacyDataService({
 
     const data = await collect(session);
 
-    return command.action === 'view'
-      ? viewMessage(data)
-      : await exportMessage(data);
+    if (command.action === 'view') {
+      return viewMessage(data);
+    }
+
+    await audit?.record(data.tag, 'dados_exportados');
+
+    return await exportMessage(data);
   }
 
   return {

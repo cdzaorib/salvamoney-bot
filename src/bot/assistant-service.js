@@ -33,6 +33,7 @@ const DUPLICATE_MESSAGE = 'Essa ação já foi registrada ✅ Nada foi duplicado
 // e devolve null quando a mensagem não é dele, preservando o fluxo existente.
 function createAssistantService({
   afterIncome,
+  audit = null,
   afterSplit = async () => null,
   aiGateway,
   askExpense,
@@ -79,6 +80,7 @@ function createAssistantService({
   // A conversa guardada de cada pessoa e o que ela pediu para lembrar. Só existe com o agente ligado.
   const memory = agentIsOn ? createMemory({
     aiGateway,
+    audit,
     config,
     listTags: async () => Object.keys((await firebaseOps.get(firebaseOps.ref(db, 'grupos/SALVAMONEY/usuarios'))).val() || {}),
     logger,
@@ -92,10 +94,10 @@ function createAssistantService({
       await memory?.clearConversation(tag);
     },
   };
-  const consentService = createConsentService({ config, conversationContext: everyContext, now, remember, userData });
+  const consentService = createConsentService({ audit, config, conversationContext: everyContext, now, remember, userData });
   const personalityService = createPersonalityService({ now, remember, userData });
   const privacyDataService = createPrivacyDataService({
-    bankDeletion, clearMemory: async (tag) => await memory?.clearConversation(tag), conversationContext, db, firebaseOps, hasMemory: Boolean(memory), now, saveSession, userData,
+    audit, bankDeletion, clearMemory: async (tag) => await memory?.clearConversation(tag), conversationContext, db, firebaseOps, hasMemory: Boolean(memory), now, saveSession, userData,
   });
   const friendService = createFriendService({
     botPhone: botPhone || (() => config?.botPhone), db, firebaseOps, notify, now, remember, todayIso: () => dateUtils.todayIso(now()), userData,

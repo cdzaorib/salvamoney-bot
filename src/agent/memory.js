@@ -39,7 +39,7 @@ const EDIT = /^(?:corrigir|corrija|editar|edite|mudar|mude) (?:a |o )?(?:lembran
 const asList = (value) => (Array.isArray(value) ? value : Object.values(value || {})).filter(Boolean);
 const clean = (text, max) => redactText(String(text || '').replace(/\s+/g, ' ').trim(), {}).text.slice(0, max);
 
-function createMemory({ aiGateway = null, config = {}, listTags = async () => [], logger = console, now = () => new Date(), userData }) {
+function createMemory({ aiGateway = null, audit = null, config = {}, listTags = async () => [], logger = console, now = () => new Date(), userData }) {
   const settings = { ...DEFAULTS, ...(config.ai?.memory || {}) };
   const background = new Set();
 
@@ -199,6 +199,8 @@ function createMemory({ aiGateway = null, config = {}, listTags = async () => []
 
     if (item) {
       await userData.updateChild(tag, `${NODE}/itens`, { [item.id]: null });
+      // Só o fato: o texto da lembrança apagada não fica em lugar nenhum.
+      await audit?.record(tag, 'memoria_apagada', { detalhe: 'uma lembrança' });
     }
 
     return item;
@@ -221,6 +223,7 @@ function createMemory({ aiGateway = null, config = {}, listTags = async () => []
 
   async function clearAll(tag) {
     await userData.updateChild(tag, NODE, { conversa: null, itens: null, resumo: null });
+    await audit?.record(tag, 'memoria_apagada', { detalhe: 'tudo' });
   }
 
   async function setActive(tag, active) {

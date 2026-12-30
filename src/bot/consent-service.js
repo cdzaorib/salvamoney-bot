@@ -91,6 +91,7 @@ function aiConsentState(privacy, version) {
 }
 
 function createConsentService({
+  audit = null,
   config,
   conversationContext,
   now = () => new Date(),
@@ -170,6 +171,10 @@ function createConsentService({
 
     await remember({ tag }, []);
     await userData.updateChild(tag, 'privacidade/ia', fields);
+
+    if (estado === 'aceito' || estado === 'revogado') {
+      await audit?.record(tag, estado === 'aceito' ? 'ia_aceita' : 'ia_desligada');
+    }
   }
 
   async function setResearch(tag, ativo) {

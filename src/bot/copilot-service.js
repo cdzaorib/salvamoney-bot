@@ -58,6 +58,7 @@ const NO_SAVES = new Set(['fatura_manual', 'investir', 'revisar']);
 // Conduz as conversas de várias etapas do assistente financeiro: conciliação,
 // revisão, fechamento e o que ele aprende. Sessão guarda só a pergunta em aberto.
 function createCopilotService({
+  audit = null,
   dateUtils,
   db,
   env,
@@ -86,7 +87,7 @@ function createCopilotService({
   });
   // Quem liga o banco pelo link usa a mesma conciliação de quem foi cadastrado no servidor.
   const bankLink = createBankLinkService({
-    baseUrl: panelUrl, db, enabled: features.bankLink === true, fetchImpl, firebaseOps, getSnapshot: bankSync.getSnapshot,
+    audit, baseUrl: panelUrl, db, enabled: features.bankLink === true, fetchImpl, firebaseOps, getSnapshot: bankSync.getSnapshot,
     hasOwnerSetup: bankSync.hasOwnerSetup, logger, notify, now, settings: pluggy, userData,
   });
   const review = createReviewService({ dateUtils, financeData, now, rules });
