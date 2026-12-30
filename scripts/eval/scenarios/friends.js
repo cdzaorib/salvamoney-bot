@@ -220,6 +220,32 @@ const CONTESTACOES = inGroup('contestações', friends, [
       { expect: { ai: false, amounts: [20], bills: ['bia → ana 40 pagamento_parcial (pagou 20)'], notified: ['bia'] }, user: 'recebi só 20' },
     ],
   },
+  {
+    id: 'contesta-eu-nem-fui',
+    what: '"Eu nem fui nesse almoço": é uma recusa, e quem cobrou fica sabendo do motivo',
+    turns: [
+      { expect: { ai: false, amounts: [40], pending: true }, user: 'dividir 80 do almoço com Bia' },
+      { expect: { ai: false, notified: ['bia'] }, user: 'sim' },
+      { expect: { ai: false, bills: ['bia → ana 40 recusada'], notified: ['ana'] }, user: 'eu nem fui nesse almoço', who: 'bia' },
+    ],
+  },
+  {
+    id: 'contesta-aceite-com-giria',
+    what: '"Blz, aceito" aceita. "Blz" sozinho pode ser só um "vi": o bot mostra as opções de novo',
+    turns: [
+      ...PIZZA,
+      { expect: { ai: false, bills: ['bia → ana 40 aguardando_aceite'], notified: [] }, user: 'blz', who: 'bia' },
+      { ...ACCEPTED, user: 'blz, aceito' },
+    ],
+  },
+  {
+    id: 'contesta-nao-chegou-nada',
+    what: '"N recebi nao", do jeito que se escreve: a conta continua aberta e quem deve é avisado',
+    turns: [
+      ...PIZZA, ACCEPTED, SAID_PAID,
+      { expect: { ai: false, bills: ['bia → ana 40 aceita'], notified: ['bia'] }, user: 'n recebi nao' },
+    ],
+  },
 ]);
 
 const DOIS_AVISOS = inGroup('perguntas ambíguas', friends, [

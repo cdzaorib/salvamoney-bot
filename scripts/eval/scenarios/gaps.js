@@ -77,34 +77,5 @@ module.exports = [
         { expect: { amounts: [45], pending: true }, script: [say('Quer tirar a Bia da divisão?')], user: 'tira a bia, ela n comeu' },
       ],
     },
-    {
-      id: 'lacuna-recusa-com-motivo',
-      what: '"Eu nem fui nesse almoço" deveria recusar a cobrança, ou perguntar se é isso',
-      turns: [
-        { expect: {}, user: 'dividir 80 do almoço com Bia' },
-        { expect: {}, user: 'sim' },
-        { expect: { bills: ['bia → ana 40 recusada'] }, script: [say('Para recusar, responda *recusar*.')], user: 'eu nem fui nesse almoço', who: 'bia' },
-      ],
-    },
-    {
-      id: 'lacuna-aceite-com-giria',
-      what: '"Blz, aceito" deveria aceitar a cobrança que acabou de chegar',
-      turns: [
-        { expect: {}, user: 'dividir 80 do almoço com Bia' },
-        { expect: {}, user: 'sim' },
-        { expect: { bills: ['bia → ana 40 aceita'] }, script: [say('Para aceitar, responda *aceito*.')], user: 'blz, aceito', who: 'bia' },
-      ],
-    },
-    {
-      id: 'lacuna-nao-chegou-nada',
-      what: '"N recebi nao" é a resposta ao aviso de pagamento, escrita do jeito que se escreve',
-      turns: [
-        { expect: {}, user: 'dividir 80 do almoço com Bia' },
-        { expect: {}, user: 'sim' },
-        { expect: {}, user: 'aceito', who: 'bia' },
-        { expect: {}, user: 'ja paguei', who: 'bia' },
-        { expect: { bills: ['bia → ana 40 aceita'], notified: ['bia'] }, script: [say('Se ainda não chegou, responda *não recebi*.')], user: 'n recebi nao' },
-      ],
-    },
   ]),
 ];

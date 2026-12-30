@@ -58,8 +58,13 @@ O modelo não tem acesso ao banco de dados e não escreve consulta nenhuma. Ele 
 | `lembrar` | Guarda algo que a pessoa pediu para lembrar, com o trecho que ela escreveu | Sim (memória) |
 | `esquecer` | Apaga um item da memória | Sim (memória) |
 
-Limites de uma resposta: 6 rodadas, 8 chamadas de ferramenta, 15 s por chamada ao modelo
-(`AI_CHAT_DEADLINE_MS`) e 45 s no total (`AI_AGENT_DEADLINE_MS`).
+Limites de uma resposta: 6 rodadas, 8 chamadas de ferramenta, 15 s por rodada, com a troca de modelo dentro
+(`AI_CHAT_DEADLINE_MS`), e 45 s no total (`AI_AGENT_DEADLINE_MS`). O tempo e o tamanho de cada tarefa estão em
+`src/ai/tasks.js`.
+
+"O que é amortização?", fora de uma conversa, não passa por nada disso: vai só a pergunta, sem dado nenhum da
+pessoa, para o modelo rápido, e a explicação aprovada na conferência fica guardada por um dia para quem perguntar o
+mesmo (`src/agent/concepts.js`, `src/ai/answer-cache.js`).
 
 ## Decisões, e o que foi descartado
 

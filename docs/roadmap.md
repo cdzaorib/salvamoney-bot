@@ -16,6 +16,7 @@ em andamento, logo abaixo, está em branches separadas e **não foi publicada**.
 | Aceitar, recusar, contestar, pagar em partes, combinar parcelas, compensar | Feito |
 | Lista única do que está pendente, igual no WhatsApp e no painel | Feito |
 | Rotas para o painel web e o contrato delas. [`web-integration.md`](web-integration.md) | Feito para as partes acima. Falta o resto: gastos, categorias, cartões, metas, preferências |
+| IA: DeepSeek atual, modelo por tarefa, segredos fora dos modelos, medição por modelo na tela do operador, 96 conversas de avaliação | Feito e testado com provedores de mentira. **Nenhum provedor de verdade foi chamado** |
 | Aviso instantâneo entre os canais | Não feito. O painel consulta a cada 30 segundos |
 | Grupos (viagem, apartamento) | Não feito |
 
@@ -47,7 +48,7 @@ Feito:
   conferida contra os números devolvidos. [`arquitetura-conversa.md`](arquitetura-conversa.md)
 - Memória individual com origem, data e confiança, que a pessoa vê, corrige, apaga e desliga.
 - Bancos de frases, tons fixos e respostas sorteadas removidos.
-- Avaliação de conversa com 12 cenários. [`avaliacao-conversa.md`](avaliacao-conversa.md)
+- Avaliação com 96 conversas e 16 falhas de provedor. [`avaliacao-conversa.md`](avaliacao-conversa.md)
 
 Falta conferir no mundo real:
 
@@ -184,7 +185,7 @@ serviço de verdade.
 | Conta dividida entre três, com aceite, recusa, pagamento em partes, aviso repetido e reinício | Automático | `api-splits.test.js`, `api-backends.test.js` (em PostgreSQL), `charge-lifecycle.test.js`, `api-sync.test.js` |
 | Um amigo não vê a vida financeira do outro | Automático | `api-friends.test.js`, `social.test.js` |
 | Preservar o que já funcionava | Automático | O conjunto inteiro: 1815 testes do servidor e 110 do aplicativo |
-| Qualidade da conversa | Automático com modelo de mentira; **nunca medido com modelo de verdade** | `eval-ia.test.js` e `npm run eval:ia` (12 conversas fictícias). Ver [`avaliacao-conversa.md`](avaliacao-conversa.md) |
+| Qualidade da conversa | Automático com modelo de mentira; **nunca medido com modelo de verdade** | `eval-ia.test.js` e `npm run eval:ia` (96 conversas fictícias). Ver [`avaliacao-conversa.md`](avaliacao-conversa.md) |
 
 ## O que depende de você
 

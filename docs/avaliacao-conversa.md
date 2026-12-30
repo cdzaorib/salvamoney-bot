@@ -1,7 +1,7 @@
 # Avaliação da conversa com IA
 
 Serve para responder, com medida e não com impressão: **este modelo serve para o SalvaMoney?**
-Roda 93 conversas fictícias contra o bot inteiro (motor de regras, ferramentas, conferência da
+Roda 96 conversas fictícias contra o bot inteiro (motor de regras, ferramentas, conferência da
 resposta) e mede o que aconteceu.
 
 ## Simulado e real não são a mesma coisa
@@ -47,7 +47,7 @@ variáveis do bot (ou do arquivo `.env`).
 
 ### Quanto custa uma rodada
 
-Das 93 conversas, 45 mensagens chegam à IA. São cerca de 72 chamadas, com 241 mil tokens de entrada e 14
+Das 96 conversas, 45 mensagens chegam à IA. São cerca de 72 chamadas, com 241 mil tokens de entrada e 14
 mil de saída no total. Com os preços usados nestes documentos e o dólar a R$ 5:
 
 | Modelo na conversa | Estimativa por rodada |
@@ -178,7 +178,7 @@ a própria avaliação quebrar. As lacunas conhecidas não mudam o código.
 - **Até agora só o modo simulado foi executado.** O modo real foi testado contra um servidor falso, na
   própria máquina. Rodar com um modelo de verdade depende de uma chave de provedor e da autorização de
   gasto de quem administra o projeto.
-- São 93 cenários: dão um sinal, não uma garantia. Antes de trocar o modelo de produção, vale ler as
+- São 96 cenários: dão um sinal, não uma garantia. Antes de trocar o modelo de produção, vale ler as
   respostas (`--saida`) e conversar com o bot em um número de teste.
 - Os padrões de gíria, elogio e sermão são listas de expressões: pegam os casos comuns, não todos.
 - As respostas curtas do servidor ditas com naturalidade pelo modelo (`AI_NARRATE`) ficam desligadas aqui.

@@ -176,7 +176,7 @@ Garantias:
 - **Falha de IA nunca bloqueia** registro, correção, consulta ou exclusão de gastos: essas rotas são determinísticas e rodam antes da IA.
 - **Logs técnicos** da IA contêm só tarefa, provedor, duração, status, tokens, custo estimado e os nomes das ferramentas usadas. Nenhum conteúdo de conversa.
 - **Acompanhamento:** tempo, erros, respostas reprovadas, tokens e custo por modelo e por tarefa aparecem na tela do operador (`/admin`). São só contagens por dia, sem texto de ninguém.
-- **Avaliação:** `npm run eval:ia` mede um modelo em 93 conversas fictícias ([`docs/avaliacao-conversa.md`](docs/avaliacao-conversa.md)). Sem `--confirmo-gasto`, nada é gasto.
+- **Avaliação:** `npm run eval:ia` mede um modelo em 96 conversas fictícias ([`docs/avaliacao-conversa.md`](docs/avaliacao-conversa.md)). Sem `--confirmo-gasto`, nada é gasto.
 
 ## 💸 Controle de custos
 

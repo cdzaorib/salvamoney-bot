@@ -162,6 +162,6 @@ Os avisos aparecem no log do serviço, no Railway.
 | `conectar banco` responde que ainda não está pronta | Confira `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` e se o serviço tem domínio público |
 | Foto e áudio não funcionam | Confira `GROQ_API_KEY`, os preços da Groq, `USD_BRL_RATE` e o `webhookBase64` |
 | A IA não responde e o log mostra `[ai]` com `bloqueado_` | Falta preço ou cotação, ou o limite do mês acabou |
-| A IA quase nunca responde e o log mostra `[ai]` com `timeout` | Aumente o tempo de espera: `GROQ_TEXT_TIMEOUT_MS=6000` e `AI_TEXT_DEADLINE_MS=8000` |
+| A IA quase nunca responde e o log mostra `[ai]` com `timeout` | Apague `GROQ_TEXT_TIMEOUT_MS` e `DEEPSEEK_TIMEOUT_MS`, se existirem: um valor curto ali corta a conversa no meio. Sem elas, cada tarefa usa o próprio tempo. Se ainda acontecer, aumente só o da conversa: `AI_TASK_TIMEOUT_MS=agent_chat:20000` |
 | O log mostra `groq-text` com `error` muitas vezes | O limite de uso do Qwen pode ter acabado. O modelo reserva responde enquanto isso. Veja o limite na conta da Groq |
 | A versão nova deu problema | Em **Deployments**, abra os três pontos da última versão boa e escolha [**Rollback**](https://docs.railway.com/guides/roll-back-bad-deploy). Código e variáveis voltam como estavam |
