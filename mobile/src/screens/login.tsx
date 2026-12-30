@@ -1,3 +1,5 @@
+import { Landscape } from '@/components/workspace';
+import { css } from '@/components/workspace-style';
 import * as Device from 'expo-device';
 import { useCallback, useEffect, useState } from 'react';
 import { Linking, Platform, TextInput, View } from 'react-native';
@@ -126,7 +128,10 @@ export default function LoginScreen() {
 
   return (
     <Screen testID="tela-entrar" title="SalvaMoney">
-      <Txt tone="muted">Seu assistente de finanças, com a mesma conta do WhatsApp.</Txt>
+      {Platform.OS === 'web' ? <div className="sm"><style>{css}</style>
+        <article className="hero"><Landscape/><small>SALVAMONEY</small><h2>Seu dinheiro em um só lugar.</h2>
+          <span>A mesma conta que você usa no WhatsApp.</span></article></div> :
+        <Txt tone="muted">Seu assistente de finanças, com a mesma conta do WhatsApp.</Txt>}
 
       {notice ? <ErrorBox message={notice} /> : null}
       {error ? <ErrorBox message={error} /> : null}

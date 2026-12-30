@@ -1,4 +1,5 @@
-import { View } from 'react-native';
+import { Workspace } from '@/components/workspace';
+import { Platform, View } from 'react-native';
 
 import { InstallmentsCard, RecurringCard, ReviewCard, UncategorizedCard } from '@/components/home-cards';
 import { Bar, Button, Card, ErrorBox, Loading, NatureTag, Rich, Row, Screen, Txt, natureHelp } from '@/components/ui';
@@ -38,7 +39,7 @@ function Content({ acting, panel, run }: { panel: Panel; acting: string; run(key
   const { gastos, livre, metas } = panel;
   const top = Math.max(1, ...(gastos?.categorias ?? []).map(({ cents }) => cents));
 
-  return (
+  const details = (
     <>
       <ReviewCard acting={acting} issues={panel.revisar ?? []} run={run} />
       <Free livre={livre} />
@@ -81,6 +82,7 @@ function Content({ acting, panel, run }: { panel: Panel; acting: string; run(key
 
     </>
   );
+  return Platform.OS === 'web' ? <Workspace panel={panel}>{details}</Workspace> : details;
 }
 
 function Free({ livre }: { livre: FreeBalance | undefined }) {
