@@ -16,6 +16,7 @@ const { NOT_FOUND, planProblem, replyTo } = require('./charge-replies');
 const { ESTADOS, hasInvoice, isOpen, isPayable, saldoCents, storedEstado, valorCobradoCents, wasAccepted } = require('./charge-state');
 const { formatCents, normalizedCommand, parsePositiveMoney, toCents } = require('./finance-utils');
 const { normalizeNickname } = require('./friend-matcher');
+const { takePeriod } = require('./period-text');
 const { takeNext } = require('./relative-date');
 const { hasOpenQuestion, sessionTag } = require('./user-data');
 
@@ -58,6 +59,16 @@ const DONT_KNOW = /^(?:nao (?:sei|lembro|tenho certeza)|sei la|so sei que .+|pre
 const idsOf = (entries) => [].concat(entries).flatMap(({ charges }) => charges.map(({ id }) => id));
 // O que as regras precisam para achar a conta de novo. `alvo` é um grupo de cobranças escolhido na conversa.
 const idOf = (entry) => entry.alvo ?? (entry.section === 'futuras' ? idsOf(entry) : entry.id ?? entry.ref);
+// O que a pessoa pode ver de um período só: "cobranças de outubro", "contas com a Bia na semana passada".
+const BY_PERIOD = new Set(['history', 'list', 'list_with', 'pending', 'splits']);
+
+function readDuring(text, day) {
+  const { period, rest } = takePeriod(text, day);
+  const command = period && parseObligationCommand(rest);
+
+  return command && BY_PERIOD.has(command.action) ? { ...command, period } : null;
+}
+
 // "A cobrança do almoço" e "minha parte" só podem ser sobre uma conta dividida.
 const IS_SHARE = /\bcobrancas?\b|\bminha parte\b/;
 const daysBefore = (iso, days) => new Date(Date.parse(`${iso}T12:00:00Z`) - days * 86400000).toISOString().slice(0, 10);
@@ -66,7 +77,7 @@ const numberedLines = (options) => options.map(({ label, nome }, index) => `${in
 function createObligationService({
   // As propostas e as divisões de todo mês que também entram na lista de pendências (ver charge-lists.js).
   agreements = null,
-  charges, dateUtils, db, firebaseOps, friendService, now = () => new Date(),
+  center, charges, dateUtils, db, firebaseOps, friendService, now = () => new Date(),
   // Mostra um convite de amizade com as opções dele. Quem sabe é a mesa de avisos.
   openNotice = async () => null,
   plans = null,
@@ -78,7 +89,7 @@ function createObligationService({
   const dateOf = (iso) => dateUtils.todayIso(new Date(iso));
   const numbers = createChargeNumbers({ db, firebaseOps, now, today });
   const board = createChargeBoard({ charges, db, firebaseOps, nicknamesOf: friendService.nicknamesOf, now, numbers, todayIso: today, userData });
-  const lists = createChargeLists({ agreements, board, dateOf, friendService, now, splits, userData });
+  const lists = createChargeLists({ agreements, board, center, dateOf, friendService, now, splits, userData });
   const answers = createChargeAnswers({ today });
   const { fitting } = board;
 
@@ -167,6 +178,8 @@ function createObligationService({
   });
 
   // ─── PAGAMENTOS ───────────────────────────────────────────
+  // Até quanto um pagamento desta conta pode ser: o que alguém já informou ou, sem isso, o que falta.
+  const roomFor = (entry) => (entry.kind === 'pagamento' ? informedCents(entry.charges) : board.balance([entry]));
   const payableOf = (entries, day) => entries.flatMap((entry) => entry.charges.filter((charge) => isPayable(charge, day)))
     .sort((a, b) => String(a.vencimento || a.data || '').localeCompare(String(b.vencimento || b.data || '')) || (Number(a.parcelaNum) || 0) - (Number(b.parcelaNum) || 0));
 
@@ -270,7 +283,7 @@ function createObligationService({
       if (exact.length === 1) {
         entries = exact;
       } else if (!isOnePerson) {
-        const fits = entries.filter((entry) => board.balance([entry]) >= cents);
+        const fits = entries.filter((entry) => roomFor(entry) >= cents);
 
         if (fits.length !== 1) {
           return fits.length ? await pick(ctx, action, fits, { data: { cents } }) : null;
@@ -580,7 +593,7 @@ function createObligationService({
 
   // ─── O QUE A PESSOA PEDIU ─────────────────────────────────
   async function process(session, text) {
-    const command = (plans && readPlan(normalizedCommand(text), today())) || parseObligationCommand(text);
+    const command = (plans && readPlan(normalizedCommand(text), today())) || readDuring(text, today()) || parseObligationCommand(text);
 
     if (!command) {
       return null;
@@ -594,13 +607,13 @@ function createObligationService({
 
   async function run(ctx, command) {
     switch (command.action) {
-      case 'history': return await lists.history(ctx, command.name);
+      case 'history': return await lists.history(ctx, command);
       case 'list': return await lists.list(ctx, command);
       case 'list_with': return await lists.list(ctx, command);
       case 'mark_paid_auto': return await markPaid(ctx, command);
-      case 'pending': return await lists.pending(ctx);
+      case 'pending': return await lists.pending(ctx, command);
       case 'plan': return await planned(ctx, command);
-      case 'splits': return await lists.shared(ctx);
+      case 'splits': return await lists.shared(ctx, command);
       case 'accept': return command.all ? await acceptAll(ctx) : await decide(ctx, command);
       case 'confirm_receipt':
       case 'inform_payment': return await paid(ctx, command);
@@ -702,10 +715,10 @@ function createObligationService({
     }
 
     // Sem dizer de quem, só conta a cobrança em que esse valor caiba.
-    const entries = saysValue && !command.name ? found.entries.filter((entry) => toCents(command.amount) <= board.balance([entry])) : found.entries;
+    const entries = saysValue && !command.name ? found.entries.filter((entry) => toCents(command.amount) <= roomFor(entry)) : found.entries;
 
     if (!entries.length) {
-      return !saysValue && (command.index || command.amount || command.name) ? alreadyInformed(ctx, command, action) || NOTHING_TO[action] : null;
+      return !saysValue && (command.index || command.amount || command.name || command.confirming) ? alreadyInformed(ctx, command, action) || NOTHING_TO[action] : null;
     }
 
     return await payment(ctx, action, entries, { ...amounts(command), explicit: Boolean(found.explicit), name: command.name });

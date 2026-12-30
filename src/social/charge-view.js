@@ -124,6 +124,14 @@ function openItems({ received = [], sent = [] }, { day, nowMs }) {
     .sort((a, b) => byDue(a.charges[0], b.charges[0]) || byCreation(a.charges[0], b.charges[0])));
 }
 
+// As linhas que combinam com um período (`fits` olha uma cobrança). Um pedido continua inteiro, porque se responde a ele
+// de uma vez só. Das parcelas dos próximos meses ficam só as do período.
+const linesIn = (entries, fits) => entries.flatMap((entry) => {
+  const charges = entry.charges.filter(fits);
+
+  return !charges.length ? [] : [entry.section === 'futuras' ? { ...entry, charges } : entry];
+});
+
 // Quanto há em aberto entre a pessoa e os amigos. Só o que o outro lado reconheceu é "a receber" ou "a pagar": o que
 // ainda espera uma resposta fica separado, e nunca conta como dinheiro disponível nem como dívida.
 //   answer    { mine, others }: de quem é a vez de responder (um pedido, ou um valor contestado)
@@ -212,6 +220,7 @@ module.exports = {
   isFuture,
   isInformed,
   isUnrecognized,
+  linesIn,
   openItems,
   paymentIdOf,
   viewRequest,

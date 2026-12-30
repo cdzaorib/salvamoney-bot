@@ -282,7 +282,11 @@ function createAgreementService({ board, charges, friendService, openNotice = as
 
     return {
       groups: items.length ? [{ heading: '🤝 *Propostas para você responder*', items }] : [],
-      waiting: sent.length ? [`🤝 ${sent.length === 1 ? 'Uma proposta sua espera' : `${sent.length} propostas suas esperam`} resposta: ${sent.map(({ nome }) => nome).join('; ')}. Para desistir: *cancelar proposta*`] : [],
+      // Uma linha para todas. `refs` diz de quais propostas ela fala.
+      waiting: sent.length ? [{
+        line: `🤝 ${sent.length === 1 ? 'Uma proposta sua espera' : `${sent.length} propostas suas esperam`} resposta: ${sent.map(({ nome }) => nome).join('; ')}. Para desistir: *cancelar proposta*`,
+        refs: sent.map(({ id, tipo }) => `${tipo}:${id}`),
+      }] : [],
     };
   }
 

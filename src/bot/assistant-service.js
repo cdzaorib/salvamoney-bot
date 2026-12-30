@@ -10,6 +10,7 @@ const { createCharges } = require('../social/charges');
 const { createLocks } = require('../social/locks');
 const { createOutbox } = require('../social/outbox');
 const { createPaymentPlans } = require('../social/payment-plans');
+const { createPendingCenter } = require('../social/pending-center');
 const { createRecurringSplits } = require('../social/recurring-splits');
 const { createSettlements } = require('../social/settlements');
 const { createSplits } = require('../social/splits');
@@ -178,6 +179,9 @@ function createAssistantService({
   });
   const plans = createPaymentPlans({ charges, todayIso });
   const recurring = createRecurringSplits({ dateUtils, db, firebaseOps, now, splits, todayIso, userData });
+  const pendingCenter = createPendingCenter({
+    charges, dateOf: (iso) => dateUtils.todayIso(new Date(iso)), nicknamesOf: friendService.nicknamesOf, now, plans, recurring, settlements, social: friendService.social, todayIso,
+  });
   const privacyDataService = createPrivacyDataService({
     audit,
     bankDeletion,
@@ -205,6 +209,7 @@ function createAssistantService({
         return { groups: [...agreed.groups, ...monthly.groups], waiting: [...agreed.waiting, ...monthly.waiting] };
       },
     },
+    center: pendingCenter,
     charges,
     dateUtils,
     db,
@@ -926,7 +931,7 @@ function createAssistantService({
     social: features.friends ? friendService.social : null,
     // As contas entre amigos, com as mesmas regras e avisos da conversa. Null com a parte de divisão desligada.
     // `outbox` guarda também os avisos que ainda não saíram: o servidor tenta de novo a cada minuto.
-    sharedBills: features.friends && features.splits ? { charges, outbox, plans, recurring, settlements, splits } : null,
+    sharedBills: features.friends && features.splits ? { charges, outbox, pendingCenter, plans, recurring, settlements, splits } : null,
   };
 }
 

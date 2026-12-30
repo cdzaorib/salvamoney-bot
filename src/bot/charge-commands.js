@@ -111,7 +111,7 @@ const PENDING = /^(?:(?:ver |mostrar |quais (?:sao )?)?(?:as )?(?:minhas )?pende
 const LISTS = [
   [/^(?:cobrancas|minhas cobrancas|(?:minhas )?contas com (?:os )?(?:meus )?amigos|acertos|meus acertos)$/, {}],
   [/^(?:cobrancas recebidas|a pagar|valores a pagar|o que (?:eu )?tenho a pagar|quanto (?:eu )?devo|(?:para|pra) quem (?:eu )?devo|quem (?:eu )?devo|quanto (?:eu )?devo (?:para|pros|aos) (?:os )?(?:meus )?amigos)$/, { role: 'devedor' }],
-  [/^(?:cobrancas enviadas|a receber|valores a receber|o que (?:eu )?tenho a receber|quem (?:esta |ta )?me dev(?:e|endo)|quem (?:e que )?me deve|quanto (?:e que )?me devem|quanto (?:eu )?tenho a receber(?: dos (?:meus )?amigos)?)$/, { role: 'credor' }],
+  [/^(?:cobrancas enviadas|a receber|valores a receber|o que (?:eu )?tenho a receber|quem (?:esta |ta )?me dev(?:e|endo)|quem (?:e que )?me deve|quanto (?:e que )?me devem|quanto (?:eu )?tenho a receber(?: dos (?:meus )?amigos)?|(?:o que|quanto)(?: ainda)? falta(?: (?:eu|para eu|pra eu|pra mim))? receber(?: dos (?:meus )?amigos)?)$/, { role: 'credor' }],
   [/^(?:cobrancas|pagamentos|contas) (?:aguardando|esperando|para|pra|a) confirm(?:acao|ar)$|^(?:confirmacoes pendentes|pagamentos (?:para|pra|a) confirmar)$/, { filter: 'confirmacao' }],
   [/^(?:minhas )?cobrancas (?:vencidas|atrasadas|em atraso)$/, { filter: 'vencidas' }],
   [/^(?:meus )?pagamentos pendentes$/, { filter: 'pagamentos' }],
@@ -138,8 +138,25 @@ const WITH_PERSON = [
   ['credor', /^(?:quanto|o que) (?:eu )?tenho (?:a|para|pra) receber d[oae] (\D+)$/],
   [null, /^(?:como|quais|qual)(?: e que)?(?: (?:e|esta|estao|ta|tao|sao|ficou|ficaram|anda|andam))? (?:as |a |o )?(?:minhas? |nossas? |meu )?(?:contas?|situacao|saldo|acertos?|dividas?) (?:com|entre (?:eu|mim) e) (?:[oa] )?(\D+)$/],
 ];
+// "Quanto o Carlos já me pagou?", "quanto eu paguei pra Ana?", "quem me pagou?": o que já foi acertado.
+const PAID_ME = '(?:ja )?me (?:pagou|pagaram|devolveu|devolveram|transferiu|transferiram|mandou|mandaram)(?: de volta)?';
+const PAYMENTS_WITH = [
+  ['credor', new RegExp(`^quem(?: e que)? ${PAID_ME}$`)],
+  ['credor', new RegExp(`^(?:quanto|o que|quais contas)(?: e que| que)? (?:[oa]s? )?(\\D+?) ${PAID_ME}$`)],
+  ['credor', new RegExp(`^quanto ${PAID_ME}$`)],
+  ['devedor', new RegExp(`^(?:quanto|o que|quais contas)(?: e que| que)? (?:eu )?(?:ja )?(?:paguei|devolvi|transferi|mandei) ${TO_WHOM} (\\D+)$`)],
+  [null, /^(?:(?:ver|mostrar) )?(?:os )?(?:meus )?pagamentos (?:d[oae]|com)(?: [oa])? (\D+)$/],
+];
 // "Quanto eu devo pro banco?" não é com amigos: sem uma pessoa conhecida, a frase segue para quem entende de dívidas.
 function readWithPerson(command, isQuestion) {
+  for (const [role, pattern] of PAYMENTS_WITH) {
+    const match = command.match(pattern);
+
+    if (match) {
+      return { action: 'history', name: /^(?:os )?(?:meus )?amigos$/.test(match[1] || 'amigos') ? null : cleanName(match[1]), role, soft: true };
+    }
+  }
+
   for (const [role, pattern, needsMark] of WITH_PERSON) {
     const [, name] = (!needsMark || isQuestion) && command.match(pattern) || [];
 
@@ -255,6 +272,9 @@ function readPromise(command) {
 
   return match ? { rest: match[1] } : null;
 }
+
+// "Confirmar o pagamento do Carlos", "confirmo que recebi 40 da Bia": o mesmo que "recebi", dito para o aviso.
+const CONFIRMING = /^(?:(?:quero|pode|vou)\s+)?confirm(?:ar|o|a)\s+(?:(?:o\s+)?(?:recebimento|pagamento|pix)|que\s+(?:ja\s+)?recebi(?:\s+o\s+(?:pagamento|pix))?)(?:\s+de(?=\s+(?:r\$\s*)?\d))?(?=$|\s)/;
 
 // ─── A FRASE INTEIRA ──────────────────────────────────────
 function parseObligationCommand(text) {
@@ -376,14 +396,16 @@ function parseObligationCommand(text) {
   }
 
   // Credor confirma recebimento. "Recebi o pagamento da cobrança 1" é o mesmo que "recebi cobrança 1".
-  const receipt = parsePaymentForms(command.replace(/^((?:ja\s+)?recebi)\s+o\s+pagamento(?=$|\s)/, '$1').replace(/^((?:ja\s+)?recebi)\s+da\s+cobranca\b/, '$1 cobranca'), {
+  const confirming = CONFIRMING.test(command);
+  const received = command.replace(CONFIRMING, 'recebi').replace(/^((?:ja\s+)?recebi)\s+o\s+pagamento(?=$|\s)/, '$1').replace(/^((?:ja\s+)?recebi)\s+da\s+cobranca\b/, '$1 cobranca');
+  const receipt = parsePaymentForms(received, {
     friendVerbs: '(?:ja\\s+)?recebi',
     bareVerbs: '(?:ja\\s+)?recebi',
     connectors: '(?:do|da|de)',
   });
 
   if (receipt) {
-    return { action: 'confirm_receipt', ...receipt, raw: original };
+    return { action: 'confirm_receipt', ...receipt, ...(confirming ? { confirming } : {}), raw: original };
   }
 
   match = command.match(new RegExp(`^(.+?)\\s+(?:ja\\s+)?me\\s+(?:pagou|pagaram|transferiu|mandou|devolveu|fez (?:o|um) pix(?: de)?)(?:\\s+(?:o pix de\\s+)?(${MONEY})(?:\\s+reais)?${PART_OF})?$`));
