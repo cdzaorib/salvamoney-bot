@@ -172,6 +172,13 @@ export function createApi({ baseUrl, fetchImpl = fetch, getToken = () => null, o
   return {
     isDemo: false,
 
+    async loginPin(phone, pin, device) {
+      const { data, status } = await request('/auth/pin', { auth: false, body: { device, phone, pin }, expected: [401] });
+      if (status === 401) return null;
+      if (!isRecord(data) || typeof data.token !== 'string' || !data.token) throw new ApiError(502, 'internal');
+      return data.token;
+    },
+
     async startPairing(device) {
       const data = record((await request('/auth/pairing', { auth: false, body: { device } })).data);
 

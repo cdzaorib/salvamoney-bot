@@ -1,17 +1,13 @@
 import * as Device from 'expo-device';
 import { useCallback, useEffect, useState } from 'react';
-import { Linking, Platform, View } from 'react-native';
+import { Linking, Platform, TextInput, View } from 'react-native';
 
 import { Button, Card, ErrorBox, Screen, Txt } from '@/components/ui';
 import { errorMessage } from '@/lib/api';
 import { formatTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
-import { Space } from '@/lib/theme';
+import { Space, useAppTheme } from '@/lib/theme';
 import type { Pairing } from '@/lib/types';
-
-// Entrar no aplicativo: o aplicativo mostra um código, a pessoa envia esse código do PRÓPRIO
-// WhatsApp para o SalvaMoney e confirma com "sim". Digitar um número de telefone não prova nada,
-// por isso não existe campo de telefone nem de senha aqui.
 
 type Step =
   | { name: 'start' }
@@ -34,8 +30,34 @@ export default function LoginScreen() {
   const [step, setStep] = useState<Step>({ name: 'start' });
   const [error, setError] = useState('');
 
+  const { colors } = useAppTheme();
+  const [phone, setPhone] = useState('');
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
+  const digits = phone.replace(/\D/g, '');
+  const number = !phone.trim().startsWith('+') && digits.length <= 11 ? '55' + digits : digits;
+  const ready = /^\d{10,15}$/.test(number) && digits.length >= 10 && pin.length === 8;
+  const field = { borderWidth: 1, borderRadius: 12, borderColor: colors.border, color: colors.text, padding: 14, fontSize: 18 };
+
+  async function enter() {
+    if (!ready || busy || step.name === 'asking') return;
+    setBusy(true);
+    setError('');
+    try {
+      const token = await api.loginPin(number, pin, deviceName());
+      setPin('');
+      if (token) await signIn(token);
+      else setError('Confira o WhatsApp e o PIN. Se já passaram 5 minutos, peça outro PIN.');
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const start = useCallback(async () => {
     setError('');
+    setPin('');
     setStep({ name: 'asking' });
 
     try {
@@ -127,18 +149,31 @@ export default function LoginScreen() {
       ) : (
         <Card>
           <Txt size="heading">Entrar com o seu WhatsApp</Txt>
-          <View style={{ gap: Space.sm }}>
-            <Txt tone="muted">1. Toque em gerar código.</Txt>
-            <Txt tone="muted">2. Envie o código para o SalvaMoney, do seu WhatsApp.</Txt>
-            <Txt tone="muted">3. Responda sim quando ele perguntar se foi você.</Txt>
-          </View>
+          {hasServer ? (
+            <View style={{ gap: Space.sm }}>
+              <Txt>Para entrar, peça o PIN ao seu SalvaMoney no WhatsApp.</Txt>
+              <Txt tone="accent">Envie “PIN” na conversa privada com o bot.</Txt>
+              <Txt size="small">WhatsApp com DDD</Txt>
+              <TextInput accessibilityLabel="WhatsApp com DDD" keyboardType="phone-pad" autoComplete="tel"
+                value={phone} onChangeText={setPhone} maxLength={24} editable={!busy}
+                placeholder="(21) 90000-0000" placeholderTextColor={colors.muted} style={field} />
+              <Txt size="small">PIN de acesso</Txt>
+              <TextInput accessibilityLabel="PIN de acesso" keyboardType="number-pad" autoComplete="one-time-code"
+                secureTextEntry value={pin} onChangeText={(v) => setPin(v.replace(/\D/g, '').slice(0, 8))}
+                editable={!busy} placeholder="8 dígitos" placeholderTextColor={colors.muted} style={field}
+                onSubmitEditing={() => void enter()} />
+              <Txt size="small" tone="muted">Vale por 5 minutos. Nunca compartilhe seu PIN de acesso.</Txt>
+              <Button label="Entrar com PIN" disabled={!ready || step.name === 'asking'} busy={busy} onPress={() => void enter()} />
+              <Txt size="small" tone="muted">Prefere confirmar pelo WhatsApp? Gere um código e envie ao bot.</Txt>
+            </View>
+          ) : null}
           {step.name === 'ended' ? (
             <Txt testID="fim-codigo" tone="danger">
               {step.reason === 'refused' ? 'O pedido foi recusado no WhatsApp. Se foi engano, gere outro código.' : 'O código venceu. Gere outro.'}
             </Txt>
           ) : null}
           {hasServer ? (
-            <Button busy={step.name === 'asking'} label="Gerar código" onPress={() => void start()} testID="gerar-codigo" />
+            <Button kind="secondary" disabled={busy} busy={step.name === 'asking'} label="Gerar código" onPress={() => void start()} testID="gerar-codigo" />
           ) : (
             <Txt testID="sem-servidor" tone="danger">
               Este aplicativo foi montado sem o endereço do servidor, então só a demonstração funciona.
@@ -151,7 +186,7 @@ export default function LoginScreen() {
       <Card>
         <Txt size="heading">Só quer conhecer?</Txt>
         <Txt tone="muted">A demonstração mostra as telas com números inventados. Nada é enviado nem guardado.</Txt>
-        <Button kind="secondary" label="Ver demonstração" onPress={enterDemo} testID="ver-demo" />
+        <Button disabled={busy || step.name === 'asking' || step.name === 'waiting'} kind="secondary" label="Ver demonstração" onPress={enterDemo} testID="ver-demo" />
       </Card>
     </Screen>
   );

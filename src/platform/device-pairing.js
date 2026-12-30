@@ -1,7 +1,8 @@
 'use strict';
 
 const { normalizedCommand } = require('../bot/finance-utils');
-const { sessionTag } = require('../bot/user-data');
+const { randomInt } = require('node:crypto');
+const { hasValidAccessSession, sessionTag } = require('../bot/user-data');
 const { deviceName } = require('./device-sessions');
 const { hashOf, newCode, newId, newToken, sameHash } = require('./secrets');
 
@@ -28,7 +29,7 @@ const REMOVE_ALL = /^(?:desconectar|desconecte|desconecta|remover|remova|remove|
 
 const day = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
-function createDevicePairing({ audit = null, botPhone = () => '', db, deviceSessions, firebaseOps, now = () => new Date(), ttlMs = TTL_MS }) {
+function createDevicePairing({ audit = null, botPhone = () => '', db, deviceSessions, firebaseOps, getSession, now = () => new Date(), ttlMs = TTL_MS }) {
   const { get, ref, transaction, update } = firebaseOps;
   const tries = new Map();
 
@@ -252,7 +253,45 @@ function createDevicePairing({ audit = null, botPhone = () => '', db, deviceSess
     ].join('\n');
   }
 
-  return { answer, claim, process, start };
+  // Um registro por número. Reemitir substitui o anterior e o contador vale em todas as instâncias.
+  const pinPath = (phone) => 'plataforma/pins/' + hashOf(phone);
+
+  async function issuePin(phone, session) {
+    if (!hasValidAccessSession(session) || !/^\d{10,15}$/.test(phone)) {
+      return 'Conclua seu cadastro pelo WhatsApp antes de pedir um PIN.';
+    }
+    const pin = String(randomInt(100000000)).padStart(8, '0');
+    const salt = newToken();
+    const at = now().getTime();
+    const result = await transaction(ref(db, pinPath(phone)), (old) => {
+      if (old && at - old.at < 60000) return undefined;
+      return { at, salt, digest: hashOf(salt + pin), tag: sessionTag(session), attempts: 0 };
+    });
+    if (!result.committed) return 'Espere um minuto antes de pedir outro PIN.';
+    return 'Seu PIN de acesso ao SalvaMoney é *' + pin + '*. Vale por 5 minutos e só funciona uma vez. Digite apenas no painel oficial. Nunca compartilhe, nem com amigos.';
+  }
+
+  async function redeemPin({ phone, pin, device }) {
+    if (typeof phone !== 'string' || !/^\d{10,15}$/.test(phone) || typeof pin !== 'string' || !/^\d{8}$/.test(pin)) return null;
+    const path = pinPath(phone);
+    const current = await read(path);
+    if (!current?.digest) return null;
+    const result = await transaction(ref(db, path), (record) => {
+      if (!record?.digest || record.salt !== current.salt || now().getTime() - record.at >= 300000) return undefined;
+      if (sameHash(record.digest, record.salt + pin)) return { at: record.at, used: true };
+      return record.attempts + 1 >= MAX_TRIES ? { at: record.at } : { ...record, attempts: record.attempts + 1 };
+    });
+    if (!result.committed || !result.snapshot.val()?.used) return null;
+    const session = await getSession(phone);
+    const tag = current.tag;
+    if (!hasValidAccessSession(session) || sessionTag(session) !== tag) return null;
+    const aparelho = deviceName(device);
+    const created = await deviceSessions.create({ canal: 'app', device: aparelho, phone, tag });
+    await audit?.record(tag, 'aparelho_conectado', { canal: 'app', detalhe: aparelho });
+    return created.token;
+  }
+
+  return { answer, claim, issuePin, process, redeemPin, start };
 }
 
 module.exports = { CODE, CODES, ROOT, TTL_MS, createDevicePairing };

@@ -97,6 +97,13 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
   };
 
   // ─── ENTRAR ───────────────────────────────────────────────
+  router.post('/auth/pin', handle(async (req, res) => {
+    const allowed = limiter.pairing.hit(caller(req));
+    if (!allowed.allowed) return tooMany(res, allowed);
+    const token = await devicePairing.redeemPin(req.body || {});
+    return token ? res.json({ token }) : fail(res, 401, 'unauthorized');
+  }));
+
   router.post('/auth/pairing', handle(async (req, res) => {
     const allowed = limiter.pairing.hit(caller(req));
 
