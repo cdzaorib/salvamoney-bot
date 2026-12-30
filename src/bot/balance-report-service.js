@@ -2,6 +2,7 @@
 
 const { createTransactionStore, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const { DEFAULT_GROUP } = require('../services/user-service');
+const { balancesOf } = require('../social/charge-view');
 const { ESTADOS, legacyStatusFor, saldoCents, storedEstado, valorCobradoCents, valorPagoCents } = require('./charge-state');
 const { MESES } = require('./date-utils');
 const { formatCents, normalizedCommand, toCents } = require('./finance-utils');
@@ -29,7 +30,7 @@ function createBalanceReportService({
   async function computeBalances(tag) {
     const expenses = await transactionStore.listMonthlyExpensesWithIds({ date: now(), group: DEFAULT_GROUP, user: tag });
     const { paidExpenses, pendingCommitments } = splitExpensesByPaymentStatus(expenses);
-    const { sent } = await obligationService.listCharges(tag);
+    const { received, sent } = await obligationService.listCharges(tag);
     const sentById = new Map(sent.map((charge) => [charge.id, charge]));
     let paidCents = 0;
     let reimbursableCents = 0;
@@ -61,24 +62,23 @@ function createBalanceReportService({
       }
     });
 
-    const entries = await obligationService.numberedOpen(tag);
-    const sum = (items) => items.reduce((total, entry) => total + saldoCents(entry.charge), 0);
-    const payable = (entry) => ![ESTADOS.AGUARDANDO_FECHAMENTO, ESTADOS.INFORMADO].includes(entry.estado);
-    const toReceive = entries.filter((entry) => entry.role === 'credor' && payable(entry));
-    const toPay = entries.filter((entry) => entry.role === 'devedor' && payable(entry));
-    const awaitingConfirmation = entries.filter((entry) => entry.estado === ESTADOS.INFORMADO);
-    const partial = entries.filter((entry) => entry.estado === ESTADOS.PARCIAL);
-    const awaitingClosing = entries.filter((entry) => entry.estado === ESTADOS.AGUARDANDO_FECHAMENTO);
+    const { answer, confirm, laterToPay, laterToReceive, toPay, toReceive } = balancesOf({ received, sent }, dateUtils.todayIso(now()));
+    const partial = [...received.map((charge) => ({ charge, role: 'devedor' })), ...sent.map((charge) => ({ charge, role: 'credor' }))]
+      .filter(({ charge }) => storedEstado(charge) === ESTADOS.PARCIAL);
 
     return {
-      aPagarCents: sum(toPay),
-      aPagarQtd: toPay.length,
-      aReceberCents: sum(toReceive),
-      aReceberQtd: toReceive.length,
-      aguardandoConfirmacaoCents: awaitingConfirmation.reduce((total, entry) =>
-        total + toCents(entry.charge.pagamentoInformado?.valor || 0), 0),
-      aguardandoConfirmacaoQtd: awaitingConfirmation.length,
-      aguardandoFechamentoCents: sum(awaitingClosing),
+      aPagarCents: toPay.cents,
+      aPagarQtd: toPay.count,
+      aReceberCents: toReceive.cents,
+      aReceberQtd: toReceive.count,
+      aguardandoConfirmacaoCents: confirm.mine.cents + confirm.others.cents,
+      aguardandoConfirmacaoQtd: confirm.mine.count + confirm.others.count,
+      aguardandoFechamentoCents: laterToPay.cents + laterToReceive.cents,
+      // Ainda sem resposta: não é dinheiro a receber nem dívida.
+      amigosRespondemCents: answer.others.cents,
+      amigosRespondemQtd: answer.others.count,
+      euRespondoCents: answer.mine.cents,
+      euRespondoQtd: answer.mine.count,
       compromissosPendentesCents: pendingCommitments.reduce((total, expense) => total + toCents(expense.value), 0),
       compartilhadoBrutoCents: sharedGrossCents,
       compartilhadoMinhaParteCents: sharedMineCents,
@@ -105,6 +105,8 @@ function createBalanceReportService({
       '   (partes de amigos e reembolsos não entram aqui)',
       `🟢 Valores a receber: ${formatCents(data.aReceberCents)} (${data.aReceberQtd})`,
       `🔴 Valores a pagar: ${formatCents(data.aPagarCents)} (${data.aPagarQtd})`,
+      ...(data.amigosRespondemQtd ? [`📨 Esperando a resposta de amigos: ${formatCents(data.amigosRespondemCents)} (${data.amigosRespondemQtd})`] : []),
+      ...(data.euRespondoQtd ? [`🧾 Esperando a sua resposta: ${formatCents(data.euRespondoCents)} (${data.euRespondoQtd})`] : []),
       `⏳ Pagamentos aguardando confirmação: ${formatCents(data.aguardandoConfirmacaoCents)} (${data.aguardandoConfirmacaoQtd})`,
     ];
 
@@ -123,7 +125,7 @@ function createBalanceReportService({
       lines.push(`🧾 Aguardando fechamento de fatura: ${formatCents(data.aguardandoFechamentoCents)}`);
     }
 
-    lines.push('', 'Detalhes: cobranças');
+    lines.push('', data.euRespondoQtd ? 'Para responder: *pendências*' : 'Detalhes: *cobranças*');
 
     return lines.join('\n');
   }

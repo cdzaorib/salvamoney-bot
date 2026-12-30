@@ -124,6 +124,40 @@ function openItems({ received = [], sent = [] }, { day, nowMs }) {
     .sort((a, b) => byDue(a.charges[0], b.charges[0]) || byCreation(a.charges[0], b.charges[0])));
 }
 
+// Quanto há em aberto entre a pessoa e os amigos. Só o que o outro lado reconheceu é "a receber" ou "a pagar": o que
+// ainda espera uma resposta fica separado, e nunca conta como dinheiro disponível nem como dívida.
+//   answer    { mine, others }: de quem é a vez de responder (um pedido, ou um valor contestado)
+//   confirm   { mine, others }: pagamentos informados, por quem precisa confirmar
+//   later     aceito, mas a fatura do cartão ainda não fechou
+function balancesOf({ received = [], sent = [] }, day) {
+  const empty = () => ({ cents: 0, count: 0 });
+  const totals = {
+    answer: { mine: empty(), others: empty() }, confirm: { mine: empty(), others: empty() },
+    laterToPay: empty(), laterToReceive: empty(), toPay: empty(), toReceive: empty(),
+  };
+  const add = (total, cents) => Object.assign(total, { cents: total.cents + cents, count: total.count + 1 });
+
+  [[received, 'devedor'], [sent, 'credor']].forEach(([list, role]) => list.filter((charge) => isOpen(charge, day)).forEach((charge) => {
+    const isDebtor = role === 'devedor';
+    const informed = isInformed(charge) ? toCents(charge.pagamentoInformado?.valor) : 0;
+    const rest = saldoCents(charge) - informed;
+
+    if (informed) {
+      add(isDebtor ? totals.confirm.others : totals.confirm.mine, informed);
+    }
+
+    if (isContested(charge) || (!wasAccepted(charge) && !isInformed(charge))) {
+      add(isDebtor === isContested(charge) ? totals.answer.others : totals.answer.mine, rest);
+    } else if (rest > 0) {
+      const isLater = hasInvoice(charge) && String(charge.fechamentoPrevisto) > day;
+
+      add(totals[`${isLater ? 'laterTo' : 'to'}${isDebtor ? 'Pay' : 'Receive'}`], rest);
+    }
+  }));
+
+  return totals;
+}
+
 const dueOf = (charge) => charge.promessa?.data || charge.vencimento || charge.data || '';
 const byDue = (a, b) => String(dueOf(a)).localeCompare(String(dueOf(b)));
 
@@ -169,6 +203,7 @@ module.exports = {
   actionsFor,
   SECTIONS,
   awaitsAnswer,
+  balancesOf,
   decisions,
   groupBy,
   historyOf,

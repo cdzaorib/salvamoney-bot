@@ -24,6 +24,14 @@ const UNDECIDED = new Set(['below_paid', 'busy', 'invalid', 'limit', 'needs_scop
 const newPaymentId = (date) => `pag_${date.getTime().toString(36)}${randomBytes(3).toString('hex')}`;
 const cleanReason = (reason) => String(reason || '').replace(/\s+/g, ' ').trim().slice(0, MAX_REASON) || null;
 
+// Quanto voltou para o gasto de quem pagou a conta (ou saiu dele, se negativo). `created` diz que esse gasto nasceu
+// agora. Null quando não há gasto para onde ir: uma cobrança direta, por exemplo.
+function movedIn(steps) {
+  const moves = steps.map(({ moved }) => moved).filter(Boolean);
+
+  return moves.length ? { cents: sum(moves, ({ cents }) => cents), created: moves.some(({ created }) => created) } : null;
+}
+
 function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nicknamesOf, notify, now = () => new Date(), outbox, todayIso, userData }) {
   const { ref, update } = firebaseOps;
   const entries = createChargeEntries({ dateUtils, db, firebaseOps, now, today: todayIso });
@@ -121,7 +129,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
       charges,
       code: estado === ESTADOS.CANCELADA ? 'cancelled' : estado === ESTADOS.RECUSADA ? 'refused_before'
         : estado === ESTADOS.PAGA ? 'paid_before' : estado === ESTADOS.INFORMADO ? 'payment_waiting'
-          : estado === ESTADOS.CONTESTADA ? 'contested' : 'accepted_before',
+          : estado === ESTADOS.CONTESTADA ? 'contested' : estado === ESTADOS.AGUARDANDO_ACEITE ? 'awaiting_answer' : 'accepted_before',
       estado,
     };
   }
@@ -345,7 +353,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
         work.charges[work.charges.indexOf(charge)] = work.editCharge(charge, { promessa: { data: date, em: at }, ...logged(charge, 'promessa', me.tag, { data: date }), updatedAt: at });
       }
 
-      tell({ dados: { lado: 'credor', promessa: date }, de: me.tag, para: payable[0].tagOrigem, pedido: requestIdOf(payable[0]), tipo: 'promessa' });
+      tell({ dados: { ids: payable.map((charge) => charge.id), lado: 'credor', promessa: date }, de: me.tag, para: payable[0].tagOrigem, pedido: requestIdOf(payable[0]), tipo: 'promessa' });
 
       return { code: 'promised', promised: date };
     }), me, 'cobranca');
@@ -587,15 +595,17 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
         return { code: 'below_paid', paidCents: sum(contested, valorPagoCents) };
       }
 
+      const steps = [];
+
       for (const charge of contested) {
-        await revalue(work, charge, toCents(charge.contestacao.valorSugerido), me.tag, {
+        steps.push(await revalue(work, charge, toCents(charge.contestacao.valorSugerido), me.tag, {
           ...(charge.aceitaEm ? {} : { aceitaEm: at, respondedAt: at }), ...resolved(charge, at, 'aprovada'),
-        });
+        }));
       }
 
       tell({ dados: { de: from, lado: 'devedor', para: to }, de: me.tag, para: contested[0].tagDestino, pedido: requestIdOf(contested[0]), tipo: 'valor_aceito', valor: fromCents(to) });
 
-      return { cents: to, code: 'approved', fromCents: from, returnedCents: from - to };
+      return { cents: to, code: 'approved', fromCents: from, moved: movedIn(steps), returnedCents: from - to };
     }), me, 'contestacao');
   }
 
@@ -650,16 +660,18 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
         return { cents: values.cents, code: 'proposed', fromCents: from };
       }
 
+      const steps = [];
+
       for (const [index, charge] of target.entries()) {
-        await revalue(work, charge, parts[index], me.tag, {
+        steps.push(await revalue(work, charge, parts[index], me.tag, {
           ...resolved(charge, at, 'nova_proposta'),
           ...(again ? { motivoRecusa: null, recusa: null, reenvios: (Number(charge.reenvios) || 0) + 1, respondedAt: null } : {}),
-        });
+        }));
       }
 
       tell({ ...notice, dados: { de: from, lado: 'devedor', para: values.cents }, tipo: accepted ? 'cobranca_reduzida' : again && values.cents === from ? 'cobranca_nova' : 'cobranca_novo_valor' });
 
-      return { cents: values.cents, code: accepted ? 'lowered' : 'resent', fromCents: from, returnedCents: again ? 0 : from - values.cents };
+      return { cents: values.cents, code: accepted ? 'lowered' : 'resent', fromCents: from, moved: movedIn(steps), returnedCents: again ? 0 : from - values.cents };
     });
 
     await finish(result, me, 'contestacao');
@@ -701,8 +713,10 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
       const balance = sum(open, saldoCents);
       const paid = sum(open, valorPagoCents);
 
+      const steps = [];
+
       for (const charge of open) {
-        await work.move(charge, ESTADOS.CANCELADA, { ajuste: null, canceladaEm: at, pagamentoInformado: null, promessa: null, ...logged(charge, 'cancelada', me.tag) }, { returned: saldoCents(charge) });
+        steps.push(await work.move(charge, ESTADOS.CANCELADA, { ajuste: null, canceladaEm: at, pagamentoInformado: null, promessa: null, ...logged(charge, 'cancelada', me.tag) }, { returned: saldoCents(charge) }));
       }
 
       tell({
@@ -710,7 +724,7 @@ function createCharges({ dateUtils, db, firebaseOps, inbox, isFriend, locks, nic
         de: me.tag, para: open[0].tagDestino, pedido: requestIdOf(open[0]), tipo: 'cobranca_cancelada', valor: fromCents(balance),
       });
 
-      return { code: 'cancelled_now', payments: open.filter(isInformed).map(paymentIdOf), paidCents: paid, returnedCents: balance };
+      return { code: 'cancelled_now', moved: movedIn(steps), payments: open.filter(isInformed).map(paymentIdOf), paidCents: paid, returnedCents: balance };
     });
 
     if (result.code === 'cancelled_now') {

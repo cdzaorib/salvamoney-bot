@@ -7,8 +7,10 @@ const { nameMatches } = require('./annual-expense');
 const { billTitle, findNickname, invoiceOf, isSameInvoice, isStoreName, readCardBill } = require('./card-bill-name');
 const { isAbout } = require('./card-bills');
 const { addDaysIso } = require('./card-cycle');
+const { parseObligationCommand } = require('./charge-commands');
 const { compareExpenses } = require('./duplicate-finder');
 const { MONEY_TEXT, formatCents, formatDateBr, formatMoney, fromCents, normalizedCommand, parsePositiveMoney, plainValue, toCents } = require('./finance-utils');
+const { parseFriendCommand } = require('./friend-commands');
 const { normalizeText } = require('./text-utils');
 const { sessionTag } = require('./user-data');
 const { saysItIsWrong, saysNeverMind } = require('./value-fix');
@@ -75,11 +77,18 @@ const MEANT = [
   ['(?:(?:saldo|tenho)(?: (?:hoje|agora|[nd]a conta|no banco))*|n[ao] (?:minha )?(?:conta|banco))', (value) => `tenho ${value} na conta`],
 ].map(([meaning, command]) => [new RegExp(`^(?:(?:foi|e|era|eu|que|isso|[oa]|meu|minha) )*${meaning}$`), command]);
 
+// "Pendências", "minhas cobranças" e "meus amigos" também são outro pedido.
+function isAboutFriends(answer) {
+  const charge = parseObligationCommand(answer);
+
+  return Boolean(parseFriendCommand(answer) || (charge && !charge.natural && !charge.soft));
+}
+
 function answeredName(text) {
   const answer = String(text || '').trim().replace(/[.!]+$/, '');
   const name = answer.replace(NAME_START, '');
   // "Errei" e "não era isso" desistem do valor: não dizem com o que foi o gasto.
-  const isName = !NOT_A_NAME.test(normalizeText(answer)) && !saysItIsWrong(answer) && !saysNeverMind(answer);
+  const isName = !NOT_A_NAME.test(normalizeText(answer)) && !saysItIsWrong(answer) && !saysNeverMind(answer) && !isAboutFriends(answer);
 
   return name && name.split(/\s+/).length <= 4 && isName ? name : '';
 }

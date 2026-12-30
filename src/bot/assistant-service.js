@@ -6,6 +6,10 @@ const { createTools } = require('../agent/tools');
 const { getContext } = require('../ai/request-context');
 const { createMigrationService } = require('../services/migration-service');
 const { splitExpensesByPaymentStatus } = require('../services/transaction-store');
+const { createCharges } = require('../social/charges');
+const { createLocks } = require('../social/locks');
+const { createOutbox } = require('../social/outbox');
+const { createSplits } = require('../social/splits');
 const { createAdvisorService } = require('./advisor-service');
 const { createBalanceReportService } = require('./balance-report-service');
 const { createCardService } = require('./card-service');
@@ -19,7 +23,7 @@ const { createInvestmentResearchService } = require('./investment-research-servi
 const { monthGoal } = require('./month-goal');
 const { WHICH, createNoticeDesk } = require('./notice-desk');
 const { createNotifier } = require('./notifier');
-const { createObligationService } = require('./obligation-service');
+const { CHARGE_QUESTIONS, createObligationService } = require('./obligation-service');
 const { questionOf } = require('./open-question');
 const { DEFAULT_PERSONALITY, PERSONALITIES, containsForbiddenWord, createPersonalityService, economicoComment } = require('./personality-service');
 const { createPrivacyDataService } = require('./privacy-data-service');
@@ -27,6 +31,7 @@ const { ACTION_DONE: DUPLICATE_MESSAGE, UNFINISHED: UNFINISHED_MESSAGE } = requi
 const { createSplitService, splitIdOf } = require('./split-service');
 const { createUserDataStore, hasOpenQuestion, hasValidAccessSession, sessionTag } = require('./user-data');
 const { createWeeklyReportComposer } = require('./weekly-report-composer');
+const { localDateParts } = require('./weekly-report-scheduler');
 
 const PENDING_TTL_MS = 15 * 60 * 1000;
 const FRIEND_QUESTIONS = new Set(['friend_block', 'friend_invite', 'friend_number', 'friend_pick', 'friend_pin_new', 'friend_remove', 'friend_rename']);
@@ -99,6 +104,15 @@ function createAssistantService({
   };
   const consentService = createConsentService({ audit, config, conversationContext: everyContext, now, remember, userData });
   const personalityService = createPersonalityService({ now, remember, userData });
+  const todayIso = () => dateUtils.todayIso(now());
+
+  // O horário em que o bot pode escrever sem ninguém ter falado com ele, o mesmo das mensagens proativas.
+  function isDaytime() {
+    const { hour } = localDateParts(now(), config?.timeZone || 'America/Sao_Paulo');
+
+    return hour >= (config?.schedulers?.reminderHour ?? 9) && hour < (config?.schedulers?.quietHourStart ?? 21);
+  }
+
   const friendService = createFriendService({
     botPhone: botPhone || (() => config?.botPhone),
     dateOf: (iso) => dateUtils.todayIso(new Date(iso)),
@@ -109,8 +123,36 @@ function createAssistantService({
     logger,
     notify,
     now,
+    relationship: async (tag, friendTag) => (features.splits ? await obligationService.relationship(tag, friendTag) : null),
     remember,
-    todayIso: () => dateUtils.todayIso(now()),
+    todayIso,
+    userData,
+  });
+  // As contas entre amigos. As regras ficam em src/social: a conversa do WhatsApp e o painel web usam as mesmas.
+  const isFriend = async (tag, friendTag) => Boolean(await friendService.findActiveFriendByTag(tag, friendTag));
+  const outbox = createOutbox({ canRetry: isDaytime, db, firebaseOps, logger, now });
+  const charges = createCharges({
+    dateUtils,
+    db,
+    firebaseOps,
+    inbox: friendService.inbox,
+    isFriend,
+    locks: createLocks({ db, firebaseOps, now }),
+    nicknamesOf: friendService.nicknamesOf,
+    notify,
+    now,
+    outbox,
+    todayIso,
+    userData,
+  });
+  const splits = createSplits({
+    cardOf: async (tag, cardId) => (features.cards ? (await cardService.listCards(tag)).find(({ id }) => id === cardId) || null : null),
+    categoryFor: async (me, text) => await expenseService?.categoryFor?.({ group: 'SALVAMONEY', phone: me.phone, user: me.tag }, text),
+    charges,
+    dateUtils,
+    isFriend,
+    now,
+    todayIso,
     userData,
   });
   const privacyDataService = createPrivacyDataService({
@@ -120,20 +162,33 @@ function createAssistantService({
     conversationContext,
     db,
     firebaseOps,
-    friendDeletion: friendService.social.deletionPaths,
+    friendDeletion: async (tag) => ({ ...await friendService.social.deletionPaths(tag), ...await outbox.deletionPaths(tag) }),
     hasMemory: Boolean(memory),
     now,
     saveSession,
+    userData,
+  });
+  const obligationService = createObligationService({
+    charges,
+    dateUtils,
+    db,
+    firebaseOps,
+    friendService,
+    now,
+    openNotice: async (session, kind, id) => await noticeDesk.show(session, kind, id),
+    reminds: Boolean(features.proactive),
+    splits,
     userData,
   });
   const noticeDesk = createNoticeDesk({
     // "Aceito" também responde ao aviso da IA, quando ele acabou de aparecer.
     consentAsked: (tag) => Boolean(features.conversationalAi && consentService.hasPrompt(tag)),
     inbox: friendService.inbox,
-    kinds: features.friends ? [friendService.notice] : [],
+    isForOpen: obligationService.isAnswerTo,
+    // Uma cobrança já enviada continua podendo ser respondida, mesmo com as divisões novas desligadas.
+    kinds: [...(features.friends ? [friendService.notice] : []), ...obligationService.notices],
     now,
   });
-  const obligationService = createObligationService({ dateUtils, db, firebaseOps, friendService, notify, now, userData });
   const cardService = createCardService({
     dateUtils,
     db,
@@ -147,15 +202,12 @@ function createAssistantService({
   });
   const splitService = createSplitService({
     cardService,
-    categoryFor: expenseService?.categoryFor,
+    ...(expenseService?.categoryFor ? { categoryFor: expenseService.categoryFor } : {}),
     dateUtils,
-    db,
     features,
-    firebaseOps,
     friendService,
-    notify,
     now,
-    obligationService,
+    splits,
     userData,
   });
   const balanceService = createBalanceReportService({ dateUtils, db, firebaseOps, now, obligationService, transactionStore });
@@ -374,20 +426,27 @@ function createAssistantService({
     return reply;
   }
 
-  async function answerPending(phone, session, pending, { justAsked, no, text, yes }) {
+  async function answerPending(phone, session, pending, said) {
+    const { justAsked, no, text, yes } = said;
+
     if (pending.tipo === 'split') {
-      const reply = await splitService.handleReply(session, pending, { no, text, yes });
+      const reply = await splitService.handleReply({ ...session, phone }, pending, { justAsked, no, text, yes });
 
       if (!reply) {
         return null;
       }
 
       if (reply.execute) {
-        const message = await once(session, `pending:${pending.id}`, 'divisao', () => splitService.execute(session, pending));
+        const message = await once(session, `pending:${pending.id}`, 'divisao', () => splitService.execute({ ...session, phone }, pending));
 
         // A primeira confirmação não terminou: a pergunta continua aberta para a nova tentativa.
         if (message === UNFINISHED_MESSAGE) {
           return message;
+        }
+
+        // Nada foi gravado porque outra mudança estava em andamento: a mesma pergunta vale de novo.
+        if (message?.busy) {
+          return await respond(phone, session, { message: message.message, pendingAction: { ...pending, id: undefined } });
         }
 
         await markFinal(session);
@@ -452,6 +511,27 @@ function createAssistantService({
       return await respond(phone, session, result);
     }
 
+    // As perguntas sobre as contas com amigos. A mesma resposta repetida não age duas vezes.
+    if (CHARGE_QUESTIONS.has(pending.tipo)) {
+      const result = await obligationService.answer(session, pending, said, (execute) => once(session, `pending:${pending.id}`, pending.tipo, execute));
+
+      // A primeira confirmação não terminou: a pergunta continua aberta para a nova tentativa.
+      if (result === null || result === undefined || result === UNFINISHED_MESSAGE) {
+        return result ?? null;
+      }
+
+      if (typeof result === 'string' && !no) {
+        await markFinal(session);
+      }
+
+      // Sem uma pergunta nova na resposta, a de antes já foi respondida: o próximo "1" não é para ela.
+      if (!result.pendingAction) {
+        await clearPending(phone, session);
+      }
+
+      return await respond(phone, session, result);
+    }
+
     if (!yes && !no) {
       return null;
     }
@@ -476,21 +556,9 @@ function createAssistantService({
       return await once(session, `pending:${pending.id}`, 'gasto_ia', () => registrarGasto(session, pending.expense, 'ia'));
     }
 
-    let message = null;
-
-    if (['inform_payment', 'confirm_receipt', 'approve_suggestion', 'cancel_charge'].includes(pending.tipo)) {
-      message = await once(session, `pending:${pending.id}`, pending.tipo, () => obligationService.executePending(session, pending));
-    }
-
-    // A primeira confirmação não terminou: a pergunta continua aberta para a nova tentativa.
-    if (message === UNFINISHED_MESSAGE) {
-      return message;
-    }
-
-    await markFinal(session);
     await clearPending(phone, session);
 
-    return message;
+    return null;
   }
 
   // A pessoa escolheu a qual aviso estava respondendo. A pergunta que estava aberta antes volta a valer.
@@ -522,6 +590,12 @@ function createAssistantService({
     const said = result ? result.message ?? result : message;
 
     return [said, restore?.pergunta && `Voltando ao que eu tinha perguntado:\n${restore.pergunta}`].filter(Boolean).join('\n\n');
+  }
+
+  // A resposta à prévia de uma divisão que está na tela. Vem antes de tudo: "muda a parte do Carlos para 80" e "errei"
+  // também são jeitos de falar de um gasto já anotado.
+  async function answerSplit(phone, session, text) {
+    return hasValidAccessSession(session) && session.pendingAction?.tipo === 'split' ? await handlePending(phone, session, text) : null;
   }
 
   // A resposta a um aviso de outra pessoa: um convite de amizade, uma cobrança. Null quando não é o caso.
@@ -765,6 +839,7 @@ function createAssistantService({
     activeFriends: async (session) => (features.friends ? await friendService.activeFriends(sessionTag(session)) : []),
     agent,
     answerNotice,
+    answerSplit,
     anyEnabled,
     // Abre uma pergunta em nome de outra parte do sistema: guarda o que espera resposta e devolve o texto.
     ask: async (phone, session, result) => await respond(phone, session, result),
@@ -773,7 +848,7 @@ function createAssistantService({
     createFriendPin,
     expenseComment,
     // A pessoa escreveu: devolve os avisos que tinham chegado desde a última mensagem dela.
-    heard: async (tag) => (features.friends ? await friendService.inbox.heard(tag, getContext()?.canal) : new Set()),
+    heard: async (tag) => await friendService.inbox.heard(tag, getContext()?.canal),
     // Convites de amizade feitos para este número antes de a conta existir.
     invitesWaiting: async (session) => (features.friends ? await friendService.claimWaitingInvites(session) : ''),
     memory,
@@ -785,6 +860,9 @@ function createAssistantService({
     remindNotice: async (phone, session) => await respond(phone, session, await noticeDesk.remind(session)),
     requestContext,
     social: features.friends ? friendService.social : null,
+    // As contas entre amigos, com as mesmas regras e avisos da conversa. Null com a parte de divisão desligada.
+    // `outbox` guarda também os avisos que ainda não saíram: o servidor tenta de novo a cada minuto.
+    sharedBills: features.friends && features.splits ? { charges, outbox, splits } : null,
   };
 }
 

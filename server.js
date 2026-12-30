@@ -156,6 +156,14 @@ const metricsTimer = setInterval(() => botService.platform.metrics.flush().catch
 
 metricsTimer.unref();
 
+// Avisos entre amigos que não saíram na hora (o WhatsApp caiu, o servidor reiniciou). São respostas que alguém
+// espera: não dependem das mensagens proativas.
+const noticesTimer = botService.platform.sharedBills && setInterval(() => {
+  botService.platform.sharedBills.outbox.flush().catch(() => console.error('[avisos] falha ao repetir avisos.'));
+}, 60 * 1000);
+
+noticesTimer?.unref();
+
 if (config.features.bankLink) {
   registerBankRoutes({ app, bankLink: botService.bankLink, scriptUrl: config.pluggy.connectScriptUrl });
 }
@@ -178,6 +186,7 @@ async function shutdown() {
   clearInterval(bankTimer);
   clearInterval(memoryTimer);
   clearInterval(metricsTimer);
+  clearInterval(noticesTimer);
   await botService.platform.metrics.flush().catch(() => null);
   await pool?.end();
   process.exit(0);

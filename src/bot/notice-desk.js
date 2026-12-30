@@ -30,16 +30,18 @@ const shortQuestion = (question) => {
   return first.length > 80 ? `${first.slice(0, 79).trim()}…` : first;
 };
 
-function createNoticeDesk({ consentAsked = () => false, inbox, kinds, now = () => new Date() }) {
+// `isForOpen` diz se a mensagem responde à pergunta aberta (a pessoa abriu uma conta da lista, ou o bot perguntou um
+// valor): nesse caso ela é para essa pergunta, e não para um aviso parecido.
+function createNoticeDesk({ consentAsked = () => false, inbox, isForOpen = () => false, kinds, now = () => new Date() }) {
   const kindOf = (name) => kinds.find(({ kind }) => kind === name);
   const channel = () => getContext()?.canal;
   const openQuestion = (session) => (Date.parse(session?.pendingAction?.expiresAt) > now().getTime() ? session.pendingAction : null);
 
   // Mostra o aviso outra vez, com as opções numeradas. A próxima resposta curta é para ele.
-  function showAgain(session, { item, kind }, lead) {
-    inbox.shown(sessionTag(session), channel(), kind.kind, item.id);
+  async function showAgain(session, { item, kind }, lead) {
+    await inbox.shown(sessionTag(session), channel(), kind.kind, item.id, item.options);
 
-    return { message: [lead, '', item.text, '', ...item.options.map(({ label }, index) => `${index + 1}. ${label}`)].join('\n') };
+    return { message: [...(lead ? [lead, ''] : []), item.text, '', ...item.options.map(({ label }, index) => `${index + 1}. ${label}`)].join('\n') };
   }
 
   function askWhich(found, { consent = false, lead, open = null, text = null }) {
@@ -97,13 +99,20 @@ function createNoticeDesk({ consentAsked = () => false, inbox, kinds, now = () =
       return item ? await settle(session, { item, kind, reading }) : { message: 'Esse aviso já foi resolvido. 🙂' };
     }
 
+    const open = openQuestion(session);
+    const novos = getContext()?.novos || new Set();
+    const isForQuestion = Boolean(open && !quotedId && isForOpen(open, said));
+
+    if (isForQuestion && !novos.size) {
+      return null;
+    }
+
     const readings = kinds.map((kind) => ({ kind, reading: kind.read(text, said) })).filter(({ reading }) => reading);
 
     if (!readings.length) {
       return null;
     }
 
-    const novos = getContext()?.novos || new Set();
     const waiting = (await Promise.all(readings.map(async ({ kind, reading }) =>
       (await kind.waiting(session)).map((item) => ({ item, kind, reading }))))).flat();
 
@@ -111,7 +120,6 @@ function createNoticeDesk({ consentAsked = () => false, inbox, kinds, now = () =
       return null;
     }
 
-    const open = openQuestion(session);
     const isSaid = ({ reading }) => reading.strength === 'said';
     // Quem cita outra mensagem não está respondendo ao aviso que chegou por último.
     const fresh = quotedId ? [] : waiting.filter(({ item, kind }) => novos.has(keyOf(kind.kind, item.id)));
@@ -123,6 +131,11 @@ function createNoticeDesk({ consentAsked = () => false, inbox, kinds, now = () =
     }
 
     const consent = waiting.some(isSaid) && consentAsked(tag);
+
+    // Um aviso chegou enquanto a pergunta estava aberta, e a mensagem serve para os dois.
+    if (isForQuestion) {
+      return fresh.length ? askWhich(fresh, { consent, open, text }) : null;
+    }
 
     if (fresh.length === 1 && !consent && (!open || isSaid(fresh[0]))) {
       return await settle(session, fresh[0]);
@@ -155,7 +168,7 @@ function createNoticeDesk({ consentAsked = () => false, inbox, kinds, now = () =
     }
 
     return waiting.length === 1
-      ? showAgain(session, waiting[0], 'Você está respondendo a este aviso?')
+      ? await showAgain(session, waiting[0], 'Você está respondendo a este aviso?')
       : askWhich(waiting, { lead: 'Você tem mais de um aviso esperando resposta. Qual deles?' });
   }
 
@@ -185,10 +198,18 @@ function createNoticeDesk({ consentAsked = () => false, inbox, kinds, now = () =
 
     const reading = pending.resposta ? kind.read(pending.resposta, readAnswer(pending.resposta)) : null;
 
-    return reading ? { ...await settle(session, { item, kind, reading }), restore } : showAgain(session, { item, kind }, 'Certo, é este:');
+    return reading ? { ...await settle(session, { item, kind, reading }), restore } : await showAgain(session, { item, kind }, 'Certo, é este:');
   }
 
-  return { allWaiting, answer, choose, remind };
+  // Mostra um aviso escolhido em outra lista (a central de pendências). Null quando ele já foi resolvido.
+  async function show(session, kindName, id) {
+    const kind = kindOf(kindName);
+    const item = (await kind?.waiting(session) || []).find((waiting) => waiting.id === id);
+
+    return item ? await showAgain(session, { item, kind }, '') : null;
+  }
+
+  return { allWaiting, answer, choose, remind, show };
 }
 
 module.exports = { WHICH, createNoticeDesk };

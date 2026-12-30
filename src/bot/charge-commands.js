@@ -1,6 +1,7 @@
 'use strict';
 
 const { normalizedCommand, parsePositiveMoney } = require('./finance-utils');
+const { tokenize } = require('./friend-matcher');
 
 // O que a pessoa pede ou responde sobre as contas com os amigos, do jeito que ela escreve. Aqui só se lê a frase:
 // quem sabe se existe mesmo uma cobrança para ela é obligation-service.js. Marcas que vão junto da leitura:
@@ -69,6 +70,34 @@ function parsePaymentForms(command, { bareVerbs, connectors, friendVerbs }) {
   }
 
   return null;
+}
+
+// "Paguei o cinema pra Bia", "fiz o pix do almoço", "paguei 20 do almoço pra Ana", "quitei tudo com a Ana": a conta e
+// a pessoa vêm em qualquer ordem, e quem sabe se existe uma conta assim é o quadro. Marcas da leitura:
+//   about     o resto da frase, que precisa ser todo explicado por uma conta em aberto
+//   all       "tudo", "as contas"
+//   sure      a frase só pode ser sobre um acerto ("cobrança", "minha parte", "pix"); sem isso, o bot confirma
+// Palavras que ligam a frase, sem dizer de qual conta ela fala.
+const LINKS = new Set(('a as ao aos cobranca cobrancas com conta contas da das de do dos em eu ja la minha minhas na no nas nos o os ontem ' +
+  'metade para parte pela pelo pix pra pras pro pros que devia devo hoje agora toda todas todo tudo').split(' '));
+const subjectWords = (text) => tokenize(text).filter((word) => !LINKS.has(word));
+const SETTLED = new RegExp(`^(?:eu\\s+)?(?:ja\\s+)?(paguei|quitei|acertei|zerei|devolvi|(?:fiz|mandei)\\s+(?:o|um)\\s+pix|transferi|mandei)\\s+(?:(?:de|os|uns)\\s+)?(?:(${MONEY})(?:\\s+reais)?\\s+)?(.+)$`);
+const GOT_FOR = new RegExp(`^(?:(?:ja\\s+)?recebi|(.+?)\\s+(?:ja\\s+)?me\\s+(?:pagou|transferiu|mandou|devolveu|acertou|fez (?:o|um) pix(?: de)?))\\s+(?:(?:os|uns)\\s+)?(?:(${MONEY})(?:\\s+reais)?\\s+)?(.+)$`);
+
+function readSettled(verb, amount, rest) {
+  const isShare = /\bcobranca\b|\bminha parte\b/.test(rest);
+  const all = /^(?:tudo|todas?|as contas|as cobrancas|a conta toda)\b/.test(rest);
+
+  return {
+    about: rest,
+    amount: amountOf(amount),
+    index: null,
+    name: null,
+    // "Paguei 50 de mercado" e "paguei 50 no mercado" são gastos: só "50 do mercado" fala de uma conta que já existe.
+    sure: isShare || /pix|transferi|devolvi|zerei|quitei|acertei/.test(verb),
+    ...(all ? { all: true } : {}),
+    ...(amount && !/^d[oa]s?\b/.test(rest) ? { loose: true } : {}),
+  };
 }
 
 // ─── VER ──────────────────────────────────────────────────
@@ -151,7 +180,7 @@ function readContest(command, original) {
   if (/^(?:nao,? )?(?:mas )?(?:a )?minha parte (?:nao (?:e|eh|era|foi) (?:ess[ea]|isso|tudo isso),? )?(?:(?:na verdade )?(?:e|eh|era|foi|seria|deu|devia ser|deveria ser|tinha que ser)|na verdade|so)\b/.test(command)) {
     const { amount, per } = readValue(command);
 
-    return amount ? { action: 'contest', index: null, reason: parseReason(original), soft: true, suggested: amount, ...(per ? { per } : {}) } : null;
+    return amount ? { action: 'contest', index: null, own: true, reason: parseReason(original), suggested: amount, ...(per ? { per } : {}) } : null;
   }
 
   return null;
@@ -335,9 +364,28 @@ function parseObligationCommand(text) {
     return { action: 'confirm_receipt', amount: null, index: null, name: match[1], natural: true, raw: original };
   }
 
+  match = command.match(GOT_FOR);
+
+  if (match && !/\d/.test(match[3])) {
+    return { action: 'confirm_receipt', ...readSettled('recebi', match[2], [match[3], match[1]].filter(Boolean).join(' ')), raw: original };
+  }
+
+  // "A Bia pagou o cinema": só se a Bia tiver mesmo essa conta com quem escreveu.
+  match = command.match(/^(?:o |a )?(\D+?) (?:ja )?pagou (\D+)$/);
+
+  if (match) {
+    return { ...readSettled('pagou', null, `${match[2]} ${match[1]}`), action: 'confirm_receipt', onlyNamed: true, raw: original };
+  }
+
+  match = command.match(SETTLED);
+
+  if (match && !/\d/.test(match[3])) {
+    return { action: 'inform_payment', ...readSettled(match[1], match[2], match[3]), raw: original };
+  }
+
   const promise = readPromise(command);
 
   return promise?.rest ? { action: 'promise', raw: original, soft: true } : null;
 }
 
-module.exports = { CHARGE_INDEX, MONEY, parseIndex, parseObligationCommand, readPromise, readValue };
+module.exports = { CHARGE_INDEX, MONEY, parseIndex, parseObligationCommand, readPromise, readValue, subjectWords };

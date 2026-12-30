@@ -55,6 +55,11 @@ function createFriendService({
     return (await listFriends(tag)).find((friend) => friend.tag === friendTag && friend.estado === 'ativa') || null;
   }
 
+  // Como a pessoa chama cada amigo. Vale também para quem já não é amigo mas ainda tem uma conta em aberto com ela.
+  async function nicknamesOf(tag) {
+    return new Map((await listFriends(tag)).filter(({ apelido }) => apelido).map(({ apelido, tag: friendTag }) => [friendTag, apelido]));
+  }
+
   const exampleWith = (friend) => `Para dividir uma conta: *dividir 100 com ${friend.apelido}*`;
 
   // ─── O PIN DE AMIZADE ─────────────────────────────────────
@@ -753,10 +758,12 @@ function createFriendService({
     inviteByPhone,
     joinNames,
     listFriends,
+    nicknamesOf,
     notice,
     offerContact,
     process,
     social,
+    withEnding,
   };
 }
 

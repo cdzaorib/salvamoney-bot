@@ -3,26 +3,23 @@
 const { errorSummary } = require('../error-summary');
 const { getFirebaseOps } = require('../firebase-db');
 
+// O gasto de uma cobrança que a pessoa ainda não aceitou, recusou ou que foi cancelada não é um gasto dela.
+// (As cobranças de antes criavam esse gasto assim que eram enviadas.)
+const NOT_MINE = new Set(['cancelada', 'pendente', 'recusada']);
+
 function isCountableExpense(item) {
-  const canceledCharge = item?.origem === 'cobranca' && (
-    item.cancelado === true ||
-    item.cobrancaStatus === 'recusada' ||
-    item.cobrancaStatus === 'cancelada'
-  );
+  const isNotMine = item?.origem === 'cobranca' && (item.cancelado === true || NOT_MINE.has(item.cobrancaStatus));
 
   return item &&
     Number.isFinite(Number(item.value)) &&
-    !canceledCharge;
+    !isNotMine;
 }
 
+// Aceita e ainda não paga: já é um compromisso, mas o dinheiro não saiu.
 function isPendingChargeCommitment(item) {
   return item?.origem === 'cobranca' &&
     item.cancelado !== true &&
-    (
-      item.pendente === true ||
-      item.cobrancaStatus === 'pendente' ||
-      item.cobrancaStatus === 'aceita'
-    );
+    (item.pendente === true || item.cobrancaStatus === 'pendente' || item.cobrancaStatus === 'aceita');
 }
 
 // Compra no cartão conta quando é feita, mas o dinheiro só sai quando a fatura vence.

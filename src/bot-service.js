@@ -503,7 +503,10 @@ function createBotService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, set, update },
+    friendsOnly: Boolean(config.features?.friends && config.features?.splits),
     notificationSender: notifyPerson,
+    // O serviço das regras novas é criado mais abaixo, junto com o assistente.
+    obligations: () => assistantService.obligationService,
   });
   const userService = providedUserService || createUserService({
     db,
@@ -1586,6 +1589,14 @@ function createBotService({
       return aviso;
     }
 
+    const previa = mediaInfo?.type || options.isPart || options.understood
+      ? null
+      : await assistantService.answerSplit(phone, sessionWithPhone(sessao, phone), typed);
+
+    if (previa) {
+      return previa;
+    }
+
     // Um desabafo sobre dinheiro: a resposta acolhe antes de mostrar os números da pessoa.
     if (talk && !openQuestion) {
       if (talk.reply) {
@@ -1995,6 +2006,8 @@ function createBotService({
       entitlements,
       identity,
       metrics,
+      // Contas entre amigos (divisões, cobranças, pagamentos) e os avisos sobre elas. Null com a divisão desligada.
+      sharedBills: assistantService.sharedBills,
       // Amizades: PIN, convites e a lista, com as mesmas regras e avisos da conversa no WhatsApp.
       social: assistantService.social,
       // A conta de um número, para o operador trocar o plano. Devolve só o código interno, ou ''.

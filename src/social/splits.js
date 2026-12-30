@@ -15,6 +15,17 @@ const MAX_PEOPLE = 20;
 const MAX_INSTALLMENTS = 48;
 const safeId = (id) => String(id || '').replace(/[.#$[\]/:\s]/g, '_');
 
+// Quanto fica com quem pagou e quanto cada amigo deve, parcela por parcela. Por parcela, a parte de cada um
+// acompanha a fatura. Pelo total, os amigos acertam de uma vez só.
+function partsOf({ installmentMode, installments, participants, payerCents }) {
+  const count = installments && installmentMode !== 'unica' ? installments : 1;
+  const [own, ...owed] = installmentMode === 'parcela' && count > 1
+    ? shareInInstallments([payerCents, ...participants.map(({ cents }) => cents)], count)
+    : [shareOut(payerCents || 0, count), ...participants.map(({ cents }) => [cents])];
+
+  return { count, owed, own };
+}
+
 function createSplits({ cardOf = async () => null, categoryFor = async (me, text) => detectarCategoria(text), charges, dateUtils, isFriend, now = () => new Date(), todayIso, userData }) {
   const monthKeyFor = (iso) => dateUtils.monthKey(new Date(`${iso}T12:00:00.000Z`));
 
@@ -154,11 +165,7 @@ function createSplits({ cardOf = async () => null, categoryFor = async (me, text
       isSplit && !draft.expenseRefs ? categoryFor(me, draft.description) : null,
       ...draft.participants.map(({ tag }) => userData.getContact(tag)),
     ]);
-    const count = draft.installments && draft.installmentMode !== 'unica' ? draft.installments : 1;
-    // Por parcela, a parte de cada um acompanha a fatura. Pelo total, os amigos acertam de uma vez só.
-    const [own, ...owed] = draft.installmentMode === 'parcela' && count > 1
-      ? shareInInstallments([draft.payerCents, ...draft.participants.map(({ cents }) => cents)], count)
-      : [shareOut(draft.payerCents || 0, count), ...draft.participants.map(({ cents }) => [cents])];
+    const { count, owed, own } = partsOf(draft);
     const people = isSplit ? draft.participants.length + (draft.includePayer ? 1 : 0) + (draft.outsiders || 0) : null;
     const phone = String(me.phone || creditor?.phone || '').replace(/\D/g, '');
 
@@ -313,4 +320,4 @@ function createSplits({ cardOf = async () => null, categoryFor = async (me, text
   return { create, declareDebt, get, list };
 }
 
-module.exports = { MAX_INSTALLMENTS, MAX_PEOPLE, createSplits, safeId };
+module.exports = { MAX_INSTALLMENTS, MAX_PEOPLE, createSplits, partsOf, safeId };

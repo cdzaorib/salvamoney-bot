@@ -159,7 +159,7 @@ test('um ok depois de outro assunto mostra a pergunta de novo, em vez de dizer "
 
   const reply = await chat.say(ana, 'ok');
 
-  assert.match(reply, /^🤔 Só para eu não errar, é sobre isto\?\n\nEstá certo\? Responda \*SIM\* para eu registrar e avisar Bia, ou \*CANCELAR\*\./);
+  assert.match(reply, /^🤔 Só para eu não errar, é sobre isto\?\n\nPosso enviar a solicitação\?/);
   assert.doesNotMatch(reply, /Combinado/);
   assert.equal(chat.userValue(bia, 'cobrancasRecebidas'), undefined);
   // Mostrada a pergunta, o "beleza" seguinte vale como resposta.

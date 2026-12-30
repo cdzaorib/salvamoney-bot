@@ -67,7 +67,7 @@ function createPrivacyDataService({
   conversationContext,
   db,
   firebaseOps,
-  // O que as amizades guardam fora dos dados da pessoa: o PIN, os convites e o registro de cada relação.
+  // O que as amizades e as contas entre amigos guardam fora dos dados da pessoa: o PIN, os convites, os avisos.
   friendDeletion = async () => ({}),
   hasMemory = false,
   now = () => new Date(),

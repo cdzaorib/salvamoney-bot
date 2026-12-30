@@ -18,7 +18,8 @@ const RETRY_AFTER = [10 * MINUTE, 30 * MINUTE, 2 * 60 * MINUTE, 6 * 60 * MINUTE,
 const KEEP_MS = 90 * 24 * 60 * MINUTE;
 const KEEP_MAX = 200;
 
-function createOutbox({ db, firebaseOps, logger = console, now = () => new Date() }) {
+// `canRetry` diz se agora é hora de repetir um aviso: de madrugada, o que falhou espera a manhã.
+function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console, now = () => new Date() }) {
   const { get, ref, transaction, update } = firebaseOps;
   const senders = new Map();
   const read = async (path) => (await get(ref(db, path))).val();
@@ -93,6 +94,10 @@ function createOutbox({ db, firebaseOps, logger = console, now = () => new Date(
 
   // Tenta de novo os avisos que ficaram para trás. Dois servidores não pegam o mesmo aviso.
   async function flush() {
+    if (!canRetry()) {
+      return { sent: 0 };
+    }
+
     const waiting = Object.entries((await read(QUEUE)) || {}).sort(([a], [b]) => a.localeCompare(b));
     let sent = 0;
 

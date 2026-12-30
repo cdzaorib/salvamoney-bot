@@ -1,210 +1,17 @@
 'use strict';
 
-const { detectarCategoria } = require('../bot/categories');
 const { chargeTitle, chargesIn } = require('../bot/charge-list');
-const { ESTADOS, hasInvoice, isOpen, isPayable, saldoCents, storedEstado, valorCobradoCents, wasAccepted } = require('../bot/charge-state');
-const { firstName, formatCents, formatDateBr, toCents } = require('../bot/finance-utils');
-const { emojiFor } = require('../bot/spending-insights');
+const { ESTADOS, isOpen, isPayable, saldoCents, storedEstado, wasAccepted } = require('../bot/charge-state');
+const { firstName, formatCents } = require('../bot/finance-utils');
 const { requestIdOf, sum } = require('./charge-ledger');
+const { PAY_OPTIONS, amountText, askedCents, decisionText, detailsText, optionsFor, shortDate } = require('./charge-texts');
 const { awaitsAnswer, isContested, isInformed, isUnrecognized, paymentIdOf, viewRequest } = require('./charge-view');
 
 // O que uma pessoa lê quando a outra mexe em uma conta das duas. O texto é escrito na hora de enviar, com a
 // cobrança como ela está: um aviso atrasado nunca fala de algo que já mudou.
 const SUBJECT = 'cobranca';
-const shortDate = (iso) => formatDateBr(iso).slice(0, 5);
-
-// "R$ 60,00", "10x de R$ 150,00 (R$ 1.500,00 no total)" ou "R$ 100,00 em 3 parcelas, a primeira de R$ 33,34".
-function amountText(values) {
-  const total = values.reduce((all, value) => all + value, 0);
-
-  if (values.length < 2) {
-    return formatCents(total);
-  }
-
-  return values.every((value) => value === values[0])
-    ? `${values.length}x de ${formatCents(values[0])} (${formatCents(total)} no total)`
-    : `${formatCents(total)} em ${values.length} parcelas, a primeira de ${formatCents(values[0])}`;
-}
-
-const suggestedCents = (charges) => charges.reduce((total, charge) => total + toCents(charge.contestacao?.valorSugerido), 0);
-const askedCents = (charges) => sum(charges, valorCobradoCents);
-const raisedCents = (charges) => sum(charges, (charge) => toCents(charge.ajuste?.para ?? charge.valorCobrado));
-
-// ─── AS RESPOSTAS POSSÍVEIS ───────────────────────────────
-// Cada decisão mostra as mesmas opções no aviso, nos botões e quando o bot pergunta de novo. `say` é o que a
-// pessoa escreve quando não dá para responder com um número.
-function optionsFor({ canShare = false, charges, kind }) {
-  if (kind === 'cobranca' && charges.some((charge) => charge.ajuste)) {
-    return [
-      { action: 'aceitar', label: 'Aceitar', say: 'aceito' },
-      { action: 'recusar', label: `Manter ${formatCents(askedCents(charges))}`, say: 'recuso' },
-    ];
-  }
-
-  if (kind === 'cobranca' && charges.every(isUnrecognized)) {
-    return [
-      { action: 'aceitar', label: 'Reconheço', say: 'aceito' },
-      { action: 'recusar', label: 'Não reconheço', say: 'recuso' },
-    ];
-  }
-
-  if (kind === 'cobranca') {
-    return [
-      { action: 'aceitar', label: 'Aceitar', say: 'aceito' },
-      { action: 'recusar', label: 'Recusar', say: 'recuso' },
-      { action: 'contestar', label: 'Contestar valor', say: 'contestar valor' },
-    ];
-  }
-
-  if (kind === 'contestacao') {
-    const suggestion = suggestedCents(charges);
-    const keep = { action: 'manter', label: `Manter ${formatCents(askedCents(charges))}`, say: 'manter o valor' };
-
-    return suggestion
-      ? [{ action: 'concordar', label: `Aceitar ${formatCents(suggestion)}`, say: 'aceito a sugestão' }, { action: 'propor', label: 'Propor outro valor', say: 'propor outro valor' }, keep]
-      : [{ action: 'propor', label: 'Corrigir o valor', say: 'corrigir o valor' }, keep, { action: 'cancelar', label: 'Cancelar a cobrança', say: 'cancelar a cobrança' }];
-  }
-
-  if (kind === 'pagamento') {
-    return [
-      { action: 'recebi', label: 'Recebi', say: 'recebi' },
-      { action: 'nao_recebi', label: 'Ainda não recebi', say: 'não recebi' },
-    ];
-  }
-
-  if (kind === 'recusa') {
-    return [
-      { action: 'ficar', label: charges[0].divisaoId ? 'Deixar comigo' : 'Deixar assim', say: 'deixa comigo' },
-      ...(canShare ? [{ action: 'redistribuir', label: 'Dividir entre todos', say: 'dividir entre todos' }] : []),
-      { action: 'propor', label: 'Cobrar outro valor', say: 'cobrar outro valor' },
-    ];
-  }
-
-  const details = { action: 'detalhes', label: 'Ver detalhes', say: 'ver detalhes' };
-
-  // O que falta a outra pessoa resolver, e o que já foi aceito, também têm o que fazer.
-  if (kind === 'acerto') {
-    return charges.some((charge) => isInformed(charge) || isContested(charge)) ? [details] : [...PAY_OPTIONS.slice(0, 2), { action: 'contestar', label: 'Contestar valor', say: 'contestar valor' }, details];
-  }
-
-  return [
-    ...(charges.every(wasAccepted) ? [{ action: 'recebi', label: 'Já recebi', say: 'recebi' }] : []),
-    { action: 'lembrar', label: 'Enviar lembrete', say: 'lembrar' },
-    { action: 'propor', label: 'Mudar o valor', say: 'mudar o valor' },
-    { action: 'cancelar', label: 'Cancelar a cobrança', say: 'cancelar a cobrança' },
-    details,
-  ];
-}
-
-// Um lembrete chega com estas respostas.
-const PAY_OPTIONS = [
-  { action: 'paguei', label: 'Já paguei', say: 'já paguei' },
-  { action: 'outro_dia', label: 'Vou pagar outro dia', say: 'vou pagar outro dia' },
-  { action: 'silenciar', label: 'Parar de lembrar', say: 'parar de lembrar' },
-];
-
-// ─── OS TEXTOS ────────────────────────────────────────────
-function invoiceLines({ charges, next, open }) {
-  if (!hasInvoice(next)) {
-    return [];
-  }
-
-  const due = next.vencimento ? `, e o pagamento vence em ${shortDate(next.vencimento)}` : '';
-
-  return [
-    '',
-    charges.length > 1 && open.length > 1
-      ? `Foi no cartão: a primeira fatura fecha por volta de ${shortDate(next.fechamentoPrevisto)}${due}. As outras seguem mês a mês.`
-      : `Foi no cartão: a fatura fecha por volta de ${shortDate(next.fechamentoPrevisto)}${due}.`,
-    'Aceitar agora só confirma que a despesa é sua. Você paga quando a fatura fechar.',
-  ];
-}
-
-// O pedido de uma parte da conta, com tudo o que a pessoa precisa para reconhecer (ou não) a despesa.
-function requestText(view, who) {
-  const icon = emojiFor(detectarCategoria(view.description) || 'Outros');
-
-  return [
-    view.splitId ? `🧾 *${who}* dividiu uma conta com você!` : `🧾 *${who}* te enviou uma cobrança.`,
-    '',
-    `${icon} ${view.description}`,
-    ...(view.splitId && view.purchaseCents ? [`💰 Valor total: ${formatCents(view.purchaseCents)}`] : []),
-    ...(view.people ? [`👥 Participantes: ${view.people}`] : []),
-    `💳 ${view.splitId ? 'Sua parte' : 'Valor'}: ${amountText(view.values)}`,
-    ...(view.date ? [`📅 Data: ${formatDateBr(view.date)}`] : []),
-    ...invoiceLines(view),
-    '',
-    'Você reconhece essa despesa?',
-  ].join('\n');
-}
-
-// A decisão que está com a pessoa, escrita para ela. Serve para o aviso e para quando o bot pergunta de novo.
-function decisionText({ charges, kind }, view, who) {
-  const title = `*${view.title}*`;
-  const reason = (text) => (text ? [`Motivo: ${text}`] : []);
-
-  if (kind === 'cobranca' && charges.some((charge) => charge.ajuste)) {
-    const why = charges.find((charge) => charge.ajuste)?.ajuste.motivo;
-
-    return [
-      `*${who}* pediu para mudar a sua parte em ${title} de ${formatCents(askedCents(charges))} para *${formatCents(raisedCents(charges))}*.`,
-      ...(why === 'redistribuicao' ? ['Uma das pessoas não reconheceu a despesa, e a parte dela está sendo dividida entre quem ficou.'] : reason(why)),
-      '',
-      'Você concorda?',
-    ].join('\n');
-  }
-
-  if (kind === 'cobranca' && charges.every(isUnrecognized)) {
-    return [
-      `*${who}* anotou que recebeu ${formatCents(view.paidCents)} de você por ${title}.`,
-      'Você ainda não tinha respondido essa conta, então nada entrou nos seus gastos.',
-      '',
-      'Você reconhece esse pagamento?',
-    ].join('\n');
-  }
-
-  if (kind === 'cobranca') {
-    return requestText(view, who);
-  }
-
-  if (kind === 'contestacao') {
-    const suggestion = suggestedCents(charges);
-
-    return [
-      `⚖️ *${who}* não concorda com o valor de ${title}.`,
-      suggestion
-        ? `Você pediu ${amountText(charges.map(valorCobradoCents))}, e a sugestão é *${amountText(charges.map((charge) => toCents(charge.contestacao.valorSugerido)))}*.`
-        : `Você pediu ${amountText(charges.map(valorCobradoCents))}. A pessoa não disse qual seria o valor certo.`,
-      ...reason(charges.find((charge) => charge.contestacao?.motivo)?.contestacao.motivo),
-      '',
-      'O que você quer fazer?',
-    ].join('\n');
-  }
-
-  if (kind === 'pagamento') {
-    const informed = sum(charges, (charge) => toCents(charge.pagamentoInformado?.valor));
-    const left = sum(charges, saldoCents) - informed;
-
-    return [
-      `💸 *${who}* disse que pagou *${formatCents(informed)}* de ${charges.length > 1 ? `${charges.length} contas: ${charges.map(chargeTitle).join(', ')}` : `*${chargeTitle(charges[0])}*`}.`,
-      ...(left > 0 ? [`Com esse pagamento, ainda faltam ${formatCents(left)}.`] : []),
-      '',
-      'O dinheiro chegou?',
-    ].join('\n');
-  }
-
-  if (kind === 'recusa') {
-    return [
-      `*${who}* não reconheceu ${title} (${amountText(charges.map(valorCobradoCents))}).`,
-      ...reason(charges[0].recusa?.motivo),
-      ...(view.splitId ? ['Por enquanto, esse valor voltou para a sua parte da conta.'] : []),
-      '',
-      'O que você quer fazer?',
-    ].join('\n');
-  }
-
-  return `${title}: ${formatCents(view.remainingCents)} ${kind === 'acerto' ? 'para' : 'de'} *${who}*.`;
-}
+// O que está em andamento não é uma decisão: a pessoa vê como a conta está e o que dá para fazer com ela.
+const STANDING = new Set(['acerto', 'receber']);
 
 // "• Gabriel: TV (1/10), R$ 150,00", para um aviso que fala de várias cobranças.
 const listed = (charges, withWho) => charges.map((charge) => `• ${withWho(charge)}${chargeTitle(charge)}: ${formatCents(saldoCents(charge))}`);
@@ -216,12 +23,20 @@ function createChargeNotices({ canShare = () => false, inbox, nicknamesOf, notif
     return (await nicknamesOf(viewer)).get(other.tag) || firstName(other.name) || 'Alguém';
   }
 
-  // Uma decisão, com o nome da outra pessoa como quem vai ler a conhece.
+  // Um assunto e as respostas possíveis, com o nome da outra pessoa como quem vai ler a conhece.
   async function describe(viewer, item) {
-    const view = viewRequest(item.charges, viewer, today());
+    const day = today();
+    const view = viewRequest(item.charges, viewer, day);
     const who = await nameFor(viewer, item.charges[0]);
 
-    return { options: optionsFor({ ...item, canShare: item.kind === 'recusa' && await canShare(viewer, item.charges[0]) }), text: decisionText(item, view, who), view, who };
+    return {
+      options: optionsFor({ ...item, canShare: item.kind === 'recusa' && await canShare(viewer, item.charges[0]) }),
+      text: STANDING.has(item.kind)
+        ? `${detailsText(view, who, { day, history: false, viewer })}\n\nO que você quer fazer?`
+        : decisionText({ ...item, day }, view, who),
+      view,
+      who,
+    };
   }
 
   // Um aviso que espera resposta. `lead` vem antes, quando há algo a explicar.
@@ -246,10 +61,9 @@ function createChargeNotices({ canShare = () => false, inbox, nicknamesOf, notif
   const WRITE = {
     // ─── Para quem deve ───
     ajuste_pedido: ({ charges, contact, id }) => askAbout(contact, 'cobranca', id, charges.filter((charge) => charge.ajuste)),
-    cobranca_cancelada: async ({ charges, contact, dados, title, who }) => await tell(contact, [
+    cobranca_cancelada: async ({ contact, dados, title, who }) => await tell(contact, [
       `*${who}* cancelou a cobrança de ${title}${dados.saldo ? ` (${formatCents(dados.saldo)})` : ''}. Você não precisa pagar mais nada.`,
       dados.pago ? `Os ${formatCents(dados.pago)} que você já pagou continuam anotados.` : '',
-      charges.length ? '' : null,
     ]),
     cobranca_mantida: async ({ charges, contact, id, title, who }) => {
       const asked = formatCents(askedCents(charges));
@@ -353,11 +167,12 @@ function createChargeNotices({ canShare = () => false, inbox, nicknamesOf, notif
     }
 
     const view = viewRequest(charges, para, today());
+    const title = new Set(charges.map(requestIdOf)).size > 1 ? `*${charges.length} contas*` : `*${view.title}*`;
 
-    return await WRITE[tipo]({ charges: view.charges, contact, dados, id: pedido, title: `*${view.title}*`, values: view.values, who: await nameFor(para, charges[0]) });
+    return await WRITE[tipo]({ charges: view.charges, contact, dados, id: pedido, title, values: view.values, who: await nameFor(para, charges[0]) });
   }
 
   return { describe, send };
 }
 
-module.exports = { PAY_OPTIONS, SUBJECT, amountText, createChargeNotices, optionsFor, shortDate };
+module.exports = { SUBJECT, createChargeNotices };

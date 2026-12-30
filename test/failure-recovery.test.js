@@ -295,7 +295,7 @@ test('falha: o banco cai no meio da confirmação de uma divisão; a pergunta co
   const toldCarlos = () => harness.sent.filter(({ phone }) => phone === USERS.carlos.phone).length;
 
   await deliver(incoming('dividir 90 no pix com Carlos', 'wamid-d1'));
-  assert.match(take().join('\n'), /sim/i, 'a prévia pede confirmação');
+  assert.match(take().join('\n'), /Posso enviar a solicitação\?/, 'a prévia pede confirmação');
 
   // O "sim" chega, a confirmação é reservada e o banco cai na hora de gravar a divisão.
   database.dieOn = 'update';

@@ -83,13 +83,24 @@ function shareByWeight(cents, weights) {
 }
 
 // Reparte a parte de cada pessoa entre as parcelas da compra. Cada linha soma a parte da pessoa, e cada parcela
-// soma o valor que vem na fatura. Valores pequenos demais para isso são repartidos pessoa por pessoa.
+// soma o valor que vem na fatura. A primeira pessoa é quem pagou: os centavos que sobram ficam com ela, e as
+// parcelas de cada amigo são iguais, com a diferença nas primeiras.
 function shareInInstallments(people, count) {
-  const total = people.reduce((sum, cents) => sum + cents, 0);
+  const [payer, ...others] = people;
+  const bills = shareOut(people.reduce((sum, cents) => sum + cents, 0), count);
+  const friends = others.map((cents) => shareOut(cents, count));
+  const own = bills.map((cents, index) => cents - friends.reduce((sum, row) => sum + row[index], 0));
+
+  if (own.every((cents) => cents >= (payer >= count ? 1 : 0))) {
+    return [own, ...friends];
+  }
+
+  // Sem folga na parte de quem pagou, a diferença anda entre os amigos. Valores pequenos demais para isso são
+  // repartidos pessoa por pessoa.
   const parts = people.map(() => []);
   let [billed, before] = [0, people.map(() => 0)];
 
-  shareOut(total, count).forEach((installment) => {
+  bills.forEach((installment) => {
     billed += installment;
 
     const until = shareByWeight(billed, people);

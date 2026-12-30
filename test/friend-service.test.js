@@ -97,7 +97,7 @@ test('amigos: aceitar não pede código e cada lado já fica com o primeiro nome
   assert.deepEqual([harness.userValue(carlos, 'amigos/111111/estado'), harness.userValue(carlos, 'amigos/111111/apelido')], ['ativa', 'Ana']);
   assert.deepEqual([harness.userValue(ana, 'amigos/222222/estado'), harness.userValue(ana, 'amigos/222222/apelido')], ['ativa', 'Carlos']);
   // A divisão já funciona, sem nenhum passo a mais.
-  assert.match(await harness.say(ana, 'dividir 100 no pix com Carlos'), /Carlos: R\$ 50,00 a cobrar/);
+  assert.match(await harness.say(ana, 'dividir 100 no pix com Carlos'), /Sua parte: R\$ 50,00\nCarlos: R\$ 50,00\n/);
   await harness.say(ana, 'cancelar');
   assert.match(await harness.say(ana, 'renomear Carlos para Carlão'), /Vou chamar essa pessoa de \*Carlão\*/);
 });

@@ -120,8 +120,8 @@ test('avisos: quem cita outra mensagem não está respondendo ao convite que che
 test('avisos: no meio de outra pergunta, o convite chega com as opções em palavras e o número continua sendo da pergunta', async () => {
   const world = start({ seed: friendsSeed() });
 
-  // Uma divisão aberta: o próximo "1" ou "sim" é dela.
-  assert.match(await world.say(ana, 'dividir 90 com Bia'), /1/);
+  // Uma divisão com a pergunta do cartão aberta: o próximo "1" é dela.
+  assert.match(await world.say(ana, 'dividir 90 no cartão com Bia'), /Qual cartão foi\?\n1\. /);
 
   const question = world.sessions[ana.phone].pendingAction.tipo;
 
@@ -132,8 +132,8 @@ test('avisos: no meio de outra pergunta, o convite chega com as opções em pala
 
   assert.match(notice.message, /\n\n• Aceitar: \*aceitar amigo\*\n• Recusar: \*recusar amigo\*$/);
   assert.doesNotMatch(notice.message, /\n1\. /);
-  await world.say(ana, '1');
-  assert.equal(world.stateOf(ana, carlos), 'convite_recebido', 'o "1" foi para a divisão');
+  assert.match(await world.say(ana, '1'), /Pago por: Ana, no Nubank/, 'o "1" foi para a divisão');
+  assert.equal(world.stateOf(ana, carlos), 'convite_recebido');
   assert.equal(world.sessions[ana.phone].pendingAction?.tipo, question);
 });
 

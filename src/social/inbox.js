@@ -5,9 +5,10 @@ const { userPath } = require('../bot/user-data');
 // Um aviso que espera resposta ("Carlos dividiu uma conta com você: 1. Aceitar 2. Recusar") chega no meio da
 // conversa de outra pessoa. Aqui fica o que é preciso para a resposta achar o caminho de volta:
 //
-//   usuarios/{tag}/avisosAbertos/{chave}   { em, id, tipo, itens?, mensagem?, novo? }
+//   usuarios/{tag}/avisosAbertos/{chave}   { em, id, tipo, acoes, itens?, mensagem?, novo? }
 //
-// `mensagem` é o id da mensagem do WhatsApp, para quem responde citando o aviso. `novo` diz que a pessoa ainda
+// `acoes` são as opções na ordem em que foram mostradas: o "2" vale para o que a pessoa leu, mesmo que as opções
+// de agora sejam outras. `mensagem` é o id da mensagem do WhatsApp, para quem responde citando o aviso. `novo` diz que a pessoa ainda
 // não escreveu nada desde que ele chegou: é a ele que um "1" ou um "sim" responde. O que está ou não esperando
 // resposta quem sabe é cada assunto (o convite, a cobrança). `itens` são as cobranças de que o aviso falou. Isto é
 // só o endereço.
@@ -39,7 +40,7 @@ function createInbox({ db, firebaseOps, hasOpenQuestion = async () => false, not
 
     await update(ref(db), {
       ...Object.fromEntries(old.map((notice) => [`${userPath(person.tag)}/${NODE}/${notice.key}`, null])),
-      [`${userPath(person.tag)}/${NODE}/${key}`]: { em, id, tipo: kind, ...(itens ? { itens } : {}) },
+      [`${userPath(person.tag)}/${NODE}/${key}`]: { acoes: options.map(({ action }) => action), em, id, tipo: kind, ...(itens ? { itens } : {}) },
     });
 
     const { id: messageId, ok } = await notify.tracked(person.phone, [text, '', ...choices].join('\n'), {
@@ -74,7 +75,15 @@ function createInbox({ db, firebaseOps, hasOpenQuestion = async () => false, not
   }
 
   // O aviso foi mostrado de novo dentro da conversa: a próxima resposta curta é para ele.
-  const shown = (tag, channel, kind, id) => unanswered.set(placeOf(tag, channel), new Set([keyOf(kind, id)]));
+  async function shown(tag, channel, kind, id, options = []) {
+    const key = keyOf(kind, id);
+
+    unanswered.set(placeOf(tag, channel), new Set([key]));
+
+    if (options.length && (await userData.readChild(tag, `${NODE}/${key}`))) {
+      await update(ref(db), { [`${userPath(tag)}/${NODE}/${key}/acoes`]: options.map(({ action }) => action) });
+    }
+  }
 
   async function close(tag, kind, id) {
     const key = keyOf(kind, id);

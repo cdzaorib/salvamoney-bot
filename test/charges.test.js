@@ -389,7 +389,9 @@ test('recusar uma compra parcelada devolve cada parcela para a fatura certa', as
 
   const own = () => world.expenses('carlos').sort((a, b) => a.parcelaNum - b.parcelaNum);
 
-  assert.deepEqual(own().map(({ value, valorBruto }) => [value, valorBruto]), [[16.67, 33.34], [16.67, 33.33], [16.66, 33.33]]);
+  assert.deepEqual(own().map(({ value, valorBruto }) => [value, valorBruto]), [[16.67, 33.34], [16.66, 33.33], [16.67, 33.33]]);
+  // As parcelas do amigo são as mais parecidas possível, e as de quem pagou completam a fatura de cada mês.
+  assert.deepEqual(Object.values(world.value('gabriel', 'cobrancasRecebidas')).sort((a, b) => a.parcelaNum - b.parcelaNum).map(({ valorCobrado }) => valorCobrado), [16.67, 16.67, 16.66]);
   await world.charges.refuse(world.me('gabriel'), world.requestId('d1', 'gabriel'));
   assert.deepEqual(own().map(({ value }) => value), [33.34, 33.33, 33.33]);
   assert.equal(world.ledger('carlos', 'd1').ownCents, 10000);

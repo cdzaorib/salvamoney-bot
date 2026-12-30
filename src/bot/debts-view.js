@@ -1,7 +1,8 @@
 'use strict';
 
+const { balancesOf } = require('../social/charge-view');
 const { addMonthsIso } = require('./card-cycle');
-const { isPayable, saldoCents } = require('./charge-state');
+const { chargesIn } = require('./charge-list');
 const { MONTH_NAMES } = require('./date-text');
 const { formatCents, normalizedCommand, toCents } = require('./finance-utils');
 const { debtLabel, normalizeDebts } = require('./financial-planner');
@@ -34,14 +35,16 @@ function createDebtsView({ canRegister = false, dateUtils, financeData, now = ()
     ]);
     const debts = normalizeDebts(profile);
     const installments = expenses.filter(({ date, parcelaId }) => parcelaId && date > today);
-    const charges = Object.values(received || {}).filter((charge) => isPayable(charge, today));
+    // Só é dívida o que a pessoa aceitou. O pedido sem resposta aparece separado, fora da soma.
+    const { answer, laterToPay, toPay } = balancesOf({ received: chargesIn(received) }, today);
     const installmentsCents = installments.reduce((total, { value }) => total + toCents(value), 0);
-    const chargesCents = charges.reduce((total, charge) => total + saldoCents(charge), 0);
+    const chargesCents = toPay.cents + laterToPay.cents;
+    const unanswered = answer.mine.count ? `Ainda sem a sua resposta: ${formatCents(answer.mine.cents)} em pedidos de amigos. Para aceitar ou recusar: *pendências*` : '';
     const totalCents = debts.reduce((total, { saldo }) => total + toCents(saldo), installmentsCents + chargesCents);
     const tell = canRegister ? 'Se você tem cartão atrasado ou empréstimo, me conte: *dívida cartão 2000 juros 12% ao mês*.' : '';
 
     if (!totalCents) {
-      return ['🎉 Não achei dívida, parcela nem cobrança em aberto.', 'As contas do mês ficam em *contas a pagar*.', tell].filter(Boolean).join('\n');
+      return [`🎉 Não achei dívida, parcela nem cobrança ${unanswered ? 'aceita ' : ''}em aberto.`, unanswered, 'As contas do mês ficam em *contas a pagar*.', tell].filter(Boolean).join('\n');
     }
 
     const last = installments.map(({ date }) => date).sort().pop();
@@ -51,9 +54,10 @@ function createDebtsView({ canRegister = false, dateUtils, financeData, now = ()
       '🧾 *O que você ainda deve*',
       ...debts.map((debt) => `• ${capitalized(debtLabel(debt.tipo))} · ${formatCents(toCents(debt.saldo))}${rateText(debt)}`),
       ...(installments.length ? [`• Parcelas que faltam · ${formatCents(installmentsCents)} (até ${MONTH_NAMES[Number(last.slice(5, 7)) - 1]} de ${last.slice(0, 4)})`] : []),
-      ...(charges.length ? [`• Cobranças de amigos · ${formatCents(chargesCents)}`] : []),
+      ...(chargesCents ? [`• Contas com amigos · ${formatCents(chargesCents)}${laterToPay.cents ? ` (${formatCents(laterToPay.cents)} só quando a fatura fechar)` : ''}. Veja com quem: *cobranças*`] : []),
       '',
       `Total: *${formatCents(totalCents)}*. A fatura deste mês e as contas da casa não entram: veja *minha fatura* e *contas a pagar*.`,
+      ...(unanswered ? [unanswered] : []),
       ...(worst ? [`⚠️ Comece por *${debtLabel(worst.tipo)}*, que cobra mais juros. Dicas: *como sair das dívidas?*`] : []),
       ...(!debts.length && tell ? [tell] : []),
     ].join('\n');
