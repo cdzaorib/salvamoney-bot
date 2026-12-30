@@ -169,12 +169,16 @@ const config = {
     provider: resolveWhatsAppProvider(),
     // API oficial do WhatsApp (Cloud API). Tudo vem do painel do app na Meta. Ver docs/canais-whatsapp.md.
     cloud: {
-      accessToken: String(process.env.WHATSAPP_CLOUD_ACCESS_TOKEN || ''),
+      accessToken: String(process.env.WHATSAPP_CLOUD_ACCESS_TOKEN || '').trim(),
       // A versão da Graph API mostrada no painel do app, como "v23.0". Sem padrão: não se adivinha.
       apiVersion: String(process.env.WHATSAPP_CLOUD_API_VERSION || '').trim(),
-      appSecret: String(process.env.WHATSAPP_CLOUD_APP_SECRET || ''),
+      appSecret: String(process.env.WHATSAPP_CLOUD_APP_SECRET || '').trim(),
+      // Mostra à pessoa que a mensagem dela foi lida (os dois risquinhos azuis).
+      markRead: process.env.WHATSAPP_CLOUD_MARK_READ === 'true',
       phoneNumberId: String(process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID || '').trim(),
-      verifyToken: String(process.env.WHATSAPP_CLOUD_VERIFY_TOKEN || ''),
+      // Os modelos aprovados pela Meta, em JSON. Ver src/channels/cloud-templates.js.
+      templates: String(process.env.WHATSAPP_CLOUD_TEMPLATES || '').trim(),
+      verifyToken: String(process.env.WHATSAPP_CLOUD_VERIFY_TOKEN || '').trim(),
     },
   },
   timeZone: process.env.TZ || 'America/Sao_Paulo',

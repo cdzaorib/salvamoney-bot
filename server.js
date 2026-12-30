@@ -22,7 +22,7 @@ const { registerPublicRoutes } = require('./src/platform/public-routes');
 const { createPool } = require('./src/postgres-db');
 const { createPostgresStore } = require('./src/db/postgres-store');
 const { createGroqClient } = require('./src/providers/groq');
-const { createWhatsAppChannel, keepRawBody } = require('./src/channels/whatsapp');
+const { createWebhookJson, createWhatsAppChannel } = require('./src/channels/whatsapp');
 const { createInboundHandler } = require('./src/channels/inbound');
 const { createBraveClient } = require('./src/research/brave-client');
 const { registerBankRoutes } = require('./src/bank-routes');
@@ -40,7 +40,7 @@ app.disable('x-powered-by');
 
 // O webhook recebe áudio e foto dentro do JSON e precisa de um limite alto. As APIs (do aplicativo,
 // do operador, a de leitura por outros programas e o servidor MCP) têm o próprio limite, bem menor.
-const webhookJson = express.json({ limit: config.jsonLimit, verify: keepRawBody });
+const webhookJson = createWebhookJson({ limit: config.jsonLimit });
 const OWN_BODY_LIMIT = ['/api/v1', '/api/admin', '/api/public', '/mcp'];
 const hasOwnBodyLimit = (path) => OWN_BODY_LIMIT.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 
@@ -53,7 +53,7 @@ const firebaseOps = getFirebaseOps();
 const safeLog = createSafeLog(config.logSensitiveData);
 const sessionStore = createSessionStore(db);
 // O WhatsApp, pelo provedor de WHATSAPP_PROVIDER: a Evolution (padrão) ou a API oficial da Meta.
-const whatsapp = createWhatsAppChannel({ config, safeLog });
+const whatsapp = createWhatsAppChannel({ config, db, firebaseOps, safeLog });
 const sendMessage = whatsapp.sendMessage;
 const circuitBreaker = createCircuitBreaker({
   cooldownMs: config.ai.circuitCooldownMs,
@@ -99,7 +99,7 @@ const weeklyReportScheduler = createWeeklyReportScheduler({
   db,
   enabled: config.weeklyReportSchedulerEnabled,
   firebaseOps,
-  notificationSender: sendMessage,
+  notificationSender: (phone, message) => sendMessage(phone, message, { kind: 'relatorio' }),
   timeZone: config.timeZone,
   weeklyReportService: {
     gerarRelatorioSemanal: botService.gerarFechamentoSemanal,
