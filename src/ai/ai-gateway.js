@@ -5,7 +5,7 @@ const { createAnswerCache } = require('./answer-cache');
 const { buildModelChains } = require('./model-chain');
 const { createOllamaClient } = require('./ollama-client');
 const { placeholdersFor, sanitizeChatMessages, sanitizeMessages } = require('./privacy');
-const { isTimeout } = require('./providers/provider-error');
+const { isTimeout, isTransient } = require('./providers/provider-error');
 const { getContext } = require('./request-context');
 const { DEFAULT_DEADLINES, resolveTasks } = require('./tasks');
 
@@ -258,7 +258,7 @@ function createAiGateway({
         await recordCall({ costBrl, durationMs: now() - startedAt, error: err, provider: provider.name, task, usage });
 
         // Retry limitado a uma nova tentativa para falhas transitórias; nunca em loop.
-        if (!err?.retryable) {
+        if (!isTransient(err)) {
           return { error: lastError, retries };
         }
       }

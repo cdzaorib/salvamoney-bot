@@ -152,6 +152,48 @@ test('gateway: circuit breaker abre após falhas seguidas e pula o provedor', as
   assert.equal(third.provider, 'groq-fallback');
 });
 
+test('gateway: teto cheio bem na hora de testar um provedor que caiu não o deixa fora da fila para sempre', async () => {
+  let clock = 0;
+  let allowed = true;
+  const breaker = createCircuitBreaker({ cooldownMs: 60000, failureThreshold: 3, now: () => clock });
+  const costTracker = { reserve: async () => (allowed ? { allowed, reservation: {} } : { allowed, reason: 'teto_mensal' }), settle: async () => 0 };
+  const deepseek = fakeProvider([httpError(400), httpError(400), httpError(400), { text: 'Voltei', usage: {} }]);
+  const gateway = createGateway({ breaker, config: { ...BASE_CONFIG, groqApiKey: '' }, costTracker, deepseek, groq: null });
+  const ask = () => consented(() => gateway.complete({ messages, task: 'conversation_reply' }));
+
+  await ask();
+  await ask();
+  await ask();
+  assert.equal((await ask()).reason, 'circuit_open');
+
+  clock += 60000;
+  allowed = false;
+  assert.equal((await ask()).reason, 'teto_mensal');
+
+  clock += 60000;
+  allowed = true;
+  assert.equal((await ask()).text, 'Voltei');
+  assert.equal(breaker.status('deepseek'), 'closed');
+  assert.equal(deepseek.calls.length, 4);
+});
+
+test('gateway: um erro que vem direto do SDK da Groq também ganha uma nova tentativa, só quando é passageiro', async () => {
+  const { APIConnectionError, APIConnectionTimeoutError, APIError } = require('groq-sdk');
+  const config = { ...BASE_CONFIG, ai: { ...BASE_CONFIG.ai, models: { chat: 'groq:qwen/x@0.1/0.2' } } };
+  const attempts = async (error) => {
+    const groq = fakeGroq([error, { text: 'Voltei', usage: {} }]);
+    const result = await consented(() => createGateway({ config, groq }).complete({ messages, task: 'conversation_reply' }));
+
+    return [groq.calls.length, result.text || result.reason];
+  };
+
+  assert.deepEqual(await attempts(APIError.generate(503, {}, 'x', {})), [2, 'Voltei']);
+  assert.deepEqual(await attempts(new APIConnectionError({ message: 'Connection error.' })), [2, 'Voltei']);
+  assert.deepEqual(await attempts(APIError.generate(429, {}, 'x', {})), [1, 'erro_provedor']);
+  assert.deepEqual(await attempts(APIError.generate(401, {}, 'x', {})), [1, 'erro_provedor']);
+  assert.deepEqual(await attempts(new APIConnectionTimeoutError()), [1, 'timeout']);
+});
+
 test('gateway: JSON inválido do modelo usa o fallback', async () => {
   const gateway = createGateway({
     deepseek: fakeProvider([{ text: 'não é json', usage: {} }]),

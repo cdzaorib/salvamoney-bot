@@ -19,8 +19,9 @@ tempo, recusa ou devolve resposta cortada, o próximo assume.
 
 Com `AI_MODELS_FAST` vazia, as tarefas simples ficam com o modelo mais barato de `AI_MODELS` e com os
 que custam até três vezes o preço dele. Um modelo caro não entra nessa fila por falta de opção: se os
-baratos falharem, a pessoa recebe o texto que o servidor já tinha pronto. Se nem o mais barato for
-barato, o servidor avisa no log quando sobe.
+baratos falharem, a pessoa recebe o texto que o servidor já tinha pronto. A exceção é a explicação de um
+termo, que não tem texto pronto: sem ela, a pergunta segue para a conversa, com o modelo de `AI_MODELS`.
+Se nem o mais barato for barato, o servidor avisa no log quando sobe.
 
 Formato de cada entrada: `provedor:modelo@entrada/saida` ou `provedor:modelo@entrada/saida/cache`
 

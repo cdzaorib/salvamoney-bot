@@ -65,9 +65,16 @@ function errorKind(err) {
   return /^(?:E[A-Z_]+)$/.test(String(err?.code || '')) || /connection error|network/i.test(String(err?.message || '')) ? 'rede' : 'outro';
 }
 
+// Uma falha que pode passar sozinha: vale mais uma tentativa no mesmo modelo. Quem não marca o próprio erro
+// (o SDK da Groq) é julgado pelo tipo da falha.
+function isTransient(err) {
+  return err?.retryable ?? ['rede', 'servidor'].includes(errorKind(err));
+}
+
 module.exports = {
   classifyHttpError,
   errorKind,
   isTimeout,
+  isTransient,
   providerError,
 };
