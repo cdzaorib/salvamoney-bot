@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const test = require('node:test');
 const express = require('express');
+const { createAiMetrics } = require('../src/ai/ai-metrics');
 const { DUPLICATE_MESSAGE_REPLY } = require('../src/bot-service');
 const { planSettingsProblem } = require('../src/config');
 const { registerAdminRoutes } = require('../src/platform/admin-routes');
@@ -505,6 +506,16 @@ test('o servidor de produção passa o teto do plano para o controle de uso de I
   assert.match(source, /registerAdminRoutes\(\{ app, botService, costTracker, token: config\.adminToken \}\)/);
 });
 
+test('o servidor de produção conta as chamadas de IA de texto, áudio e foto, e grava as contagens antes de sair', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'server.js'), 'utf8');
+
+  assert.equal(source.match(/metrics: aiMetrics/g).length, 2, 'o gateway e o cliente de áudio e foto');
+  assert.match(source, /createBotService\(\{\s*aiGateway,\s*aiMetrics,/);
+  assert.match(source, /flushMetrics = \(\) => Promise\.all\(\[botService\.platform\.metrics\.flush\(\), aiMetrics\.flush\(\)\]\)/);
+  assert.match(source, /setInterval\(flushMetrics, /);
+  assert.match(source, /await flushMetrics\(\);\s*await pool/);
+});
+
 test('tela do operador: só existe com a senha configurada, não traz dado nem a senha, e não carrega nada de fora', async () => {
   await withServer(async ({ request }) => {
     assert.equal((await request('/admin')).status, 404);
@@ -529,6 +540,29 @@ test('tela do operador: só existe com a senha configurada, não traz dado nem a
     assert.doesNotMatch(first.text, /localStorage|sessionStorage|document\.cookie|innerHTML/, 'a senha não é guardada e nada entra como HTML');
     assert.doesNotMatch(first.text, /mercado secreto|segredo do carlos|111111|222222/);
   });
+});
+
+test('operador: as contagens da IA saem junto das outras, no período pedido, e null quando o servidor não as tem', async (t) => {
+  const read = async (aiMetrics) => {
+    const app = express();
+
+    registerAdminRoutes({ app, botService: { platform: { ...(aiMetrics ? { aiMetrics } : {}), entitlements: { overview: async () => ({}) }, metrics: { summary: async () => ({}) } } }, token: ADMIN });
+
+    const server = await new Promise((resolve) => { const started = app.listen(0, '127.0.0.1', () => resolve(started)); });
+
+    t.after(() => server.close());
+
+    return await (await fetch(`http://127.0.0.1:${server.address().port}/api/admin/metrics?days=7`, { headers: { Authorization: `Bearer ${ADMIN}` } })).json();
+  };
+  const metrics = createAiMetrics({ db: {}, firebaseOps: createFakeFirebase({}).ops });
+
+  metrics.attempt({ durationMs: 900, model: 'deepseek', usage: { inputTokens: 10, outputTokens: 5 } });
+
+  const { qualidadeIa } = await read(metrics);
+
+  assert.equal(qualidadeIa.periodo.dias, 7);
+  assert.deepEqual(qualidadeIa.modelos.map(({ chamadas, modelo }) => [modelo, chamadas]), [['deepseek', 1]]);
+  assert.equal((await read(null)).qualidadeIa, null);
 });
 
 // O mesmo comportamento nos dois formatos do PostgreSQL de verdade (só com SALVAMONEY_TEST_DATABASE_URL).

@@ -1,34 +1,25 @@
 'use strict';
 
-const { getContext } = require('./request-context');
+const { NO_METRICS } = require('./ai-metrics');
+const { createAnswerCache } = require('./answer-cache');
 const { buildModelChains } = require('./model-chain');
-const { placeholdersFor, sanitizeChatMessages, sanitizeMessages } = require('./privacy');
 const { createOllamaClient } = require('./ollama-client');
-
-// Tarefas que podem ir para a IA. Cada uma usa a fila de modelos do seu papel (`role`): `chat`
-// conversa, `fast` reescreve respostas curtas e resume, `smart` faz análises. Sem fila própria,
-// `fast` e `smart` usam a de conversa.
-// As tarefas ligadas a descrições de transações ficam fora por regra de privacidade.
-const TASK_POLICIES = {
-  advisor_writer: { chat: true, maxTokens: 500 },
-  agent_chat: { chat: true, maxTokens: 700, role: 'chat' },
-  agent_narrate: { chat: true, maxTokens: 350, role: 'fast' },
-  agent_summary: { chat: true, maxTokens: 400, role: 'fast' },
-  conversation_interpret: { chat: true, json: true, maxTokens: 400 },
-  conversation_reply: { chat: true, maxTokens: 400 },
-  expense_category_classifier: { chat: false },
-  financial_advice: { chat: true, maxTokens: 500 },
-  intent_router: { chat: true, json: true, maxTokens: 200 },
-  legacy_financial_text_parser: { chat: false },
-  monthly_summary: { chat: true, maxTokens: 500 },
-  // Só o roteiro de avaliação usa (scripts/eval-ia.js): um modelo dá nota a respostas de conversas fictícias.
-  quality_eval: { chat: true, maxTokens: 400, role: 'chat' },
-  savings_goal_tip: { chat: true, maxTokens: 200 },
-  weekly_financial_plan: { chat: true, maxTokens: 500 },
-  weekly_financial_report: { chat: true, maxTokens: 500 },
-};
+const { placeholdersFor, sanitizeChatMessages, sanitizeMessages } = require('./privacy');
+const { isTimeout } = require('./providers/provider-error');
+const { getContext } = require('./request-context');
+const { DEFAULT_DEADLINES, resolveTasks } = require('./tasks');
 
 const MIN_ATTEMPT_MS = 250;
+
+const BROKEN_REPLIES = { interrupted: 'resposta_interrompida', length: 'resposta_cortada', refusal: 'recusa_do_modelo' };
+
+// Por que uma resposta que chegou não serve (ou null): cortada, recusada ou vazia. O próximo modelo da fila tenta.
+function replyProblem(result) {
+  const stopped = result?.stopReason || 'end';
+  const complete = ['end', 'tool_calls'].includes(stopped) && Boolean(String(result?.text || '').trim() || result?.toolCalls?.length);
+
+  return BROKEN_REPLIES[stopped] || (complete ? null : 'resposta_vazia');
+}
 
 // Estimativa para reservar o custo antes da chamada: cerca de 4 caracteres por token, contando
 // também as chamadas de ferramenta já feitas e a descrição das ferramentas oferecidas.
@@ -83,6 +74,7 @@ function createAiGateway({
   groqClient,
   httpClient,
   logger = console,
+  metrics = NO_METRICS,
   now = () => Date.now(),
   ollamaClient = config?.ollama?.baseUrl ? createOllamaClient({ config }) : null,
   usageLimits = null,
@@ -91,9 +83,25 @@ function createAiGateway({
   const aiSettings = config?.ai || {};
   const maxRetries = Math.max(0, Math.min(1, Number(aiSettings.maxRetries ?? 1)));
   const { chains } = buildModelChains({ anthropicProvider, config, deepseekClient, groqClient, httpClient, ollamaClient });
+  const { tasks } = resolveTasks(aiSettings.tasks);
+  const answers = createAnswerCache({ maxEntries: aiSettings.cache?.maxEntries, now, ttlMs: aiSettings.cache?.ttlMs });
 
-  function chainFor(task, role) {
-    return chains[role || TASK_POLICIES[task]?.role || 'chat'] || chains.chat;
+  // Os modelos que podem atender a tarefa agora, na ordem de tentativa.
+  function chainFor(task) {
+    return chains[tasks[task]?.role || 'chat'].filter((provider) => provider.available());
+  }
+
+  // O tempo que alguém escolheu para uma chamada: o da tarefa vale mais que o do provedor.
+  function chosenTime(policy, provider) {
+    return policy.chosen.timeoutMs ? policy.timeoutMs : provider?.timeoutMs;
+  }
+
+  // Quanto a resposta inteira pode levar, com a troca de modelo dentro. Um tempo escolhido que passe
+  // do prazo padrão estica o prazo: senão a escolha não teria efeito.
+  function totalTime(policy, provider) {
+    const shared = policy.deadline && (Number(aiSettings[policy.deadline]) || DEFAULT_DEADLINES[policy.deadline]);
+
+    return Math.max(shared || policy.timeoutMs, chosenTime(policy, provider) || 0);
   }
 
   function logCall({ durationMs, provider, status, task, usage = {}, costBrl = 0 }) {
@@ -115,7 +123,7 @@ function createAiGateway({
 
   // Motivo pelo qual a tarefa não pode usar a IA neste contexto (ou null).
   function eligibility(task, { requireConsent = true } = {}) {
-    const policy = TASK_POLICIES[task];
+    const policy = tasks[task];
     const context = getContext();
 
     if (!isEnabled()) {
@@ -130,17 +138,17 @@ function createAiGateway({
       return 'sem_consentimento';
     }
 
-    if (!chainFor(task).some((provider) => provider.available())) {
+    if (!chainFor(task).length) {
       return 'sem_provedor';
     }
 
     return null;
   }
 
-  function reservedUsage(request) {
+  function estimatedUsage(request, outputTokens = request.maxTokens) {
     return {
       inputTokens: estimateTokens(request.messages, request.tools),
-      outputTokens: request.maxTokens,
+      outputTokens,
       requests: 1,
     };
   }
@@ -152,11 +160,14 @@ function createAiGateway({
       return { allowed: true, reservation: null };
     }
 
+    // A reserva cobre o maior tamanho que a resposta pode ter neste modelo.
+    const usage = estimatedUsage(request, Math.max(request.maxTokens, provider.minOutputTokens || 0));
+
     try {
       // Um modelo escolhido em AI_MODELS leva a própria tarifa; os de sempre usam as já configuradas.
       return provider.price
-        ? await costTracker.reserve(provider.name, reservedUsage(request), { price: provider.price })
-        : await costTracker.reserve(provider.name, reservedUsage(request));
+        ? await costTracker.reserve(provider.name, usage, { price: provider.price })
+        : await costTracker.reserve(provider.name, usage);
     } catch (_) {
       return { allowed: false, reason: 'controle_indisponivel' };
     }
@@ -175,30 +186,55 @@ function createAiGateway({
     }
   }
 
+  // Toda chamada que chegou a um provedor passa por aqui: registro técnico, métricas e o uso da pessoa.
+  // Sem `usage`, nada foi cobrado.
+  async function recordCall({ costBrl = 0, durationMs = 0, error = null, provider, task, usage = null }) {
+    if (usage) {
+      await usageLimits?.record(getContext()?.tag, {
+        costBrl,
+        tokens: Number(usage.inputTokens || 0) + Number(usage.outputTokens || 0),
+      });
+    }
+
+    logCall({ costBrl, durationMs, provider, status: !error ? 'ok' : isTimeout(error) ? 'timeout' : 'error', task, usage: usage || {} });
+    metrics.attempt({ costBrl, durationMs, error, model: provider, usage });
+  }
+
+  // Uma resposta que chegou, mas não serve.
+  function discard(provider, task, problem) {
+    logCall({ durationMs: 0, provider: provider.name, status: problem, task });
+    metrics.unusable(provider.name, problem);
+  }
+
   async function attemptProvider(provider, request, deadline, task) {
-    let attempt = 0;
+    const policy = tasks[task];
+    let retries = 0;
     let lastError = null;
 
-    while (attempt <= maxRetries) {
+    while (retries <= maxRetries) {
       const remaining = deadline - now();
 
+      // Sem tempo para outra chamada: vale a falha que já houve aqui ou, sem nenhuma, o prazo esgotado.
       if (remaining < MIN_ATTEMPT_MS) {
-        return { error: lastError || new Error('deadline') };
+        return lastError ? { error: lastError, retries: retries - 1 } : { retries: 0, skipped: 'timeout' };
       }
 
       if (circuitBreaker && !circuitBreaker.canRequest(provider.name)) {
-        return { error: new Error('circuit_open'), skipped: 'circuit_open' };
+        metrics.attempt({ blocked: 'circuit_open', model: provider.name });
+
+        return { retries: 0, skipped: 'circuit_open' };
       }
 
       const budget = await reserve(provider, request);
 
       if (!budget.allowed) {
         logCall({ durationMs: 0, provider: provider.name, status: `bloqueado_${budget.reason}`, task });
+        metrics.attempt({ blocked: budget.reason, model: provider.name });
 
-        return { error: lastError || new Error(budget.reason), skipped: budget.reason };
+        return { retries: 0, skipped: budget.reason };
       }
 
-      const timeoutMs = Math.min(provider.timeoutMs, remaining);
+      const timeoutMs = Math.min(chosenTime(policy, provider) || policy.timeoutMs, remaining);
       const startedAt = now();
 
       try {
@@ -206,46 +242,105 @@ function createAiGateway({
         const usage = result?.usage || {};
         const costBrl = await settle(budget.reservation, { ...usage, requests: 1 });
 
-        await usageLimits?.record(getContext()?.tag, {
-          costBrl,
-          tokens: Number(usage.inputTokens || 0) + Number(usage.outputTokens || 0),
-        });
         circuitBreaker?.recordSuccess(provider.name);
-        logCall({ costBrl, durationMs: now() - startedAt, provider: provider.name, status: 'ok', task, usage });
+        await recordCall({ costBrl, durationMs: now() - startedAt, provider: provider.name, task, usage });
 
-        return { result };
+        return { result, retries };
       } catch (err) {
         lastError = err;
         circuitBreaker?.recordFailure(provider.name);
 
-        // Timeout pode ter sido processado (e cobrado) pelo provedor: a estimativa
-        // reservada fica lançada. Erro recusado pelo provedor não é faturável: a reserva é devolvida.
-        const usage = err?.code === 'timeout' ? reservedUsage(request) : null;
+        // Um pedido que estourou o tempo pode ter sido processado (e cobrado) pelo provedor: a estimativa
+        // fica lançada. Um erro que o provedor devolveu não é faturável: a reserva volta.
+        const usage = isTimeout(err) ? estimatedUsage(request) : null;
         const costBrl = await settle(budget.reservation, usage);
 
-        logCall({
-          costBrl,
-          durationMs: now() - startedAt,
-          provider: provider.name,
-          status: err?.code === 'timeout' ? 'timeout' : 'error',
-          task,
-          usage: usage || {},
-        });
+        await recordCall({ costBrl, durationMs: now() - startedAt, error: err, provider: provider.name, task, usage });
 
         // Retry limitado a uma nova tentativa para falhas transitórias; nunca em loop.
         if (!err?.retryable) {
-          break;
+          return { error: lastError, retries };
         }
       }
 
-      attempt += 1;
+      retries += 1;
     }
 
-    return { error: lastError };
+    return { error: lastError, retries: maxRetries };
   }
 
+  // Passa o pedido pelos modelos da fila até um devolver algo que sirva. `problemOf` diz o que há de
+  // errado com uma resposta que chegou (ou null); `maxWaitMs`, quanto o chamador ainda pode esperar.
+  async function askModels({ maxWaitMs = Infinity, problemOf, request, task }) {
+    const providers = chainFor(task);
+    const startedAt = now();
+    const deadline = startedAt + Math.min(totalTime(tasks[task], providers[0]), maxWaitMs);
+    let called = false;
+    let reason = 'sem_provedor';
+    let retries = 0;
+
+    for (const [position, provider] of providers.entries()) {
+      const outcome = await attemptProvider(provider, request, deadline, task);
+
+      retries += outcome.retries;
+
+      if (outcome.skipped) {
+        reason = outcome.skipped;
+        continue;
+      }
+
+      called = true;
+
+      if (outcome.error) {
+        reason = isTimeout(outcome.error) ? 'timeout' : 'erro_provedor';
+        continue;
+      }
+
+      const problem = problemOf(outcome.result);
+
+      if (problem) {
+        reason = problem;
+        discard(provider, task, problem);
+        continue;
+      }
+
+      metrics.request({ durationMs: now() - startedAt, ok: true, reserve: position > 0, retries, task });
+
+      return { ok: true, provider, result: outcome.result };
+    }
+
+    // Sem nenhuma chamada (teto atingido, provedor fora da fila), ninguém esperou.
+    metrics.request({ durationMs: called ? now() - startedAt : null, ok: false, reason, retries, task });
+
+    return { ok: false, reason };
+  }
+
+  // Motivo pelo qual esta pessoa não pode usar a IA agora (ou null): o teto individual do dia ou do mês.
+  async function personalLimit() {
+    if (!usageLimits) {
+      return null;
+    }
+
+    const result = await usageLimits.check(getContext()?.tag);
+
+    return result.allowed ? null : result.reason;
+  }
+
+  // Os termos que o filtro de privacidade precisa ocultar, sempre com o código da própria pessoa.
+  function privacyOptions(privacy) {
+    const tag = getContext()?.tag;
+
+    return { ...privacy, knownTags: [...(privacy.knownTags || []), ...(tag ? [tag] : [])] };
+  }
+
+  function refused(task, reason) {
+    metrics.request({ ok: false, reason, task });
+
+    return { ok: false, reason };
+  }
+
+  // Um texto (ou um objeto JSON) a partir de mensagens prontas, sem ferramentas.
   async function complete({
-    deadlineMs,
     json,
     maxTokens,
     messages,
@@ -260,93 +355,48 @@ function createAiGateway({
       return { ok: false, reason };
     }
 
-    const policy = TASK_POLICIES[task] || {};
-    const providers = chainFor(task);
-    const wantsJson = json ?? Boolean(policy.json);
-    const defaultDeadline = config?.ollama?.baseUrl ? providers[0].timeoutMs : aiSettings.textDeadlineMs;
-    const deadline = now() + Number(deadlineMs || defaultDeadline || 3000);
-    const tag = getContext()?.tag;
-    const personal = await userLimit(tag);
+    const personal = await personalLimit();
 
     if (personal) {
-      return { ok: false, reason: personal };
+      return refused(task, personal);
     }
 
-    const sanitized = sanitizeMessages(messages, {
-      ...privacy,
-      knownTags: [...(privacy.knownTags || []), ...(tag ? [tag] : [])],
+    const policy = tasks[task];
+    const wantsJson = json ?? Boolean(policy.json);
+    const outcome = await askModels({
+      problemOf: (result) => replyProblem({ ...result, toolCalls: [] }) || (wantsJson && !parseJsonObject(result.text) ? 'json_invalido' : null),
+      request: {
+        effort: policy.effort,
+        json: wantsJson,
+        maxTokens: maxTokens || policy.maxTokens,
+        messages: sanitizeMessages(messages, privacyOptions(privacy)),
+        temperature,
+      },
+      task,
     });
-    const request = {
-      json: wantsJson,
-      maxTokens: maxTokens || policy.maxTokens || 500,
-      messages: sanitized,
-      temperature,
-    };
-    let lastReason = 'sem_provedor';
 
-    for (const provider of providers) {
-      if (!provider.available()) {
-        continue;
-      }
-
-      const { error, result, skipped } = await attemptProvider(provider, request, deadline, task);
-
-      if (skipped) {
-        lastReason = skipped;
-        continue;
-      }
-
-      if (error) {
-        lastReason = error.code === 'timeout' ? 'timeout' : 'erro_provedor';
-        continue;
-      }
-
-      const text = String(result?.text || '').trim();
-
-      if (!text) {
-        lastReason = 'resposta_vazia';
-        continue;
-      }
-
-      if (wantsJson) {
-        const parsed = parseJsonObject(text);
-
-        if (!parsed) {
-          lastReason = 'json_invalido';
-          logCall({ durationMs: 0, provider: provider.name, status: 'json_invalido', task });
-          continue;
-        }
-
-        return { json: parsed, ok: true, provider: provider.name, text };
-      }
-
-      return { ok: true, provider: provider.name, text };
+    if (!outcome.ok) {
+      return outcome;
     }
 
-    return { ok: false, reason: lastReason };
-  }
+    const text = String(outcome.result.text).trim();
 
-  // Motivo pelo qual esta pessoa não pode usar a IA agora (ou null): o teto individual do dia ou do mês.
-  async function userLimit(tag) {
-    if (!usageLimits) {
-      return null;
-    }
-
-    const result = await usageLimits.check(tag);
-
-    return result.allowed ? null : result.reason;
+    return { ...(wantsJson ? { json: parseJsonObject(text) } : {}), ok: true, provider: outcome.provider.name, text };
   }
 
   // Conversa com ferramentas. O modelo recebe a conversa e a lista de ferramentas, e devolve um
   // texto ou os pedidos de chamada (`message.toolCalls`). Quem executa as ferramentas é o chamador.
   // `placeholders` devolve os apelidos que saíram trocados por PESSOA_n, para repor na resposta.
+  //
+  // `reusable` é para uma pergunta que não depende de quem pergunta: recebe a resposta e diz se ela
+  // pode ser guardada e enviada a outras pessoas (answer-cache.js confere o resto).
   async function chat({
-    deadlineMs,
     effort,
     maxTokens,
+    maxWaitMs,
     messages,
     privacy = {},
-    role,
+    reusable = null,
     task = 'agent_chat',
     temperature = 0.4,
     tools = [],
@@ -357,64 +407,60 @@ function createAiGateway({
       return { ok: false, reason };
     }
 
-    const tag = getContext()?.tag;
-    const personal = await userLimit(tag);
+    const policy = tasks[task];
+    const options = privacyOptions(privacy);
+    const sent = sanitizeChatMessages(messages, options);
+    const key = reusable && !tools.length
+      ? answers.keyFor({ models: chainFor(task).map((provider) => provider.label), original: messages, sent })
+      : null;
+    const saved = key ? answers.get(key) : null;
+
+    if (key) {
+      metrics.saved(task, Boolean(saved));
+    }
+
+    if (saved) {
+      return { message: { content: saved, role: 'assistant', toolCalls: [] }, ok: true, placeholders: {}, saved: true, usage: {} };
+    }
+
+    const personal = await personalLimit();
 
     if (personal) {
-      return { ok: false, reason: personal };
+      return refused(task, personal);
     }
 
-    const policy = TASK_POLICIES[task] || {};
-    const options = { ...privacy, knownTags: [...(privacy.knownTags || []), ...(tag ? [tag] : [])] };
-    const deadline = now() + Number(deadlineMs || aiSettings.chatDeadlineMs || 15000);
-    const request = {
-      effort,
-      maxTokens: maxTokens || policy.maxTokens || 600,
-      messages: sanitizeChatMessages(messages, options),
-      temperature,
-      tools,
+    const outcome = await askModels({
+      maxWaitMs,
+      problemOf: replyProblem,
+      request: {
+        effort: effort ?? policy.effort,
+        maxTokens: maxTokens || policy.maxTokens,
+        messages: sent,
+        temperature,
+        tools,
+      },
+      task,
+    });
+
+    if (!outcome.ok) {
+      return outcome;
+    }
+
+    const { provider, result } = outcome;
+    const text = String(result.text || '').trim();
+
+    if (key && reusable(text)) {
+      answers.set(key, text);
+    }
+
+    return {
+      message: { content: text, raw: result.raw, role: 'assistant', toolCalls: Array.isArray(result.toolCalls) ? result.toolCalls : [] },
+      model: provider.label,
+      ok: true,
+      placeholders: placeholdersFor(options),
+      provider: provider.name,
+      usage: result.usage || {},
     };
-    let lastReason = 'sem_provedor';
-
-    for (const provider of chainFor(task, role)) {
-      if (!provider.available()) {
-        continue;
-      }
-
-      const { error, result, skipped } = await attemptProvider(provider, request, deadline, task);
-
-      if (skipped) {
-        lastReason = skipped;
-        continue;
-      }
-
-      if (error) {
-        lastReason = error.code === 'timeout' ? 'timeout' : 'erro_provedor';
-        continue;
-      }
-
-      const text = String(result?.text || '').trim();
-      const toolCalls = Array.isArray(result?.toolCalls) ? result.toolCalls : [];
-      const stopped = result?.stopReason || (toolCalls.length ? 'tool_calls' : 'end');
-
-      // Resposta cortada, recusada ou vazia não serve: tenta o próximo modelo da fila.
-      if (!['end', 'tool_calls'].includes(stopped) || (!text && !toolCalls.length)) {
-        lastReason = { length: 'resposta_cortada', refusal: 'recusa_do_modelo' }[stopped] || 'resposta_vazia';
-        logCall({ durationMs: 0, provider: provider.name, status: lastReason, task });
-        continue;
-      }
-
-      return {
-        message: { content: text, raw: result.raw, role: 'assistant', toolCalls },
-        model: provider.label,
-        ok: true,
-        placeholders: placeholdersFor(options),
-        provider: provider.name,
-        usage: result.usage || {},
-      };
-    }
-
-    return { ok: false, reason: lastReason };
   }
 
   // Quem recebe os dados em cada papel, para o aviso de privacidade e para o diagnóstico.
@@ -431,11 +477,15 @@ function createAiGateway({
     describe,
     eligibility,
     isEnabled,
+    metrics,
+    // O resultado da conferência de uma resposta, por tarefa: é o sinal de qualidade de cada modelo.
+    noteQuality: (task, ...results) => metrics.quality(task, results),
+    personalLimit,
+    recordCall,
   };
 }
 
 module.exports = {
-  TASK_POLICIES,
   createAiGateway,
   estimateTokens,
   parseJsonObject,

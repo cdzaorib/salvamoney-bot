@@ -298,6 +298,8 @@ function notFoundShareTagMessage() {
 
 function createBotService({
   aiGateway: providedAiGateway,
+  // Contagens da IA para o operador (src/ai/ai-metrics.js). Null: a tela do operador não mostra essa parte.
+  aiMetrics = null,
   braveClient,
   circuitBreaker: providedCircuitBreaker,
   config,
@@ -349,6 +351,7 @@ function createBotService({
         deepseekClient: createDeepseekClient({ config }),
         groqClient: groq,
         logger,
+        ...(aiMetrics ? { metrics: aiMetrics } : {}),
         usageLimits: typeof transaction === 'function'
           // Com os planos ligados, o teto de IA de cada conta é o do plano dela.
           ? createUsageLimits({ config, db, firebaseOps: { get, ref, transaction, update }, limitsFor: async (tag) => await entitlements.aiLimitsFor(tag), logger, now })
@@ -1979,6 +1982,7 @@ function createBotService({
     // O que a API do aplicativo usa: as mesmas instâncias que atendem o WhatsApp.
     platform: {
       accessKeys,
+      aiMetrics,
       audit,
       // A conversa recente da pessoa, do jeito que o assistente a guarda para reler: as últimas
       // mensagens, de qualquer canal, com prazo e com documentos, e-mails e números longos
