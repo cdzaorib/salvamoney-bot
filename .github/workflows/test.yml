@@ -52,3 +52,10 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Testar o painel exportado no Chrome
+        run: |
+          npm run export:web
+          npm install --prefix "$RUNNER_TEMP/web-check" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          python3 -m http.server 8100 --bind 127.0.0.1 --directory dist &
+          trap 'kill $!' EXIT
+          NODE_PATH="$RUNNER_TEMP/web-check/node_modules" node scripts/check-web.cjs

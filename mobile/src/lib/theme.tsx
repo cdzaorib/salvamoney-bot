@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useColorScheme } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
 
 import { loadThemePreference, saveThemePreference } from './storage';
 
@@ -19,17 +19,17 @@ const LIGHT = {
   text: '#16202b',
 };
 const DARK: typeof LIGHT = {
-  accent: '#4cc79a',
+  accent: '#42edaa',
   accentSoft: '#173a2e',
   accentText: '#0c1a14',
-  background: '#11161c',
-  border: '#2e3945',
-  card: '#1a222b',
+  background: '#080c0a',
+  border: '#29342f',
+  card: '#111715',
   danger: '#ff9aa2',
   dangerSoft: '#43191d',
   demo: '#ffd27a',
   demoSoft: '#3d2f10',
-  muted: '#a3afbb',
+  muted: '#a3b5ad',
   text: '#e8edf2',
 };
 
@@ -48,7 +48,7 @@ const isPreference = (value: unknown): value is ThemePreference => value === 'sy
 
 export function AppThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme();
-  const [preference, setValue] = useState<ThemePreference>('system');
+  const [preference, setValue] = useState<ThemePreference>(Platform.OS === 'web' ? 'dark' : 'system');
 
   useEffect(() => {
     let alive = true;

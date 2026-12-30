@@ -534,3 +534,32 @@ test('api: a categoria escolhida no aplicativo vale no WhatsApp, só para a pró
     assert.equal((await act({ de: 'categoria', tipo: 'desfazer' })).json.mensagem, 'Não há nada recente para desfazer.');
   });
 });
+
+test('PIN do WhatsApp vincula uma vez, só ao titular e fora do chat do app', async () => {
+  await withApi(async ({ call, say, service }) => {
+    const pin = (await say(ana, 'pin')).match(/\d{8}/)[0];
+    const body = { phone: ana.phone, pin, device: 'Navegador' };
+    assert.equal((await call('/auth/pin', { body: { ...body, phone: carlos.phone } })).status, 401);
+    const results = await Promise.all([call('/auth/pin', { body }), call('/auth/pin', { body })]);
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 401]);
+    const { token } = results.find(r => r.status === 200).json;
+    assert.equal((await call('/me', { token })).json.channels.whatsapp.ending, ana.phone.slice(-4));
+    assert.match(await service.processarMensagem(ana.phone, 'pin', null, { channel: 'app' }), /conversa privada/);
+  });
+});
+
+test('PIN expira, é substituído e bloqueia depois de cinco erros', async () => {
+  await withApi(async ({ call, say, clock }) => {
+    const request = async () => (await say(ana, 'pin de acesso')).match(/\d{8}/)[0];
+    const attempt = async (pin) => (await call('/auth/pin', { body: { phone: ana.phone, pin } })).status;
+    const old = await request();
+    clock.now = new Date(+clock.now + 300000);
+    assert.equal(await attempt(old), 401);
+    const next = await request();
+    clock.now = new Date(+clock.now + 61000);
+    const current = await request();
+    if (next !== current) assert.equal(await attempt(next), 401);
+    for (let i = 0; i < 5; i++) assert.equal(await attempt(current === '00000000' ? '11111111' : '00000000'), 401);
+    assert.equal(await attempt(current), 401);
+  });
+});
