@@ -124,10 +124,13 @@ function report({ falhas = null, lacunas = null, ...outcome }, { details = false
     ...(falhas ? groupedLines(falhas.results, { conversation: details, real: false }) : []),
     ...(lacunas ? [
       `lacunas conhecidas (o bot ainda erra; não contam na aprovação): ${lacunas.totals.cenariosAprovados} de ${lacunas.totals.cenarios} já resolvidas`,
-      ...lacunas.results.map(({ id, ok, what }) => `  ${ok ? '✔ (já funciona: pode virar um cenário)' : '·'} ${id}: ${what}`),
+      ...lacunas.results.flatMap((result) => [
+        `  ${result.ok ? '✔ (já funciona: pode virar um cenário)' : '·'} ${result.id}: ${result.what}`,
+        ...(details ? scenarioLines(result, { conversation: true, real: false }).slice(1) : []),
+      ]),
       '',
     ] : []),
-    ...totalLines(outcome, real),
+    ...(outcome.totals.cenarios ? totalLines(outcome, real) : []),
     ...(falhas ? [`Falhas do provedor aprovadas: ${falhas.totals.cenariosAprovados} de ${falhas.totals.cenarios}`] : []),
     ...(real ? [] : ['', `${NOTICE.simulado}.`]),
   ].join('\n');
