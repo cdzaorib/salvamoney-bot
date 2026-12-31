@@ -21,6 +21,7 @@ const { registerAdminRoutes } = require('./src/platform/admin-routes');
 const { registerApiRoutes } = require('./src/platform/api-routes');
 const { registerPublicRoutes } = require('./src/platform/public-routes');
 const { createPool } = require('./src/postgres-db');
+const { purgeBackups } = require('./src/db/deploy-backup');
 const { createPostgresStore } = require('./src/db/postgres-store');
 const { createGroqClient } = require('./src/providers/groq');
 const { channelSummary } = require('./src/channels/cloud-check');
@@ -159,6 +160,7 @@ if (registerAdminRoutes({ app, botService, costTracker, token: config.adminToken
 let bankTimer = null;
 let memoryTimer = null;
 let trashTimer = null;
+let backupTimer = null;
 // As contagens ficam na memória e vão para o banco de dados uma vez por minuto.
 const flushMetrics = () => Promise.all([botService.platform.metrics.flush(), aiMetrics.flush()]).catch(() => null);
 const metricsTimer = setInterval(flushMetrics, 60 * 1000);
@@ -192,6 +194,11 @@ function purgeDeletedExpenses() {
   botService.platform.expenses.purgeDeleted().catch(() => console.error('[gastos] falha ao limpar os gastos apagados.'));
 }
 
+// As cópias de segurança de antes de cada versão guardam os dados de todo mundo: não ficam além do prazo.
+function purgeDeployBackups() {
+  purgeBackups(pool).catch(() => console.error('[banco] falha ao apagar as cópias de segurança vencidas.'));
+}
+
 // ─── GRACEFUL SHUTDOWN ────────────────────────────────────
 async function shutdown() {
   console.log('🛑 Encerrando...');
@@ -200,6 +207,7 @@ async function shutdown() {
   clearInterval(bankTimer);
   clearInterval(memoryTimer);
   clearInterval(trashTimer);
+  clearInterval(backupTimer);
   clearInterval(metricsTimer);
   clearInterval(noticesTimer);
   await flushMetrics();
@@ -247,6 +255,11 @@ async function start() {
 
   purgeDeletedExpenses();
   trashTimer = setInterval(purgeDeletedExpenses, 24 * 60 * 60 * 1000);
+
+  if (pool) {
+    purgeDeployBackups();
+    backupTimer = setInterval(purgeDeployBackups, 24 * 60 * 60 * 1000);
+  }
 
   console.log(
     config.weeklyReportSchedulerEnabled

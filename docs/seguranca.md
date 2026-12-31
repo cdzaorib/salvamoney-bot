@@ -169,6 +169,10 @@ data e confiança, e só viram "fato" quando a pessoa disse. Os gastos ficam at�
 Um gasto apagado, pelo WhatsApp ou pelo painel, ainda pode ser recuperado por 30 dias e depois é apagado de vez. Quem
 apaga todos os dados da conta apaga também os que estavam à espera.
 
+Antes de cada versão nova, o servidor copia o banco inteiro para uma tabela do próprio banco
+([detalhes](banco-de-dados.md#cópia-de-segurança-antes-de-cada-versão)). Essa cópia dura 7 dias. Quem apaga a conta nesse
+intervalo sai do banco na hora, e da cópia quando ela vence.
+
 ## Registro de atividade
 
 Cada conta tem uma lista das operações sensíveis (as últimas 200), que a própria pessoa consulta pelo

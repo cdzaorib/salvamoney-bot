@@ -3,8 +3,32 @@
 Este documento explica como os dados ficam guardados no PostgreSQL, como mudar a estrutura do banco
 com segurança e como passar do formato antigo (tudo em uma linha) para o novo (uma linha por conta).
 
-Nada aqui roda sozinho. Toda mudança no banco de produção é um comando dado por quem opera, e cada
-comando tem um modo de ensaio que confere tudo e não altera nada.
+Quase nada aqui roda sozinho. Toda mudança no banco de produção é um comando dado por quem opera, e cada
+comando tem um modo de ensaio que confere tudo e não altera nada. A exceção é a cópia de segurança feita
+antes de cada versão nova, logo abaixo.
+
+## Cópia de segurança antes de cada versão
+
+O comando que o Railway roda antes de trocar a versão (`npm run migrate:postgres -- --apply`) copia todos os
+dados para a tabela `sm_deploy_backups`, no mesmo banco, e confere se a cópia ficou igual. Se a cópia falhar, a
+versão nova não entra. Cada cópia é apagada sozinha depois de 7 dias, quando o bot sobe e uma vez por dia.
+
+```bash
+npm run db:backup
+```
+
+Mostra as cópias que existem. Para voltar os dados de uma delas, primeiro o ensaio, depois de verdade:
+
+```bash
+npm run db:backup -- restaurar 3
+npm run db:backup -- restaurar 3 --aplicar
+```
+
+O que estava no banco vira outra cópia antes da troca, então dá para desfazer. Depois, reinicie o bot.
+
+Limites: a cópia fica no mesmo disco, então não protege contra a perda dele. O que foi gravado depois da cópia se
+perde ao restaurar. E quem apagar os próprios dados ainda aparece nas cópias até elas vencerem: depois de
+restaurar uma, apague de novo as contas que pediram a exclusão nesse intervalo.
 
 ## Os dois formatos
 

@@ -99,6 +99,7 @@ function guarded(database) {
   }
 
   return {
+    goOffline: () => database.goOffline(),
     ref(path) {
       const reference = database.ref(path);
 

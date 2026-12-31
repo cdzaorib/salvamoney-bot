@@ -12,7 +12,8 @@
     "eval:ia": "node scripts/eval-ia.js",
     "migrate:postgres": "node scripts/migrate-postgres.js",
     "db:migrate": "node scripts/db-migrate.js",
-    "db:layout": "node scripts/db-layout.js"
+    "db:layout": "node scripts/db-layout.js",
+    "db:backup": "node scripts/db-backup.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

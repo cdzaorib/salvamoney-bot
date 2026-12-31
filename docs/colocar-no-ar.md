@@ -73,7 +73,7 @@ O bot copia tudo do Firebase para um Postgres na primeira publicação, confere 
 
 1. No projeto, crie um Postgres só para o SalvaMoney, separado do Postgres da Evolution. Com o nome `salvamoney-db`, por exemplo.
 2. No serviço do bot, crie as variáveis `STORAGE_BACKEND=postgres` e `DATABASE_URL=${{salvamoney-db.DATABASE_URL}}`. Mantenha as do Firebase: a cópia usa elas.
-3. Em **Settings**, preencha **Pre-Deploy Command** com `npm run migrate:postgres -- --apply`. Se a cópia falhar, o Railway [não publica](https://docs.railway.com/deployments/pre-deploy-command). Nas próximas publicações, o comando vê que os dados já estão lá e não mexe em nada.
+3. Em **Settings**, preencha **Pre-Deploy Command** com `npm run migrate:postgres -- --apply`. Se a cópia falhar, o Railway [não publica](https://docs.railway.com/deployments/pre-deploy-command). Nas próximas publicações, o comando vê que os dados já estão lá, não mexe neles e guarda uma [cópia de segurança](banco-de-dados.md#cópia-de-segurança-antes-de-cada-versão) por 7 dias.
 4. Publique e procure `Cópia concluída e conferida` no log.
 
 Antes de mudar, saiba:
