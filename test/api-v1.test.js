@@ -56,7 +56,8 @@ test('api: entrar pelo aplicativo passa pelo sim no WhatsApp, e a sessão sai um
 
 test('api: sem sessão válida, nenhuma rota de dados responde', async () => {
   await withApi(async ({ call }) => {
-    const routes = [['/me'], ['/dashboard'], ['/expenses'], ['/devices'], ['/activity'], ['/chat/messages'], ['/chat/messages', { body: { clientMessageId: 'mensagem-1', text: 'oi' } }],
+    const routes = [['/me'], ['/dashboard'], ['/expenses'], ['/expenses/deleted'], ['/expenses/exp_x'], ['/expenses/exp_x', { method: 'DELETE' }], ['/expenses/exp_x', { body: { amountCents: 1 }, method: 'PATCH' }], ['/expenses/exp_x/restore', { body: {} }],
+      ['/expenses', { body: { amountCents: 1, description: 'x' } }], ['/categories'], ['/cards'], ['/profile'], ['/profile', { body: { payday: 5 }, method: 'PATCH' }], ['/devices'], ['/activity'], ['/chat/messages'], ['/chat/messages', { body: { clientMessageId: 'mensagem-1', text: 'oi' } }],
       ['/auth/logout', { method: 'POST' }], ['/devices/abc', { method: 'DELETE' }], ['/dashboard/actions', { body: { tipo: 'desfazer' } }]];
 
     for (const [path, options = {}] of routes) {

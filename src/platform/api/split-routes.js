@@ -40,11 +40,6 @@ function registerSplitRoutes({ bills, cardsOf, once, route, todayIso }) {
   const { charges, recurring, source, splits } = bills;
   const wrong = (fields) => new ApiError(400, 'invalid_fields', { fields });
 
-  // ─── CARTÕES ──────────────────────────────────────────────
-  route('get', '/cards', async ({ me }) => ({
-    items: (await cardsOf(me.tag)).map(({ apelido, diaFechamento, diaVencimento, id, padrao }) => ({ id, name: apelido, closingDay: diaFechamento || null, dueDay: diaVencimento || null, isDefault: Boolean(padrao) })),
-  }));
-
   // ─── LER O PEDIDO ─────────────────────────────────────────
   // De quem são os identificadores. Só vale quem é amigo agora: não se cobra ninguém de fora.
   function friendsIn(world, participants) {

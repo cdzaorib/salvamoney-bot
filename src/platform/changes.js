@@ -55,9 +55,9 @@ const AREAS = {
 // A conversa e o que a pessoa pediu para lembrar moram no mesmo lugar, mas são telas diferentes. O resumo que a IA faz
 // das conversas antigas não aparece em nenhuma.
 const MEMORY = { ativa: ['chat', 'memory'], conversa: ['chat'], itens: ['memory'], resumo: [] };
-// Anotações do próprio bot, que nenhuma tela mostra.
+// Anotações do próprio bot, que nenhuma tela mostra. Os gastos apagados mudam sempre junto com `gastos`, que já avisa.
 const SILENT = new Set([
-  'acoesAcompanhadas', 'avisosAbertos', 'avisosCobranca', 'createdAt', 'idempotencia', 'migracoes', 'origem', 'painel', 'pesquisas', 'phone', 'tag', 'uid',
+  'acoesAcompanhadas', 'avisosAbertos', 'avisosCobranca', 'createdAt', 'gastosApagados', 'idempotencia', 'migracoes', 'origem', 'painel', 'pesquisas', 'phone', 'tag', 'uid',
   'ultimaLista', 'ultimoRegistro', 'updatedAt', 'usoAmizade', 'usoIA',
 ]);
 const NAMES = [...new Set([...Object.values(AREAS).flat(), ...Object.values(MEMORY).flat(), 'notifications', 'other'])].sort();

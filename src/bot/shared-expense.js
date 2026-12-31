@@ -1,6 +1,6 @@
 'use strict';
 
-const { sum } = require('../social/charge-ledger');
+const { requestIdOf, sum } = require('../social/charge-ledger');
 const { isOpen, saldoCents, valorPagoCents } = require('./charge-state');
 const { firstName, formatCents, joinNames } = require('./finance-utils');
 
@@ -11,31 +11,50 @@ const { firstName, formatCents, joinNames } = require('./finance-utils');
 const isDebt = (expense) => expense?.origem === 'cobranca' && Boolean(expense.cobrancaId);
 const dependsOnOthers = (expense) => isDebt(expense) || Boolean(expense?.divisaoId);
 
-function createSharedExpense({ listOf, nicknamesOf }) {
-  // As cobranças de que estes gastos dependem, com o nome de quem está do outro lado.
-  async function billOf(tag, expenses) {
-    const debts = new Set(expenses.filter(isDebt).map(({ cobrancaId }) => cobrancaId));
-    const splits = new Set(expenses.map(({ divisaoId }) => divisaoId).filter(Boolean));
+// As cobranças de que estes gastos dependem, entre as da pessoa. Null quando eles não são de uma conta dividida.
+//   isKept      ainda há cobrança em aberto: o gasto não sai sozinho
+//   isPlanKept  ainda há cobrança em aberto em alguma parcela da mesma compra
+//   isFixed     quem manda no valor é a cobrança. Não vale quando a divisão acabou sem ninguém pagar nada: a compra voltou a ser
+//               só de quem pagou
+function billIn({ received, sent }, expenses) {
+  const debts = new Set(expenses.filter(isDebt).map(({ cobrancaId }) => cobrancaId));
+  const splits = new Set(expenses.map(({ divisaoId }) => divisaoId).filter(Boolean));
+  const charges = debts.size ? received.filter(({ id }) => debts.has(id)) : splits.size ? sent.filter(({ divisaoId }) => splits.has(divisaoId)) : [];
+  const open = charges.filter((charge) => isOpen(charge));
+  const requests = new Set(charges.map(requestIdOf));
 
-    if (!debts.size && !splits.size) {
+  return charges.length ? {
+    charges, isDebt: debts.size > 0, isFixed: debts.size > 0 || open.length > 0 || sum(charges, valorPagoCents) > 0, isKept: open.length > 0,
+    isPlanKept: open.length > 0 || received.some((charge) => debts.size > 0 && requests.has(requestIdOf(charge)) && isOpen(charge)), open,
+  } : null;
+}
+
+function createSharedExpense({ listOf, nicknamesOf }) {
+  // O mesmo, com o nome da conta e de quem está do outro lado.
+  async function billOf(tag, expenses) {
+    if (!expenses.some(dependsOnOthers)) {
       return null;
     }
 
-    const [{ received, sent }, names] = await Promise.all([listOf(tag), nicknamesOf(tag)]);
-    const charges = debts.size ? received.filter(({ id }) => debts.has(id)) : sent.filter(({ divisaoId }) => splits.has(divisaoId));
-    const nameOf = (charge) => (debts.size ? names.get(charge.tagOrigem) || firstName(charge.nomeOrigem) : names.get(charge.tagDestino) || firstName(charge.nomeDestino)) || 'outra pessoa';
-    const open = charges.filter((charge) => isOpen(charge));
+    const [lists, names] = await Promise.all([listOf(tag), nicknamesOf(tag)]);
+    const bill = billIn(lists, expenses);
+    const nameOf = (charge) => (bill.isDebt ? names.get(charge.tagOrigem) || firstName(charge.nomeOrigem) : names.get(charge.tagDestino) || firstName(charge.nomeDestino)) || 'outra pessoa';
 
-    return charges.length ? {
-      isDebt: debts.size > 0, open, paidCents: sum(charges, valorPagoCents), title: charges[0].descricao || 'essa conta', who: joinNames([...new Set((open.length ? open : charges).map(nameOf))]),
-    } : null;
+    return bill && { ...bill, title: bill.charges[0].descricao || 'essa conta', who: joinNames([...new Set((bill.isKept ? bill.open : bill.charges).map(nameOf))]) };
+  }
+
+  // Para quem olha muitos gastos de uma vez, como o painel: lê as contas uma vez só.
+  async function billsOf(tag) {
+    const lists = await listOf(tag);
+
+    return (expense) => billIn(lists, [expense]);
   }
 
   // Por que estes gastos não saem agora. Null quando podem sair: não são de uma conta dividida, ou ela já está encerrada.
   async function whyKeep(tag, expenses) {
     const bill = await billOf(tag, [].concat(expenses));
 
-    if (!bill?.open.length) {
+    if (!bill?.isKept) {
       return null;
     }
 
@@ -52,12 +71,11 @@ function createSharedExpense({ listOf, nicknamesOf }) {
       ].join('\n');
   }
 
-  // Por que o valor deste gasto não muda por aqui: quem manda nele é a cobrança. Null quando o gasto não é de uma conta dividida, ou
-  // quando a divisão acabou sem ninguém pagar nada e a compra voltou a ser só de quem pagou.
+  // Por que o valor deste gasto não muda por aqui: quem manda nele é a cobrança. Null quando ele pode mudar.
   async function whyFixed(tag, expense) {
-    const bill = dependsOnOthers(expense) ? await billOf(tag, [expense]) : null;
+    const bill = await billOf(tag, [expense]);
 
-    if (!bill || (!bill.isDebt && !bill.open.length && !bill.paidCents)) {
+    if (!bill?.isFixed) {
       return null;
     }
 
@@ -74,7 +92,7 @@ function createSharedExpense({ listOf, nicknamesOf }) {
       : `*${title}* veio de uma divisão com ${who} que já foi encerrada, então o valor não muda por aqui. Se esse gasto não existe, envie *apagar ${title}*.`;
   }
 
-  return { whyFixed, whyKeep };
+  return { billsOf, whyFixed, whyKeep };
 }
 
 module.exports = { createSharedExpense, dependsOnOthers };

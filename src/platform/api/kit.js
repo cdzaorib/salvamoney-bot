@@ -2,7 +2,7 @@
 
 const { createHash } = require('node:crypto');
 
-// O que todas as rotas de contas entre amigos usam: um formato só de erro, a conferência do que chegou, a paginação e
+// O que as rotas de gastos e de contas entre amigos usam: um formato só de erro, a conferência do que chegou, a paginação e
 // a proteção contra o mesmo pedido enviado duas vezes.
 
 // ─── ERROS ────────────────────────────────────────────────
@@ -16,12 +16,16 @@ const MESSAGES = {
   below_paid: 'O valor não pode ser menor do que já foi pago.',
   blocked_by_you: 'Você bloqueou essa pessoa. Desbloqueie antes de convidar.',
   busy: 'Outra mudança nessas contas ainda está terminando. Tente de novo em alguns segundos.',
+  card_bill: 'Pagamento de fatura não entra como gasto, porque as compras do cartão já contam. Se foi uma compra, diga o que foi.',
   changed: 'Essas contas mudaram enquanto você decidia. Confira de novo.',
   charge_cancelled: 'Essa cobrança foi cancelada.',
   charge_contested: 'O valor dessa cobrança está em discussão.',
   charge_refused: 'Essa cobrança foi recusada.',
   daily_limit: 'Você chegou ao limite de hoje. Tente de novo amanhã.',
   different_people: 'Escolha cobranças de uma pessoa só.',
+  expense_imported: 'Esse gasto veio do banco ou da fatura: aqui só a categoria muda.',
+  expense_in_installments: 'O valor e a data de uma compra parcelada não mudam. Apague as parcelas e anote de novo.',
+  expense_shared: 'Esse gasto é a sua parte de uma conta com outra pessoa: ele acompanha a cobrança.',
   expense_unavailable: 'Esse gasto mudou, foi apagado ou já é de uma divisão.',
   expired: 'Esse pedido já não vale mais.',
   idempotency_conflict: 'Essa chave de repetição já foi usada em um pedido diferente.',

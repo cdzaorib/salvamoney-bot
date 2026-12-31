@@ -158,6 +158,7 @@ if (registerAdminRoutes({ app, botService, costTracker, token: config.adminToken
 
 let bankTimer = null;
 let memoryTimer = null;
+let trashTimer = null;
 // As contagens ficam na memória e vão para o banco de dados uma vez por minuto.
 const flushMetrics = () => Promise.all([botService.platform.metrics.flush(), aiMetrics.flush()]).catch(() => null);
 const metricsTimer = setInterval(flushMetrics, 60 * 1000);
@@ -186,6 +187,11 @@ function purgeMemory() {
   botService.memory?.purgeExpired().catch(() => console.error('[memoria] falha ao apagar conversas vencidas.'));
 }
 
+// Gastos apagados há mais de 30 dias: depois disso, não dá mais para recuperar.
+function purgeDeletedExpenses() {
+  botService.platform.expenses.purgeDeleted().catch(() => console.error('[gastos] falha ao limpar os gastos apagados.'));
+}
+
 // ─── GRACEFUL SHUTDOWN ────────────────────────────────────
 async function shutdown() {
   console.log('🛑 Encerrando...');
@@ -193,6 +199,7 @@ async function shutdown() {
   proactiveScheduler.stop();
   clearInterval(bankTimer);
   clearInterval(memoryTimer);
+  clearInterval(trashTimer);
   clearInterval(metricsTimer);
   clearInterval(noticesTimer);
   await flushMetrics();
@@ -237,6 +244,9 @@ async function start() {
     purgeMemory();
     memoryTimer = setInterval(purgeMemory, 24 * 60 * 60 * 1000);
   }
+
+  purgeDeletedExpenses();
+  trashTimer = setInterval(purgeDeletedExpenses, 24 * 60 * 60 * 1000);
 
   console.log(
     config.weeklyReportSchedulerEnabled

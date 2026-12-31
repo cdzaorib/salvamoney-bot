@@ -223,8 +223,14 @@ function createTransactionStore({
 
     await remove(ref(db, legacyExpensePath(group, user, date, id, resolvedMonthKey)));
 
-    if (removePhoneCopy && normalizePhone(phone)) {
-      await remove(ref(db, `${transactionsByUserMonthlyPathByMonthKey(phone, resolvedMonthKey)}/${id}`));
+    if (removePhoneCopy) {
+      await removeCopyByPhone({ expenseMonthKey: resolvedMonthKey, id, phone });
+    }
+  }
+
+  async function removeCopyByPhone({ expenseMonthKey, id, phone }) {
+    if (normalizePhone(phone)) {
+      await remove(ref(db, `${transactionsByUserMonthlyPathByMonthKey(phone, expenseMonthKey)}/${id}`));
     }
   }
 
@@ -276,6 +282,7 @@ function createTransactionStore({
     listFixedExpensesWithIds,
     listExpensesByParcelaId,
     listMonthlyExpensesWithIds,
+    removeCopyByPhone,
     removeExpenseById,
     removeFixedExpenseById,
     removeExpensesByParcelaId,

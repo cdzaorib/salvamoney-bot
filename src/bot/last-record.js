@@ -3,7 +3,7 @@
 const { isCancelCommand, isDeleteCommand } = require('./commands');
 const { meansLatest } = require('./expense-service');
 const { recordOf } = require('./finance-data');
-const { formatShort, normalizedCommand, toCents } = require('./finance-utils');
+const { formatDateBr, formatShort, normalizedCommand, toCents } = require('./finance-utils');
 const { debtLabel } = require('./financial-planner');
 
 const THIS = '(?:isso|isto|ess[ea]|est[ea])';
@@ -125,9 +125,18 @@ function changeText(change) {
 }
 
 const MAX_LINES = 4;
+const EXPENSE = /^gastos\/[^/]+\/([^/]+)$/;
+
+// Um gasto que tinha mudado de mês sai de um lugar e volta para outro: para a pessoa, só o dia mudou.
+function movedText(changes) {
+  const idOf = ({ c }) => c.match(EXPENSE)?.[1];
+  const back = changes.find((change) => change.de === null && changes.some((other) => other !== change && other.para === null && idOf(change) && idOf(other) === idOf(change)));
+
+  return back && `↩️ O gasto *${back.para.desc}* voltou para o dia ${formatDateBr(back.para.date)}.`;
+}
 
 function undoneText(changes) {
-  const lines = [...new Set(changes.map(changeText).filter(Boolean))];
+  const lines = [...new Set([movedText(changes) || changes.map(changeText)].flat().filter(Boolean))];
   const shown = lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES - 1), `…e mais ${lines.length - MAX_LINES + 1}.`] : lines;
 
   return shown.join('\n') || '↩️ Pronto, voltei ao que era antes.';

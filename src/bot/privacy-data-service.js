@@ -98,6 +98,7 @@ function createPrivacyDataService({
       '📂 Dados guardados no SalvaMoney:',
       `Conta: nome, e-mail${account?.email ? '' : ' (vazio)'}, tag e WhatsApp`,
       `Gastos: ${countExpenses(record.gastos)} · Fixos: ${countEntries(record.fixos)} · Contas avulsas: ${countEntries(record.contasAvulsas)} · Parcelamentos incluídos nos gastos`,
+      ...(countEntries(record.gastosApagados) ? [`Gastos apagados que ainda dá para recuperar: ${countEntries(record.gastosApagados)}`] : []),
       `Cobranças enviadas: ${countEntries(record.cobrancasEnviadas)} · recebidas: ${countEntries(record.cobrancasRecebidas)}`,
       `Divisões: ${countEntries(record.divisoes)} · Divisões de todo mês: ${countEntries(record.divisoesRecorrentes)} · Propostas de compensação: ${countEntries(record.acertos)}`,
       `Amigos: ${friends.active} · Cartões: ${countEntries(record.cartoes)} · Convites, bloqueios e amizades encerradas: ${friends.other}`,

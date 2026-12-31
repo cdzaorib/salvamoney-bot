@@ -239,6 +239,11 @@ da virada do mês, o relógio do servidor pode já estar no mês seguinte.
 
 O `id` não muda e, com o mês, serve para [dividir esse gasto](web-integration.md#6-dividir).
 
+Os campos da edição (`installment`, `paymentMethod`, `cardId`, `editable`, `actions` e outros), e as rotas
+para criar, corrigir, apagar e recuperar um gasto, estão
+[no guia de integração](web-integration.md#11-números-e-conversa). Lá também estão `GET` e
+`PATCH /profile`, com a renda, o dia do pagamento e o orçamento do mês.
+
 ### `GET /expenses/export?month=AAAA-MM`
 
 Os gastos de um mês em CSV, para abrir em planilha. `month` é obrigatório. A resposta é um arquivo
@@ -425,7 +430,6 @@ mandada de um canal para o outro. O que existe é a leitura da conversa recente 
 - Respostas em fluxo (parte por parte).
 - Avisos com o aplicativo fechado. Os avisos de dentro do painel existem: `GET /notifications`.
 - Criar conta sem WhatsApp.
-- Editar e apagar um gasto por rota própria. Hoje isso é feito pela conversa.
 - Paginação em `/expenses` (um mês por vez) e `/activity` (os 50 itens mais recentes). As outras listas
   têm páginas.
 

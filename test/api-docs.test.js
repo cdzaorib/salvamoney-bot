@@ -42,7 +42,7 @@ test('guia: todos os códigos, estados, avisos e passos do histórico, sem sobra
   const source = (name) => readFileSync(join(__dirname, '..', 'src', 'platform', 'api', `${name}.js`), 'utf8');
   const known = valuesOf('ActionName');
   const written = sorted([
-    ...source('charge-json').matchAll(/\bto\('([a-z_]+)'/g), ...source('split-json').matchAll(/action: '([a-z_]+)'/g),
+    ...source('charge-json').matchAll(/\bto\('([a-z_]+)'/g), ...['expense-json', 'split-json'].flatMap((name) => [...source(name).matchAll(/action: '([a-z_]+)'/g)]),
     ...source('pending-routes').split('\n').filter((line) => line.includes('moves(')).flatMap((line) => [...line.matchAll(/\['([a-z_]+)', '/g)]),
   ].map(([, name]) => name));
 

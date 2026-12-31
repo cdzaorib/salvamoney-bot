@@ -184,6 +184,12 @@ function createExpenseGuard({
     return isBill || soCartao ? { ...expense, desc: title } : { ...expense, ...takeCard({ ...expense, desc }, cards) };
   }
 
+  // O pagamento da fatura, ou só o nome do cartão no lugar da compra: as compras dela já contam como gasto. Quem prefere
+  // contar a fatura inteira não anota as compras, e aí ela é um gasto como outro qualquer.
+  async function isCardBill(session, { conta = null, desc }) {
+    return await financeData.read(sessionTag(session), PREFERENCE) !== true && (isBillDescription(desc) || Boolean((await withCard(session, { conta, desc })).soCartao));
+  }
+
   // "Gastei 300 no cartão" e "nubank 300" não dizem se foi uma compra ou o pagamento da fatura.
   function askWhat({ conta = null, data = null, onde = CARD, valor }) {
     return {
@@ -419,7 +425,7 @@ function createExpenseGuard({
     return `⚠️ ${rounding ? `Uma compra de ${formatMoney(other.value)}` : 'Esse valor'} já ${other.origem === 'banco' ? 'veio do banco' : 'veio da fatura'} em ${formatDateBr(other.date).slice(0, 5)} como *${other.desc}*. Se for a mesma compra, envie *revisar*.`;
   }
 
-  return { askMissing, askUnpaid, beforeExpense, completeExpense, duplicateWarning, process, replyBill, replyRepeated, withCard };
+  return { askMissing, askUnpaid, beforeExpense, completeExpense, duplicateWarning, isCardBill, process, replyBill, replyRepeated, withCard };
 }
 
 module.exports = { createExpenseGuard };

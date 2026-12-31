@@ -417,6 +417,7 @@ O assistente financeiro usa estes campos, também só aditivos:
 | `saldoInformado` · `faturasInformadas` · `pagamentosFatura` | Saldo digitado, valor da fatura contado pela pessoa (com o dia em que ela vai pagar) e faturas pagas, que não entram como gasto |
 | `painel` | Link ativo (só o resumo SHA-256) e a última ação, para desfazer |
 | `ultimoRegistro` | O que a última mensagem anotou e como estava antes, para `desfazer` |
+| `gastosApagados` | Gastos apagados, por 30 dias, para o painel poder recuperar |
 
 Fora do usuário ficam `metasCompartilhadas/{id}` (nome, valor, prazo e participantes) e `painelAcessos/{resumo}` (validade do link).
 
@@ -512,7 +513,7 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/services/migration-service.js` | Migrações aditivas e idempotentes por usuário |
 | `src/bot/assistant-service.js` | Orquestra os recursos novos e as prévias pendentes |
 | `src/social/*` | Regras de amigos, divisões, cobranças, pagamentos, acertos e pendências. É a mesma regra para o WhatsApp e para o painel |
-| `src/platform/api/*` | As rotas de `/api/v1` que o painel usa para amigos, divisões, cobranças, pagamentos, pendências e notificações |
+| `src/platform/api/*` | As rotas de `/api/v1` que o painel usa para gastos, renda, amigos, divisões, cobranças, pagamentos, pendências e notificações |
 | `src/bot/split-parser.js` · `split-service.js` | A conversa de uma divisão: ler o pedido, mostrar a prévia e pedir o sim |
 | `src/bot/obligation-service.js` · `charge-commands.js` · `charge-answers.js` | A conversa sobre cobranças e pagamentos: comandos e respostas do dia a dia |
 | `src/bot/notice-desk.js` | Descobre a qual aviso a pessoa está respondendo |
@@ -540,6 +541,7 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/bot/goal-service.js` · `goals.js` | Metas com nome, convites e o que cada um mostra |
 | `src/bot/everyday-phrases.js` · `suggestions.js` · `help.js` · `money-glossary.js` | Frases do dia a dia, sugestões com SIM/NÃO, ajuda e explicação de termos |
 | `src/bot/ai-actions.js` · `money-facts.js` · `reply-check.js` | Pedidos que a IA pode escolher, números que ela recebe e conferência do que ela escreve |
+| `src/bot/expense-desk.js` · `expense-record.js` · `expense-trash.js` · `money-profile.js` | Criar, corrigir, apagar e recuperar um gasto pelo painel, com o mesmo formato da conversa, e a renda e o orçamento do mês |
 | `src/panel/*` · `src/bot/panel-service.js` | Página, link de acesso e dados do painel |
 
 ---

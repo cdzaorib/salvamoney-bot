@@ -26,6 +26,7 @@ const { createAiMediaService } = require('./bot/ai-media-service');
 const { saidAmounts } = require('./bot/amount-text');
 const { createAssistantService } = require('./bot/assistant-service');
 const { readCardTalk } = require('./bot/card-talk');
+const { validCategories } = require('./bot/categories');
 const { createChargeService } = require('./bot/charge-service');
 const { createCopilotService } = require('./bot/copilot-service');
 const { MESES, createDateUtils } = require('./bot/date-utils');
@@ -385,6 +386,7 @@ function createBotService({
   const watchlistService = createWatchlistService({ db, firebaseOps: { get, ref, remove, set }, now, remember });
   // O gasto de uma conta dividida só muda junto com a cobrança. As contas com amigos são montadas mais abaixo.
   const sharedExpense = {
+    billsOf: async (tag) => await assistantService.sharedExpense.billsOf(tag),
     whyFixed: async (tag, expense) => await assistantService.sharedExpense.whyFixed(tag, expense),
     whyKeep: async (tag, expenses) => await assistantService.sharedExpense.whyKeep(tag, expenses),
   };
@@ -392,6 +394,7 @@ function createBotService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, remove, set },
+    keepDeleted: async (session, expenses) => await copilot.keepDeleted(session, expenses),
     learnedCategory: async (session, description) => await copilot.learnedCategory(session, description),
     now,
     onCategoryRemoved: async (session, name) => await copilot.forgetCategory(session, name),
@@ -556,9 +559,12 @@ function createBotService({
   // Contagens do sistema para o operador. Só números: nenhum valor, texto ou telefone.
   const metrics = createMetrics({ db, firebaseOps: platformOps, logger, now, pepper: config.webhookToken || '', timeZone: TIME_ZONE });
   const copilot = createCopilotService({
+    alertsFor: alertService.verificarAlertas,
     audit,
     bank: config.bank,
     bankLimitFor: entitlements.bankLimitFor,
+    categoryFor: expenseService.categoryFor,
+    listTags: async () => Object.keys((await get(ref(db, 'grupos/SALVAMONEY/usuarios'))).val() || {}),
     onImported: () => metrics.bump('importacoes'),
     dateUtils,
     db,
@@ -576,6 +582,7 @@ function createBotService({
     pluggy: config.pluggy,
     questions,
     registerExpense: registrarGastoComAlertas,
+    removeCopy: expenseService.removeCopy,
     runElsewhere: async (session, command) => await financialProfileService.processarPerfilFinanceiro(session, command) ||
       await fixedExpenseService.processarComandoFixo(session, command) || await alertService.processarComandoAlerta(session, command),
     saveSession,
@@ -2040,6 +2047,12 @@ function createBotService({
       aiMetrics,
       audit,
       cardsOf: assistantService.cardsOf,
+      // As categorias prontas e as que a pessoa criou, pelo nome que ela vê.
+      categoriesOf: async (session) => {
+        const standard = new Set(validCategories());
+
+        return validCategories(await getCategoriasPersonalizadas(session)).map((name) => ({ name, isCustom: !standard.has(name) }));
+      },
       // O que mudou em cada conta, para o painel aberto recarregar só o que precisa.
       changes: { read: changes.read, wait: changes.wait },
       // A conversa recente da pessoa, do jeito que o assistente a guarda para reler: as últimas
@@ -2052,10 +2065,14 @@ function createBotService({
       devicePairing,
       deviceSessions,
       entitlements,
+      // Criar, corrigir, apagar e recuperar gastos, com as mesmas regras da conversa e na mesma fila dela.
+      expenses: copilot.expenses,
       // O que garante que um pedido repetido não rode duas vezes. É o mesmo registro das mensagens do WhatsApp.
       idempotency: idempotencyStore,
       identity,
       metrics,
+      // Quanto entra por mês, em que dia cai e o orçamento.
+      moneyProfile: copilot.moneyProfile,
       // O que cada pessoa precisa saber porque um amigo agiu: a lista do painel e a fila de avisos. Null sem amigos.
       outbox: assistantService.outbox,
       publicIds,

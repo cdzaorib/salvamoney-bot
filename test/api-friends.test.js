@@ -303,7 +303,7 @@ test('desfazer a amizade não apaga as contas: o painel mostra o que continua em
 
 test('com a parte de amigos desligada no servidor, as rotas não existem; sem as divisões, só as de amigos', async () => {
   const paths = ['/friend-pin', '/friends', '/friend-requests'];
-  const shared = ['/splits', '/charges', '/charges/summary', '/payments', '/pending', '/pending/summary', '/notifications', '/settlements', '/recurring-splits', '/cards', '/reminder-settings'];
+  const shared = ['/splits', '/charges', '/charges/summary', '/payments', '/pending', '/pending/summary', '/notifications', '/settlements', '/recurring-splits', '/reminder-settings'];
 
   await world(async ({ ana }) => {
     for (const path of [...paths, ...shared]) {

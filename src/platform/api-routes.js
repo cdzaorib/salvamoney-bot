@@ -5,7 +5,7 @@ const { errorSummary } = require('../error-summary');
 const { bearerToken } = require('../security');
 const { STALE_PROCESSING_MS } = require('../services/idempotency-store');
 const { DEFAULTS: KEY_DEFAULTS, SCOPES } = require('./access-keys');
-const { registerSharedRoutes } = require('./api');
+const { registerAccountRoutes } = require('./api');
 const { ApiError, PAGE, is, readQuery } = require('./api/kit');
 const { expensesCsv } = require('./csv-export');
 const { MONTH, createExpenseReader } = require('./expense-view');
@@ -35,6 +35,8 @@ const LIMITS = {
   claim: { max: 300, windowMs: 10 * MINUTE },
   // Criar algo que chega em outra pessoa: divisões, cobranças, pagamentos e convites.
   create: { max: 40, windowMs: 10 * MINUTE },
+  // Criar, corrigir, apagar e recuperar os próprios gastos.
+  expenses: { max: 120, windowMs: 10 * MINUTE },
   export: { max: 10, windowMs: 10 * MINUTE },
   keys: { max: 10, windowMs: 10 * MINUTE },
   pairing: { max: 10, windowMs: 10 * MINUTE },
@@ -227,16 +229,6 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
   router.get('/plan', authed(async (req, res, { tag }) => res.json(await entitlements.view(tag))));
 
   // Os gastos de um mês. Sem `month`, o mês atual do servidor, e a resposta diz qual é.
-  router.get('/expenses', authed(async (req, res, { session, tag }) => {
-    const month = String(req.query.month || '');
-
-    if (month && !MONTH.test(month)) {
-      return fail(res, 400, 'bad_request');
-    }
-
-    return res.json(await expenses.month({ session, tag }, month));
-  }));
-
   // Os gastos de um mês em CSV, para abrir em planilha. Só os da própria conta, e o pedido fica
   // registrado na atividade dela.
   router.get('/expenses/export', authed(async (req, res, { session, tag }) => {
@@ -384,7 +376,7 @@ function registerApiRoutes({ app, botService, config = {}, duplicateReply = '', 
   }, { limit: 'chat' }));
 
   // ─── AMIGOS E CONTAS DIVIDIDAS ────────────────────────────
-  registerSharedRoutes({ authed, now, platform: botService.platform, router });
+  registerAccountRoutes({ authed, now, platform: botService.platform, router });
 
   router.use((req, res) => fail(res, 404, 'not_found'));
   // JSON malformado ou grande demais.

@@ -23,10 +23,11 @@ contrato mudam somando, e nunca trocando o que já está aqui: veja [Mudanças](
 | Central de pendências, com filtros, histórico e ações | Pronto | [9](#9-pendências) |
 | Notificações dentro do painel | Pronto. Aviso com o painel fechado não existe | [10](#10-notificações) |
 | Resumo do mês, livre para gastar, metas, parcelas, assinaturas, revisão | Leitura pronta, em um objeto só | [11](#11-números-e-conversa) |
-| Gastos do mês e planilha | Leitura pronta. Criar, corrigir e apagar, por enquanto só pela conversa | [11](#11-números-e-conversa) |
+| Gastos do mês e planilha. Criar, corrigir, apagar e recuperar um gasto | Pronto | [11](#11-números-e-conversa) |
+| Renda, dia do pagamento e orçamento do mês | Pronto. Uma lista de entradas avulsas não existe | [11](#11-números-e-conversa) |
 | Conversa com o assistente | Pronta, com a mesma memória do WhatsApp | [11](#11-números-e-conversa) |
 | Tela sempre em dia com o que acontece no WhatsApp, em outro aparelho e nas contas com amigos | Pronto | [12](#12-manter-a-tela-atualizada) |
-| Receitas, categorias, faturas, orçamentos, grupos, agentes, simulações, bancos | Ainda sem rota própria | [13](#13-o-que-ainda-não-existe) |
+| Faturas, metas, assinaturas, grupos, agentes, simulações, bancos | Ainda sem rota própria | [13](#13-o-que-ainda-não-existe) |
 
 ## 2. Testar no seu computador
 
@@ -99,7 +100,7 @@ pedido. A tela pode dizer "feito, e vamos avisar Carlos assim que der".
 
 ### O que dá para fazer com cada coisa
 
-Cobranças, pagamentos, propostas, divisões de todo mês e pendências trazem `actions`: a lista do que **esta** pessoa
+Gastos, cobranças, pagamentos, propostas, divisões de todo mês e pendências trazem `actions`: a lista do que **esta** pessoa
 pode fazer **agora**. Desenhe um botão para cada uma e não repita as regras no painel. O caminho já vem pronto.
 
 ```ts
@@ -124,7 +125,7 @@ changed`, com a versão nova. Os botões e o que perguntar em cada um estão em 
 
 A internet cai e as pessoas tocam duas vezes. O cabeçalho `Idempotency-Key` diz ao servidor que é o mesmo pedido.
 
-- É **obrigatório** em `POST /splits`, `POST /charges`, `POST /debts`, `POST /payments` e
+- É **obrigatório** em `POST /expenses`, `POST /splits`, `POST /charges`, `POST /debts`, `POST /payments` e
   `POST /charges/:id/payments`. Nas outras rotas de mudança ele é aceito, mas repetir já não duplica nada.
 - Tem de 8 a 64 letras, números, `_` ou `-`. Um `crypto.randomUUID()` serve.
 - Crie **uma chave quando a pessoa abre a confirmação**, e não a cada toque. Use a mesma em todas as tentativas daquele
@@ -141,9 +142,10 @@ type ApiProblem = {
     message: string;                        // em português, pronta para mostrar
     fields?: Record<string, FieldProblem>;  // em invalid_fields: { 'participants[1].percent': 'only_one' }
   };
-  // Ao lado de `error`, conforme o caso. Com `charge`, `settlement` ou `totalCents`, atualize a tela com eles.
+  // Ao lado de `error`, conforme o caso. Com `charge`, `settlement`, `expense` ou `totalCents`, atualize a tela com eles.
   charge?: Charge | ChargeDetail;       // como a cobrança está agora
   settlement?: Settlement | null;       // como a proposta de compensação está agora
+  expense?: ExpenseDetail;              // como o gasto está agora, com o que dá para mudar nele
   people?: Person[];                    // not_friends: quem não é mais amigo
   person?: Person;                      // invalid_shares com reason installment_too_small: de quem é a parte
   reason?: string;                      // invalid_shares e installments_not_allowed: o motivo exato
@@ -192,6 +194,7 @@ filtros que aceitam vários valores usam vírgula: `?status=accepted,partially_p
 |---|---|
 | Pedidos com sessão | 240 por minuto, por aparelho |
 | Criar algo que chega em outra pessoa: convites, divisões, cobranças, dívidas, pagamentos, compensações | 40 a cada 10 minutos, por aparelho |
+| Criar, corrigir, apagar e recuperar gastos | 120 a cada 10 minutos, por aparelho |
 | Mensagens da conversa | 30 por minuto, por aparelho |
 | Perguntar o que mudou (`GET /sync`) | 120 por minuto, por aparelho |
 | Exportar planilha | 10 a cada 10 minutos, por aparelho |
@@ -880,6 +883,31 @@ type Expense = {
   source: string;                              // de onde veio: texto, áudio, foto, banco, fatura…
   pending: boolean;                            // a parte de uma conta dividida que a pessoa aceitou e ainda não pagou
   createdAt: Instant | '';
+  installment: { number: number; total: number } | null;     // a parcela, em uma compra parcelada
+  paymentMethod: PaymentMethod | null;         // null: a pessoa não disse
+  cardId: string | null;                       // um dos GET /cards
+  billCents: Cents | null;                     // o valor da conta inteira, quando `cents` é só a parte da pessoa
+  resource: { kind: 'charge' | 'split'; id: Id; path: string } | null;  // a conta dividida de que ele faz parte: abra por aqui
+  editable: ExpenseField[];                    // o que dá para corrigir neste gasto. Os outros campos ficam travados na tela
+  actions: Action[];
+};
+type PaymentMethod = 'card' | 'cash' | 'debit' | 'pix';
+type ExpenseField = 'amountCents' | 'category' | 'date' | 'description' | 'payment';
+type ExpenseDetail = Expense & {
+  name: string;                                // a descrição sem o "(2/6x)" da parcela: é o que vai no campo de editar
+  plan: { totalCents: Cents; items: { id: Id; number: number; date: Day | ''; cents: Cents }[] } | null;  // todas as parcelas da compra
+};
+type ExpensePayment = { method: PaymentMethod; cardId?: string | null };                                  // cardId só com 'card'
+type DeletedExpense = {
+  id: Id;                                      // de um dos gastos que saíram juntos. Recuperar traz todos
+  description: string;
+  category: string;
+  date: Day | '';                              // do primeiro deles
+  cents: Cents;                                // a soma do que volta
+  count: number;                               // quantas parcelas saíram juntas. 1 em um gasto comum
+  deletedAt: Instant;
+  restoreUntil: Instant;                       // 30 dias depois de apagado
+  actions: Action[];
 };
 type ChatMessage = {
   id: Id;                                      // o mesmo em todos os aparelhos, e nunca se repete
@@ -892,6 +920,16 @@ type ChatMessage = {
   clientMessageId: string | null;              // o que o painel mandou em POST /chat/messages. É como você reconhece a sua
   replyTo: Id | null;                          // na resposta do bot: a mensagem que ela responde
 };
+type MoneyProfile = {
+  income: {
+    kind: 'fixed' | 'variable';
+    monthlyCents: Cents | null;                // quanto entra por mês. Com renda variável, a média. null: a pessoa não contou
+    minimumCents: Cents | null;                // com renda variável: o mês mais fraco
+    countedCents: Cents | null;                // com quanto o bot conta nas contas. Com renda variável, menos do que a média
+  };
+  payday: number | null;                       // o dia do mês em que o dinheiro cai, de 1 a 31
+  monthlyBudgetCents: Cents | null;            // quanto a pessoa quer gastar por mês
+};
 type AccessKey = { id: string; name: string; scopes: string[]; createdAt: Instant; expiresAt: Instant; lastUsedAt: Instant | null; expired: boolean };
 
 type DataRoutes = {
@@ -901,6 +939,38 @@ type DataRoutes = {
     response: { mensagem: string; desfazer?: string | null; painel: Panel };                       // desfazer: o que mandar em `de` para voltar atrás, se der
   };
   'GET /expenses': { query: { month?: Month }; response: { month: Month; totalCents: Cents; pendingCents: Cents; items: Expense[] } };
+  'POST /expenses': {                                                                              // com Idempotency-Key
+    body: {
+      amountCents: Cents;                                                                          // o total da compra, também quando é parcelada
+      description: string;                                                                         // até 100 letras
+      date?: Day;                                                                                  // sem ele, hoje. Não aceita um dia que ainda não chegou
+      category?: string;                                                                           // um `name` de GET /categories. Sem ele, o bot escolhe
+      payment?: ExpensePayment;
+      installments?: number;                                                                       // de 2 a 60. Só no cartão
+    };
+    response: Change<'already_done' | 'created'> & { expense: ExpenseDetail | null; notes: string[] };
+  };
+  'GET /expenses/:id': { response: { expense: ExpenseDetail } };                                  // de qualquer mês
+  'PATCH /expenses/:id': {
+    body: { amountCents?: Cents; description?: string; date?: Day; category?: string; payment?: ExpensePayment };
+    response: Change<'already_done' | 'changed'> & { expense: ExpenseDetail };
+  };
+  'DELETE /expenses/:id': {
+    query: { installments?: 'all' | 'one' | 'remaining' };                                        // já vem no `path` de cada ação
+    response: Change<'already_done' | 'deleted'> & { deleted: DeletedExpense | null };
+  };
+  'GET /expenses/deleted': { query: PageQuery; response: Page<DeletedExpense> };
+  'POST /expenses/:id/restore': { response: Change<'already_done' | 'restored'> & { expense: ExpenseDetail } };
+  'GET /categories': { response: { items: { name: string; isCustom: boolean }[] } };              // isCustom: a pessoa que criou
+  'GET /profile': { response: { profile: MoneyProfile } };
+  'PATCH /profile': {
+    body: {
+      income?: { kind: 'fixed' | 'variable'; monthlyCents: Cents; minimumCents?: Cents | null };    // sempre inteira. minimumCents só com 'variable'
+      payday?: number;
+      monthlyBudgetCents?: Cents;
+    };
+    response: Change<'already_done' | 'changed'> & { profile: MoneyProfile };
+  };
   'GET /expenses/export': { query: { month: Month }; response: null };                            // um arquivo CSV, e não JSON
   'GET /chat/messages': {
     query: { after?: string; before?: string; limit?: number };                                   // um ou outro. limit de 1 a 100; sem ele, 50
@@ -925,8 +995,40 @@ type DataRoutes = {
 ```
 
 `totalCents` é o que já saiu do bolso, igual ao resumo do WhatsApp. O que a pessoa aceitou de uma conta dividida e ainda
-não pagou vem marcado com `pending` e somado em `pendingCents`. O valor de um gasto desses não se muda na lista de gastos:
-quem manda nele é a cobrança ([seção 7](#7-cobranças)).
+não pagou vem marcado com `pending` e somado em `pendingCents`.
+
+### Criar, corrigir, apagar e recuperar um gasto
+
+São as mesmas regras da conversa, na mesma fila: o que se faz aqui aparece no WhatsApp, e o contrário.
+
+- **Criar.** Sem `category`, vale o que o bot aprendeu com a pessoa ou o que ele reconhece pelo nome. Depois de criar, mostre
+  `notes` se vier algo: é o que o bot diria no WhatsApp (o limite do mês estourou, essa compra já veio do banco, a conta a
+  pagar foi quitada). `expense` só vem `null` quando o pedido é repetido e o gasto já foi apagado.
+- **Compra parcelada.** `amountCents` é o total. Nasce um gasto por mês, os centavos que sobram ficam nas primeiras parcelas,
+  e a resposta traz todas em `plan`.
+- **Corrigir.** Mande só o que mudou, e mostre como campo aberto só o que está em `editable`. Nome, categoria e cartão de uma
+  compra parcelada mudam em todas as parcelas. Mudar o dia para outro mês muda o gasto de lista, e o `id` continua o mesmo.
+- **Apagar.** Em uma parcela aparecem até três ações: só ela, as que ainda vão vencer (de hoje em diante) ou a compra inteira.
+  Peça uma confirmação. Um gasto de uma conta dividida em aberto não sai sozinho: use o `resource` dele.
+- **Recuperar.** O que foi apagado, no painel ou no WhatsApp, fica 30 dias em `GET /expenses/deleted` e volta como estava. A
+  resposta de apagar já traz a ação de recuperar: ela serve para um botão "Desfazer". Escrever *desfazer* no WhatsApp também
+  volta a última mudança feita aqui.
+
+| Por que não mudou | O que mostrar |
+|---|---|
+| `expense_shared` | É a parte da pessoa em uma conta com alguém. Leve para a cobrança ou a divisão em `expense.resource` |
+| `expense_imported` | Veio do banco ou da fatura: só a categoria muda. Se não existe, dá para apagar |
+| `expense_in_installments` | O valor e o dia são os da compra. Ofereça apagar as parcelas e anotar de novo |
+| `card_bill` | A descrição é a de um pagamento de fatura, e as compras dela já contam. Peça o nome da compra |
+
+### Renda e orçamento
+
+`GET /profile` é o que a pessoa contou em frases como *recebo 3000 todo dia 5* e *definir orçamento 2000*. É daí que sai o
+"livre para gastar": depois de um `PATCH /profile`, peça `GET /dashboard` de novo. Com `monthlyCents: null`, a tela pode
+convidar a pessoa a contar quanto ganha. Quem ganha um valor diferente a cada mês usa `kind: 'variable'`: o bot conta com o
+mês mais fraco, se souber qual é, e nunca com a média inteira.
+
+### Detalhes e frases
 
 O detalhe de cada uma, com a previsão de saldo e as regras de repetição da conversa, está em [`api.md`](api.md). As
 chaves de acesso só existem com `FEATURE_PUBLIC_API=true` e estão em [`api-publica.md`](api-publica.md).
@@ -974,14 +1076,14 @@ Só vai o nome da parte que mudou, e nunca o conteúdo. O conteúdo vem da rota 
 
 | `area` | O que pedir de novo |
 |---|---|
-| `expenses` | `GET /expenses?month=`, se o mês da tela estiver em `months` |
-| `dashboard`, `bills`, `cards`, `goals`, `budgets`, `categories`, `bank` | `GET /dashboard` |
+| `expenses` | `GET /expenses?month=`, se o mês da tela estiver em `months`, e `GET /expenses/deleted`, se ela estiver aberta |
+| `dashboard`, `bills`, `cards`, `goals`, `budgets`, `categories`, `bank` | `GET /dashboard`. Com `cards` e `categories`, também `GET /cards` e `GET /categories`, se estiverem na tela |
 | `pending` | `GET /pending/summary` e a lista de pendências da tela |
 | `charges`, `splits` | A cobrança ou a conta dividida que está aberta, e as listas delas |
 | `friends` | `GET /friends`, `GET /friend-requests` e `GET /friend-pin` |
 | `notifications` | `GET /notifications?after=` |
 | `chat` | `GET /chat/messages?after=` |
-| `profile` | `GET /me` e `GET /dashboard` |
+| `profile` | `GET /me`, `GET /profile` e `GET /dashboard` |
 | `devices` | `GET /devices` |
 | `activity` | `GET /activity` |
 | `plan` | `GET /plan` |
@@ -1092,9 +1194,10 @@ perdeu.
 ## 13. O que ainda não existe
 
 - Aviso no celular ou no navegador com o painel fechado. Quem avisa é o WhatsApp.
-- Rotas para criar, corrigir, apagar e recuperar gastos e receitas.
-- Rotas próprias de categorias, faturas, parcelamentos, assinaturas, metas, orçamentos, preferências e perfil. O que
-  existe hoje está dentro de `GET /dashboard`.
+- Uma lista do dinheiro que entrou fora do salário. O bot também não tem uma: quando a pessoa conta que recebeu algo a mais,
+  ele pede o saldo da conta, e é o saldo que entra no "livre para gastar".
+- Rotas próprias de faturas, assinaturas, metas e preferências, orçamento por categoria, e criar ou apagar uma categoria. O
+  que existe hoje está dentro de `GET /dashboard`.
 - Grupos, agentes financeiros, simulações e integrações bancárias.
 - Áudio, foto e arquivo pela conversa do painel.
 - Criar conta sem WhatsApp.
@@ -1109,6 +1212,7 @@ estado novo. Nada é renomeado ou removido em `/api/v1`.
 | 2026-12-30 | Primeira versão: amigos, divisões, cobranças, pagamentos, pendências e notificações. O `id` de `GET /expenses` passou a ser um identificador público (`exp_…`), estável, e a lista separa o que ainda não foi pago (`pending`, `pendingCents`). O PIN de acesso passou a valer para o número digitado com ou sem o nono dígito |
 | 2026-12-30 | `POST /splits/:id/cancel` desiste da conta inteira, e `Split` ganhou `actions`. Em `POST /charges/:id/propose-value`, propor o mesmo valor que a pessoa sugeriu ao contestar agora fecha o acordo: `result` é `suggested_amount_approved`, e a cobrança já volta aceita |
 | 2026-12-30 | `GET /sync`: o que mudou na conta, na hora, por qualquer canal. As mensagens da conversa ganharam `id`, `seq`, `channel`, `clientMessageId`, `replyTo` e `truncated`; `GET /chat/messages` aceita `after`, `before` e `limit`; `POST /chat/messages` devolve em `messages` a pergunta e a resposta como ficaram guardadas |
+| 2026-12-31 | Gastos: `POST /expenses`, `GET`, `PATCH` e `DELETE /expenses/:id`, `GET /expenses/deleted` e `POST /expenses/:id/restore`. `GET` e `PATCH /profile`, com a renda, o dia do pagamento e o orçamento do mês. Cada gasto da lista ganhou `installment`, `paymentMethod`, `cardId`, `billCents`, `resource`, `editable` e `actions`. `GET /categories`, com os nomes que valem em `category`. `GET /cards` existe também com a parte de amigos desligada |
 
 ## 15. Tabelas
 
@@ -1117,13 +1221,18 @@ estado novo. Nada é renomeado ou removido em `/api/v1`.
 ```ts
 type ActionName =
   | 'absorb' | 'accept' | 'accept_friend_request' | 'accept_payment_plan' | 'accept_settlement' | 'approve_value' | 'block' | 'cancel' | 'cancel_friend_request'
-  | 'cancel_settlement' | 'change' | 'confirm_payment' | 'contest' | 'decline_friend_request' | 'decline_payment_plan' | 'decline_settlement' | 'deny_payment'
-  | 'keep_value' | 'mute_reminders' | 'promise' | 'propose_payment_plan' | 'propose_value' | 'record_payment' | 'redistribute' | 'refuse' | 'remind'
-  | 'report_payment' | 'send' | 'skip' | 'stop' | 'unmute_reminders' | 'withdraw_payment_plan';
+  | 'cancel_settlement' | 'change' | 'confirm_payment' | 'contest' | 'decline_friend_request' | 'decline_payment_plan' | 'decline_settlement'
+  | 'delete_all_installments' | 'delete_expense' | 'delete_remaining_installments' | 'deny_payment' | 'edit_expense' | 'keep_value' | 'mute_reminders' | 'promise' | 'propose_payment_plan' | 'propose_value' | 'record_payment' | 'redistribute' | 'refuse' | 'remind'
+  | 'report_payment' | 'restore_expense' | 'send' | 'skip' | 'stop' | 'unmute_reminders' | 'withdraw_payment_plan';
 ```
 
 | `action` | Botão | O que perguntar antes |
 |---|---|---|
+| `edit_expense` | Editar o gasto | Só os campos que estão em `editable` |
+| `delete_expense` | Apagar o gasto, ou só esta parcela | Peça uma confirmação. Dá para recuperar por 30 dias |
+| `delete_remaining_installments` | Apagar as parcelas que faltam | Peça uma confirmação. As que já venceram ficam |
+| `delete_all_installments` | Apagar a compra inteira | Peça uma confirmação. Diga quantas parcelas saem |
+| `restore_expense` | Recuperar | |
 | `accept` | Aceitar | Mostre o valor. Opcional: até quando pretende pagar (`promisedDate`) |
 | `refuse` | Não reconheço | Opcional: o motivo (`reason`) |
 | `contest` | Contestar o valor | Opcional: o valor certo (`amountCents`) e o motivo. Em parcelas, diga em `per` se o valor é de cada uma ou do total |
@@ -1156,7 +1265,8 @@ type ActionName =
 ```ts
 type ErrorCode =
   | 'account_closed' | 'already_accepted' | 'already_paid' | 'amount_too_high' | 'awaiting_acceptance' | 'bad_request' | 'below_paid' | 'blocked_by_you' | 'busy'
-  | 'changed' | 'charge_cancelled' | 'charge_contested' | 'charge_refused' | 'daily_limit' | 'different_people' | 'duplicate' | 'expense_unavailable' | 'expired'
+  | 'card_bill' | 'changed' | 'charge_cancelled' | 'charge_contested' | 'charge_refused' | 'daily_limit' | 'different_people' | 'duplicate' | 'expense_imported'
+  | 'expense_in_installments' | 'expense_shared' | 'expense_unavailable' | 'expired'
   | 'idempotency_conflict' | 'idempotency_key_required' | 'in_progress' | 'installments_not_allowed' | 'internal' | 'invalid_amount' | 'invalid_fields'
   | 'invalid_people' | 'invalid_shares' | 'key_limit' | 'limit_reached' | 'needs_amount' | 'nickname_taken' | 'no_account' | 'no_one_left' | 'not_allowed'
   | 'not_due' | 'not_found' | 'not_friends' | 'not_your_role' | 'nothing_to_answer' | 'nothing_to_settle' | 'payment_awaiting_confirmation' | 'person_not_found'
@@ -1186,6 +1296,8 @@ type ErrorCode =
 | 409 | `nickname_taken` | Outro amigo já tem esse apelido |
 | 409 | `reminders_muted` | Quem deve preferiu não receber lembretes desta cobrança |
 | 409 | `same_amount` | O valor proposto é o que já está lá |
+| 409 | `expense_shared`, `expense_imported`, `expense_in_installments` | Esse gasto não muda assim. Veja `expense` e [a seção dos gastos](#criar-corrigir-apagar-e-recuperar-um-gasto) |
+| 409 | `card_bill` | É o pagamento de uma fatura: as compras dela já contam como gasto |
 | 409 | `expense_unavailable` | O gasto mudou, foi apagado ou já é de uma divisão |
 | 409 | `not_due` | Ainda não é o dia dessa divisão de todo mês |
 | 409 | `limit_reached` | Máximo de 30 divisões de todo mês |

@@ -166,6 +166,8 @@ O aviso do que mudou (`GET /api/v1/sync`) também é só da conta da sessão. El
 
 Retenção: a conversa recente guardada para a IA é apagada depois de 30 dias. Lembranças têm origem,
 data e confiança, e só viram "fato" quando a pessoa disse. Os gastos ficam até a pessoa apagar.
+Um gasto apagado, pelo WhatsApp ou pelo painel, ainda pode ser recuperado por 30 dias e depois é apagado de vez. Quem
+apaga todos os dados da conta apaga também os que estavam à espera.
 
 ## Registro de atividade
 

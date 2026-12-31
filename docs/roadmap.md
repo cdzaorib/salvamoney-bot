@@ -15,10 +15,10 @@ em andamento, logo abaixo, está em branches separadas e **não foi publicada**.
 | Divisão de contas: igual, por valor, percentual, parcelada, de todo mês, com outro pagador | Feito |
 | Aceitar, recusar, contestar, pagar em partes, combinar parcelas, compensar | Feito |
 | Lista única do que está pendente, igual no WhatsApp e no painel | Feito |
-| Rotas para o painel web e o contrato delas. [`web-integration.md`](web-integration.md) | Feito para as partes acima. Falta o resto: gastos, categorias, cartões, metas, preferências |
+| Rotas para o painel web e o contrato delas. [`web-integration.md`](web-integration.md) | Feito para as partes acima, e também para criar, corrigir, apagar e recuperar gastos, e para a renda e o orçamento do mês. Falta o resto: faturas, metas, assinaturas, preferências, editar categorias e cartões |
 | IA: DeepSeek atual, modelo por tarefa, segredos fora dos modelos, medição por modelo na tela do operador, 96 conversas de avaliação | Feito e testado com provedores de mentira. **Nenhum provedor de verdade foi chamado** |
 | WhatsApp oficial (API da Meta): botões, listas, modelos, confirmação de entrega e a regra das 24 horas. [`canais-whatsapp.md`](canais-whatsapp.md) | Feito e desligado. Testado com um servidor de mentira. **Nunca falou com a Meta** |
-| Aviso instantâneo entre os canais | Não feito. O painel consulta a cada 30 segundos |
+| Aviso instantâneo entre os canais. [`web-integration.md`](web-integration.md) | Feito e testado localmente |
 | Grupos (viagem, apartamento) | Não feito |
 
 Conferido só localmente: o cenário inteiro de uma conta dividida (aceite, recusa, pagamentos em partes, avisos

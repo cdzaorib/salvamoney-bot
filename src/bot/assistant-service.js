@@ -980,7 +980,7 @@ function createAssistantService({
     // Por que o gasto de uma conta dividida não muda nem sai sozinho. Sem a parte de divisão ligada, nada prende um gasto.
     sharedExpense: features.friends && features.splits
       ? createSharedExpense({ listOf: charges.listOf, nicknamesOf: friendService.nicknamesOf })
-      : { whyFixed: async () => null, whyKeep: async () => null },
+      : { billsOf: async () => () => null, whyFixed: async () => null, whyKeep: async () => null },
     social: features.friends ? friendService.social : null,
     // As contas entre amigos, com as mesmas regras e avisos da conversa. Null com a parte de divisão desligada.
     sharedBills: features.friends && features.splits ? { charges, pendingCenter, plans, recurring, settlements, source: splitSource, splits } : null,

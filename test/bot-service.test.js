@@ -2722,7 +2722,7 @@ test('consults a monthly savings goal with income and current month expenses', a
       [monthKeyOffset(-1)]: {
         antigo: {
           cat: 'Lazer',
-          date: isoDayOffset(-30),
+          date: isoDayOffset(-31),
           desc: 'Cinema antigo',
           value: 9999,
         },
@@ -5115,13 +5115,12 @@ test('apagar ultimo removes the latest expense in the fake Firebase tree', async
 
   assert.match(resposta, /Apaguei/);
   assert.match(resposta, /uber/);
-  assert.equal(firebase.removals.length, 1);
-  assert.equal(firebase.removals[0], `grupos/SALVAMONEY/usuarios/482913/gastos/${currentMonthKey()}/ultimo`);
-  assert.deepEqual(firebase.getValue(`transactionsByUser/5511999999999/${currentMonthKey()}/ultimo`), {
-    cat: 'Transporte',
-    desc: 'uber',
-    value: 20,
-  });
+  // A cópia guardada pelo telefone sai junto: o que a pessoa apagou não fica em outro lugar.
+  assert.deepEqual(firebase.removals, [
+    `grupos/SALVAMONEY/usuarios/482913/gastos/${currentMonthKey()}/ultimo`,
+    `transactionsByUser/5511999999999/${currentMonthKey()}/ultimo`,
+  ]);
+  assert.equal(firebase.getValue(`transactionsByUser/5511999999999/${currentMonthKey()}/ultimo`) ?? null, null);
 });
 
 test('apagar mercado lists matching candidates and does not delete immediately', async () => {
