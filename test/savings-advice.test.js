@@ -145,3 +145,13 @@ test('guardar não se confunde com gastar', () => {
   ['economizei 50 no mercado', 'mandei 200 pra Bia', 'passei 80 no mercado', 'investi 500 em um curso', 'coloquei 50 de gasolina', 'transferi 200 para Bia', 'depositei 200',
     'quero economizar 500 esse mês', 'gastei 300', 'me ajude a economizar esse mês'].forEach((text) => assert.equal(action(text), null, text));
 });
+
+test('a meta do mês pode ser dita começando por "meta", e não vira gasto', async () => {
+  for (const phrase of ['meta do mês 200', 'meta mensal de 200', 'definir meta do mês 200', 'minha meta do mês é 200', 'minha meta é guardar 200', 'coloca meta do mês 200']) {
+    const { say, userValue } = harness();
+
+    assert.match(await say(ana, phrase), /^Meta definida ✅ Guardar \*R\$ 200 por mês\*/, phrase);
+    assert.equal(userValue(ana, 'perfilFinanceiro/metaMensal'), 200, phrase);
+    assert.equal(userValue(ana, 'gastos'), undefined, phrase);
+  }
+});

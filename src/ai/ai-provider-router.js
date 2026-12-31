@@ -1,6 +1,7 @@
 'use strict';
 
-const { redactText, restorePlaceholders, sanitizeMessages } = require('./privacy');
+const { redactPlainText, redactText, restorePlaceholders, sanitizeMessages } = require('./privacy');
+const { isTimeout } = require('./providers/provider-error');
 const { contextPrivacy, getContext } = require('./request-context');
 
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -108,6 +109,15 @@ function createAiProviderRouter({
     }
   }
 
+  // O custo real no lugar do reservado, e a chamada contada como as do gateway: no uso da pessoa e nas métricas.
+  // Sem `usage`, nada foi cobrado e a reserva volta.
+  async function settleLegacy({ durationMs, error = null, reservation, task, usage }) {
+    const costBrl = await costTracker?.settle(reservation, usage).catch(() => 0) || 0;
+
+    await aiGateway?.recordCall?.({ costBrl, durationMs, error, provider: 'groq-legacy', task, usage });
+    aiGateway?.metrics?.request({ durationMs, ok: !error, reason: error && (isTimeout(error) ? 'timeout' : 'erro_provedor'), task });
+  }
+
   async function generateText({
     fallback = null,
     json = false,
@@ -161,19 +171,21 @@ function createAiProviderRouter({
       }
     }
 
-    let legacyMessages = resolvedMessages;
+    const conversational = Boolean(aiGateway?.isEnabled?.());
 
-    // Com a IA conversacional ativa, o Groq legado segue as mesmas regras:
-    // só com consentimento e sempre com o conteúdo sanitizado.
-    if (aiGateway?.isEnabled?.()) {
-      if (getContext()?.aiConsent !== true) {
-        return resolveFallback(fallback);
-      }
-
-      legacyMessages = sanitizeMessages(resolvedMessages, privacy);
+    // Com a IA que conversa ligada, a chamada antiga à Groq segue as mesmas regras: só com o aceite da pessoa.
+    if (conversational && getContext()?.aiConsent !== true) {
+      return resolveFallback(fallback);
     }
 
-    if (!hasGroq()) {
+    // Sem ela, os dados calculados seguem como sempre seguiram, mas segredos, contatos, documentos e o
+    // código da conta saem do texto do mesmo jeito.
+    const legacyMessages = conversational
+      ? sanitizeMessages(resolvedMessages, privacy)
+      : resolvedMessages.map((message) => ({ ...message, content: redactPlainText(message.content, { knownTags: [getContext()?.tag] }) }));
+
+    // O teto de uso da pessoa vale para qualquer chamada, inclusive as deste caminho.
+    if (!hasGroq() || await aiGateway?.personalLimit?.()) {
       return resolveFallback(fallback);
     }
 
@@ -183,34 +195,25 @@ function createAiProviderRouter({
       return resolveFallback(fallback);
     }
 
+    const startedAt = Date.now();
+    const usageOf = (outputTokens) => ({ inputTokens: inputTokensOf(legacyMessages), outputTokens, requests: 1 });
+    let response;
+
     try {
-      const response = await withTimeout(
-        groq.chamarIA(legacyMessages),
-        timeoutMs
-      );
-      const cleanResponse = String(response || '').trim();
-
-      circuitBreaker?.recordSuccess('groq-legacy');
-      await costTracker?.settle(budget.reservation, {
-        inputTokens: inputTokensOf(legacyMessages),
-        outputTokens: estimateTokens(cleanResponse),
-        requests: 1,
-      }).catch(() => 0);
-
-      return cleanResponse ? restorePlaceholders(cleanResponse, names) : resolveFallback(fallback);
+      response = String(await withTimeout(groq.chamarIA(legacyMessages), timeoutMs) || '').trim();
     } catch (err) {
       circuitBreaker?.recordFailure('groq-legacy');
       // Timeout pode ter sido faturado: a estimativa reservada fica lançada.
       // Erro recusado pelo provedor devolve a reserva.
-      const timedOut = err?.message === 'timeout';
-
-      await costTracker?.settle(
-        budget.reservation,
-        timedOut ? { inputTokens: inputTokensOf(legacyMessages), outputTokens: LEGACY_MAX_OUTPUT_TOKENS, requests: 1 } : null
-      ).catch(() => 0);
+      await settleLegacy({ durationMs: Date.now() - startedAt, error: err, reservation: budget.reservation, task, usage: isTimeout(err) ? usageOf(LEGACY_MAX_OUTPUT_TOKENS) : null });
 
       return resolveFallback(fallback);
     }
+
+    circuitBreaker?.recordSuccess('groq-legacy');
+    await settleLegacy({ durationMs: Date.now() - startedAt, reservation: budget.reservation, task, usage: usageOf(estimateTokens(response)) });
+
+    return response ? restorePlaceholders(response, names) : resolveFallback(fallback);
   }
 
   async function generateJson({

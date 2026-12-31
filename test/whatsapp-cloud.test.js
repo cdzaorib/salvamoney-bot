@@ -22,7 +22,7 @@ const payload = (messages, { phoneNumberId = CLOUD.phoneNumberId, statuses } = {
 });
 
 // A Meta de mentira: guarda cada pedido e responde como a Graph API.
-async function fakeGraph(t, { media = {}, sendStatus = 200 } = {}) {
+async function fakeGraph(t, { media = {}, refuseButtons = false, sendStatus = 200 } = {}) {
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = '';
@@ -37,8 +37,10 @@ async function fakeGraph(t, { media = {}, sendStatus = 200 } = {}) {
       const id = decodeURIComponent(req.url.split('/').at(-1));
 
       if (req.method === 'POST' && req.url === `/v23.0/${CLOUD.phoneNumberId}/messages`) {
-        res.writeHead(sendStatus, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify(sendStatus === 200 ? { messages: [{ id: 'wamid.RESPOSTA' }], messaging_product: 'whatsapp' } : { error: { code: 131047, message: 'texto que não pode ir para o log 5511999990001' } }));
+        const status = refuseButtons && requests.at(-1).body.type === 'interactive' ? 400 : sendStatus;
+
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(status === 200 ? { messages: [{ id: 'wamid.RESPOSTA' }], messaging_product: 'whatsapp' } : { error: { code: 131047, message: 'texto que não pode ir para o log 5511999990001' } }));
       }
 
       if (req.method === 'GET' && req.url.startsWith('/v23.0/') && media[id]) {
@@ -260,6 +262,69 @@ test('WhatsApp oficial: botão, lista e contato compartilhado viram o que o bot 
 
   assert.deepEqual(received.map(({ text }) => text), ['Sim', 'Resumo do mês', 'Não', '']);
   assert.deepEqual(received[3].mediaInfo, { base64: null, contacts: [{ name: 'Carlos Souza', phone: '5511999990002' }], mediaUrl: null, mimeType: null, type: 'contact' });
+});
+
+test('WhatsApp oficial: o botão tocado e a mensagem citada chegam ao bot com o id, para ele saber de que aviso se trata', async (t) => {
+  captureLogs(t);
+
+  const { post, received } = await start(t);
+
+  await post(payload([
+    message({ context: { from: '5511900000000', id: 'wamid.AVISO' }, id: 'wamid.B1', interactive: { button_reply: { id: 'amizade:111111:aceitar', title: 'Aceitar' }, type: 'button_reply' }, text: undefined, type: 'interactive' }),
+    message({ context: { id: 'wamid.AVISO' }, id: 'wamid.C1', text: { body: 'aceito' } }),
+    message({ context: { forwarded: true }, id: 'wamid.C2', text: { body: 'aceito' } }),
+  ]));
+
+  assert.deepEqual(received.map(({ options, text }) => [text, options.button, options.quotedId]), [
+    ['Aceitar', 'amizade:111111:aceitar', 'wamid.AVISO'], ['aceito', undefined, 'wamid.AVISO'], ['aceito', undefined, undefined],
+  ]);
+  assert.deepEqual(Object.keys(received[2].options).sort(), ['botPhone', 'messageId'], 'sem citação, nada muda no pedido');
+});
+
+test('WhatsApp oficial: um aviso com respostas possíveis sai com botões; se não couber ou for recusado, sai em texto', async (t) => {
+  captureLogs(t);
+
+  const extra = { buttons: [{ id: 'amizade:111111:aceitar', title: 'Aceitar' }, { id: 'amizade:111111:recusar', title: 'Recusar' }], text: 'Ana quer adicionar você.' };
+  const full = 'Ana quer adicionar você.\n\n1. Aceitar\n2. Recusar';
+  const ok = await start(t);
+
+  assert.deepEqual(await ok.client.sendMessage.tracked('5511999990001', full, extra), { id: 'wamid.RESPOSTA', ok: true });
+  assert.deepEqual(ok.sent().map(({ body }) => body), [{
+    interactive: {
+      action: { buttons: [{ reply: { id: 'amizade:111111:aceitar', title: 'Aceitar' }, type: 'reply' }, { reply: { id: 'amizade:111111:recusar', title: 'Recusar' }, type: 'reply' }] },
+      body: { text: 'Ana quer adicionar você.' },
+      type: 'button',
+    },
+    messaging_product: 'whatsapp', recipient_type: 'individual', to: '5511999990001', type: 'interactive',
+  }]);
+
+  // Mais de três opções viram uma lista. Elas ficam escondidas até a pessoa abrir, então o texto vai completo.
+  const options = (count) => Array.from({ length: count }, (_, index) => ({ id: `x:${index + 1}:y`, title: `Opção ${index + 1}` }));
+
+  assert.deepEqual(await ok.client.sendMessage.tracked('5511999990001', full, { ...extra, buttons: options(4) }), { id: 'wamid.RESPOSTA', ok: true });
+  assert.deepEqual(ok.sent().at(-1).body, {
+    interactive: { action: { button: 'Ver opções', sections: [{ rows: options(4) }] }, body: { text: full }, type: 'list' },
+    messaging_product: 'whatsapp', recipient_type: 'individual', to: '5511999990001', type: 'interactive',
+  });
+
+  // Opções demais, título comprido ou texto acima do limite da Meta: vai o texto, que já traz as opções.
+  const many = { ...extra, buttons: options(11) };
+  const wide = { ...extra, buttons: [{ id: 'a:1:b', title: 'Um título que não cabe no botão' }] };
+  const long = { ...extra, text: 'a'.repeat(1100) };
+
+  for (const unfit of [many, wide, long, null, undefined, 'id-de-mensagem']) {
+    await ok.client.sendMessage.tracked('5511999990001', full, unfit);
+    assert.deepEqual([ok.sent().at(-1).body.type, ok.sent().at(-1).body.text?.body], ['text', full]);
+  }
+
+  const refused = await start(t, { graph: { refuseButtons: true } });
+
+  assert.equal((await refused.client.sendMessage.tracked('5511999990001', full, extra)).ok, true);
+  assert.deepEqual(refused.sent().map(({ body }) => body.type), ['interactive', 'text']);
+
+  const down = await start(t, { graph: { sendStatus: 500 } });
+
+  assert.deepEqual(await down.client.sendMessage.tracked('5511999990001', full, extra), { id: null, ok: false });
 });
 
 test('WhatsApp oficial: resposta longa sai em partes, e envio recusado não vaza nada no log', async (t) => {

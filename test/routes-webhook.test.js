@@ -66,6 +66,7 @@ function evolutionTextPayload(event = 'messages.upsert') {
 }
 
 function createWebhookHarness({
+  bot = {},
   configOverrides = {},
   session = null,
 } = {}) {
@@ -86,6 +87,7 @@ function createWebhookHarness({
         received.push(options);
         return 'resposta';
       },
+      ...bot,
     },
     config: {
       dashboardToken: '',
@@ -287,4 +289,29 @@ test('o webhook entrega ao bot o número da instância, para o convite de amigos
   await handler({ body: evolutionTextPayload('MESSAGES_UPSERT'), get: () => '', query: {} }, createResponse());
 
   assert.deepEqual(received, [{ botPhone: '5511900001234', messageId: 'id-messages.upsert' }, { messageId: 'id-MESSAGES_UPSERT' }]);
+});
+
+test('painel antigo: o total não conta o que falta pagar a um amigo, e o gasto que depende dele não é apagado', async () => {
+  const items = [
+    { cat: 'Transporte', date: '2026-09-25', desc: 'Uber', id: 'g1', value: 20 },
+    { cat: 'Alimentação', cobrancaStatus: 'aceita', date: '2026-09-25', desc: 'Mercado', id: 'g2', origem: 'cobranca', pendente: true, value: 100 },
+  ];
+  const { app } = createWebhookHarness({
+    bot: {
+      apagarGastoPorId: async (session, id) => (id === 'g2' ? 'Mude por aqui: *contestar Mercado*.' : null),
+      getGastosMesComIds: async () => items,
+    },
+    session: { group: 'SALVAMONEY', user: '482913' },
+  });
+  const request = { get: () => '', query: { phone: '5511999999999' } };
+  const [list, kept, removed] = [createResponse(), createResponse(), createResponse()];
+
+  await app.handler('GET', '/api/dashboard')(request, list);
+  assert.deepEqual([list.body.total, list.body.aPagar, list.body.porCat, list.body.porDia], [20, 100, { Transporte: 20 }, { '2026-09-25': 20 }]);
+  assert.deepEqual(list.body.ultimos.map(({ desc, pendente }) => [desc, pendente]).sort(), [['Mercado', true], ['Uber', false]]);
+
+  await app.handler('DELETE', '/api/gasto/:id')({ ...request, params: { id: 'g2' } }, kept);
+  assert.deepEqual([kept.statusCode, kept.body], [409, { error: 'Mude por aqui: contestar Mercado.', ok: false }]);
+  await app.handler('DELETE', '/api/gasto/:id')({ ...request, params: { id: 'g1' } }, removed);
+  assert.deepEqual(removed.body, { ok: true });
 });

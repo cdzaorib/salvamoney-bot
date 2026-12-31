@@ -1,6 +1,7 @@
 'use strict';
 
 const { normalizedCommand } = require('../bot/finance-utils');
+const { phoneKey, phoneVariants } = require('../bot/phone');
 const { randomInt } = require('node:crypto');
 const { hasValidAccessSession, sessionTag } = require('../bot/user-data');
 const { deviceName } = require('./device-sessions');
@@ -254,7 +255,21 @@ function createDevicePairing({ audit = null, botPhone = () => '', db, deviceSess
   }
 
   // Um registro por número. Reemitir substitui o anterior e o contador vale em todas as instâncias.
-  const pinPath = (phone) => 'plataforma/pins/' + hashOf(phone);
+  // O WhatsApp de contas antigas não tem o nono dígito, e a pessoa digita o número com ele: o PIN é do número, com ou
+  // sem o 9.
+  const pinPath = (phone) => 'plataforma/pins/' + hashOf(phoneKey(phone));
+  // O número do jeito que a conta o guarda, entre as duas formas em que ele pode ter sido digitado.
+  async function ownerOf(typed, tag) {
+    for (const phone of phoneVariants(`+${typed}`).variants || []) {
+      const session = await getSession(phone);
+
+      if (hasValidAccessSession(session) && sessionTag(session) === tag) {
+        return phone;
+      }
+    }
+
+    return null;
+  }
 
   async function issuePin(phone, session) {
     if (!hasValidAccessSession(session) || !/^\d{10,15}$/.test(phone)) {
@@ -282,11 +297,11 @@ function createDevicePairing({ audit = null, botPhone = () => '', db, deviceSess
       return record.attempts + 1 >= MAX_TRIES ? { at: record.at } : { ...record, attempts: record.attempts + 1 };
     });
     if (!result.committed || !result.snapshot.val()?.used) return null;
-    const session = await getSession(phone);
     const tag = current.tag;
-    if (!hasValidAccessSession(session) || sessionTag(session) !== tag) return null;
+    const owner = await ownerOf(phone, tag);
+    if (!owner) return null;
     const aparelho = deviceName(device);
-    const created = await deviceSessions.create({ canal: 'app', device: aparelho, phone, tag });
+    const created = await deviceSessions.create({ canal: 'app', device: aparelho, phone: owner, tag });
     await audit?.record(tag, 'aparelho_conectado', { canal: 'app', detalhe: aparelho });
     return created.token;
   }

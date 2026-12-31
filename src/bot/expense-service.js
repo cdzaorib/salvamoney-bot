@@ -2,7 +2,7 @@
 
 const { randomUUID } = require('node:crypto');
 const { parseMoney } = require('../expense-parser');
-const { createTransactionStore, isImported, splitExpensesByPaymentStatus } = require('../services/transaction-store');
+const { createTransactionStore, isImported, isPendingChargeCommitment, isShared, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const {
   categoriaFinal,
   customCategoryId,
@@ -12,6 +12,7 @@ const {
 } = require('./categories');
 const { isoFrom, parseIso } = require('./card-cycle');
 const { MESES } = require('./date-utils');
+const { expenseRecord, installmentRecords, withoutPlan } = require('./expense-record');
 const { MONEY_TEXT, formatDateBr } = require('./finance-utils');
 const { takeDate } = require('./relative-date');
 const { normalizeText } = require('./text-utils');
@@ -137,11 +138,7 @@ function parseInstallmentDeleteCommand(text) {
   return { query };
 }
 
-function installmentBaseDescription(desc) {
-  return String(desc || 'Gasto parcelado')
-    .replace(/\s+\(\d+\/\d+x\)$/i, '')
-    .trim();
-}
+const installmentBaseDescription = (desc) => withoutPlan(desc || 'Gasto parcelado').trim();
 
 function installmentMatchesQuery(installment, query) {
   const words = String(query || '')
@@ -314,6 +311,8 @@ function createExpenseService({
   dateUtils,
   db,
   firebaseOps,
+  // Guarda os gastos por um tempo antes de apagar, para a pessoa poder recuperar no painel.
+  keepDeleted = async () => {},
   learnedCategory = async () => null,
   now = () => new Date(),
   onCategoryRemoved = async () => {},
@@ -321,6 +320,8 @@ function createExpenseService({
   remember = async () => {},
   seeMore = '',
   transactionStore: providedTransactionStore,
+  // Por que um gasto não pode sair agora: ele é parte de uma conta dividida que ainda está em aberto.
+  whyKeep = async () => null,
 }) {
   const moreLines = seeMore ? `\n\n${seeMore}` : '';
   const dateParts = (date = now()) => dateUtils.dateParts(date);
@@ -495,9 +496,10 @@ function createExpenseService({
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
       .slice(0, 10)
       .map((expense, index) =>
-        `${index + 1}. ${formatDateBr(expense.date || todayIso()).slice(0, 5)} · ${expense.desc || 'Gasto'} · ${formatMoney(expense.value)} · ${expense.cat || 'Outros'}`
+        `${index + 1}. ${formatDateBr(expense.date || todayIso()).slice(0, 5)} · ${expense.desc || 'Gasto'}${isPendingChargeCommitment(expense) ? ' (a pagar)' : ''} · ${formatMoney(expense.value)} · ${expense.cat || 'Outros'}`
       );
-    const [latest] = [...items].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    // O exemplo é de um gasto que dá para apagar: o de uma conta dividida acompanha a cobrança.
+    const [latest] = items.filter((expense) => !isShared(expense)).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 
     return [
       `🧾 *Últimos gastos de ${month}*`,
@@ -517,17 +519,17 @@ function createExpenseService({
       return '📭 Nenhum gasto registrado hoje ainda.';
     }
 
-    const total = items.reduce((amount, item) => amount + Number(item.value || 0), 0);
-    const lines = items
+    const { paidExpenses, pendingCommitments } = splitExpensesByPaymentStatus(items);
+    const linesOf = (list) => list
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
       .slice(0, 5)
       .map((item) => `  • ${item.desc || 'Gasto'}: ${formatMoney(item.value)} (${item.cat || 'Outros'})`);
 
     return [
       '📅 *Gastos de hoje*',
-      `💸 *Total: ${formatMoney(total)}*`,
-      '',
-      ...lines,
+      `💸 *Total: ${formatMoney(sumExpenses(paidExpenses))}*`,
+      ...(paidExpenses.length ? ['', ...linesOf(paidExpenses)] : []),
+      ...(pendingCommitments.length ? ['', `⏳ *Ainda a pagar: ${formatMoney(sumExpenses(pendingCommitments))}*`, ...linesOf(pendingCommitments)] : []),
       '',
       'Para ver o mês inteiro: _resumo_.',
     ].join('\n');
@@ -549,41 +551,15 @@ function createExpenseService({
     }
     const baseCents = Math.floor(totalCents / parcelas);
     const extraCentCount = totalCents % parcelas;
-    const parcelaId = randomUUID();
-    const { year, month, day } = dateParts(referenceDate);
-    let lastDate = referenceDate;
+    const records = installmentRecords({
+      at: now().toISOString(), cardId: cartaoId, category, count: parcelas, day: todayIso(referenceDate), desc, planId: randomUUID(), source: 'bot', totalCents, user: session.user,
+    });
 
-    for (let index = 0; index < parcelas; index++) {
-      const targetMonth = Number(month) - 1 + index;
-      const endOfMonth = new Date(Date.UTC(Number(year), targetMonth + 1, 0)).getUTCDate();
-      // Noon UTC retains the calendar day in the bot's Brazilian time zone.
-      const date = new Date(Date.UTC(Number(year), targetMonth, Math.min(Number(day), endOfMonth), 12));
-      const installmentCents = baseCents + (index < extraCentCount ? 1 : 0);
-      lastDate = date;
-
-      await transactionStore.saveExpense({
-        date,
-        group: session.group,
-        phone: session.phone,
-        user: session.user,
-        expense: {
-          desc: `${desc} (${index + 1}/${parcelas}x)`,
-          value: installmentCents / 100,
-          cat: category,
-          date: todayIso(date),
-          user: session.user,
-          viaBot: true,
-          parcelaId,
-          parcelaNum: index + 1,
-          parcelaTotal: parcelas,
-          origem: 'bot',
-          createdAt: now().toISOString(),
-          ...(cartaoId ? { cartaoId } : {}),
-        },
-      });
+    for (const expense of records) {
+      await transactionStore.saveExpense({ date: noonOf(expense.date), expense, group: session.group, phone: session.phone, user: session.user });
     }
 
-    const last = dateParts(lastDate);
+    const last = dateParts(noonOf(records.at(-1).date));
     const chargeLine = extraCentCount
       ? `${extraCentCount}x de ${formatMoney((baseCents + 1) / 100)} + ${parcelas - extraCentCount}x de ${formatMoney(baseCents / 100)}`
       : `${parcelas}x de ${formatMoney(baseCents / 100)}`;
@@ -617,18 +593,9 @@ A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCas
       group: session.group,
       phone: session.phone,
       user: session.user,
-      expense: {
-        desc: description,
-        value,
-        cat: category,
-        date: day,
-        user: session.user,
-        viaBot: true,
-        origem: source,
-        createdAt: recordedAt.toISOString(),
-        ...(expense.conta === 'cartao' ? { conta: 'cartao' } : {}),
-        ...(expense.cartaoId ? { cartaoId: expense.cartaoId } : {}),
-      },
+      expense: expenseRecord({
+        at: recordedAt.toISOString(), cardId: expense.cartaoId, category, day, desc: description, isCard: expense.conta === 'cartao', source, user: session.user, value,
+      }),
     });
 
     if (saved?.key) {
@@ -646,18 +613,42 @@ A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCas
     });
   }
 
-  // Guarda os gastos antes de apagar, para "desfazer" trazer de volta.
+  // Guarda os gastos antes de apagar, para "desfazer" trazer de volta e para o painel recuperar depois.
   async function rememberExpenses(session, expenses) {
     await remember(session, expenses.map(({ id, monthKey: month }) => `gastos/${month}/${id}`));
+    await keepDeleted(session, expenses);
   }
 
-  async function apagarGastoPorId(session, id, expenseMonthKey) {
+  // Lê o gasto de novo: a cobrança pode ter mudado desde que a pessoa viu a lista.
+  async function whyKeepSaved(session, id, expenseMonthKey) {
+    const saved = await get(ref(db, `${transactionStore.legacyMonthlyExpensesPathByMonthKey(session.group, session.user, expenseMonthKey)}/${id}`));
+
+    return saved.exists() ? await whyKeep(session.user, [saved.val()]) : null;
+  }
+
+  // Apaga e devolve null. Quando o gasto não pode sair, não apaga nada e devolve o motivo.
+  async function apagarGastoPorId(session, id, expenseMonthKey = monthKey(now())) {
+    const reason = await whyKeepSaved(session, id, expenseMonthKey);
+
+    if (reason) {
+      return reason;
+    }
+
+    await keepDeleted(session, [{ id, monthKey: expenseMonthKey }]);
     await transactionStore.removeExpenseById({
       expenseMonthKey,
       group: session.group,
       id,
+      phone: session.phone,
+      removePhoneCopy: true,
       user: session.user,
     });
+
+    return null;
+  }
+
+  async function whyKeepInstallments(session, { parcelaId }) {
+    return await whyKeep(session.user, await transactionStore.listExpensesByParcelaId({ group: session.group, parcelaId, user: session.user }));
   }
 
   // Os gastos do mês e o que acabou de ser anotado em meses passados, como "paguei o IPVA em janeiro".
@@ -695,6 +686,12 @@ A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCas
   }
 
   async function apagarGastoSelecionado(session, expense) {
+    const reason = await whyKeepSaved(session, expense.id, expense.monthKey);
+
+    if (reason) {
+      return reason;
+    }
+
     await rememberExpenses(session, [expense]);
     await transactionStore.removeExpenseById({
       group: session.group,
@@ -728,14 +725,17 @@ A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCas
         return 'As compras deste mês vieram do banco ou da fatura. Diga qual apagar, como *apagar mercado*.\nPara tirar tudo o que entrou da última vez: *desfazer conciliação* ou *desfazer importação*.';
       }
 
+      const reason = await whyKeep(session.user, [latest]);
+
+      if (reason) {
+        return reason;
+      }
+
       if (latest.parcelaId && options.createPendingSelection) {
         return await confirmLatestInstallment(session, latest);
       }
 
-      await rememberExpenses(session, [latest]);
-      await apagarGastoPorId(session, latest.id, latest.monthKey);
-
-      return deletedMessage(latest);
+      return await apagarGastoSelecionado(session, latest);
     }
 
     const similar = items.filter((item) => {
@@ -749,6 +749,12 @@ A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCas
 
     if (!candidates.length) {
       return 'Não encontrei nenhum gasto parecido. Nenhum gasto foi apagado.';
+    }
+
+    const reason = candidates.length === 1 ? await whyKeep(session.user, candidates) : null;
+
+    if (reason) {
+      return reason;
     }
 
     if (candidates.length === 1 && candidates[0].parcelaId && isJustSaved(candidates[0]) && options.createPendingSelection) {
@@ -795,6 +801,12 @@ A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCas
       return 'Não encontrei nenhum parcelamento parecido. Nenhum gasto foi apagado.';
     }
 
+    const reason = installments.length === 1 ? await whyKeepInstallments(session, installments[0]) : null;
+
+    if (reason) {
+      return reason;
+    }
+
     if (!options.createPendingSelection) {
       return installmentSelectionMessage(installments);
     }
@@ -810,6 +822,12 @@ A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCas
 
   async function apagarParcelamentoSelecionado(session, installment) {
     const { parcelaId } = installment;
+    const reason = await whyKeepInstallments(session, installment);
+
+    if (reason) {
+      return reason;
+    }
+
     const shouldRemoveExpense = (expense) => installment.inteiro === true || compareExpenseDate(expense, todayIso(), monthKey()) >= 0;
 
     await rememberExpenses(session, (await transactionStore.listExpensesByParcelaId({ group: session.group, parcelaId, user: session.user }))
@@ -860,6 +878,8 @@ A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCas
     processarCategoriaPersonalizada,
     registrarGasto,
     registrarParcelamento,
+    // A cópia do gasto guardada pelo telefone: sai junto com ele.
+    removeCopy: async ({ phone }, { id, monthKey: expenseMonthKey }) => await transactionStore.removeCopyByPhone({ expenseMonthKey, id, phone }),
   };
 }
 

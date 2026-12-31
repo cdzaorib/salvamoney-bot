@@ -82,6 +82,37 @@ function shareByWeight(cents, weights) {
   });
 }
 
+// Reparte a parte de cada pessoa entre as parcelas da compra. Cada linha soma a parte da pessoa, e cada parcela
+// soma o valor que vem na fatura. A primeira pessoa é quem pagou: os centavos que sobram ficam com ela, e as
+// parcelas de cada amigo são iguais, com a diferença nas primeiras.
+function shareInInstallments(people, count) {
+  const [payer, ...others] = people;
+  const bills = shareOut(people.reduce((sum, cents) => sum + cents, 0), count);
+  const friends = others.map((cents) => shareOut(cents, count));
+  const own = bills.map((cents, index) => cents - friends.reduce((sum, row) => sum + row[index], 0));
+
+  if (own.every((cents) => cents >= (payer >= count ? 1 : 0))) {
+    return [own, ...friends];
+  }
+
+  // Sem folga na parte de quem pagou, a diferença anda entre os amigos. Valores pequenos demais para isso são
+  // repartidos pessoa por pessoa.
+  const parts = people.map(() => []);
+  let [billed, before] = [0, people.map(() => 0)];
+
+  bills.forEach((installment) => {
+    billed += installment;
+
+    const until = shareByWeight(billed, people);
+
+    until.forEach((cents, index) => parts[index].push(cents - before[index]));
+    before = until;
+  });
+
+  return parts.map((row, index) => (parts.every((other) => other.every((cents) => cents >= 0)) && row.every((cents) => cents > 0 || !people[index])
+    ? row : shareOut(people[index], count)));
+}
+
 // O número de uma cobrança é a posição dela na lista, e a lista anda quando uma cobrança fecha. O número que um
 // aviso mostrou continua valendo para a cobrança daquele aviso, até a pessoa ver a lista de novo.
 function createChargeNumbers({ db, firebaseOps, now, today }) {
@@ -165,5 +196,6 @@ module.exports = {
   createChargeNumbers,
   numberOpen,
   shareByWeight,
+  shareInInstallments,
   shareOut,
 };

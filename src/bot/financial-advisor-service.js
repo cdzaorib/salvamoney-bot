@@ -1,6 +1,6 @@
 'use strict';
 
-const { createTransactionStore } = require('../services/transaction-store');
+const { createTransactionStore, onlyPaid } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { fromCents } = require('./finance-utils');
 const { moneyLine } = require('./free-balance-service');
@@ -342,9 +342,9 @@ function createFinancialAdvisorService({
       ...buildFinancialAdvisorData({
         activeAlerts,
         balance,
-        currentExpenses,
+        currentExpenses: onlyPaid(currentExpenses),
         fixedExpenses,
-        previousExpenses: sameStretch(previousExpenses, dateUtils.todayIso()),
+        previousExpenses: sameStretch(onlyPaid(previousExpenses), dateUtils.todayIso()),
         profile,
         question: text,
       }),

@@ -23,7 +23,10 @@ ao longo do texto. O retrato de antes da refatoração está em [`auditoria-2026
         └───────────────────────────────────────────────────────────────────────────────────────┘
                    │                               │
      serviços financeiros (gastos, cartões,   camada de IA: roteador de provedores,
-     divisão, metas, banco, investimentos)    limites, custo, privacidade
+     metas, banco, investimentos)             limites, custo, privacidade
+                   │
+     regras entre pessoas (src/social): amigos, divisões, cobranças, pagamentos, pendências
+     a API chama estas regras direto; o WhatsApp chega a elas pela conversa
                    │
         firebaseOps (get / set / update / transaction por caminho)
           │                    │                              │
@@ -77,6 +80,27 @@ resto do bot não sabe qual está ligado.
   é uma credencial separada: não entra na API do aplicativo, e a sessão não entra nas rotas de
   leitura.
 
+### Regras entre pessoas (`src/social/`)
+
+Amigos, divisões, cobranças, pagamentos, compensações e pendências. É a parte em que uma ação de uma
+conta muda a outra, então ela tem regras próprias:
+
+- **Uma regra só para os dois canais.** O WhatsApp (`src/bot/obligation-service.js` e vizinhos) lê a frase e
+  escreve a resposta; o painel (`src/platform/api/`) lê o pedido e devolve JSON. Os dois chamam a mesma função,
+  que decide pelo estado gravado.
+- **Uma mudança por vez.** Há uma trava curta no banco (`travas`) para as cobranças de quem recebe e outra para
+  cada amizade. Dois toques ao mesmo tempo, em canais diferentes, viram um resultado só, e a segunda resposta diz
+  que já estava feito.
+- **As duas cópias mudam juntas.** Cada lado tem a própria cópia da cobrança. As duas, o gasto de quem pagou e o
+  de quem deve são gravados na mesma operação.
+- **O aviso não depende da mudança.** A mensagem para a outra pessoa entra em uma fila no banco
+  (`avisosPendentes`) e é tentada de novo se o WhatsApp falhar. A mudança não é desfeita por isso.
+- **Contabilidade.** Quem deve não tem gasto nenhum antes de aceitar; depois, a parte não paga fica separada
+  ("ainda a pagar") e nunca soma no que já foi gasto. Quem pagou a conta só vê o próprio gasto líquido.
+
+O contrato das rotas está em [`web-integration.md`](web-integration.md); os controles, em
+[`seguranca.md`](seguranca.md).
+
 ### Leitura por outros programas
 
 Desligada por padrão. A API de leitura e o servidor MCP são duas portas para a mesma função: ambos
@@ -118,9 +142,18 @@ pelo WhatsApp, e o contrário também, porque os dois leem os mesmos dados.
 fica guardada uma vez só, na memória da conta, qualquer que seja o canal. É por isso que o assistente
 lembra no WhatsApp do que foi dito no aplicativo. Para a pessoa **ver** essa conversa no aplicativo,
 `GET /api/v1/chat/messages` devolve a lista guardada (as últimas mensagens, já sem documentos,
-e-mails e números longos). O aplicativo a mostra ao abrir e a busca de novo quando a pessoa volta
-para ele; as regras de quando a tela é trocada estão em [`aplicativo.md`](aplicativo.md). Não há
-envio de mensagens de um canal para o outro, nem atualização em tempo real.
+e-mails e números longos). Cada mensagem tem um identificador e uma ordem que não mudam, e a tela
+pede só o que chegou depois do que já tem. Não há envio de mensagens de um canal para o outro.
+
+**O que mudou, na hora.** Toda gravação do bot passa por `src/platform/changes.js`, que anota **qual parte**
+da conta mudou (gastos, cobranças, metas…), venha ela do WhatsApp, do painel, de um amigo ou de uma tarefa
+agendada. Um painel aberto pergunta em `GET /api/v1/sync` e o servidor responde assim que houver novidade.
+Nenhum serviço precisa lembrar de avisar: o mapa de lugar do banco para parte da tela fica nesse arquivo, e
+um teste falha se um lugar novo não estiver nele.
+
+**Uma cobrança entre canais.** A pessoa aceita no painel; o WhatsApp já a trata como aceita na mensagem
+seguinte, e o amigo é avisado pelo WhatsApp. O contrário também vale: o que é resolvido na conversa some das
+pendências do painel. Não há cópia por canal para sincronizar: `GET /api/v1/sync` só diz à tela quando reler.
 
 ### Quando algo cai no meio
 
@@ -132,6 +165,7 @@ O que cada falha faz com uma mensagem, e o que a pessoa fica sabendo:
 | **Banco de dados**, depois de reservar a mensagem e antes de anotar | Nada é anotado. A reserva fica como "em andamento" e vence sozinha em 2 minutos | O mesmo aviso. Se a mesma mensagem chegar de novo antes de a reserva vencer, a resposta diz que a primeira vez não terminou. **Nunca** diz "já foi registrada" |
 | **Banco de dados**, depois de anotar e antes de gravar que terminou | O gasto fica anotado, uma vez. O processo lembra que terminou e grava isso quando o banco volta; nesse meio-tempo a mesma mensagem não é anotada de novo | A confirmação normal |
 | **Provedor de WhatsApp**, na hora de responder | O que foi anotado continua anotado. A resposta se perde: não há fila de reenvio | Nada. O log registra que a resposta não saiu |
+| **Provedor de WhatsApp**, ao avisar um amigo (convite, cobrança, pagamento) | A mudança vale, e o aviso fica na fila: nova tentativa em 10 e 30 minutos, 2, 6 e 12 horas, só durante o dia. Um aviso que perdeu o sentido não é mais enviado | O amigo recebe quando voltar. Quem agiu lê que o aviso ainda não foi entregue |
 | **Provedor de IA** | A conversa livre passa para o provedor reserva ou é pausada; os comandos continuam ([`provedores-de-ia.md`](provedores-de-ia.md)) | A resposta do comando, ou um aviso de que a conversa livre está fora |
 | **O servidor reinicia** no meio de uma mensagem | O que já foi gravado fica. A reserva "em andamento" vence em 2 minutos | Nada, a menos que o provedor entregue a mensagem de novo |
 
@@ -157,13 +191,16 @@ registro de conclusão sejam gravados na mesma operação, o que ainda não foi 
 | `src/panel/` | Painel web (`/painel`) |
 | `src/channels/` | Parte comum das mensagens recebidas e os provedores de WhatsApp |
 | `src/platform/` | Id global, sessões de aparelho, pareamento, registro de atividade, limite de uso, API v1, planos, chaves de acesso, API de leitura e servidor MCP |
+| `src/platform/api/` | Rotas do painel para amigos, divisões, cobranças, pagamentos, pendências e notificações |
+| `src/social/` | Regras de amigos, divisões, cobranças, pagamentos, compensações e pendências, usadas pelos dois canais |
 | `src/bot-service.js` | Ponto de entrada da conversa e montagem dos serviços |
-| `src/bot/` | Motor determinístico e os serviços de cada recurso; `src/bot/agent/` é o agente de IA |
+| `src/bot/` | Motor determinístico e os serviços de cada recurso |
+| `src/agent/` | O agente de IA: instruções, ferramentas, memória e a conferência da resposta |
 | `src/ai/` | Roteador de provedores, limites, custo, privacidade, contexto do pedido |
 | `src/services/` | Serviços de dados compartilhados (usuários, transações, chaves de repetição) |
 | `src/db/`, `migrations/` | Migrações, troca de formato e escolha do armazenamento PostgreSQL |
 | `src/postgres-db.js`, `src/postgres-docs-db.js` | Os dois formatos do PostgreSQL |
-| `scripts/` | Comandos de operação: migrar, trocar formato, avaliar a IA |
+| `scripts/` | Comandos de operação: migrar, trocar formato, avaliar a IA e subir a API de ensaio (`npm run dev:api`) |
 | `test/` | Testes automáticos (`node --test`) |
 
 ## Decisões da Fase 2 e alternativas descartadas
@@ -181,6 +218,10 @@ registro de conclusão sejam gravados na mesma operação, o que ainda não foi 
 | Formato do banco decidido por um registro no banco | Variável de ambiente | Uma variável errada faria o bot gravar no formato antigo com o novo em uso, sem ninguém perceber |
 | Isolamento por conta no código, coluna de dono pronta | Regras de isolamento por linha no PostgreSQL agora | O servidor é um processo só, com recursos legítimos entre contas (dividir conta, metas em grupo). Sem um papel de banco por pessoa, a regra não protegeria nada |
 | Evolution continua padrão; API oficial opcional | Trocar já para a API oficial | Custo, número e aprovação de modelos dependem do dono. Trocar sem isso tiraria o bot do ar |
+| O painel espera a próxima mudança em um pedido parado (`GET /sync?wait=25`) | SSE (`EventSource`) | No navegador ele não manda o cabeçalho `Authorization`: a chave da sessão teria de ir no endereço, que fica em registros. O React Native não o tem pronto, e uma conexão eterna é cortada pelos proxies. O pedido parado chega no mesmo segundo, com as mesmas regras das outras rotas |
+| | WebSocket | Os mesmos problemas, mais um protocolo para manter, para uma informação que só vai em uma direção |
+| | Perguntar a cada poucos segundos | Centenas de pedidos por hora e por janela para, quase sempre, ouvir "nada mudou" |
+| O que mudou fica só na memória do servidor | Uma tabela de eventos | Cada gasto custaria mais uma gravação para uma informação que vale segundos. Depois de um reinício o painel recarrega uma vez. Com mais de um servidor, entra o `LISTEN/NOTIFY` do PostgreSQL |
 | Limite de uso em memória | Redis | Só é preciso com mais de um servidor. Fica registrado como limite conhecido |
 
 ### Fase 7: leitura por outros programas
@@ -206,7 +247,7 @@ A lista completa, com comentários, está em `.env.example`. As que a Fase 2 tro
 | `API_ALLOWED_ORIGINS` | vazio | Sites que podem ler a API dentro de um navegador, separados por vírgula |
 | `TRUST_PROXY_HOPS` | 1 no Railway, 0 fora | Quantos intermediários ficam na frente do servidor (para o limite por endereço) |
 | `WHATSAPP_PROVIDER` | `evolution` | `evolution` ou `cloud` |
-| `WHATSAPP_CLOUD_*` (cinco) | vazio | Só com `WHATSAPP_PROVIDER=cloud` |
+| `WHATSAPP_CLOUD_*` (cinco obrigatórias, duas opcionais) | vazio | Só com `WHATSAPP_PROVIDER=cloud` |
 | `SALVAMONEY_TEST_DATABASE_URL` | vazio | Só nos testes: um PostgreSQL descartável para os testes de banco |
 
 Depois da Fase 2: `PLANS_ENABLED` e `ADMIN_TOKEN` ([`planos.md`](planos.md)) e `FEATURE_PUBLIC_API`
@@ -241,8 +282,9 @@ registro só. `test/idempotency.test.js` cobre a peça que garante isso.
 ## Limites conhecidos
 
 - **Uma instância só.** O limite de uso (inclusive o das chaves de acesso), a lista de mensagens
-  repetidas e a memória de respostas da API vivem na memória do processo. Com dois servidores, cada um teria a sua. Antes de escalar para
-  mais de um, isso precisa ir para o banco.
+  repetidas, a memória de respostas da API e o aviso do que mudou (`GET /sync`) vivem na memória do processo. Com dois
+  servidores, cada um teria a sua, e um painel ligado a um não ficaria sabendo na hora do que o outro gravou. Antes de
+  escalar para mais de um, isso precisa ir para o banco.
 - **Entrar no aplicativo exige WhatsApp.** Criar conta só pelo aplicativo depende de outro meio de
   provar a identidade (e-mail ou SMS), que precisa de um provedor contratado.
 - **A rota antiga `/api/dashboard` usa uma chave única** (`DASHBOARD_TOKEN`), igual para todo mundo

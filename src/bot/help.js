@@ -142,20 +142,25 @@ const TOPICS = [
     title: '🗂️ *Categorias*',
   },
   {
-    // "Como adiciono um amigo?" não entra aqui: quem responde é a conversa de amigos, que já pergunta o número.
+    // "Como adiciono um amigo?" não entra aqui: quem responde é a conversa de amigos, que já pergunta quem é.
     ask: '(?:divid|rach|cobr)\\w* .*',
     // Na ordem em que se usa: primeiro a pessoa vira amiga, depois a conta é dividida, e por fim paga.
     lines: [
-      ['friends', 'adicionar amigo 11 98888-7777 (o WhatsApp da pessoa, com DDD)'],
-      ['friends', 'aceitar amigo · recusar amigo · meus amigos'],
+      ['friends', 'meu PIN de amizade (para passar a quem quer te adicionar)'],
+      ['friends', 'adicionar amigo SM-7K4P9X (o PIN da pessoa) ou adicionar amigo 11 98888-7777 (o WhatsApp dela, com DDD)'],
+      ['friends', 'meus amigos · convites recebidos · convites enviados · perfil do Carlos'],
       ['splits', 'dividir 150 com Carlos · dividir 200 por 4 com Carlos'],
       ['splits', 'a conta deu 300 e Carlos deve metade'],
       ['splits', 'cobrar 80 do Carlos pelo almoço · cobrar novamente Carlos'],
       ['!splits', 'cobrar 80 do código 123456 pelo almoço'],
-      ['splits', 'cobranças (o que você paga e o que recebe) · balanço'],
-      ['splits', 'aceitar cobrança 1 · paguei cobrança 1 · recebi cobrança 2'],
+      ['splits', 'dividir 1500 de aluguel com Carlos todo mês dia 10 · divisões mensais'],
+      ['splits', 'pendências (tudo o que espera você, de qualquer assunto) · cobranças · balanço'],
+      ['splits', 'quem me deve? · quanto eu devo pro Carlos? · contas que dividi · histórico de pagamentos'],
+      ['splits', 'aceitar cobrança 1 · contestar cobrança 1 · paguei 30 pro Carlos · recebi 30 do Carlos'],
+      ['splits', 'parcelar a dívida com o Carlos em 3 vezes · juntar as contas com o Carlos (vira um pagamento só)'],
+      ['splits', 'me lembra 2 dias antes · parar de lembrar'],
       ['!splits', 'cobranças recebidas · aceitar cobrança 1 · recebi cobrança 1'],
-      ['friends', 'renomear Carlos para Carlos trabalho · remover amigo Carlos'],
+      ['friends', 'renomear Carlos para Carlos trabalho · remover amigo Carlos · bloquear Carlos · pessoas bloqueadas'],
     ],
     name: 'amigos',
     names: 'amig[oa]s?|dividir|divis(?:ao|oes)|cobrancas?|cobrar',

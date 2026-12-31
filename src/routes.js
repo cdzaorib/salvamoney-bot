@@ -4,6 +4,7 @@ const { errorSummary } = require('./error-summary');
 const { dashboardPage } = require('./dashboard-page');
 const { dashboardAuthorized, webhookAuthorized } = require('./security');
 const { createInboundHandler } = require('./channels/inbound');
+const { splitExpensesByPaymentStatus } = require('./services/transaction-store');
 
 function registerRoutes({
   app,
@@ -89,7 +90,9 @@ function registerRoutes({
         participant: maskPhone((body?.data || body)?.key?.participant),
       }).slice(0, 1500));
 
-      await handleInbound({ botPhone: webhookParser.getBotPhoneFromWebhook?.(body) || '', mediaInfo, messageId, phone, text: texto });
+      await handleInbound({
+        botPhone: webhookParser.getBotPhoneFromWebhook?.(body) || '', mediaInfo, messageId, phone, quotedId: webhookParser.getQuotedId?.(body) || '', text: texto,
+      });
     } catch (err) {
       console.error('Erro no webhook:', errorSummary(err));
     }
@@ -126,11 +129,13 @@ function registerRoutes({
       }
 
       const items = await botService.getGastosMesComIds(sessao.group, sessao.user);
-      const total = items.reduce((a, e) => a + Number(e.value || 0), 0);
+      // O que a pessoa aceitou dividir e ainda não pagou aparece na lista, mas não é dinheiro gasto.
+      const { paidExpenses, pendingCommitments } = splitExpensesByPaymentStatus(items);
+      const sumOf = (expenses) => expenses.reduce((a, e) => a + Number(e.value || 0), 0);
       const porCat = {};
       const porDia = {};
 
-      items.forEach((e) => {
+      paidExpenses.forEach((e) => {
         const cat = e.cat || 'Outros';
         const date = e.date || 'Sem data';
 
@@ -142,7 +147,8 @@ function registerRoutes({
         ok: true,
         sessao,
         mes: botService.MESES[Number(botService.dateParts().month) - 1],
-        total,
+        total: sumOf(paidExpenses),
+        aPagar: sumOf(pendingCommitments),
         porCat,
         porDia,
         ultimos: items
@@ -156,6 +162,7 @@ function registerRoutes({
             date: e.date || '',
             createdAt: e.createdAt || '',
             origem: e.origem || 'texto',
+            pendente: pendingCommitments.includes(e),
           })),
       });
     } catch (err) {
@@ -200,9 +207,10 @@ function registerRoutes({
 
       const { id } = req.params;
 
-      await botService.apagarGastoPorId(sessao, id);
+      const reason = await botService.apagarGastoPorId(sessao, id);
 
-      return res.json({ ok: true });
+      // O gasto é parte de uma conta dividida em aberto: não foi apagado.
+      return reason ? res.status(409).json({ ok: false, error: reason.replace(/\*/g, '') }) : res.json({ ok: true });
     } catch (err) {
       console.error('Erro ao apagar gasto via API:', errorSummary(err));
 
@@ -225,7 +233,7 @@ function registerRoutes({
     status: 'ok',
     bot: 'SalvaMoney',
     version: '5.5.0',
-    provider: 'evolution',
+    provider: config.whatsapp?.provider || 'evolution',
     site: config.siteUrl,
     features: {
       text: true,

@@ -94,14 +94,16 @@ function buildTools({ account, expenses, snapshot }) {
       async run({ categoria, limite, mes }, { auth }) {
         const all = await expenses(auth, mes);
         const matched = categoria ? all.items.filter(({ category }) => fold(category) === fold(categoria)) : all.items;
+        const spent = matched.filter(({ pending }) => !pending);
 
         return {
           // Somado aqui, sobre todos os gastos da categoria, e não só sobre os que couberam na resposta.
-          ...(categoria ? { category: cleanText(categoria, 40), categoryTotal: money(matched.reduce((total, { cents }) => total + cents, 0)) } : {}),
+          ...(categoria ? { category: cleanText(categoria, 40), categoryTotal: money(spent.reduce((total, { cents }) => total + cents, 0)) } : {}),
           count: matched.length,
           items: matched.slice(0, limite),
           month: all.month,
           monthTotal: all.total,
+          pendingTotal: all.pendingTotal,
           truncated: matched.length > limite,
         };
       },
@@ -112,11 +114,11 @@ function buildTools({ account, expenses, snapshot }) {
 }
 
 function registerPublicRoutes({ app, botService, config = {}, limits = {}, logger = console, now = () => new Date(), version = '0' }) {
-  const { accessKeys, currentMonth, listExpenses, nameOf } = botService.platform;
+  const { accessKeys, currentMonth, listExpenses, nameOf, publicIds } = botService.platform;
   const allowedOrigins = new Set(config.http?.allowedOrigins || []);
   const clock = () => now().getTime();
   const limiter = Object.fromEntries(Object.entries({ ...LIMITS, ...limits }).map(([name, settings]) => [name, createRateLimiter({ ...settings, now: clock })]));
-  const reader = createExpenseReader({ currentMonth, listExpenses, now });
+  const reader = createExpenseReader({ currentMonth, listExpenses, now, publicIds });
   const caller = (req) => String(req.ip || req.socket?.remoteAddress || 'desconhecido');
 
   // As três leituras, usadas igual pela API e pelas ferramentas do MCP.
@@ -125,7 +127,7 @@ function registerPublicRoutes({ app, botService, config = {}, limits = {}, logge
     user: { name: cleanText(await nameOf(session) || '', 40) },
   });
   const snapshot = async ({ phone, session }) => summaryView(await botService.panel.snapshot(session, phone));
-  const expenses = async ({ session }, month) => expensesView(await reader.month(session, month));
+  const expenses = async ({ session, tag }, month) => expensesView(await reader.month({ session, tag }, month));
   const mcp = createMcpServer({ instructions: INSTRUCTIONS, logger, name: 'salvamoney', title: 'SalvaMoney', tools: buildTools({ account, expenses, snapshot }), version });
 
   const headers = (req, res, next) => {

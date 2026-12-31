@@ -4,22 +4,26 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { FEATURE_FLAG_ENV, ON_BY_DEFAULT, featureWarnings, resolveFeatureFlags } = require('../src/config');
 const { consentedSeed, createAiHarness } = require('./helpers/ai-harness');
-const { USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
+const { USERS, baseSeed, createHarness, friendsSeed } = require('./helpers/assistant-harness');
 
 test('integração: fluxo completo amigo → divisão no cartão → fechamento → pagamento → relatório', async () => {
   const harness = createHarness({ seed: baseSeed() });
 
   await harness.say(USERS.ana, 'adicionar amigo 222222');
-  await harness.say(USERS.carlos, 'aceitar amigo 111111');
-  await harness.say(USERS.ana, 'apelido Carlos');
-  await harness.say(USERS.carlos, 'apelido Ana');
-  await harness.say(USERS.ana, 'adicionar cartão Nubank fecha dia 3 vence dia 10');
-  await harness.say(USERS.ana, 'dividir 200 do jantar com Carlos');
-  await harness.say(USERS.ana, '3');
   await harness.say(USERS.ana, 'sim');
-  harness.takeSent();
+  await harness.say(USERS.carlos, 'aceitar amigo 111111');
+  await harness.say(USERS.ana, 'adicionar cartão Nubank fecha dia 3 vence dia 10');
+  assert.match(await harness.say(USERS.ana, 'dividir 200 do jantar com Carlos'), /Se foi no cartão, é só me dizer qual\./);
+  assert.match(await harness.say(USERS.ana, 'foi no Nubank'), /Pago por: Ana, no Nubank\nFatura: fecha por volta de 03\/10 e vence em 10\/10/);
+  await harness.say(USERS.ana, 'sim');
 
-  assert.match(await harness.say(USERS.carlos, 'cobranças'), /aguardando fechamento/);
+  // O pedido chega e pode ser respondido antes de a fatura fechar.
+  const request = harness.takeSent().at(-1);
+
+  assert.equal(request.phone, USERS.carlos.phone);
+  assert.match(request.message, /Aceitar agora só confirma que a despesa é sua\. Você paga quando a fatura fechar\.[^]*1\. Aceitar\n2\. Recusar\n3\. Contestar valor$/);
+  assert.match(await harness.say(USERS.carlos, '1'), /^Cobrança aceita ✅ \*Jantar\* — para Ana, R\$ 100,00\.\nVocê paga quando a fatura fechar, por volta de 03\/10\./);
+  assert.match(await harness.say(USERS.carlos, 'cobranças'), /Jantar[^\n]*fecha por volta de 03\/10/);
 
   harness.clock.now = new Date('2026-10-03T15:00:00.000Z');
 
@@ -37,6 +41,24 @@ test('integração: fluxo completo amigo → divisão no cartão → fechamento 
   assert.match(await harness.say(USERS.ana, 'resumo'), /Nenhum gasto registrado em Outubro/);
   harness.clock.now = new Date('2026-09-30T15:00:00.000Z');
   assert.match(await harness.say(USERS.ana, 'resumo'), /Gastos pagos: R\$ 100,00/);
+});
+
+test('integração: quem quiser pode pagar a sua parte antes de a fatura fechar', async () => {
+  const harness = createHarness({ seed: friendsSeed() });
+
+  for (const text of ['dividir 200 do jantar com Carlos', 'foi no Nubank', 'sim']) {
+    await harness.say(USERS.ana, text);
+  }
+
+  await harness.say(USERS.carlos, 'aceito');
+  assert.match(await harness.say(USERS.carlos, 'paguei cobrança 1'), /^Pagamento de R\$ 100,00 informado ✅ \*Jantar\* — para Ana/);
+  assert.match(await harness.say(USERS.ana, 'recebi'), /quitada \(R\$ 100,00\)/);
+
+  // O fechamento não cobra de novo o que já foi pago.
+  harness.takeSent();
+  harness.clock.now = new Date('2026-10-04T15:00:00.000Z');
+  assert.match(await harness.say(USERS.carlos, 'cobranças'), /não tem cobranças em aberto/);
+  assert.deepEqual(harness.takeSent(), []);
 });
 
 test('integração: IA conversacional com DeepSeek simulada registra gasto só após prévia', async () => {
@@ -73,8 +95,7 @@ test('integração: divisão interpretada pela IA usa placeholders e mapeia de v
   });
   const preview = await harness.say(USERS.ana, 'a gente foi no japa, eu e o Carlos, ficou 120 no total');
 
-  assert.match(preview, /Carlos: R\$ 60,00 a cobrar/);
-  assert.match(preview, /Pagamento: Pix/);
+  assert.match(preview, /Pago por: Ana, no Pix\n\nSua parte: R\$ 60,00\nCarlos: R\$ 60,00\n/);
   assert.ok(harness.prompts.length >= 1);
 });
 
@@ -135,7 +156,7 @@ test('integração: limite de custo atingido bloqueia a IA e preserva as funçõ
   assert.match(await harness.say(USERS.ana, 'faz aquela coisa lá'), /Não entendi/);
   assert.equal(calls, 0);
   assert.match(await harness.say(USERS.ana, 'gastei 10 no café'), /✅ (?:Anot|Pronto, anot)/);
-  assert.match(await harness.say(USERS.ana, 'dividir 40 no pix com Carlos'), /Responda \*SIM\* para eu registrar e avisar Carlos/);
+  assert.match(await harness.say(USERS.ana, 'dividir 40 no pix com Carlos'), /Carlos: R\$ 20,00[^]*Posso enviar a solicitação\?$/);
 });
 
 test('feature flags: tudo desligado mantém o comportamento antigo (rollback)', async () => {

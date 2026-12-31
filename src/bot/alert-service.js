@@ -1,7 +1,7 @@
 'use strict';
 
 const { parseMoney } = require('../expense-parser');
-const { createTransactionStore } = require('../services/transaction-store');
+const { createTransactionStore, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { detectarCategoria, validCategories } = require('./categories');
 const { normalizeText } = require('./text-utils');
@@ -309,12 +309,13 @@ function createAlertService({
     return alertas.map((alerta) => ({ ...alerta, total: totalFor(alerta, expenses) }));
   }
 
+  // Só o que já foi gasto. A parte de uma conta dividida entra quando for paga, como no resumo do mês.
   async function monthExpenses(session) {
-    return await transactionStore.listMonthlyExpensesWithIds({
+    return splitExpensesByPaymentStatus(await transactionStore.listMonthlyExpensesWithIds({
       date: new Date(now()),
       group: DEFAULT_GROUP,
       user: normalizeAccessTag(session.tag || session.user),
-    });
+    })).paidExpenses;
   }
 
   async function createAlert(session, alerta) {

@@ -626,6 +626,7 @@ module.exports = {
   categoryMessage,
   compareBreakdowns,
   comparisonMessage,
+  emojiFor,
   findCategory,
   monthMessage,
   placesMessage,

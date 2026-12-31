@@ -1,6 +1,6 @@
 'use strict';
 
-const { createTransactionStore, isCountableExpense } = require('../services/transaction-store');
+const { createTransactionStore, isCountableExpense, onlyPaid, withPlainName } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { fromCents } = require('./finance-utils');
 const { goalGapCents } = require('./free-balance-service');
@@ -348,14 +348,14 @@ function createWeeklyReportService({
         const snap = await get(ref(db, `grupos/${DEFAULT_GROUP}/usuarios/${session.user}/gastos/${monthKey}`));
 
         return Object.entries(snap.val() || {})
-          .map(([id, expense]) => ({ id, ...expense }))
+          .map(([id, expense]) => ({ id, ...withPlainName(expense) }))
           .filter(isCountableExpense);
       })),
       readUserChild(session, 'perfilFinanceiro'),
       readUserChild(session, `metasEconomia/${currentMonthKey}`),
       readUserChild(session, 'alertas'),
     ]);
-    const expenses = monthExpenses.flat();
+    const expenses = onlyPaid(monthExpenses.flat());
     const reportData = buildWeeklyReportData({
       alerts,
       balance,

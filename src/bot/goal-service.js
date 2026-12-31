@@ -1,7 +1,7 @@
 'use strict';
 
 const { VALUE_SLOT } = require('./command-builder');
-const { formatDateBr, formatShort, joinNames, normalizedCommand, toCents } = require('./finance-utils');
+const { formatDateBr, formatShort, joinNames, normalizedCommand, plainValue, toCents } = require('./finance-utils');
 const { findFriendMentions } = require('./friend-matcher');
 const { RELATION, findGoals, goalProgress, parseAmountAnswer, parseGoalCommand } = require('./goals');
 const { listSavings, newSaving } = require('./month-goal');
@@ -353,8 +353,11 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
         : `Você já tem a meta *${same.nome}*. Para mudar o valor: *mudar meta ${same.nome} para ${goal.valor || 6000}*.`;
     }
 
+    // "Meta 200" e "minha meta é 200" não dizem se é para guardar todo mês ou para juntar para alguma coisa.
     if (!goal.nome) {
-      return goal.kind === 'criar' ? HOW_TO : null;
+      return goal.valor
+        ? `Meta de ${formatShort(toCents(goal.valor))} para quê?\n• Guardar todo mês: *guardar ${plainValue(goal.valor)} por mês*\n• Juntar para alguma coisa: *criar meta viagem ${plainValue(goal.valor)}*`
+        : goal.kind === 'criar' ? HOW_TO : null;
     }
 
     return goal.valor ? await create(session, goal) : {

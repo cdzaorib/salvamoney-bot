@@ -1,5 +1,7 @@
 'use strict';
 
+const { hideCodes, hideTokens, redactSecrets } = require('./secret-filter');
+
 // Camada de desidentificação aplicada antes de qualquer envio a provedores externos.
 // Mantém números agregados, percentuais, categorias e prazos; remove nomes, contatos,
 // tags, apelidos, identificadores internos e descrições pessoais.
@@ -139,12 +141,12 @@ function redactText(value, {
   nicknames = [],
   surnames = [],
 } = {}) {
-  let text = String(value || '');
+  let text = hideTokens(value);
 
   text = text.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]');
   text = text.replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '[documento]');
   text = text.replace(/\+?\d[\d\s().-]{8,}\d/g, (match) => (digitCount(match) >= 10 ? '[numero]' : match));
-  text = text.replace(/\b(tag|codigo|código)\s*:?\s*#?\d{6}\b/gi, '$1 [tag]');
+  text = hideCodes(text);
 
   knownTags
     .map((tag) => String(tag || '').replace(/\D/g, ''))
@@ -373,8 +375,8 @@ module.exports = {
   findSensitiveData,
   foldText,
   redactPlainText,
+  redactSecrets,
   redactText,
-  replaceFolded,
   replaceFolded,
   restorePlaceholders,
   sanitizeForExternal,

@@ -6,6 +6,8 @@ const { createAiGateway } = require('../src/ai/ai-gateway');
 const { createAiProviderRouter } = require('../src/ai/ai-provider-router');
 const { createCircuitBreaker } = require('../src/ai/circuit-breaker');
 const { runWithContext } = require('../src/ai/request-context');
+const { createAiHarness } = require('./helpers/ai-harness');
+const { USERS } = require('./helpers/assistant-harness');
 
 const BASE_CONFIG = {
   ai: { maxRetries: 1, textDeadlineMs: 3000 },
@@ -150,6 +152,48 @@ test('gateway: circuit breaker abre após falhas seguidas e pula o provedor', as
   assert.equal(third.provider, 'groq-fallback');
 });
 
+test('gateway: teto cheio bem na hora de testar um provedor que caiu não o deixa fora da fila para sempre', async () => {
+  let clock = 0;
+  let allowed = true;
+  const breaker = createCircuitBreaker({ cooldownMs: 60000, failureThreshold: 3, now: () => clock });
+  const costTracker = { reserve: async () => (allowed ? { allowed, reservation: {} } : { allowed, reason: 'teto_mensal' }), settle: async () => 0 };
+  const deepseek = fakeProvider([httpError(400), httpError(400), httpError(400), { text: 'Voltei', usage: {} }]);
+  const gateway = createGateway({ breaker, config: { ...BASE_CONFIG, groqApiKey: '' }, costTracker, deepseek, groq: null });
+  const ask = () => consented(() => gateway.complete({ messages, task: 'conversation_reply' }));
+
+  await ask();
+  await ask();
+  await ask();
+  assert.equal((await ask()).reason, 'circuit_open');
+
+  clock += 60000;
+  allowed = false;
+  assert.equal((await ask()).reason, 'teto_mensal');
+
+  clock += 60000;
+  allowed = true;
+  assert.equal((await ask()).text, 'Voltei');
+  assert.equal(breaker.status('deepseek'), 'closed');
+  assert.equal(deepseek.calls.length, 4);
+});
+
+test('gateway: um erro que vem direto do SDK da Groq também ganha uma nova tentativa, só quando é passageiro', async () => {
+  const { APIConnectionError, APIConnectionTimeoutError, APIError } = require('groq-sdk');
+  const config = { ...BASE_CONFIG, ai: { ...BASE_CONFIG.ai, models: { chat: 'groq:qwen/x@0.1/0.2' } } };
+  const attempts = async (error) => {
+    const groq = fakeGroq([error, { text: 'Voltei', usage: {} }]);
+    const result = await consented(() => createGateway({ config, groq }).complete({ messages, task: 'conversation_reply' }));
+
+    return [groq.calls.length, result.text || result.reason];
+  };
+
+  assert.deepEqual(await attempts(APIError.generate(503, {}, 'x', {})), [2, 'Voltei']);
+  assert.deepEqual(await attempts(new APIConnectionError({ message: 'Connection error.' })), [2, 'Voltei']);
+  assert.deepEqual(await attempts(APIError.generate(429, {}, 'x', {})), [1, 'erro_provedor']);
+  assert.deepEqual(await attempts(APIError.generate(401, {}, 'x', {})), [1, 'erro_provedor']);
+  assert.deepEqual(await attempts(new APIConnectionTimeoutError()), [1, 'timeout']);
+});
+
 test('gateway: JSON inválido do modelo usa o fallback', async () => {
   const gateway = createGateway({
     deepseek: fakeProvider([{ text: 'não é json', usage: {} }]),
@@ -159,6 +203,40 @@ test('gateway: JSON inválido do modelo usa o fallback', async () => {
 
   assert.equal(result.provider, 'groq-fallback');
   assert.deepEqual(result.json, { confidence: 0.2, intent: 'unknown' });
+});
+
+test('gateway: texto cortado, interrompido ou recusado não chega à pessoa pela metade; o fallback responde', async () => {
+  for (const stopReason of ['length', 'interrupted', 'refusal', 'other']) {
+    const logs = [];
+    const deepseek = fakeProvider([{ stopReason, text: 'Seu maior gasto foi', usage: { inputTokens: 5, outputTokens: 400 } }]);
+    const groq = fakeGroq([{ stopReason: 'end', text: 'Seu maior gasto foi o aluguel.', usage: {} }]);
+    const result = await consented(() => createGateway({ deepseek, groq, logs }).complete({ messages, task: 'financial_advice' }));
+
+    assert.deepEqual([result.provider, result.text], ['groq-fallback', 'Seu maior gasto foi o aluguel.'], stopReason);
+    assert.equal(logs.filter(([label, entry]) => label === '[ai]' && entry.provider === 'deepseek').length, 2, 'a chamada paga e o motivo do descarte');
+  }
+
+  const both = await consented(() => createGateway({
+    deepseek: fakeProvider([{ stopReason: 'length', text: 'a', usage: {} }]),
+    groq: fakeGroq([{ stopReason: 'length', text: 'b', usage: {} }]),
+  }).complete({ messages, task: 'financial_advice' }));
+
+  assert.deepEqual(both, { ok: false, reason: 'resposta_cortada' });
+});
+
+test('gateway: o pedido em JSON sempre traz a palavra "json", que a DeepSeek exige neste modo', async () => {
+  const seen = [];
+  const harness = createAiHarness({
+    deepseekChat: async (request) => {
+      if (request.json) seen.push(request.messages);
+
+      return { stopReason: 'end', text: '{"intent":"unknown"}', toolCalls: [], usage: {} };
+    },
+  });
+
+  await harness.say(USERS.ana, 'me dá uma luz aqui com essa bagunça toda');
+  assert.ok(seen.length, 'a mensagem passou pela interpretação em JSON');
+  seen.forEach((sent) => assert.match(JSON.stringify(sent), /json/i));
 });
 
 test('gateway: orçamento bloqueado impede chamadas externas', async () => {

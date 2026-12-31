@@ -26,6 +26,7 @@ const { createAiMediaService } = require('./bot/ai-media-service');
 const { saidAmounts } = require('./bot/amount-text');
 const { createAssistantService } = require('./bot/assistant-service');
 const { readCardTalk } = require('./bot/card-talk');
+const { validCategories } = require('./bot/categories');
 const { createChargeService } = require('./bot/charge-service');
 const { createCopilotService } = require('./bot/copilot-service');
 const { MESES, createDateUtils } = require('./bot/date-utils');
@@ -62,12 +63,15 @@ const welcome = require('./bot/welcome');
 const { couldBeAnAnswer, isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, pedidosJuntos, soundsLikeTalk } = require('./expense-parser');
 const { createAccessKeys } = require('./platform/access-keys');
 const { createAuditLog } = require('./platform/audit-log');
+const { createChangeFeed } = require('./platform/changes');
+const { createChatView } = require('./platform/chat-view');
 const { createEntitlements } = require('./platform/entitlements');
 const { createMetrics } = require('./platform/metrics');
 const { DEFAULT_PLANS, resolvePlans } = require('./platform/plans');
 const { CODE: DEVICE_CODE, createDevicePairing } = require('./platform/device-pairing');
 const { createDeviceSessions } = require('./platform/device-sessions');
 const { createIdentity } = require('./platform/identity');
+const { createPublicIds } = require('./platform/api/public-ids');
 const { createIdempotencyStore } = require('./services/idempotency-store');
 const { createTransactionStore } = require('./services/transaction-store');
 const {
@@ -129,6 +133,8 @@ const PERSONAL_LIMIT = new Set(['limite_diario_usuario', 'limite_mensal_usuario'
 const DAILY_LIMIT_NOTICE = 'Por hoje a conversa livre chegou ao limite de uso. Ela volta amanhã.\nOs comandos continuam funcionando normalmente, como *gastei 30 no mercado* e *quanto posso gastar?* Para ver todos: *ajuda*';
 const MONTHLY_LIMIT_NOTICE = 'A conversa livre chegou ao limite de uso deste mês. Ela volta no mês que vem.\nOs comandos continuam funcionando normalmente, como *gastei 30 no mercado* e *quanto posso gastar?* Para ver todos: *ajuda*';
 const NOTHING_TO_CANCEL = 'Não há nenhuma pergunta em aberto para cancelar.\nPara voltar atrás no que você acabou de anotar, envie *desfazer*.';
+// Como um arquivo aparece na conversa guardada.
+const SENT_MEDIA = { contact: '[contato]', image: '[foto]', 'invoice-csv': '[arquivo]', 'statement-ofx': '[arquivo]' };
 const AI_DISABLED_MEDIA_MESSAGE = 'Você desativou a IA, e áudio/imagem precisam dela. Envie em texto (ex.: mercado 45,90) ou reative com: ativar IA';
 
 function defaultFirebaseOps() {
@@ -298,6 +304,8 @@ function notFoundShareTagMessage() {
 
 function createBotService({
   aiGateway: providedAiGateway,
+  // Contagens da IA para o operador (src/ai/ai-metrics.js). Null: a tela do operador não mostra essa parte.
+  aiMetrics = null,
   braveClient,
   circuitBreaker: providedCircuitBreaker,
   config,
@@ -328,7 +336,9 @@ function createBotService({
   const panelLine = panelIsOn ? '🌐 Para ver tudo no navegador, envie *painel*' : '';
   const helpReply = createHelp({ features, seeMore: ({ hasAccount }) => siteLines || (hasAccount ? panelLine : '') });
   const { getSession, saveSession } = sessionStore;
-  const { ref, get, push, set, update, remove, transaction } = firebaseOps || defaultFirebaseOps();
+  // As operações do banco, que também anotam o que mudou em cada conta: é o que mantém em dia um painel aberto.
+  const changes = createChangeFeed({ db, firebaseOps: firebaseOps || defaultFirebaseOps(), monthIndexMode: config.monthIndexMode, now });
+  const { ref, get, push, set, update, remove, transaction } = changes.ops;
   const circuitBreaker = providedCircuitBreaker || createCircuitBreaker({
     cooldownMs: config.ai?.circuitCooldownMs,
     failureThreshold: config.ai?.circuitFailureThreshold,
@@ -349,6 +359,7 @@ function createBotService({
         deepseekClient: createDeepseekClient({ config }),
         groqClient: groq,
         logger,
+        ...(aiMetrics ? { metrics: aiMetrics } : {}),
         usageLimits: typeof transaction === 'function'
           // Com os planos ligados, o teto de IA de cada conta é o do plano dela.
           ? createUsageLimits({ config, db, firebaseOps: { get, ref, transaction, update }, limitsFor: async (tag) => await entitlements.aiLimitsFor(tag), logger, now })
@@ -373,16 +384,24 @@ function createBotService({
   const todayIso = (date = now()) => dateUtils.todayIso(date);
   const remember = async (session, paths, options) => await copilot.remember(session, paths, options);
   const watchlistService = createWatchlistService({ db, firebaseOps: { get, ref, remove, set }, now, remember });
+  // O gasto de uma conta dividida só muda junto com a cobrança. As contas com amigos são montadas mais abaixo.
+  const sharedExpense = {
+    billsOf: async (tag) => await assistantService.sharedExpense.billsOf(tag),
+    whyFixed: async (tag, expense) => await assistantService.sharedExpense.whyFixed(tag, expense),
+    whyKeep: async (tag, expenses) => await assistantService.sharedExpense.whyKeep(tag, expenses),
+  };
   const expenseService = createExpenseService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, remove, set },
+    keepDeleted: async (session, expenses) => await copilot.keepDeleted(session, expenses),
     learnedCategory: async (session, description) => await copilot.learnedCategory(session, description),
     now,
     onCategoryRemoved: async (session, name) => await copilot.forgetCategory(session, name),
     onSaved: async (session, path) => await copilot.onExpenseSaved(session, path),
     remember,
     seeMore: siteFollowsBot ? `🌐 Ver no site:\n${SITE_URL}` : panelLine,
+    whyKeep: sharedExpense.whyKeep,
   });
   const {
     apagarGastoPorId,
@@ -487,20 +506,26 @@ function createBotService({
     remember,
   });
   // O que outra pessoa já recebeu não volta atrás. O aviso fica marcado para "desfazer" não mexer em outro gasto.
-  const notifyPerson = typeof notificationSender === 'function' ? async (...args) => {
+  const markNotified = (send) => async (...args) => {
     const context = getContext();
 
     if (context) {
       context.avisou = true;
     }
 
-    return await notificationSender(...args);
-  } : notificationSender;
+    return await send(...args);
+  };
+  const notifyPerson = typeof notificationSender === 'function' ? Object.assign(markNotified(notificationSender),
+    // O canal que informa o id da mensagem e mostra botões oferece também esta forma de enviar.
+    typeof notificationSender.tracked === 'function' ? { tracked: markNotified(notificationSender.tracked) } : {}) : notificationSender;
   const chargeService = createChargeService({
     dateUtils,
     db,
     firebaseOps: { get, push, ref, set, update },
+    friendsOnly: Boolean(config.features?.friends && config.features?.splits),
     notificationSender: notifyPerson,
+    // O serviço das regras novas é criado mais abaixo, junto com o assistente.
+    obligations: () => assistantService.obligationService,
   });
   const userService = providedUserService || createUserService({
     db,
@@ -534,9 +559,12 @@ function createBotService({
   // Contagens do sistema para o operador. Só números: nenhum valor, texto ou telefone.
   const metrics = createMetrics({ db, firebaseOps: platformOps, logger, now, pepper: config.webhookToken || '', timeZone: TIME_ZONE });
   const copilot = createCopilotService({
+    alertsFor: alertService.verificarAlertas,
     audit,
     bank: config.bank,
     bankLimitFor: entitlements.bankLimitFor,
+    categoryFor: expenseService.categoryFor,
+    listTags: async () => Object.keys((await get(ref(db, 'grupos/SALVAMONEY/usuarios'))).val() || {}),
     onImported: () => metrics.bump('importacoes'),
     dateUtils,
     db,
@@ -554,9 +582,11 @@ function createBotService({
     pluggy: config.pluggy,
     questions,
     registerExpense: registrarGastoComAlertas,
+    removeCopy: expenseService.removeCopy,
     runElsewhere: async (session, command) => await financialProfileService.processarPerfilFinanceiro(session, command) ||
       await fixedExpenseService.processarComandoFixo(session, command) || await alertService.processarComandoAlerta(session, command),
     saveSession,
+    sharedExpense,
   });
   const expenseServiceWithAlerts = {
     ...expenseService,
@@ -573,6 +603,7 @@ function createBotService({
   // Contas fora do WhatsApp: id global, aparelhos conectados e o registro das operações sensíveis.
   // Só o pareamento depende da API do aplicativo estar ligada; ver e remover aparelhos vale sempre.
   const identity = createIdentity({ db, firebaseOps: platformOps, now });
+  const publicIds = createPublicIds({ db, firebaseOps: platformOps, now });
   const deviceSessions = createDeviceSessions({ db, firebaseOps: platformOps, getSession, now });
   const devicePairing = createDevicePairing({ audit, botPhone: () => ownPhone, db, deviceSessions, firebaseOps: platformOps, getSession, now });
   // Chaves que a pessoa cria para outro programa ler os dados dela. Ver e revogar vale sempre.
@@ -601,6 +632,8 @@ function createBotService({
     expenseService,
     firebaseOps: { get, push, ref, remove, set, transaction, update },
     getSession,
+    // O PIN de acesso (entrar no painel) é outra coisa. Quando ele existe, o bot sabe explicar a diferença.
+    hasAccessPin: typeof devicePairing.issuePin === 'function',
     idempotencyStore,
     loadFacts: copilot.moneyFacts,
     loadFreeBalance,
@@ -1029,6 +1062,7 @@ function createBotService({
       metrics.bump('contasNovas');
       // Quem acabou de criar a conta já conta como conta ativa do dia.
       metrics.seen(normalizeAccessTag(tagOf(user)));
+      await assistantService.createFriendPin(tagOf(user));
     }
 
     return user;
@@ -1225,9 +1259,9 @@ function createBotService({
   }
 
   // Uma falha aqui não pode custar a resposta que a pessoa já tem.
-  async function acompanharPergunta(phone, pergunta) {
+  async function acompanharPergunta(phone, pergunta, resposta) {
     try {
-      await questions.afterMessage(phone, pergunta);
+      await questions.afterMessage(phone, pergunta, resposta);
     } catch {
       logger.error?.('[conversa] falha ao atualizar a pergunta em aberto.');
     }
@@ -1246,7 +1280,8 @@ function createBotService({
   async function respostaPadrao(phone, sessaoComPhone, typed, { fix } = {}) {
 
     return await questions.repeat(phone, { onlyIfLast: true }) || await copilot.explainFix(sessaoComPhone, fix || typed) ||
-      await copilot.explainTopic(sessaoComPhone, typed) || smallTalkReply(typed, { name: await nomeDeQuemFala(sessaoComPhone) }) || unknown();
+      await copilot.explainTopic(sessaoComPhone, typed) || smallTalkReply(typed, { name: await nomeDeQuemFala(sessaoComPhone) }) ||
+      await assistantService.answerUnread(phone, sessaoComPhone, typed) || unknown();
   }
 
   // Quando a IA fez a última pergunta da conversa. Fica só na memória do processo: se o servidor
@@ -1303,7 +1338,6 @@ function createBotService({
     }
 
     const sessao = sessionWithPhone(await getSession(phone), phone);
-    const tag = normalizeAccessTag(sessao?.tag || sessao?.user);
     const asked = sessao?.pendingAction || sessao?.pendingDelete || sessao?.signupStep;
     const opened = asked && JSON.stringify(sessao.pendingAction || null) !== JSON.stringify(antes || null);
     let said = null;
@@ -1317,11 +1351,23 @@ function createBotService({
       }
     }
 
-    // A conversa guardada acompanha também o que o motor de regras respondeu, para a IA entender um
-    // "e no mês passado?" depois.
-    await agent.remember(tag, typed, said || reply);
-
     return said || reply;
+  }
+
+  // O que fica guardado da conversa: a mensagem e a resposta como a pessoa as viu, venha a resposta do motor de regras ou
+  // da IA. É o que a IA relê para entender um "e no mês passado?" depois, e o que aparece no painel.
+  async function guardarConversa(phone, texto, mediaInfo, resposta) {
+    const dito = [SENT_MEDIA[mediaInfo?.type], String(texto || '').trim()].filter(Boolean).join(' ');
+
+    // Um áudio já foi guardado por dentro, com o texto dele. Códigos e respostas sobre a própria memória ficam de fora.
+    if (mediaInfo?.type === 'audio' || typeof resposta !== 'string' || !resposta || !dito || getContext()?.literal) {
+      return;
+    }
+
+    // A sessão de agora: esta mesma mensagem pode ter saído da conta ou apagado tudo.
+    const sessao = await getSession(phone);
+
+    await assistantService.agent.remember(normalizeAccessTag(sessao?.tag || sessao?.user), dito, resposta);
   }
 
   async function processarMensagem(phone, texto, mediaInfo = null, options = {}) {
@@ -1336,6 +1382,7 @@ function createBotService({
       ...await assistantService.requestContext(sessaoAtual, options),
       // O tom acompanha o jeito de a pessoa escrever. O áudio transcrito chega por dentro, já contado.
       voice: options.nested ? currentStyle() : await voice.stateOf(tagAtual),
+      ...(options.nested ? { novos: getContext()?.novos } : {}),
     };
     const run = () => runWithContext(context, async () => {
       // Credencial só na conversa direta. Não passa pela IA nem pela memória do chat.
@@ -1351,6 +1398,11 @@ function createBotService({
 
       // O contexto que vale daqui para dentro é a cópia desta mensagem.
       Object.assign(getContext() || {}, { respondeIA: comAgente && iaPerguntou(phone) });
+
+      // Os avisos de outras pessoas que chegaram depois da última mensagem: esta pode ser a resposta a um deles.
+      if (!options.nested && tagAtual) {
+        Object.assign(getContext() || {}, { novos: await assistantService.heard(tagAtual) });
+      }
 
       const doMotor = await processarMensagemInterna(phone, texto, mediaInfo, { ...options, agentFallback: comAgente });
 
@@ -1368,6 +1420,10 @@ function createBotService({
       // O jeito de falar pode ter mudado nesta mesma mensagem: "pode usar emoji" já responde com emoji.
       const resposta = voice.finish(completa, tagAtual ? await voice.stateOf(tagAtual) : context.voice);
 
+      if (comAgente) {
+        await guardarConversa(phone, texto, mediaInfo, resposta);
+      }
+
       if (avisou && !anotados) {
         await remember(sessaoAtual, [], { isNew: true });
       }
@@ -1383,7 +1439,7 @@ function createBotService({
 
       // O áudio já chega aqui transcrito por dentro de outra mensagem: conta uma vez só.
       if (!options.nested) {
-        await acompanharPergunta(phone, sessaoAtual?.pendingAction);
+        await acompanharPergunta(phone, sessaoAtual?.pendingAction, resposta);
         metrics.bump('mensagens');
         metrics.seen(tagAtual);
       }
@@ -1486,6 +1542,15 @@ function createBotService({
     // menu se for o caso. Quem pede ajuda pelo nome continua recebendo o menu direto.
     const asksAboutBot = asksWhoIAm(typed) || (known === 'ajuda' && !/\b(?:ajuda|help|menu|comandos?|socorro)\b/.test(plainWords(typed)));
 
+    // "O que é isso?", logo depois de um aviso, é sobre o aviso.
+    const sobreAviso = comConta && asksAboutBot && getContext()?.novos?.size && !options.isPart && !mediaInfo?.type
+      ? await assistantService.answerNotice(phone, sessionWithPhone(sessao, phone), typed, { quotedId: options.quotedId })
+      : null;
+
+    if (sobreAviso) {
+      return sobreAviso;
+    }
+
     if (comConta && options.agentFallback && asksAboutBot && !mediaInfo?.type) {
       return NOT_UNDERSTOOD;
     }
@@ -1569,6 +1634,30 @@ function createBotService({
       Object.assign(getContext() || {}, { literal: true });
 
       return await assistantService.ask(phone, sessionWithPhone(sessao, phone), aparelho);
+    }
+
+    // "1", "aceito" ou "recuso" depois de um aviso de outra pessoa: a resposta vai para o aviso certo.
+    const aviso = mediaInfo?.type || options.isPart || options.understood
+      ? null
+      : await assistantService.answerNotice(phone, sessionWithPhone(sessao, phone), typed, { button: options.button, quotedId: options.quotedId });
+
+    if (aviso) {
+      return aviso;
+    }
+
+    const previa = mediaInfo?.type || options.isPart || options.understood
+      ? null
+      : await assistantService.answerSplit(phone, sessionWithPhone(sessao, phone), typed);
+
+    if (previa) {
+      return previa;
+    }
+
+    // "Quanto eu devo pro Carlos?", "mudar o valor da divisão da internet": vem antes dos gastos, que têm palavras parecidas.
+    const comAmigos = mediaInfo?.type || options.understood ? null : await assistantService.answerBills(phone, sessionWithPhone(sessao, phone), typed);
+
+    if (comAmigos) {
+      return comAmigos;
     }
 
     // Um desabafo sobre dinheiro: a resposta acolhe antes de mostrar os números da pessoa.
@@ -1884,8 +1973,11 @@ function createBotService({
       return conversa;
     }
 
-    // "Talvez" logo depois de uma pergunta é resposta para ela, não assunto novo para a IA.
-    const perguntaDeNovo = isShortAnswer(typed) ? await questions.repeat(phone, { onlyIfLast: true }) : null;
+    // "Talvez" logo depois de uma pergunta é resposta para ela, não assunto novo para a IA. E um "sim" sem
+    // pergunta nenhuma pode ser a resposta atrasada a um aviso de outra pessoa.
+    const perguntaDeNovo = isShortAnswer(typed)
+      ? await questions.repeat(phone, { onlyIfLast: true }) || await assistantService.remindNotice(phone, sessaoComPhone)
+      : null;
 
     if (perguntaDeNovo) {
       return perguntaDeNovo;
@@ -1947,37 +2039,49 @@ function createBotService({
     memory: assistantService.memory,
     obligationService: assistantService.obligationService,
     panel: copilot.panel,
+    // A pergunta das divisões de todo mês, que o servidor faz no dia combinado.
+    repeatService: assistantService.repeatService,
     // O que a API do aplicativo usa: as mesmas instâncias que atendem o WhatsApp.
     platform: {
       accessKeys,
+      aiMetrics,
       audit,
+      cardsOf: assistantService.cardsOf,
+      // As categorias prontas e as que a pessoa criou, pelo nome que ela vê.
+      categoriesOf: async (session) => {
+        const standard = new Set(validCategories());
+
+        return validCategories(await getCategoriasPersonalizadas(session)).map((name) => ({ name, isCustom: !standard.has(name) }));
+      },
+      // O que mudou em cada conta, para o painel aberto recarregar só o que precisa.
+      changes: { read: changes.read, wait: changes.wait },
       // A conversa recente da pessoa, do jeito que o assistente a guarda para reler: as últimas
       // mensagens, de qualquer canal, com prazo e com documentos, e-mails e números longos
-      // mascarados. `stored: false` quer dizer que nada é guardado: a IA está desligada no servidor,
-      // a pessoa não aceitou a IA ou desligou a memória.
-      conversation: async (tag) => {
-        const { consentService, memory } = assistantService;
-
-        if (!memory || !tag || (await consentService.aiState(tag)) !== 'aceito') {
-          return { messages: [], stored: false };
-        }
-
-        // Com a memória desligada pela pessoa, `load` já devolve a conversa vazia.
-        const { active, messages } = await memory.load(tag);
-
-        return {
-          messages: messages.map(({ at, role, text }) => ({ at, from: role === 'assistant' ? 'bot' : 'me', text })),
-          stored: active,
-        };
-      },
+      // mascarados.
+      chat: createChatView({ consentService: assistantService.consentService, memory: assistantService.memory, publicIds }),
       // O mês atual no fuso do bot (AAAA-MM): é o que vale quando ninguém pede um mês.
       currentMonth: () => todayIso().slice(0, 7),
+      dateUtils,
       devicePairing,
       deviceSessions,
       entitlements,
+      // Criar, corrigir, apagar e recuperar gastos, com as mesmas regras da conversa e na mesma fila dela.
+      expenses: copilot.expenses,
+      // O que garante que um pedido repetido não rode duas vezes. É o mesmo registro das mensagens do WhatsApp.
+      idempotency: idempotencyStore,
       identity,
       metrics,
+      // Quanto entra por mês, em que dia cai e o orçamento.
+      moneyProfile: copilot.moneyProfile,
+      // O que cada pessoa precisa saber porque um amigo agiu: a lista do painel e a fila de avisos. Null sem amigos.
+      outbox: assistantService.outbox,
+      publicIds,
+      // Contas entre amigos: divisões, cobranças, pagamentos, pendências. Null com a divisão desligada.
+      sharedBills: assistantService.sharedBills,
+      // Amizades: PIN, convites e a lista, com as mesmas regras e avisos da conversa no WhatsApp.
+      social: assistantService.social,
       // A conta de um número, para o operador trocar o plano. Devolve só o código interno, ou ''.
+      todayIso,
       tagOfPhone: async (phone) => normalizeAccessTag(tagOf(await userService.getUserByPhone(String(phone || '').replace(/\D/g, '')) || {})) || '',
       // Os gastos de um mês, do jeito que o banco guarda. `date` é qualquer dia do mês pedido.
       listExpenses: async (session, date) => await getGastosMesComIds(session.group, session.user, date),

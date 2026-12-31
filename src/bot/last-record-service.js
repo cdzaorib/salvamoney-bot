@@ -20,7 +20,7 @@ const BATCHES = Object.entries({
 });
 const MOVES_MONEY = ({ c }) => !/\/cat$|^(?:acoesAcompanhadas|alertas|amigos|categorias|preferencias|regrasEstabelecimento)\//.test(c);
 const ANSWER_MINUTES = 10;
-const ALREADY_TOLD = 'Isso já foi avisado para outra pessoa, então não muda por aqui. Para cancelar uma cobrança, veja o número em *cobranças* e envie *cancelar cobrança 1*.';
+const ALREADY_TOLD = 'Isso já foi avisado para outra pessoa, então não muda por aqui. Para desistir de uma conta que você dividiu: *cancelar a divisão*. Para uma cobrança só, veja o número em *cobranças* e envie *cancelar cobrança 1*.';
 
 // "Desfazer", "apagar último" e "errei, foi 700" falam do que acabou de ser anotado: gasto, conta, fatura,
 // dinheiro guardado, saldo ou salário. Quando foi um gasto, quem responde é o `expense-service`.

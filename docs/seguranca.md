@@ -41,6 +41,33 @@ dentro dele, só aceita servidor com `https://`, não mostra texto de erro vindo
 Android, não pede permissão de arquivos nem entra na cópia de segurança do aparelho. Detalhes e
 limites em [`aplicativo.md`](aplicativo.md).
 
+## Amigos, divisões e cobranças
+
+Aqui duas contas se encontram, e cada uma só pode ver o que é das duas.
+
+- **Dois PINs que nunca se misturam.** O **PIN de acesso** (8 números, 5 minutos, uso único) só serve para
+  entrar no painel. O **PIN de amizade** (`SM-` e 6 letras e números) pode ser compartilhado e só serve para
+  convidar: não entra em conta nenhuma, e trocar por outro desliga o anterior na hora.
+- **Convite não é amizade.** Nada é dividido nem cobrado antes de a outra pessoa aceitar.
+- **O que um amigo vê:** o nome que a pessoa cadastrou, a data da amizade e as contas em que os dois estão.
+  Saldo, renda, gastos, cartões, telefone e outros amigos nunca saem. Os testes conferem isso no perfil do
+  amigo e procuram telefone e código interno em cada resposta da API.
+- **Adivinhar não compensa.** Por dia e por pessoa: 30 procuras, 10 PINs errados, 15 convites e 5 trocas de
+  PIN. A conta fica no banco: reiniciar o servidor não zera. O PIN que não existe e o de quem bloqueou dão a
+  mesma resposta.
+- **Bloquear** impede convites, divisões e cobranças novas, sem avisar a outra pessoa. O que já existia entre
+  as duas continua de pé: bloquear ou remover alguém não apaga dívida de ninguém.
+- **Cada ação confere de quem ela é.** Só quem deve aceita, recusa ou contesta. Só quem recebe confirma um
+  pagamento. A cobrança de outra pessoa responde "não existe".
+- **Identificadores.** Os da API são resumos feitos com uma chave do servidor (`chg_…`, `per_…`, `exp_…`).
+  O código interno da conta não aparece em nenhum deles, e dois amigos recebem códigos diferentes para uma
+  mesma terceira pessoa.
+- **O valor que a pessoa viu é o que vale.** Aceitar ou confirmar um valor que mudou depois de aparecer na
+  tela é recusado, com o valor novo na resposta.
+
+Limite conhecido: o bloqueio é da conta. Se a pessoa bloqueada apagar tudo e criar outra conta, precisa ser
+bloqueada de novo.
+
 ## Chaves de acesso de outros programas
 
 Vêm desligadas (`FEATURE_PUBLIC_API`). Com a opção ligada, a pessoa pode autorizar outro programa (um
@@ -130,12 +157,21 @@ Detalhes em [`arquitetura-conversa.md`](arquitetura-conversa.md).
 | Desconectar o banco | `desconectar banco` |
 
 A leitura da conversa recente pelo aplicativo (`GET /api/v1/chat/messages`) exige a sessão do
-aparelho e não aceita parâmetro para escolher a conta. Ela devolve só quem falou, quando e o texto,
+aparelho e não aceita parâmetro para escolher a conta. Ela devolve só quem falou, quando, por onde e o texto,
 do jeito que está guardado: com documentos, e-mails e números longos já escondidos. Quem não aceitou
 a IA, ou desligou a memória, recebe a lista vazia. O aplicativo não grava essa conversa no aparelho.
 
+O aviso do que mudou (`GET /api/v1/sync`) também é só da conta da sessão. Ele diz o nome da parte que mudou
+("gastos de setembro"), nunca um valor, um texto ou de quem veio, e nada disso é gravado.
+
 Retenção: a conversa recente guardada para a IA é apagada depois de 30 dias. Lembranças têm origem,
 data e confiança, e só viram "fato" quando a pessoa disse. Os gastos ficam até a pessoa apagar.
+Um gasto apagado, pelo WhatsApp ou pelo painel, ainda pode ser recuperado por 30 dias e depois é apagado de vez. Quem
+apaga todos os dados da conta apaga também os que estavam à espera.
+
+Antes de cada versão nova, o servidor copia o banco inteiro para uma tabela do próprio banco
+([detalhes](banco-de-dados.md#cópia-de-segurança-antes-de-cada-versão)). Essa cópia dura 7 dias. Quem apaga a conta nesse
+intervalo sai do banco na hora, e da cópia quando ela vence.
 
 ## Registro de atividade
 

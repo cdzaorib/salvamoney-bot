@@ -1,10 +1,12 @@
 'use strict';
 
-const { restorePlaceholders } = require('../ai/privacy');
+const { redactSecrets, redactText, restorePlaceholders } = require('../ai/privacy');
+const { getContext } = require('../ai/request-context');
 const { factsMessage } = require('../bot/money-facts');
 const { sessionTag } = require('../bot/user-data');
+const { conceptIn } = require('./concepts');
 const { createFacts, readText, sameAmount } = require('./facts');
-const { NARRATE, STABLE, formatDay, situation } = require('./prompt');
+const { CONCEPT, NARRATE, STABLE, formatDay, situation } = require('./prompt');
 const { checkReply, correctionNote } = require('./reply-guard');
 
 // O laço do agente. O modelo lê a conversa, escolhe ferramentas e escreve a resposta; o servidor
@@ -24,6 +26,9 @@ const NARRATION_HISTORY = 4;
 const SAID_WINDOW_MS = 24 * 60 * 60 * 1000;
 const SAID_MESSAGES = 6;
 const MIN_TIME_LEFT_MS = 1500;
+// Com uma conversa em andamento, até "o que é amortização?" pode ser sobre o que se falava.
+const TALKING_MS = 60 * 60 * 1000;
+const MAX_CONCEPT_CHARS = 700;
 const SUCCESS = /(?:^|\n)\s*(?:✅|💳|🗑️|↩️)/u;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -95,6 +100,8 @@ function narratable(text) {
     lines.filter((line) => LIST_ITEM.test(line)).length <= MAX_NARRATED_ITEMS &&
     !/https?:\/\//i.test(content) &&
     !/\d{5,}/.test(content.replace(/[.,]/g, '')) &&
+    // Um PIN ou um código sai como o servidor escreveu, sem passar pela IA.
+    redactSecrets(content) === content &&
     !EXACT_ANSWER.test(content) &&
     !PRIVATE_START.test(content);
 }
@@ -137,6 +144,52 @@ function createAgent({
     return first.length >= 2 ? { '[usuario]': first } : {};
   }
 
+  // O que a conferência disse de cada resposta do modelo, para as métricas: aprovada ou o que não fechou.
+  function noteChecked(task, problems) {
+    aiGateway.noteQuality?.(task, 'conferidas', ...(problems.length ? problems.map(({ kind }) => kind) : ['aprovadas']));
+  }
+
+  // "O que é debênture?" fora de uma conversa: vai só a pergunta, para o modelo barato, e a explicação
+  // pode ser guardada para quem perguntar o mesmo. Devolve null quando é melhor conversar.
+  async function explain({ privacy, text, today }) {
+    const concept = conceptIn(text);
+    const question = `O que é ${concept}?`;
+
+    // Com o nome de alguém no meio, a pergunta não é sobre um termo.
+    if (!concept || redactText(question, privacy).text !== question) {
+      return null;
+    }
+
+    // Conferida contra nada, e não contra os números de quem perguntou: a explicação serve para qualquer pessoa.
+    const facts = createFacts();
+    const problemsOf = (written) => [
+      ...checkReply(written, { facts, forbidden, year: Number(today.slice(0, 4)) }).problems,
+      ...(/^\W*fora\W*$/i.test(written) ? [{ kind: 'fora_do_assunto' }] : []),
+      ...(written.length > MAX_CONCEPT_CHARS ? [{ kind: 'longa' }] : []),
+    ];
+    const result = await aiGateway.chat({
+      messages: [{ cache: true, content: CONCEPT, role: 'system' }, { content: question, role: 'user' }],
+      privacy,
+      reusable: (written) => !problemsOf(tidy(written)).length,
+      task: 'agent_concept',
+    });
+
+    if (!result.ok) {
+      return null;
+    }
+
+    const written = tidy(result.message.content);
+    const problems = problemsOf(written);
+
+    if (!result.saved) {
+      noteChecked('agent_concept', problems);
+    }
+
+    logger.info?.('[agente]', { guardada: Boolean(result.saved), motivo: problems[0]?.kind || null, saida: problems.length ? 'conversa' : 'explicacao' });
+
+    return problems.length ? null : written;
+  }
+
   function minimalReply(state) {
     if (state.preview) {
       return state.preview;
@@ -165,9 +218,17 @@ function createAgent({
     const tag = sessionTag(session);
     const today = todayIso();
     const [remembered, privacy, configured] = await Promise.all([memory ? memory.load(tag) : null, privacyTerms(tag), preferences(session)]);
-    const facts = createFacts();
     const history = remembered?.messages || [];
     const last = history[history.length - 1];
+    const deadline = now().getTime() + Number(settings.agentDeadlineMs || 45000);
+    const talking = Boolean(openQuestion) || (last && now().getTime() - Date.parse(last.at) < TALKING_MS);
+    const explained = talking ? null : await explain({ privacy, text, today });
+
+    if (explained) {
+      return { asks: false, did: false, reason: null, source: 'modelo', text: explained };
+    }
+
+    const facts = createFacts();
 
     knownDays(facts, today);
     history.forEach((message) => facts.addText(message.text, { own: message.role === 'user' }));
@@ -189,7 +250,6 @@ function createAgent({
       ...history.map((message) => ({ content: message.text, role: message.role })),
       { content: text, role: 'user' },
     ];
-    const deadline = now().getTime() + Number(settings.agentDeadlineMs || 45000);
     // O nome da própria pessoa também sai trocado por um marcador; ele volta na resposta.
     let placeholders = ownName(session);
     let candidate = null;
@@ -208,8 +268,7 @@ function createAgent({
       rounds += 1;
 
       const result = await aiGateway.chat({
-        deadlineMs: Math.min(left, Number(settings.chatDeadlineMs || 15000)),
-        effort: 'medium',
+        maxWaitMs: left,
         messages,
         privacy,
         task: 'agent_chat',
@@ -278,8 +337,14 @@ function createAgent({
       const verdict = checkReply(written, { did: state.did, facts, forbidden, year: Number(today.slice(0, 4)) });
       // Com uma confirmação pendente, a resposta precisa ser a pergunta, com o valor que vai ser gravado.
       const asks = !state.preview || (written.includes('?') && keepsNumbers(written, state.preview));
+      const problems = [
+        ...verdict.problems,
+        ...(asks ? [] : [{ kind: 'sem_pergunta', note: 'Há uma mudança esperando o sim da pessoa: a resposta precisa perguntar se pode gravar, com o valor que vai ser gravado.' }]),
+      ];
 
-      if (verdict.ok && asks) {
+      noteChecked('agent_chat', problems);
+
+      if (!problems.length) {
         candidate = written;
         break;
       }
@@ -290,13 +355,7 @@ function createAgent({
       }
 
       regenerated = true;
-      messages.push(message, {
-        content: correctionNote([
-          ...verdict.problems,
-          ...(asks ? [] : [{ note: 'Há uma mudança esperando o sim da pessoa: a resposta precisa perguntar se pode gravar, com o valor que vai ser gravado.' }]),
-        ]),
-        role: 'user',
-      });
+      messages.push(message, { content: correctionNote(problems), role: 'user' });
     }
 
     if (!candidate && !state.final && !failure) {
@@ -315,12 +374,11 @@ function createAgent({
       saida: answer ? source : 'nenhuma',
       usadas: state.toolNames,
     });
+    aiGateway.noteQuality?.('agent_chat', ...(regenerated ? ['refeitas'] : []), ...(answer && source === 'minima' ? ['minimas'] : []));
 
     if (!answer) {
       return { reason: failure, text: null };
     }
-
-    await remember(tag, text, state.final || candidate || answer);
 
     // `asks`: a resposta do modelo termina em pergunta, então a próxima mensagem da pessoa tende a ser a resposta a ela.
     return { asks: source === 'modelo' && /\?\s*$/.test(candidate), did: state.did, reason: failure, source, text: answer };
@@ -345,14 +403,12 @@ function createAgent({
     facts.addText(text, { own: true });
 
     const result = await aiGateway.chat({
-      effort: 'low',
       messages: [
-        { content: NARRATE, role: 'system' },
+        { cache: true, content: NARRATE, role: 'system' },
         ...(remembered?.messages || []).slice(-NARRATION_HISTORY).map((message) => ({ content: message.text, role: message.role })),
         { content: `Mensagem da pessoa:\n${text}\n\nResultado do servidor:\n${engineText}`, role: 'user' },
       ],
       privacy,
-      role: 'fast',
       task: 'agent_narrate',
     });
 
@@ -365,9 +421,12 @@ function createAgent({
     // Uma versão curta demais ("Ok.") perdeu o recado, mesmo sem trocar nenhum número.
     const complete = keepsNumbers(written, engineText) && (!engineText.includes('?') || written.includes('?')) &&
       written.length >= Math.min(MIN_NARRATED, Math.ceil(engineText.length / 2));
+    const problems = [...verdict.problems, ...(complete ? [] : [{ kind: 'incompleta' }])];
 
-    if (!verdict.ok || !complete) {
-      logger.info?.('[agente]', { motivo: verdict.ok ? 'incompleta' : verdict.problems[0].kind, saida: 'texto_do_motor' });
+    noteChecked('agent_narrate', problems);
+
+    if (problems.length) {
+      logger.info?.('[agente]', { motivo: problems[0].kind, saida: 'texto_do_motor' });
 
       return null;
     }
@@ -375,9 +434,12 @@ function createAgent({
     return [written, kept].filter(Boolean).join('\n\n');
   }
 
+  // Guarda a mensagem e a resposta que a pessoa viu. Quem chama é o bot, no fim de cada mensagem.
   async function remember(tag, userText, assistantText) {
+    const { canal, idNoAparelho, recebidaEm } = getContext() || {};
+
     try {
-      await memory?.record(tag, userText, assistantText);
+      await memory?.record(tag, userText, assistantText, { channel: canal, clientId: idNoAparelho, receivedAt: recebidaEm });
     } catch {
       logger.warn?.('[agente] não consegui guardar a conversa.');
     }

@@ -13,7 +13,9 @@ const { createCorrectionService } = require('./correction-service');
 const { createDebtsView } = require('./debts-view');
 const { everydayCommand } = require('./everyday-phrases');
 const { createEducationService } = require('./education-service');
+const { METHODS, createExpenseDesk } = require('./expense-desk');
 const { createExpenseGuard } = require('./expense-guard');
+const { createExpenseTrash } = require('./expense-trash');
 const { createFinanceData } = require('./finance-data');
 const { formatShort, normalizedCommand, toCents } = require('./finance-utils');
 const { createFreeBalanceService, moneyLine } = require('./free-balance-service');
@@ -26,6 +28,7 @@ const { createLastRecordService } = require('./last-record-service');
 const { createMerchantRulesService } = require('./merchant-rules-service');
 const { FRIEND_SLOT, fillCommand } = require('./missing-piece');
 const { createMoneyFacts } = require('./money-facts');
+const { createMoneyProfile } = require('./money-profile');
 const { createMoneySituation } = require('./money-situation');
 const { createMonthlyBills } = require('./monthly-bills');
 const { createNotifier } = require('./notifier');
@@ -81,6 +84,13 @@ function createCopilotService({
   registerExpense,
   runElsewhere = async () => null,
   saveSession,
+  // O que prende um gasto a uma conta dividida: { billsOf, whyFixed, whyKeep }.
+  sharedExpense = {},
+  // Só o que o painel pede: os alertas de limite, a categoria de um gasto novo, as contas que existem e a cópia do gasto por telefone.
+  alertsFor = async () => [],
+  categoryFor = async () => 'Outros',
+  listTags = async () => [],
+  removeCopy = async () => {},
 }) {
   const financeData = createFinanceData({ dateUtils, db, firebaseOps, now });
   const rules = createMerchantRulesService({ financeData, now });
@@ -97,7 +107,7 @@ function createCopilotService({
     audit, bankLimitFor, baseUrl: panelUrl, db, enabled: features.bankLink === true, fetchImpl, firebaseOps, getSnapshot: bankSync.getSnapshot,
     hasOwnerSetup: bankSync.hasOwnerSetup, logger, notify, now, providers: bankProviders, settings: pluggy, userData,
   });
-  const review = createReviewService({ dateUtils, financeData, now, rules });
+  const review = createReviewService({ dateUtils, financeData, now, rules, whyKeep: sharedExpense.whyKeep });
   const invoices = createInvoiceImportService({ dateUtils, financeData, logger, now, onImported, rules });
   const expenseGuard = createExpenseGuard({
     balanceLine,
@@ -122,7 +132,7 @@ function createCopilotService({
     financeData,
     now,
   });
-  const categories = createCategoryLearningService({ dateUtils, financeData, logger, now, rules });
+  const categories = createCategoryLearningService({ dateUtils, financeData, logger, now, rules, whyFixed: sharedExpense.whyFixed });
   const closing = createWeeklyClosingService({ balances, bankSync, categories, dateUtils, financeData, now, review, subscriptions });
   const loadSituation = createMoneySituation({ dateUtils, financeData, now });
   const goals = createGoalService({
@@ -174,10 +184,17 @@ function createCopilotService({
   });
   const loadFacts = createMoneyFacts({ annual, balances, dateUtils, financeData, goals, loadSituation, now, review, subscriptions });
   const inOrder = createSerialQueue();
+  const moneyProfile = createMoneyProfile({ financeData });
+  const trash = createExpenseTrash({ financeData, listTags, now });
+  const expenseDesk = createExpenseDesk({
+    categoryFor, dateUtils, financeData, followUps, now, removeCopy, sharedBills: async (tag) => await sharedExpense.billsOf(tag), trash,
+    isCardBill: async (session, desc, payment) => await expenseGuard.isCardBill(session, { conta: payment?.method === METHODS.cartao ? 'cartao' : null, desc }),
+  });
   const openQuestion = questions || createOpenQuestion({ getSession, now, saveSession });
   const lastRecord = createLastRecordService({ balanceLine, dateUtils, financeData, isLastQuestion: openQuestion.isLast, now, runCommand });
   const corrections = createCorrectionService({
     balanceLine, categories, dateUtils, financeData, findOpenBill: upcoming.findOpen, lastSaved: lastRecord.justNoted, now, runCommand,
+    whyFixed: sharedExpense.whyFixed,
   });
 
   async function balanceLine(session, phone) {
@@ -574,6 +591,22 @@ function createCopilotService({
     return notes.filter(Boolean).join('\n\n');
   }
 
+  // O que a conversa diria depois de anotar um gasto vindo do painel: a mesma compra já veio do banco, a conta a pagar foi quitada, o
+  // limite do mês estourou. Uma falha aqui não desfaz o registro.
+  async function followUps(session, expense, { isSingle }) {
+    const alerts = async () => {
+      try {
+        return await alertsFor(session);
+      } catch {
+        logger.error?.('[alertas] falha ao conferir os limites.');
+
+        return [];
+      }
+    };
+
+    return [isSingle ? await afterExpense(session, expense) : '', ...await alerts()].filter(Boolean);
+  }
+
   // Uma conta paga no dia em que a pessoa contou o saldo: pergunta se o dinheiro já tinha saído dele.
   async function askAfterPaying(session) {
     try {
@@ -620,11 +653,20 @@ function createCopilotService({
     bankLink: { openLink: bankLink.openLink, registerItem: bankLink.registerItem, retryDeletes: bankLink.retryDeletes },
     beforeExpense,
     confirmExpense,
+    // Os gastos, para o painel: a mesma fila da conversa, para as duas telas nunca mudarem a mesma coisa ao mesmo tempo.
+    expenses: {
+      ...Object.fromEntries(['change', 'create', 'get', 'listDeleted', 'remove', 'restore']
+        .map((name) => [name, async (session, ...args) => await inOrder(sessionTag(session), async () => await expenseDesk[name](session, ...args))])),
+      billsOf: expenseDesk.sharedBills,
+      isFrom: expenseDesk.isFrom,
+      purgeDeleted: trash.purgeExpired,
+    },
     explainTopic: async (session, text) => (features.education ? await education.fallback(session, text) : null),
     explainFix: async (session, text) => (hasValidAccessSession(session)
       ? await inOrder(sessionTag(session), async () => await lastRecord.explain(session, text)) : null),
     forgetCategory: categories.forgetCategory,
     freeBalance,
+    keepDeleted: async (session, expenses) => await trash.keep(sessionTag(session), expenses),
     learnedCategory: categories.learnedCategory,
     // A compra parcelada grava muitos gastos de uma vez, sem passar por `onExpenseSaved`.
     markSaved: () => { financeData.markNoted(); },
@@ -632,6 +674,10 @@ function createCopilotService({
     personalName: async (tag) => (features.personalization ? await personalization.nameOf(tag) : ''),
     personalStyle: async (tag) => (features.personalization ? await personalization.promptStyle(tag) : ''),
     moneyFacts: async (session) => await inOrder(sessionTag(session), async () => await loadFacts(session)),
+    moneyProfile: {
+      change: async (session, wanted) => await inOrder(sessionTag(session), async () => await moneyProfile.change(session, wanted)),
+      get: moneyProfile.get,
+    },
     // O painel entra na mesma fila da conversa: as duas telas nunca mudam a mesma coisa ao mesmo tempo.
     panel: {
       act: async (session, phone, action) => await inOrder(sessionTag(session), async () => await panel.act(session, phone, action)),

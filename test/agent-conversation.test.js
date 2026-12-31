@@ -704,3 +704,28 @@ test('escrita: se o modelo rápido cai, a pessoa recebe o texto do servidor sem 
   assert.match(await harness.say(ana, 'gastei 30 no mercado'), /^✅[^\n]*\*mercado\* — R\$ 30,00/);
   assert.equal(expensesOf(harness).length, 1);
 });
+
+test('ferramenta de gastos: o que falta pagar a um amigo vai para a IA fora do total e com esse nome', async () => {
+  const results = [];
+  const harness = createAgentHarness({
+    script: [
+      call('buscar_gastos', { de: '2026-09-01' }),
+      (request) => { results.push(lastResult(request)); return say('Você gastou R$ 20,00 e ainda falta pagar R$ 100,00 do mercado.'); },
+    ],
+    seed: consented(friendsSeed(), [USERS.carlos.tag]),
+  });
+
+  await harness.say(ana, 'dividir 200 do mercado no pix com Carlos');
+  await harness.say(ana, 'sim');
+  await harness.say(USERS.carlos, 'aceito');
+  harness.clock.now = new Date(harness.clock.now.getTime() + 60000);
+  await harness.say(USERS.carlos, 'uber 20');
+
+  const reply = await harness.say(USERS.carlos, 'me conta por onde meu dinheiro andou, sem enrolar');
+  const [{ data }] = results;
+
+  assert.deepEqual([data.total, data.quantidade, data.aPagar.total, data.aPagar.quantidade], [20, 1, 100, 1]);
+  assert.deepEqual(data.porCategoria, [{ categoria: 'Transporte', quantidade: 1, total: 20 }]);
+  assert.deepEqual(data.itens.map(({ rotulo, situacao, valor }) => [rotulo, valor, situacao ?? 'pago']).sort(), [['Mercado', 100, 'a_pagar'], ['uber', 20, 'pago']]);
+  assert.equal(reply, 'Você gastou R$ 20,00 e ainda falta pagar R$ 100,00 do mercado.', 'os dois números existem, e a resposta passa na conferência');
+});

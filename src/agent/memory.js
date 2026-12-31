@@ -1,5 +1,6 @@
 'use strict';
 
+const { randomBytes } = require('node:crypto');
 const { redactText } = require('../ai/privacy');
 const { normalizedCommand } = require('../bot/finance-utils');
 const { normalizeText } = require('../bot/text-utils');
@@ -9,7 +10,11 @@ const { SUMMARIZE, formatDay } = require('./prompt');
 // A memória de cada pessoa, guardada junto dos dados dela (some quando ela apaga a conta).
 //
 //   memoria/ativa                 false desliga: nada novo é guardado nem usado
-//   memoria/conversa/mensagens    as últimas mensagens, com prazo
+//   memoria/conversa/mensagens    as últimas mensagens, com prazo. Cada uma tem quando (em), a ordem (n), quem falou (p: u,
+//                                 a pessoa; a, o bot) e o texto (t). Quando é o caso: a mensagem a que o bot respondeu (r),
+//                                 se foi no aplicativo (c: a), o id que o aparelho deu a ela (k) e se foi cortada (x)
+//   memoria/conversa/serie        muda quando a conversa é apagada: uma tela aberta percebe e apaga a cópia dela
+//   memoria/conversa/saiu         a ordem da última mensagem que já saiu da lista
 //   memoria/resumo                resumo automático do que saiu da janela
 //   memoria/itens/{id}            o que a pessoa pediu para lembrar, com as palavras dela
 //
@@ -18,7 +23,8 @@ const { SUMMARIZE, formatDay } = require('./prompt');
 // suposição do modelo não vira fato sobre ela.
 
 const NODE = 'memoria';
-const DEFAULTS = { keepAfterSummary: 12, maxChars: 600, maxItems: 40, maxMessages: 24, retentionDays: 30, summaryDays: 90 };
+// `maxChars` é quanto de cada mensagem o modelo relê. O que fica guardado é maior, para a tela mostrar a resposta inteira.
+const DEFAULTS = { keepAfterSummary: 12, maxChars: 600, maxItems: 40, maxMessages: 24, maxStored: 2000, retentionDays: 30, summaryDays: 90 };
 const MAX_ITEM = 160;
 const MAX_SUMMARY = 700;
 const MIN_QUOTE = 6;
@@ -38,6 +44,20 @@ const EDIT = /^(?:corrigir|corrija|editar|edite|mudar|mude) (?:a |o )?(?:lembran
 
 const asList = (value) => (Array.isArray(value) ? value : Object.values(value || {})).filter(Boolean);
 const clean = (text, max) => redactText(String(text || '').replace(/\s+/g, ' ').trim(), {}).text.slice(0, max);
+// O texto como a pessoa o viu, com as quebras de linha.
+const cleanLines = (text) => redactText(String(text || '').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim(), {}).text;
+
+// A ordem de cada mensagem: um número que só cresce, mesmo depois de a conversa ser apagada. Vem do relógio, e duas no
+// mesmo instante ficam uma depois da outra. As que foram guardadas antes de existir a ordem ganham uma, pela posição.
+function numbered(messages) {
+  let last = 0;
+
+  return messages.map((message) => {
+    last = Math.max(message.n || Date.parse(message.em) || 0, last + 1);
+
+    return { ...message, n: last };
+  });
+}
 
 function createMemory({ aiGateway = null, audit = null, config = {}, listTags = async () => [], logger = console, now = () => new Date(), userData }) {
   const settings = { ...DEFAULTS, ...(config.ai?.memory || {}) };
@@ -54,11 +74,16 @@ function createMemory({ aiGateway = null, audit = null, config = {}, listTags = 
       .sort((a, b) => String(a.criadoEm).localeCompare(String(b.criadoEm)));
   }
 
-  function messagesOf(node) {
+  // As mensagens dentro do prazo, e a ordem da última que já não está aqui.
+  function stored(conversation) {
     const oldest = now().getTime() - settings.retentionDays * DAY_MS;
+    const all = numbered(asList(conversation?.mensagens));
+    const messages = all.filter(({ em, t }) => t && Date.parse(em) >= oldest);
 
-    return asList(node.conversa?.mensagens).filter(({ em, t }) => t && Date.parse(em) >= oldest);
+    return { gone: Math.max(conversation?.saiu || 0, ...all.filter((message) => !messages.includes(message)).map(({ n }) => n)), messages };
   }
+
+  const messagesOf = (node) => stored(node.conversa).messages;
 
   function summaryOf(node) {
     const { atualizadoEm, texto } = node.resumo || {};
@@ -77,8 +102,23 @@ function createMemory({ aiGateway = null, audit = null, config = {}, listTags = 
     return {
       active: true,
       items: itemsOf(node),
-      messages: messagesOf(node).map(({ em, p, t }) => ({ at: em, role: p === 'a' ? 'assistant' : 'user', text: t })),
+      messages: messagesOf(node).map(({ em, p, t }) => ({ at: em, role: p === 'a' ? 'assistant' : 'user', text: clean(t, settings.maxChars) })),
       summary: summaryOf(node),
+    };
+  }
+
+  // A conversa guardada, para mostrar em uma tela (src/platform/chat-view.js).
+  async function conversation(tag) {
+    const node = await readNode(tag);
+    const { gone, messages } = stored(node.ativa === false ? null : node.conversa);
+
+    return {
+      active: node.ativa !== false,
+      gone,
+      messages: messages.map(({ c, em, k = null, n, p, r = null, t, x = false }) => ({
+        at: em, channel: c === 'a' ? 'app' : 'whatsapp', clientId: k, cut: x, fromBot: p === 'a', n, replyTo: r, text: t,
+      })),
+      series: messages.length ? node.conversa.serie || '' : null,
     };
   }
 
@@ -88,18 +128,16 @@ function createMemory({ aiGateway = null, audit = null, config = {}, listTags = 
     }
 
     const result = await aiGateway.chat({
-      effort: 'low',
       messages: [
-        { content: SUMMARIZE, role: 'system' },
+        { cache: true, content: SUMMARIZE, role: 'system' },
         {
           content: [
             `Resumo atual:\n${summaryOf(node) || '(vazio)'}`,
-            `Mensagens novas:\n${dropped.map(({ p, t }) => `${p === 'a' ? 'Assistente' : 'Pessoa'}: ${t}`).join('\n')}`,
+            `Mensagens novas:\n${dropped.map(({ p, t }) => `${p === 'a' ? 'Assistente' : 'Pessoa'}: ${clean(t, settings.maxChars)}`).join('\n')}`,
           ].join('\n\n'),
           role: 'user',
         },
       ],
-      role: 'fast',
       task: 'agent_summary',
     });
 
@@ -116,8 +154,9 @@ function createMemory({ aiGateway = null, audit = null, config = {}, listTags = 
   }
 
   // Guarda a troca que acabou de acontecer. Quando a janela enche, a metade mais antiga vira resumo
-  // em segundo plano: a pessoa não espera por isso.
-  async function record(tag, userText, assistantText) {
+  // em segundo plano: a pessoa não espera por isso. A mesma pessoa pode estar falando pelo WhatsApp e
+  // pelo aplicativo: a lista é lida e gravada em um passo só, e nenhuma das duas trocas se perde.
+  async function record(tag, userText, assistantText, { channel = 'whatsapp', clientId = null, receivedAt = null } = {}) {
     if (!tag || !String(userText || '').trim() || !String(assistantText || '').trim()) {
       return;
     }
@@ -129,17 +168,30 @@ function createMemory({ aiGateway = null, audit = null, config = {}, listTags = 
     }
 
     const at = now().toISOString();
-    const all = [
-      ...messagesOf(node),
-      { em: at, p: 'u', t: clean(userText, settings.maxChars) },
-      { em: at, p: 'a', t: clean(assistantText, settings.maxChars) },
-    ];
-    const overflow = all.length > settings.maxMessages ? all.length - settings.keepAfterSummary : 0;
+    const isApp = channel === 'app';
+    const written = (p, em, text, more) => {
+      const full = cleanLines(text);
 
-    await userData.updateChild(tag, NODE, { conversa: { atualizadoEm: at, mensagens: all.slice(overflow) } });
+      return { em, p, t: full.slice(0, settings.maxStored), ...(full.length > settings.maxStored ? { x: true } : {}), ...(isApp ? { c: 'a' } : {}), ...more };
+    };
+    const said = written('u', receivedAt || at, userText, isApp && clientId ? { k: clientId } : {});
+    const answered = written('a', at, assistantText, {});
+    const series = randomBytes(6).toString('base64url');
+    let dropped = [];
 
-    if (overflow) {
-      const job = summarize(tag, node, all.slice(0, overflow))
+    await userData.changeChild(tag, `${NODE}/conversa`, (current) => {
+      const { gone, messages: before } = stored(current);
+      const n = Math.max(now().getTime(), Math.max(gone, before.at(-1)?.n || 0) + 1);
+      const all = [...before, { ...said, n }, { ...answered, n: n + 1, r: n }];
+      const overflow = all.length > settings.maxMessages ? all.length - settings.keepAfterSummary : 0;
+
+      dropped = all.slice(0, overflow);
+
+      return { atualizadoEm: at, mensagens: all.slice(overflow), saiu: dropped.at(-1)?.n || gone, serie: before.length ? current.serie || '' : series };
+    });
+
+    if (dropped.length) {
+      const job = summarize(tag, node, dropped)
         .catch(() => logger.warn?.('[memoria] não consegui resumir a conversa.'))
         .finally(() => background.delete(job));
 
@@ -367,7 +419,7 @@ function createMemory({ aiGateway = null, audit = null, config = {}, listTags = 
     return purged;
   }
 
-  return { addItem, clearAll, clearConversation, editItem, idle, load, process, purgeExpired, record, removeItem, setActive, tools };
+  return { addItem, clearAll, clearConversation, conversation, editItem, idle, load, process, purgeExpired, record, removeItem, setActive, tools };
 }
 
 module.exports = { createMemory };

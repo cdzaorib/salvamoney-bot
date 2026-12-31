@@ -295,6 +295,6 @@ Ao habilitar o Ollama, o usuário precisa aceitar a nova configuração de priva
 Com `STORAGE_BACKEND=postgres` e `DATABASE_URL`, o bot guarda tudo em um Postgres. O [guia para colocar no ar](colocar-no-ar.md#guardar-os-dados-no-railway-em-vez-do-firebase) traz o passo a passo.
 
 - `npm run migrate:postgres` só conta as contas e o tamanho dos dados no Firebase.
-- `npm run migrate:postgres -- --apply` copia, confere e grava em uma tabela exclusiva do bot. Se ela já tem dados, nada muda.
+- `npm run migrate:postgres -- --apply` copia, confere e grava em uma tabela exclusiva do bot. Se ela já tem dados, nada muda neles: o comando só guarda uma cópia de segurança por 7 dias.
 - Os dados ficam em uma linha JSONB, no mesmo formato do Firebase, e as gravações entram uma de cada vez. Serve para um bot pessoal: com 2 mil gastos, gravar levou 18 ms em teste; com 20 mil, 136 ms.
 - O site público lê e grava direto no Firebase e não acompanha o Postgres. Nesse modo, as respostas do bot levam ao painel.

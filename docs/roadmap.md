@@ -3,10 +3,29 @@
 Atualizado ao fim de cada fase. "Feito" quer dizer escrito, com testes automáticos passando. Onde algo
 só foi ensaiado localmente, ou só documentado, está dito com essas palavras.
 
-**Nada do que está abaixo foi colocado no ar.** A versão em produção continua a de antes da
-refatoração. Tudo está na branch `claude/bold-allen-5yv8h5`.
+As fases 0 a 7 foram publicadas no fim de dezembro de 2026. Em produção, a API do aplicativo, a leitura
+por outros programas, a conexão com o banco e os lembretes automáticos continuam **desligados**. A evolução
+em andamento, logo abaixo, está em branches separadas e **não foi publicada**.
 
-## Situação por fase
+## Evolução em andamento: contas entre amigos, painel e IA
+
+| Parte | Situação |
+|---|---|
+| Amigos: PIN de amizade, convites, bloqueio, perfil | Feito |
+| Divisão de contas: igual, por valor, percentual, parcelada, de todo mês, com outro pagador | Feito |
+| Aceitar, recusar, contestar, pagar em partes, combinar parcelas, compensar | Feito |
+| Lista única do que está pendente, igual no WhatsApp e no painel | Feito |
+| Rotas para o painel web e o contrato delas. [`web-integration.md`](web-integration.md) | Feito para as partes acima, e também para criar, corrigir, apagar e recuperar gastos, e para a renda e o orçamento do mês. Falta o resto: faturas, metas, assinaturas, preferências, editar categorias e cartões |
+| IA: DeepSeek atual, modelo por tarefa, segredos fora dos modelos, medição por modelo na tela do operador, 96 conversas de avaliação | Feito e testado com provedores de mentira. **Nenhum provedor de verdade foi chamado** |
+| WhatsApp oficial (API da Meta): botões, listas, modelos, confirmação de entrega e a regra das 24 horas. [`canais-whatsapp.md`](canais-whatsapp.md) | Feito e desligado. Testado com um servidor de mentira. **Nunca falou com a Meta** |
+| Aviso instantâneo entre os canais. [`web-integration.md`](web-integration.md) | Feito e testado localmente |
+| Grupos (viagem, apartamento) | Não feito |
+
+Conferido só localmente: o cenário inteiro de uma conta dividida (aceite, recusa, pagamentos em partes, avisos
+repetidos e reinício do servidor) rodou na conversa, nas rotas e em um PostgreSQL de verdade. **Nenhuma cobrança
+entre duas pessoas reais passou por esta versão.**
+
+## Situação das fases anteriores
 
 | Fase | Situação |
 |---|---|
@@ -30,7 +49,7 @@ Feito:
   conferida contra os números devolvidos. [`arquitetura-conversa.md`](arquitetura-conversa.md)
 - Memória individual com origem, data e confiança, que a pessoa vê, corrige, apaga e desliga.
 - Bancos de frases, tons fixos e respostas sorteadas removidos.
-- Avaliação de conversa com 12 cenários. [`avaliacao-conversa.md`](avaliacao-conversa.md)
+- Avaliação com 96 conversas e 16 falhas de provedor. [`avaliacao-conversa.md`](avaliacao-conversa.md)
 
 Falta conferir no mundo real:
 
@@ -69,8 +88,9 @@ Não feito, de propósito:
   arquivos de serviço antes disso seria reescrita sem ganho.
 - **Regras de isolamento por linha no banco.** Sem um papel de banco por pessoa, não protegeriam nada.
   A coluna de dono já existe.
-- **Modelos de mensagem aprovados** na API oficial do WhatsApp (para o bot iniciar conversa fora da
-  janela de atendimento).
+- **Aprovar modelos de mensagem** na API oficial do WhatsApp, para o bot iniciar conversa com quem não escreve há
+  24 horas. O bot já sabe usá-los; criar e aprovar é na conta da Meta. Até lá, os avisos entre amigos esperam a
+  pessoa escrever.
 - **Criar conta sem WhatsApp.** Precisa de e-mail ou SMS, ou seja, de um provedor contratado.
 
 ## Fase 3: aplicativo
@@ -105,9 +125,8 @@ Não feito:
   recursos funcionam pela conversa. A lista completa está em [`aplicativo.md`](aplicativo.md).
 - **Áudio, foto, documento, histórico completo e resposta aos poucos na conversa.**
 - **Notificações no celular.**
-- **Conversa em tempo real entre os canais.** O aplicativo mostra a conversa recente ao abrir e ao
-  voltar para ele, em cópia resumida (uma linha por mensagem). Com ele aberto na frente, o que for
-  dito no WhatsApp não aparece sozinho, e a tela não diz em qual canal cada mensagem foi dita.
+- **Conversa em tempo real na tela.** O servidor já avisa na hora o que mudou e identifica cada mensagem
+  (`GET /sync`, `GET /chat/messages?after=`). Falta a tela usar: hoje ela só busca a conversa ao abrir e ao voltar.
 
 ## Fase 7: leitura por outros programas
 
@@ -149,7 +168,8 @@ serviço de verdade.
 |---|---|---|
 | Gasto anotado no WhatsApp aparece no aplicativo | Automático | `api-v1.test.js`; ensaio no navegador |
 | Categoria corrigida no aplicativo vale no WhatsApp | Automático | `api-v1.test.js`, `panel.test.js`; ensaio no navegador |
-| Continuar uma conversa entre os canais | Automático, **com limites** | O assistente relê no WhatsApp o que foi dito no aplicativo, e o aplicativo mostra o que foi dito no WhatsApp (`chat-history.test.js`, `api-v1.test.js`; testes da tela em `mobile/__tests__/`; ensaio no navegador com 21 verificações, usando um modelo de IA de mentira). Limites: só a conversa recente guardada (24 mensagens, 30 dias, uma linha por mensagem), só para quem aceitou a IA e tem a memória ligada, e sem atualização em tempo real |
+| Continuar uma conversa entre os canais | Automático, **com limites** | O assistente relê no WhatsApp o que foi dito no aplicativo, e o aplicativo mostra o que foi dito no WhatsApp (`chat-history.test.js`, `api-v1.test.js`; testes da tela em `mobile/__tests__/`; ensaio no navegador com 21 verificações, usando um modelo de IA de mentira). Limites: só a conversa recente guardada (24 mensagens, 30 dias), só para quem aceitou a IA e tem a memória ligada |
+| O que acontece em um canal chega na hora à tela aberta no outro | Automático, **no servidor** | `live-sync.test.js`, `changes.test.js`: gasto, amizade, cobrança recusada, meta, conversa, dois aparelhos, reinício do servidor. Falta a tela do aplicativo usar |
 | A mesma mensagem duas vezes não duplica | Automático | `idempotency.test.js`, `everyday-conversation.test.js`, `api-v1.test.js`, `agent-conversation.test.js` |
 | Webhook bancário repetido não duplica | Automático, **para um provedor que ainda não lê dados** | `bank-webhook.test.js` (Banco MCP, parcial). Na Pluggy não há webhook: conferir de novo não duplica (`bank-sync.test.js`) |
 | Ninguém acessa a conexão bancária de outra pessoa | Automático | `bank-link.test.js`, `bank-providers.test.js` |
@@ -164,8 +184,10 @@ serviço de verdade.
 | Importar documentos com repetição e com erros | **Parcial** | Extrato e fatura em OFX e fatura em CSV (`statement-ofx.test.js`). Excel e PDF não existem |
 | Documento ou texto malicioso | Automático, no que existe | `statement-ofx.test.js`, `agent-conversation.test.js`, `investment-research.test.js`, `public-api.test.js` |
 | Recuperar depois de uma falha | Automático, **com uma brecha conhecida** | `failure-recovery.test.js`: o banco de dados cai antes, durante e depois de cada gravação de um gasto, no meio de uma confirmação e junto com o WhatsApp; a pessoa é avisada, nunca ouve que algo foi anotado sem ter sido, e no fim há um registro só. `idempotency.test.js` cobre a peça por trás disso. Reinício do servidor: `agent-memory.test.js`, `bank-webhook.test.js`, `corrections.test.js`. Banco conectado fora do ar: `card-bills.test.js`. Ensaio com o servidor e o PostgreSQL de verdade, desligando o banco no meio da conversa: 17 de 17 conferências. A brecha e o que não tem reenvio estão em [`arquitetura.md`](arquitetura.md#quando-algo-cai-no-meio) |
-| Preservar o que já funcionava | Automático | O conjunto inteiro: 1438 testes do servidor e 110 do aplicativo |
-| Qualidade da conversa | Automático com modelo de mentira; **nunca medido com modelo de verdade** | `eval-ia.test.js` e `npm run eval:ia` (12 conversas fictícias). Ver [`avaliacao-conversa.md`](avaliacao-conversa.md) |
+| Conta dividida entre três, com aceite, recusa, pagamento em partes, aviso repetido e reinício | Automático | `api-splits.test.js`, `api-backends.test.js` (em PostgreSQL), `charge-lifecycle.test.js`, `api-sync.test.js` |
+| Um amigo não vê a vida financeira do outro | Automático | `api-friends.test.js`, `social.test.js` |
+| Preservar o que já funcionava | Automático | O conjunto inteiro: 1815 testes do servidor e 110 do aplicativo |
+| Qualidade da conversa | Automático com modelo de mentira; **nunca medido com modelo de verdade** | `eval-ia.test.js` e `npm run eval:ia` (96 conversas fictícias). Ver [`avaliacao-conversa.md`](avaliacao-conversa.md) |
 
 ## O que depende de você
 
@@ -173,11 +195,11 @@ Nada disso foi feito, e nada disso será feito sem a sua autorização.
 
 | O quê | Por quê | Custo |
 |---|---|---|
-| **Autorizar a publicação** da branch na `main` e na branch que o Railway publica | Tudo o que está aqui só existe na branch de trabalho | Nenhum |
+| **Autorizar a publicação** das branches novas na `main` e na branch que o Railway publica | A evolução em andamento só existe nas branches de trabalho. A entrada do painel pelo PIN está na `main`, mas não na branch que o Railway publica | Nenhum |
 | **Cópia de segurança do banco** antes de publicar | É o caminho de volta se algo der errado | Depende do plano do Railway |
 | **Rodar as migrações em produção** (`npm run db:migrate -- --aplicar`) | Cria as tabelas do formato novo. Não apaga nem altera o que existe | Nenhum |
 | **Decidir quando trocar o formato do banco** (`npm run db:layout -- dividir --aplicar`) | Opcional. O bot funciona nos dois formatos. Tem volta (`juntar`) | Nenhum |
-| **Ligar a API do aplicativo** (`FEATURE_APP_API=true`) | O aplicativo e o site dependem dela. Sem isso só a demonstração funciona | Nenhum |
+| **Ligar a API do aplicativo** (`FEATURE_APP_API=true`) e liberar o endereço do painel (`API_ALLOWED_ORIGINS`) | O aplicativo e o painel dependem dela, e ela está desligada em produção. Sem isso só a demonstração funciona | Nenhum |
 | **Testar o aplicativo em um celular** | Ele nunca rodou em um. Passo a passo em [`aplicativo.md`](aplicativo.md) | Nenhum |
 | **Ícone, tela de abertura e identificadores do aplicativo** | Os identificadores não podem ser trocados depois de publicar, por isso ficaram em branco | Nenhum |
 | **Onde hospedar o site** e qual será o endereço | O site é uma pasta de arquivos prontos. O endereço entra em `API_ALLOWED_ORIGINS` | Existem opções gratuitas. Não cotado |
@@ -192,17 +214,14 @@ Nada disso foi feito, e nada disso será feito sem a sua autorização.
 
 ## Pendências menores (da auditoria)
 
-- Texto do aviso de cobrança entre amigos.
 - Cartão fecha um mês atrasado depois de "minha fatura fechou hoje".
-- Falta uma trava ao apagar o gasto de uma divisão que ainda tem cobrança aberta.
 - Relatório `balanço`.
-- Frases raras de divisão de conta lidas errado.
 - A reescrita antiga com IA (`rewriteWithAi`) pode deixar conteúdo de fora; só é usada com o agente
   desligado.
 - Desfazer a escolha de categoria no aplicativo ou no painel devolve os gastos que a escolha mudou,
   mas uma compra anotada entre a escolha e o desfazer continua na categoria nova.
 - Resposta que o provedor de WhatsApp não enviou não é reenviada: o que foi anotado continua anotado,
-  mas a confirmação se perde. Uma fila de reenvio curta resolveria as falhas passageiras.
+  mas a confirmação se perde. Os avisos entre amigos já têm uma fila que tenta de novo; as respostas, não.
 - Anotar exatamente uma vez tem uma brecha de três coincidências (o gasto entra, a gravação de
   "terminou" falha, o servidor reinicia e o provedor entrega a mesma mensagem minutos depois).
   Fecha-se gravando o gasto e a conclusão na mesma operação. [`arquitetura.md`](arquitetura.md#quando-algo-cai-no-meio)

@@ -67,6 +67,10 @@ function createPrivacyDataService({
   conversationContext,
   db,
   firebaseOps,
+  // O que as amizades e as contas entre amigos guardam fora dos dados da pessoa: o PIN, os convites, os avisos.
+  friendDeletion = async () => ({}),
+  // Os avisos recebidos sobre as contas com amigos, que também ficam fora do registro da pessoa.
+  friendNotices = async () => [],
   hasMemory = false,
   now = () => new Date(),
   saveSession,
@@ -78,12 +82,15 @@ function createPrivacyDataService({
     const tag = sessionTag(session);
     const record = (await userData.getUserRecord(tag)) || {};
     const phone = String(session.phone || record.phone || '').replace(/\D/g, '');
-    const account = phone ? await userData.read(`users/${phone}`) : null;
+    const [account, notices] = await Promise.all([phone ? userData.read(`users/${phone}`) : null, friendNotices(tag)]);
 
-    return { account, phone, record, tag };
+    const links = Object.values(record.amigos || {}).filter(Boolean);
+    const active = links.filter(({ estado }) => estado === 'ativa').length;
+
+    return { account, friends: { active, hasPin: Boolean(record.pinAmizade), notices: notices.length, other: links.length - active }, notices, phone, record, tag };
   }
 
-  function viewMessage({ account, record }) {
+  function viewMessage({ account, friends, record }) {
     const perfil = record.perfilFinanceiro || {};
     const privacidade = record.privacidade || {};
 
@@ -91,8 +98,11 @@ function createPrivacyDataService({
       '📂 Dados guardados no SalvaMoney:',
       `Conta: nome, e-mail${account?.email ? '' : ' (vazio)'}, tag e WhatsApp`,
       `Gastos: ${countExpenses(record.gastos)} · Fixos: ${countEntries(record.fixos)} · Contas avulsas: ${countEntries(record.contasAvulsas)} · Parcelamentos incluídos nos gastos`,
+      ...(countEntries(record.gastosApagados) ? [`Gastos apagados que ainda dá para recuperar: ${countEntries(record.gastosApagados)}`] : []),
       `Cobranças enviadas: ${countEntries(record.cobrancasEnviadas)} · recebidas: ${countEntries(record.cobrancasRecebidas)}`,
-      `Divisões: ${countEntries(record.divisoes)} · Amigos: ${countEntries(record.amigos)} · Cartões: ${countEntries(record.cartoes)}`,
+      `Divisões: ${countEntries(record.divisoes)} · Divisões de todo mês: ${countEntries(record.divisoesRecorrentes)} · Propostas de compensação: ${countEntries(record.acertos)}`,
+      `Amigos: ${friends.active} · Cartões: ${countEntries(record.cartoes)} · Convites, bloqueios e amizades encerradas: ${friends.other}`,
+      `PIN de amizade: ${friends.hasPin ? 'criado' : 'ainda não'} · Avisos sobre as contas com amigos: ${friends.notices}`,
       `Metas: ${countEntries(record.metasEconomia) + countEntries(record.metas)} · Valores guardados: ${countEntries(record.economias)} · Despesas anuais: ${countEntries(record.despesasAnuais)}`,
       `Bancos conectados: ${countEntries(record.bancos?.itens)}`,
       `Aparelhos com o aplicativo: ${countEntries(record.aparelhos)} · Chaves de acesso de outros programas: ${countEntries(record.chavesDeAcesso)}`,
@@ -109,7 +119,7 @@ function createPrivacyDataService({
   }
 
   async function exportMessage(data) {
-    const { account, record } = data;
+    const { account, notices, record } = data;
     const payload = stripPhones({
       conta: {
         email: account?.email || '',
@@ -118,6 +128,7 @@ function createPrivacyDataService({
       },
       exportadoEm: now().toISOString(),
       dados: record,
+      ...(notices.length ? { avisosDeAmigos: notices } : {}),
     });
     let json = JSON.stringify(payload);
     let truncated = false;
@@ -197,7 +208,7 @@ function createPrivacyDataService({
       [`shareTags/${tag}`]: null,
     };
 
-    Object.assign(multipath, await bankDeletion(data.record));
+    Object.assign(multipath, await bankDeletion(data.record), await friendDeletion(tag));
 
     if (data.record.painel?.acesso) {
       multipath[`${PANEL_ROOT}/${data.record.painel.acesso}`] = null;

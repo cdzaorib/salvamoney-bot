@@ -142,6 +142,11 @@ const PHRASES = [
     `(?:acho que )?(?:estou|fui|foi|me|cobraram|paguei|pagaram|pagando)\\b(?!.*\\d{2}).{0,35}\\b${REPEATED}${TAIL}`,
     `(?:tem|ha|existe|verifi\\w+|confer\\w+|chec\\w+|procur\\w+|ve|veja|olh\\w+|busc\\w+|ach\\w+|encontr\\w+)(?: se)?\\b.{0,40}\\b(?:errad[ao]s?|estranh[ao]s?|${REPEATED}|duplicatas?)${TAIL}`,
     `(?:duplicatas?|duplicidades?|duplicad[oa]s?|${SPENDING} ${REPEATED})`,
+    '(?:quais|que|quantos|tem|tenho|ha)(?: sao)?(?: os| algum| alguns)? (?:lancamentos?|gastos?|transac(?:ao|oes)|movimentac(?:ao|oes)|itens)(?: que)? (?:preciso|devo|tenho que|falta|faltam|para|a)(?: de)? (?:revisar|conferir|checar)(?:\\?? .{1,60})?',
+  ]],
+  ['raio-x', [
+    `como (?:esta|estao|anda|andam|vao|foram|ficaram)(?: indo)? (?:os )?(?:meus )?gastos${MONTH}(?: e (?:o que|onde|com o que|qual) .{1,60})?`,
+    '(?:o que|qual gasto|qual categoria|onde)(?: e que)? mais (?:pesa|pesou|esta pesando)(?: n?o)?(?: meu)?(?: orcamento| bolso| mes)?',
   ]],
   ['minhas assinaturas', [
     `(?:quais|que|quantas)(?: sao)?(?: as)?(?: minhas)? (?:assinaturas|mensalidades)${TAIL}`,
@@ -216,7 +221,7 @@ const PHRASES = [
     `(?:posso|da para|consigo) (?:sair|viajar|comer fora|jantar fora|almocar fora|beber|curtir|ir (?:a|ao|no|na|para) .{2,20}?|pedir (?:um |uma )?(?:ifood|pizza|lanche|delivery|comida|hamburguer|acai))${WHEN}`,
   ]],
   ['quanto eu devo?', [
-    `(?:quanto|o que) (?:estou devendo|devo)(?: ao todo| no total| de divida)?`,
+    '(?:quanto|o que)(?: e)?(?: que)?(?: eu)? (?:estou devendo|devo)(?: ao todo| no total| de divida| (?:para o|ao|no) (?:banco|cartao(?: de credito)?)| (?:do|de) (?:cartao|emprestimo|financiamento))?',
     'dividas?|(?:quais (?:sao )?)?(?:as )?minhas dividas|estou devendo(?: quanto| muito)?|tenho (?:alguma )?divida|ver dividas',
     'quanto (?:falta|preciso|resta)(?: para)? (?:quitar|pagar|acabar com|terminar de pagar)(?: o| as?)?(?: minhas?| meu| todas as)? ?(?:cartao|dividas?|emprestimo|financiamento|tudo)',
   ]],
@@ -237,10 +242,11 @@ const PHRASES = [
     'como (?:faco|fazer) (?:para )?(?:meu dinheiro render|render meu dinheiro|(?:meu )?dinheiro render)',
   ]],
   ['minhas parcelas', [
-    `(?:quais|que|quantas|quanto)(?: sao)?(?: as)?(?: minhas)?(?: tenho)?(?: d?[eo]?)? ?parcelas?${TAIL}`,
+    `(?:quais|que|quantas|quanto)(?: sao)?(?: as)?(?: minhas)?(?: tenho)?(?: em| d?[eo]?)? ?parcelas?${TAIL}`,
     `quanto (?:falta|devo) (?:de |em |das )parcelas${TAIL}`,
   ]],
-  ['minhas metas', ['como (?:esta|estao|vai|vao|anda|andam) (?:as )?(?:minhas?|nossas?) metas?(?: d[eo] casal)?|quais (?:sao )?(?:as )?(?:minhas|nossas) metas']],
+  ['minhas metas', ['como (?:esta|estao|vai|vao|anda|andam) (?:as )?(?:minhas?|nossas?) metas?(?: d[eo] casal)?|quais (?:sao )?(?:as )?(?:minhas|nossas) metas',
+    '(?:como (?:esta|anda|vai) |qual (?:e )?)?(?:o )?(?:progresso|andamento) d(?:a|as|e) (?:(?:minhas?|nossas?) )?metas?']],
   ['minhas categorias', ['(?:quais|que) (?:sao )?(?:as )?(?:minhas )?categorias(?: (?:existem|tem|tenho|posso usar))?']],
   ['meus alertas', ['quanto (?:gastei|usei|falta|resta|tenho)(?: d?[eo]?)?(?: para)?(?: o)?(?: meu)? limites?(?: d[ae] .{2,20})?', '(?:quais (?:sao )?)?(?:os )?meus (?:limites|avisos)', '(?:passei|estourei|estou perto)(?: d?o)?(?: meu)? limite']],
   ['meu perfil financeiro', ['(?:ver )?(?:a |o )?(?:minha renda|meu salario)', '(?:quando|que dia|qual dia) (?:cai|entra|chega|recebo|vem|sai)(?: o)?(?: meu)?(?: proximo)? ?(?:salario|pagamento)?(?: d[eo]s?t?e? mes)?', '(?:qual|quanto)(?: e)?(?: o)?(?: meu| minha)? (?:salario|renda|ganho|recebo)(?: por mes)?|(?:que|qual) dia (?:recebo|cai meu salario)']],

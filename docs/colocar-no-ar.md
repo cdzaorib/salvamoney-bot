@@ -73,7 +73,7 @@ O bot copia tudo do Firebase para um Postgres na primeira publicação, confere 
 
 1. No projeto, crie um Postgres só para o SalvaMoney, separado do Postgres da Evolution. Com o nome `salvamoney-db`, por exemplo.
 2. No serviço do bot, crie as variáveis `STORAGE_BACKEND=postgres` e `DATABASE_URL=${{salvamoney-db.DATABASE_URL}}`. Mantenha as do Firebase: a cópia usa elas.
-3. Em **Settings**, preencha **Pre-Deploy Command** com `npm run migrate:postgres -- --apply`. Se a cópia falhar, o Railway [não publica](https://docs.railway.com/deployments/pre-deploy-command). Nas próximas publicações, o comando vê que os dados já estão lá e não mexe em nada.
+3. Em **Settings**, preencha **Pre-Deploy Command** com `npm run migrate:postgres -- --apply`. Se a cópia falhar, o Railway [não publica](https://docs.railway.com/deployments/pre-deploy-command). Nas próximas publicações, o comando vê que os dados já estão lá, não mexe neles e guarda uma [cópia de segurança](banco-de-dados.md#cópia-de-segurança-antes-de-cada-versão) por 7 dias.
 4. Publique e procure `Cópia concluída e conferida` no log.
 
 Antes de mudar, saiba:
@@ -110,7 +110,7 @@ Estes recursos funcionam sem nenhuma variável. Mande a mensagem de teste para c
 
 | Variável | Mensagem de teste |
 | --- | --- |
-| `FEATURE_FRIENDS` e `FEATURE_SPLITS` | `adicionar amigo 11 98888-7777`, com o WhatsApp de alguém que também tem conta. Depois que a pessoa responde `aceitar amigo`: `dividir 80 mercado com Carlos` |
+| `FEATURE_FRIENDS` e `FEATURE_SPLITS` | `adicionar amigo 11 98888-7777`, com o WhatsApp de alguém que também tem conta (ou o PIN de amizade da pessoa), e `sim`. Depois que ela responde `aceitar amigo`: `dividir 80 mercado com Carlos` e `sim`. Do outro celular, `aceito` e depois `paguei`; no seu, `recebi` |
 | `FEATURE_CARDS` | `adicionar cartão Nubank fecha dia 3 vence dia 10` |
 | `FEATURE_FINANCIAL_ADVISOR` | `orientação financeira` |
 | `FEATURE_SPENDING_INSIGHTS` | `quanto gastei com comida esse mês?` e `raio-x` |
@@ -162,6 +162,6 @@ Os avisos aparecem no log do serviço, no Railway.
 | `conectar banco` responde que ainda não está pronta | Confira `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` e se o serviço tem domínio público |
 | Foto e áudio não funcionam | Confira `GROQ_API_KEY`, os preços da Groq, `USD_BRL_RATE` e o `webhookBase64` |
 | A IA não responde e o log mostra `[ai]` com `bloqueado_` | Falta preço ou cotação, ou o limite do mês acabou |
-| A IA quase nunca responde e o log mostra `[ai]` com `timeout` | Aumente o tempo de espera: `GROQ_TEXT_TIMEOUT_MS=6000` e `AI_TEXT_DEADLINE_MS=8000` |
+| A IA quase nunca responde e o log mostra `[ai]` com `timeout` | Apague `GROQ_TEXT_TIMEOUT_MS` e `DEEPSEEK_TIMEOUT_MS`, se existirem: um valor curto ali corta a conversa no meio. Sem elas, cada tarefa usa o próprio tempo. Se ainda acontecer, aumente só o da conversa: `AI_TASK_TIMEOUT_MS=agent_chat:20000` |
 | O log mostra `groq-text` com `error` muitas vezes | O limite de uso do Qwen pode ter acabado. O modelo reserva responde enquanto isso. Veja o limite na conta da Groq |
 | A versão nova deu problema | Em **Deployments**, abra os três pontos da última versão boa e escolha [**Rollback**](https://docs.railway.com/guides/roll-back-bad-deploy). Código e variáveis voltam como estavam |

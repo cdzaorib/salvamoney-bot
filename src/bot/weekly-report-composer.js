@@ -65,7 +65,7 @@ function createWeeklyReportComposer({
     if (!data.quantidadeRegistros) {
       lines.push('Nenhum gasto registrado nos últimos 7 dias.');
     } else {
-      lines.push(`Gastos dos últimos 7 dias: ${formatMoney(data.totalSemanaAtual)} (${data.quantidadeRegistros} registros)`);
+      lines.push(`Gastos dos últimos 7 dias: ${formatMoney(data.totalSemanaAtual)} (${data.quantidadeRegistros} ${data.quantidadeRegistros === 1 ? 'registro' : 'registros'})`);
       lines.push(data.variacaoPercentual === null
         ? 'Sem histórico suficiente para comparar com a semana anterior.'
         : `Comparado à semana anterior: ${data.variacaoPercentual >= 0 ? '+' : ''}${data.variacaoPercentual}%`);

@@ -2,13 +2,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { once } = require('node:events');
-const express = require('express');
-const { DUPLICATE_MESSAGE_REPLY, UNFINISHED_MESSAGE_REPLY } = require('../src/bot-service');
+const { DUPLICATE_MESSAGE_REPLY } = require('../src/bot-service');
 const { parseInvoiceCsv } = require('../src/bot/invoice-csv');
-const { registerApiRoutes } = require('../src/platform/api-routes');
 const { expensesCsv, moneyCell, textCell } = require('../src/platform/csv-export');
-const { ALL_FEATURES, USERS, baseSeed, createHarness } = require('./helpers/assistant-harness');
+const { withApi: serveApi } = require('./helpers/api-harness');
+const { USERS, baseSeed } = require('./helpers/assistant-harness');
 
 const { ana, carlos } = USERS;
 const spent = (user, date, desc, value, cat = 'Alimentação') => ({ cat, createdAt: `${date}T12:00:00.000Z`, date, desc, user: user.tag, value });
@@ -26,68 +24,8 @@ function seed() {
   });
 }
 
-// Um servidor de verdade, em uma porta livre, com o bot inteiro por trás e o banco de mentira.
-// `faults` deixa o teste derrubar o banco: `dieOn` é a operação em que ele cai, `down` é ele fora do ar.
-async function withApi(work, { config = {}, faults = null, limits = {} } = {}) {
-  let harness = null;
-  const guarded = (name) => (...args) => {
-    if (faults.dieOn === name) {
-      Object.assign(faults, { dieOn: null, down: true });
-    }
-
-    return faults.down ? Promise.reject(Object.assign(new Error('banco fora do ar'), { code: 'ECONNRESET' })) : harness.firebase.ops[name](...args);
-  };
-
-  harness = createHarness({
-    features: { ...ALL_FEATURES, appApi: true },
-    firebaseOpsOverrides: faults ? Object.fromEntries(['get', 'push', 'remove', 'set', 'transaction', 'update'].map((name) => [name, guarded(name)])) : {},
-    seed: seed(),
-  });
-
-  const errors = [];
-  const app = express();
-
-  registerApiRoutes({
-    app,
-    botService: harness.service,
-    config: { features: { appApi: true, cards: true }, http: { allowedOrigins: ['https://app.salvamoney.example'] }, ...config },
-    duplicateReply: DUPLICATE_MESSAGE_REPLY,
-    limits,
-    logger: { error: (...args) => errors.push(args.join(' ')) },
-    now: () => harness.clock.now,
-    unfinishedReply: UNFINISHED_MESSAGE_REPLY,
-  });
-
-  const server = app.listen(0, '127.0.0.1');
-
-  await once(server, 'listening');
-
-  const call = async (path, { body, headers = {}, raw, method = body || raw ? 'POST' : 'GET', token } = {}) => {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`, {
-      body: raw ?? (body && JSON.stringify(body)),
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body || raw ? { 'Content-Type': 'application/json' } : {}), ...headers },
-      method,
-    });
-    const text = await response.text();
-
-    return { headers: response.headers, json: text && /json/.test(response.headers.get('content-type') || '') ? JSON.parse(text) : null, status: response.status, text };
-  };
-  // O caminho completo de quem usa: pede o código no aplicativo, manda pelo WhatsApp, responde sim.
-  const login = async (user, device = 'iPhone de Teste') => {
-    const { json: pairing } = await call('/auth/pairing', { body: { device } });
-
-    await harness.say(user, pairing.code);
-    await harness.say(user, 'sim');
-
-    return (await call('/auth/pairing/claim', { body: { id: pairing.id, secret: pairing.secret } })).json;
-  };
-
-  try {
-    await work({ ...harness, call, errors, login });
-  } finally {
-    server.close();
-  }
-}
+// A API com o bot inteiro por trás (test/helpers/api-harness.js), com os gastos de duas pessoas.
+const withApi = (work, { seed: own = seed(), ...options } = {}) => serveApi(work, { ...options, harness: { seed: own } });
 
 test('api: entrar pelo aplicativo passa pelo sim no WhatsApp, e a sessão sai uma vez só', async () => {
   await withApi(async ({ call, say }) => {
@@ -118,7 +56,8 @@ test('api: entrar pelo aplicativo passa pelo sim no WhatsApp, e a sessão sai um
 
 test('api: sem sessão válida, nenhuma rota de dados responde', async () => {
   await withApi(async ({ call }) => {
-    const routes = [['/me'], ['/dashboard'], ['/expenses'], ['/devices'], ['/activity'], ['/chat/messages'], ['/chat/messages', { body: { clientMessageId: 'mensagem-1', text: 'oi' } }],
+    const routes = [['/me'], ['/dashboard'], ['/expenses'], ['/expenses/deleted'], ['/expenses/exp_x'], ['/expenses/exp_x', { method: 'DELETE' }], ['/expenses/exp_x', { body: { amountCents: 1 }, method: 'PATCH' }], ['/expenses/exp_x/restore', { body: {} }],
+      ['/expenses', { body: { amountCents: 1, description: 'x' } }], ['/categories'], ['/cards'], ['/profile'], ['/profile', { body: { payday: 5 }, method: 'PATCH' }], ['/devices'], ['/activity'], ['/chat/messages'], ['/chat/messages', { body: { clientMessageId: 'mensagem-1', text: 'oi' } }],
       ['/auth/logout', { method: 'POST' }], ['/devices/abc', { method: 'DELETE' }], ['/dashboard/actions', { body: { tipo: 'desfazer' } }]];
 
     for (const [path, options = {}] of routes) {
@@ -153,7 +92,7 @@ test('api: cada pessoa só enxerga a própria conta', async () => {
     assert.ok(!everything.includes('segredo do carlos') && !everything.includes('Carlos') && !everything.includes('Android'), 'nada do Carlos aparece para a Ana');
 
     // Nenhum parâmetro troca a conta: telefone, código e id de outra pessoa são ignorados.
-    const forced = await call(`/expenses?month=2026-09&phone=${carlos.phone}&tag=${carlos.tag}&user=${carlos.tag}`, { token: anaApp.token });
+    const forced = await call(`/expenses?month=2026-09&phone=${carlos.phone}&tag=${carlos.tag}&user=${carlos.tag}`, { extras: true, token: anaApp.token });
 
     assert.equal(forced.json.totalCents, 33975);
 
@@ -235,7 +174,7 @@ test('api: com o assistente desligado no servidor, não há conversa guardada pa
     const history = await call('/chat/messages', { token });
 
     assert.equal(history.status, 200);
-    assert.deepEqual(history.json, { messages: [], stored: false });
+    assert.deepEqual(history.json, { cursor: null, gap: false, hasMore: false, messages: [], previousCursor: null, reset: false, stored: false });
   });
 });
 
@@ -313,7 +252,8 @@ test('api: o banco cai no meio de uma mensagem do aplicativo; a nova tentativa n
 
     const repeated = await call('/chat/messages', { body, token });
 
-    assert.deepEqual(repeated.json, { duplicate: true, reply: done.json.reply });
+    // `messages` vazio: com o assistente desligado, a conversa não fica guardada.
+    assert.deepEqual(repeated.json, { duplicate: true, messages: [], reply: done.json.reply });
     assert.equal(count(), 1);
   }, { faults });
 });
@@ -387,7 +327,8 @@ test('api: só os sites da lista leem a resposta no navegador', async () => {
     assert.equal(allowed.headers.get('access-control-allow-origin'), 'https://app.salvamoney.example');
     // O aplicativo no navegador precisa ler quanto tempo esperar depois de um 429.
     assert.equal(allowed.headers.get('access-control-expose-headers'), 'Retry-After');
-    assert.equal(allowed.headers.get('access-control-allow-headers'), 'Authorization, Content-Type');
+    assert.equal(allowed.headers.get('access-control-allow-headers'), 'Authorization, Content-Type, Idempotency-Key');
+    assert.equal(allowed.headers.get('access-control-allow-methods'), 'GET, POST, PATCH, DELETE, OPTIONS');
     assert.equal(allowed.headers.get('access-control-allow-credentials'), null);
 
     const other = await call('/auth/pairing', { headers: { Origin: 'https://outro.example' }, method: 'OPTIONS' });
@@ -413,16 +354,18 @@ test('exportação: o arquivo abre em planilha e pode ser importado de volta com
   const csv = expensesCsv([
     { category: 'Alimentação', cents: 31245, date: '2026-09-10', description: 'mercado', source: null },
     { category: 'Outros', cents: 1990, date: '2026-09-11', description: '=1+1; "teste"', source: 'banco' },
+    { category: 'Alimentação', cents: 5000, date: '2026-09-12', description: 'Almoço', pending: true, source: 'cobranca' },
   ]);
 
-  assert.ok(csv.startsWith('\uFEFFdata;descricao;categoria;valor;origem\r\n'));
-  assert.match(csv, /10\/09\/2026;mercado;Alimentação;312,45;anotado\r\n/);
-  assert.match(csv, /11\/09\/2026;"'=1\+1; ""teste""";Outros;19,90;banco\r\n/);
+  assert.ok(csv.startsWith('\uFEFFdata;descricao;categoria;valor;origem;situacao\r\n'));
+  assert.match(csv, /10\/09\/2026;mercado;Alimentação;312,45;anotado;pago\r\n/);
+  assert.match(csv, /11\/09\/2026;"'=1\+1; ""teste""";Outros;19,90;banco;pago\r\n/);
+  assert.match(csv, /12\/09\/2026;Almoço;Alimentação;50,00;anotado;a pagar\r\n/);
 
   const back = parseInvoiceCsv(csv);
 
   assert.deepEqual(back.rows.map(({ cents, date }) => [date, cents]), [['2026-09-10', 31245], ['2026-09-11', 1990]]);
-  assert.equal(back.invalid, 0);
+  assert.deepEqual([back.excluded, back.invalid], [1, 0], 'o que ainda falta pagar não volta como gasto');
 });
 
 test('api: exportar em CSV entrega só os gastos da própria conta e fica registrado na atividade', async () => {
@@ -435,12 +378,12 @@ test('api: exportar em CSV entrega só os gastos da própria conta e fica regist
     assert.equal(file.headers.get('content-disposition'), 'attachment; filename="salvamoney-2026-09.csv"');
     assert.equal(file.headers.get('cache-control'), 'no-store');
     assert.deepEqual(file.text.replace(/^\uFEFF/, '').trim().split('\r\n'), [
-      'data;descricao;categoria;valor;origem', '10/09/2026;mercado;Alimentação;312,45;anotado', '12/09/2026;uber;Transporte;27,30;anotado',
+      'data;descricao;categoria;valor;origem;situacao', '10/09/2026;mercado;Alimentação;312,45;anotado;pago', '12/09/2026;uber;Transporte;27,30;anotado;pago',
     ]);
     assert.doesNotMatch(file.text, /segredo do carlos|999,99/);
 
     // Parâmetro nenhum troca a conta, e mês malformado não vira caminho de arquivo.
-    assert.doesNotMatch((await call(`/expenses/export?month=2026-09&tag=${carlos.tag}&phone=${carlos.phone}`, { token: anaApp.token })).text, /segredo do carlos/);
+    assert.doesNotMatch((await call(`/expenses/export?month=2026-09&tag=${carlos.tag}&phone=${carlos.phone}`, { extras: true, token: anaApp.token })).text, /segredo do carlos/);
     assert.equal((await call('/expenses/export', { token: anaApp.token })).status, 400);
     assert.equal((await call('/expenses/export?month=../../etc', { token: anaApp.token })).status, 400);
     assert.equal((await call('/expenses/export?month=2026-09')).status, 401);
@@ -481,7 +424,7 @@ test('api: o mês atual é o do fuso do bot, mesmo quando o relógio do servidor
     assert.equal(late.json.totalCents, 33975);
 
     clock.now = new Date('2026-10-01T03:00:00.000Z');
-    assert.deepEqual((await call('/expenses', { token })).json, { items: [], month: '2026-10', totalCents: 0 });
+    assert.deepEqual((await call('/expenses', { token })).json, { items: [], month: '2026-10', pendingCents: 0, totalCents: 0 });
   });
 });
 
@@ -546,6 +489,34 @@ test('PIN do WhatsApp vincula uma vez, só ao titular e fora do chat do app', as
     assert.equal((await call('/me', { token })).json.channels.whatsapp.ending, ana.phone.slice(-4));
     assert.match(await service.processarMensagem(ana.phone, 'pin', null, { channel: 'app' }), /conversa privada/);
   });
+});
+
+test('PIN: quem tem o WhatsApp sem o nono dígito entra digitando o número com ele, e o contrário também', async () => {
+  const dora = { name: 'Dora', phone: '553188887777', tag: '444444' };
+  const edu = { name: 'Edu', phone: '5511987654321', tag: '555555' };
+  const seed = baseSeed();
+
+  [dora, edu].forEach(({ name, phone, tag }) => {
+    seed.grupos.SALVAMONEY.usuarios[tag] = { nome: name, phone, tag };
+    seed.shareTags[tag] = { phone };
+    seed.users[phone] = { name, phone, shareTag: tag, tag };
+  });
+
+  await withApi(async ({ call, clock, say }) => {
+    const enter = async (user, phone) => {
+      const pin = (await say(user, 'pin')).match(/\d{8}/)[0];
+      const { json, status } = await call('/auth/pin', { body: { device: 'Navegador', phone, pin } });
+
+      clock.now = new Date(+clock.now + 61000);
+
+      return status === 200 ? (await call('/me', { token: json.token })).json.user.name.split(' ')[0] : status;
+    };
+
+    assert.equal(await enter(dora, '5531988887777'), 'Dora');
+    assert.equal(await enter(dora, dora.phone), 'Dora');
+    assert.equal(await enter(edu, '551187654321'), 'Edu');
+    assert.equal(await enter(dora, edu.phone), 401);
+  }, { seed });
 });
 
 test('PIN expira, é substituído e bloqueia depois de cinco erros', async () => {

@@ -1,9 +1,11 @@
 'use strict';
 
-const { createTransactionStore } = require('../services/transaction-store');
+const { createTransactionStore, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
+const { joinNames } = require('./finance-utils');
 const { normalizeText } = require('./text-utils');
 
+const MAX_PENDING_NAMES = 4;
 const EXPENSE_QUERY_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 
 const CATEGORY_ALIASES = [{
@@ -325,6 +327,8 @@ function formatExpenseDate(date) {
   return match ? `${match[3]}/${match[2]}` : '--/--';
 }
 
+const totalOf = (expenses) => Math.round(expenses.reduce((amount, { value }) => amount + Number(value || 0), 0) * 100) / 100;
+
 function expenseLine(expense, index) {
   return `${index + 1}. ${expense.desc || 'Gasto'} - ${formatMoney(expense.value)} - ${formatExpenseDate(expense.date)}`;
 }
@@ -354,6 +358,14 @@ function queryEmptyMessage({ filterLabel, periodLabel }) {
   const target = filterLabel ? ` com ${filterLabel}` : '';
 
   return `Não encontrei gastos${target} ${periodLabel}.`;
+}
+
+// A parte de uma conta dividida que a pessoa aceitou e ainda não pagou não é dinheiro gasto: fica fora do total e aparece à parte.
+function pendingLine(pending) {
+  const names = [...new Set(pending.map(({ desc }) => desc || 'Conta dividida'))];
+  const shown = names.length > MAX_PENDING_NAMES ? [...names.slice(0, MAX_PENDING_NAMES - 1), `mais ${names.length - MAX_PENDING_NAMES + 1}`] : names;
+
+  return `Ainda falta pagar ${formatMoney(totalOf(pending))} de ${pending.length === 1 ? 'uma conta dividida' : 'contas divididas'}: ${joinNames(shown)}.`;
 }
 
 function createExpenseQueryService({
@@ -413,22 +425,13 @@ function createExpenseQueryService({
     }
 
     const { expenses, label: periodLabel } = await listExpensesForPeriod(session, query.periodType, query.periodNamed);
-    const filtered = filterExpenses(expenses, query);
-    const total = Math.round(
-      filtered.reduce((amount, expense) => amount + Number(expense.value || 0), 0) * 100
-    ) / 100;
+    const { paidExpenses, pendingCommitments } = splitExpensesByPaymentStatus(filterExpenses(expenses, query));
     const filterLabel = displayFilter(query.query, query.category);
+    const answer = paidExpenses.length
+      ? querySuccessMessage({ expenses: paidExpenses, filterLabel, periodLabel, total: totalOf(paidExpenses) })
+      : queryEmptyMessage({ filterLabel, periodLabel });
 
-    if (!filtered.length) {
-      return queryEmptyMessage({ filterLabel, periodLabel });
-    }
-
-    return querySuccessMessage({
-      expenses: filtered,
-      filterLabel,
-      periodLabel,
-      total,
-    });
+    return pendingCommitments.length ? `${answer}\n${paidExpenses.length > 1 ? '\n' : ''}${pendingLine(pendingCommitments)}` : answer;
   }
 
   return {

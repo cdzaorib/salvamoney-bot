@@ -31,8 +31,8 @@ test('compatibilidade: comandos antigos ("cobranças recebidas", "marcar como pa
   const harness = createHarness();
 
   await createCardSplit(harness);
-  assert.match(await harness.say(USERS.carlos, 'cobranças recebidas'), /A pagar \(R\$ 45,00\)/);
-  assert.match(await harness.say(USERS.ana, 'cobranças enviadas'), /A receber \(R\$ 45,00\)/);
+  assert.match(await harness.say(USERS.carlos, 'cobranças recebidas'), /Falta a sua resposta: R\$ 45,00\.[^]*1\. Divisão: R\$ 45,00 para Ana/);
+  assert.match(await harness.say(USERS.ana, 'cobranças enviadas'), /Esperando aceite: R\$ 45,00\.[^]*1\. Carlos ainda não respondeu: Divisão, R\$ 45,00/);
   assert.match(await harness.say(USERS.carlos, 'marcar cobrança 1 como paga'), /informado/);
   assert.equal(harness.userValue(USERS.ana, `cobrancasEnviadas/${Object.keys(harness.userValue(USERS.ana, 'cobrancasEnviadas'))[0]}/estado`), 'pagamento_informado');
 });

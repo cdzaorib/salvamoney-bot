@@ -4,6 +4,7 @@ const express = require('express');
 require('dotenv').config();
 
 const { createAiGateway } = require('./src/ai/ai-gateway');
+const { createAiMetrics } = require('./src/ai/ai-metrics');
 const { createCircuitBreaker } = require('./src/ai/circuit-breaker');
 const { createCostTracker } = require('./src/ai/cost-tracker');
 const { createDeepseekClient } = require('./src/ai/deepseek-client');
@@ -20,9 +21,11 @@ const { registerAdminRoutes } = require('./src/platform/admin-routes');
 const { registerApiRoutes } = require('./src/platform/api-routes');
 const { registerPublicRoutes } = require('./src/platform/public-routes');
 const { createPool } = require('./src/postgres-db');
+const { purgeBackups } = require('./src/db/deploy-backup');
 const { createPostgresStore } = require('./src/db/postgres-store');
 const { createGroqClient } = require('./src/providers/groq');
-const { createWhatsAppChannel, keepRawBody } = require('./src/channels/whatsapp');
+const { channelSummary } = require('./src/channels/cloud-check');
+const { createWebhookJson, createWhatsAppChannel } = require('./src/channels/whatsapp');
 const { createInboundHandler } = require('./src/channels/inbound');
 const { createBraveClient } = require('./src/research/brave-client');
 const { registerBankRoutes } = require('./src/bank-routes');
@@ -40,7 +43,7 @@ app.disable('x-powered-by');
 
 // O webhook recebe áudio e foto dentro do JSON e precisa de um limite alto. As APIs (do aplicativo,
 // do operador, a de leitura por outros programas e o servidor MCP) têm o próprio limite, bem menor.
-const webhookJson = express.json({ limit: config.jsonLimit, verify: keepRawBody });
+const webhookJson = createWebhookJson({ limit: config.jsonLimit });
 const OWN_BODY_LIMIT = ['/api/v1', '/api/admin', '/api/public', '/mcp'];
 const hasOwnBodyLimit = (path) => OWN_BODY_LIMIT.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 
@@ -53,7 +56,7 @@ const firebaseOps = getFirebaseOps();
 const safeLog = createSafeLog(config.logSensitiveData);
 const sessionStore = createSessionStore(db);
 // O WhatsApp, pelo provedor de WHATSAPP_PROVIDER: a Evolution (padrão) ou a API oficial da Meta.
-const whatsapp = createWhatsAppChannel({ config, safeLog });
+const whatsapp = createWhatsAppChannel({ config, db, firebaseOps, safeLog });
 const sendMessage = whatsapp.sendMessage;
 const circuitBreaker = createCircuitBreaker({
   cooldownMs: config.ai.circuitCooldownMs,
@@ -65,9 +68,11 @@ const costTracker = createCostTracker({
   firebaseOps,
   notificationSender: sendMessage,
 });
+// Tempo, erros, qualidade e custo da IA, em contagens por dia. Nenhum conteúdo de ninguém.
+const aiMetrics = createAiMetrics({ db, firebaseOps, timeZone: config.timeZone });
 const rawGroq = createGroqClient(config);
 // Áudio e imagem passam pelo orçamento mensal e pelo circuit breaker.
-const groq = createMeteredGroq({ circuitBreaker, costTracker, groq: rawGroq });
+const groq = createMeteredGroq({ circuitBreaker, costTracker, groq: rawGroq, metrics: aiMetrics });
 const aiGateway = config.features.conversationalAi
   ? createAiGateway({
     circuitBreaker,
@@ -75,6 +80,7 @@ const aiGateway = config.features.conversationalAi
     costTracker,
     deepseekClient: createDeepseekClient({ config }),
     groqClient: rawGroq,
+    metrics: aiMetrics,
     // Teto de uso de IA por pessoa, além do teto mensal do sistema. Com os planos ligados, o teto
     // de cada conta é o do plano dela.
     usageLimits: createUsageLimits({ config, db, firebaseOps, limitsFor: async (tag) => await botService.platform.entitlements.aiLimitsFor(tag) }),
@@ -83,6 +89,7 @@ const aiGateway = config.features.conversationalAi
 const braveClient = config.features.investmentResearch ? createBraveClient({ config }) : null;
 const botService = createBotService({
   aiGateway,
+  aiMetrics,
   braveClient,
   circuitBreaker,
   config,
@@ -99,7 +106,7 @@ const weeklyReportScheduler = createWeeklyReportScheduler({
   db,
   enabled: config.weeklyReportSchedulerEnabled,
   firebaseOps,
-  notificationSender: sendMessage,
+  notificationSender: (phone, message) => sendMessage(phone, message, { kind: 'relatorio' }),
   timeZone: config.timeZone,
   weeklyReportService: {
     gerarRelatorioSemanal: botService.gerarFechamentoSemanal,
@@ -113,6 +120,7 @@ const proactiveScheduler = createProactiveScheduler({
   obligationService: botService.obligationService,
   quietHourStart: config.schedulers.quietHourStart,
   reminderHour: config.schedulers.reminderHour,
+  repeatService: botService.repeatService,
   timeZone: config.timeZone,
 });
 
@@ -151,10 +159,21 @@ if (registerAdminRoutes({ app, botService, costTracker, token: config.adminToken
 
 let bankTimer = null;
 let memoryTimer = null;
+let trashTimer = null;
+let backupTimer = null;
 // As contagens ficam na memória e vão para o banco de dados uma vez por minuto.
-const metricsTimer = setInterval(() => botService.platform.metrics.flush().catch(() => null), 60 * 1000);
+const flushMetrics = () => Promise.all([botService.platform.metrics.flush(), aiMetrics.flush()]).catch(() => null);
+const metricsTimer = setInterval(flushMetrics, 60 * 1000);
 
 metricsTimer.unref();
+
+// Avisos entre amigos que não saíram na hora (o WhatsApp caiu, o servidor reiniciou). São respostas que alguém
+// espera: não dependem das mensagens proativas.
+const noticesTimer = botService.platform.outbox && setInterval(() => {
+  botService.platform.outbox.flush().catch(() => console.error('[avisos] falha ao repetir avisos.'));
+}, 60 * 1000);
+
+noticesTimer?.unref();
 
 if (config.features.bankLink) {
   registerBankRoutes({ app, bankLink: botService.bankLink, scriptUrl: config.pluggy.connectScriptUrl });
@@ -170,6 +189,16 @@ function purgeMemory() {
   botService.memory?.purgeExpired().catch(() => console.error('[memoria] falha ao apagar conversas vencidas.'));
 }
 
+// Gastos apagados há mais de 30 dias: depois disso, não dá mais para recuperar.
+function purgeDeletedExpenses() {
+  botService.platform.expenses.purgeDeleted().catch(() => console.error('[gastos] falha ao limpar os gastos apagados.'));
+}
+
+// As cópias de segurança de antes de cada versão guardam os dados de todo mundo: não ficam além do prazo.
+function purgeDeployBackups() {
+  purgeBackups(pool).catch(() => console.error('[banco] falha ao apagar as cópias de segurança vencidas.'));
+}
+
 // ─── GRACEFUL SHUTDOWN ────────────────────────────────────
 async function shutdown() {
   console.log('🛑 Encerrando...');
@@ -177,8 +206,11 @@ async function shutdown() {
   proactiveScheduler.stop();
   clearInterval(bankTimer);
   clearInterval(memoryTimer);
+  clearInterval(trashTimer);
+  clearInterval(backupTimer);
   clearInterval(metricsTimer);
-  await botService.platform.metrics.flush().catch(() => null);
+  clearInterval(noticesTimer);
+  await flushMetrics();
   await pool?.end();
   process.exit(0);
 }
@@ -197,6 +229,7 @@ async function start() {
   app.listen(config.port, () => {
   console.log(`🚀 SalvaMoney v5.5 · porta ${config.port} · provider: ${whatsapp.name}`);
   console.log(`🌐 Site: ${config.siteUrl}`);
+  channelSummary(whatsapp.name).forEach((line) => console.log(line));
 
   if (config.groqApiKey) {
     console.log('✅ Groq AI ativado (texto + áudio + imagem)');
@@ -218,6 +251,14 @@ async function start() {
   if (botService.memory) {
     purgeMemory();
     memoryTimer = setInterval(purgeMemory, 24 * 60 * 60 * 1000);
+  }
+
+  purgeDeletedExpenses();
+  trashTimer = setInterval(purgeDeletedExpenses, 24 * 60 * 60 * 1000);
+
+  if (pool) {
+    purgeDeployBackups();
+    backupTimer = setInterval(purgeDeployBackups, 24 * 60 * 60 * 1000);
   }
 
   console.log(

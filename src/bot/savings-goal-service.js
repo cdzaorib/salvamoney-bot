@@ -1,7 +1,7 @@
 'use strict';
 
 const { parseMoney } = require('../expense-parser');
-const { createTransactionStore } = require('../services/transaction-store');
+const { createTransactionStore, onlyPaid } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { normalizeText } = require('./text-utils');
 const { BRL_AMOUNT, formatBrlCents, parseBrlCents } = require('./brl-cents');
@@ -365,12 +365,13 @@ function createSavingsGoalService({
       return noActiveGoalMessage();
     }
 
-    const [balance, expenses, profile, savedInMonth] = await Promise.all([
+    const [balance, monthExpenses, profile, savedInMonth] = await Promise.all([
       loadFreeBalance(session),
       transactionStore.listMonthlyExpensesWithIds({ group: DEFAULT_GROUP, user: session.user }),
       readProfile(session),
       readSavedCents(session),
     ]);
+    const expenses = onlyPaid(monthExpenses);
     // O guardado desde o último salário é o que o saldo livre já descontou da meta.
     const savedCents = balance?.metaTotalCents > 0 ? balance.guardadoCents : savedInMonth;
     const data = {

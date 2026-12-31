@@ -165,8 +165,11 @@ function availableBase({ bank, expenses, incomeCents, informed, isSeen, movedCen
     };
   }
 
+  // A parte que um amigo ainda não pagou saiu da conta e não é dinheiro disponível: ela só volta quando ele paga.
+  const spent = settled.filter(({ date }) => date >= previousPayday).reduce((total, expense) => total + paidCents(expense), 0);
+
   return incomeCents > 0
-    ? { cents: incomeCents - expenseTotal(settled.filter(({ date }) => date >= previousPayday)) - sumCents(savings), tipo: 'renda' }
+    ? { cents: incomeCents - spent - sumCents(savings) + receivedAfter({ data: addDaysIso(previousPayday, -1) }, sentCharges), tipo: 'renda' }
     : null;
 }
 
@@ -259,7 +262,7 @@ function freeBalance({
   const charges = expenses.filter((expense) => isPendingChargeCommitment(expense) && expense.date < payday);
   const commitment = (tipo) => ({ cents, date, desc }) => ({ ...(date < today ? { atrasada: true } : {}), cents, date, desc, tipo });
   const expenseItem = (tipo) => (expense) => ({
-    cents: toCents(expense.value), date: expense.date, desc: expense.desc, tipo: tipo || (expense.parcelaId ? 'parcela' : 'conta'),
+    cents: paidCents(expense), date: expense.date, desc: expense.desc, tipo: tipo || (expense.parcelaId ? 'parcela' : 'conta'),
   });
   const oneOffs = owed.map((bill) => ({ ...commitment('conta')(bill), avulsa: true, id: bill.id }));
   const contas = [

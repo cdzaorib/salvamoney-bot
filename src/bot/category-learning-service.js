@@ -64,7 +64,8 @@ function ruleText({ cat, natureza, nome }, index) {
 
 // Aprende com as correções: muda a compra, oferece usar a mesma categoria nas próximas do
 // mesmo lugar e guarda a regra só no perfil de quem corrigiu.
-function createCategoryLearningService({ dateUtils, financeData, logger = console, now = () => new Date(), rules }) {
+// `whyFixed` diz por que o valor de um gasto de conta dividida não muda por aqui.
+function createCategoryLearningService({ dateUtils, financeData, logger = console, now = () => new Date(), rules, whyFixed = async () => null }) {
   const today = () => dateUtils.todayIso(now());
 
   // Este mês e o passado, da compra mais nova para a mais antiga.
@@ -247,17 +248,24 @@ function createCategoryLearningService({ dateUtils, financeData, logger = consol
       return isLast || isAnother ? `${isAnother}Qual gasto você quer corrigir? Exemplo: *mudar uber para ${command.name}*.` : null;
     }
 
+    const reason = await whyFixed(tag, expense);
+
+    if (reason) {
+      return reason;
+    }
+
     if (expense.parcelaId && !isImported(expense)) {
       const name = expense.desc.replace(/\s*\(\d+\/\d+x?\)$/i, '');
 
       return `*${name}* foi parcelado, então o valor não muda por aqui. Envie *apagar parcelas ${name}* e anote de novo: *${name} ${command.name} em ${expense.parcelaTotal}x*.`;
     }
 
-    if (isImported(expense) || expense.divisaoId) {
-      return `*${expense.desc}* veio ${expense.divisaoId ? 'de uma divisão' : 'do banco'}, então o valor não muda por aqui. Se esse gasto não existe, envie *apagar ${target.names.join(' ') || expense.desc}*.`;
+    if (isImported(expense)) {
+      return `*${expense.desc}* veio do banco, então o valor não muda por aqui. Se esse gasto não existe, envie *apagar ${target.names.join(' ') || expense.desc}*.`;
     }
 
-    await financeData.note(tag, { [`${expense.path}/value`]: value });
+    // Na conta que foi dividida e voltou inteira para quem pagou, o total da compra é o mesmo valor.
+    await financeData.note(tag, { [`${expense.path}/value`]: value, ...(expense.valorBruto === undefined ? {} : { [`${expense.path}/valorBruto`]: value }) });
 
     return `Pronto ✅ *${expense.desc}* de ${formatDateBr(expense.date).slice(0, 5)} agora é de *${formatMoney(value)}* (antes, ${formatMoney(expense.value)}).`;
   }

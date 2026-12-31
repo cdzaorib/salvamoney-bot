@@ -2722,7 +2722,7 @@ test('consults a monthly savings goal with income and current month expenses', a
       [monthKeyOffset(-1)]: {
         antigo: {
           cat: 'Lazer',
-          date: isoDayOffset(-30),
+          date: isoDayOffset(-31),
           desc: 'Cinema antigo',
           value: 9999,
         },
@@ -3579,7 +3579,29 @@ test('syncing charges without a valid tag session asks to enter', async () => {
   assertNoFirebaseWrites(firebase);
 });
 
-test('syncing legacy pending charges creates the destination commitment in the original month', async () => {
+test('syncing never books a charge that is still waiting for an answer', async () => {
+  const charge = {
+    id: 'c1',
+    descricao: 'Hambúrguer',
+    valorCobrado: 80,
+    tagOrigem: '482913',
+    tagDestino: '123456',
+    status: 'pendente',
+    createdAt: `${todayIso()}T12:00:00.000Z`,
+  };
+  const { firebase, service } = createService({
+    seed: chargeUsersSeed({ originCharges: { c1: charge }, destinationCharges: { c1: charge } }),
+    session: { group: 'SALVAMONEY', user: '123456', tag: '123456' },
+  });
+
+  assert.equal(await service.processarMensagem('5511888888888', 'sincronizar cobranças'), 'Sincronização concluída ✅ 0 cobrança(s) adicionada(s) aos gastos.');
+  assertNoFirebaseWrites(firebase);
+  // No resumo do mês ela também não conta como dívida.
+  assert.doesNotMatch(await service.processarMensagem('5511888888888', 'resumo do mês'), /R\$ 80,00/);
+  assertNoFirebaseWrites(firebase);
+});
+
+test('syncing legacy accepted charges creates the destination commitment in the original month', async () => {
   const date = isoMonthOffset(-1);
   const charge = {
     id: 'c1',
@@ -3589,7 +3611,7 @@ test('syncing legacy pending charges creates the destination commitment in the o
     nomeOrigem: 'Carlos',
     tagDestino: '123456',
     nomeDestino: 'Anna',
-    status: 'pendente',
+    status: 'aceita',
     createdAt: `${date}T12:00:00.000Z`,
   };
   const { firebase, service } = createService({
@@ -3608,7 +3630,7 @@ test('syncing legacy pending charges creates the destination commitment in the o
 
   assert.equal(resposta, 'Sincronização concluída ✅ 1 cobrança(s) adicionada(s) aos gastos.');
   assert.deepEqual(expense, {
-    desc: 'Cobrança pendente - Hambúrguer',
+    desc: 'Hambúrguer',
     value: 80,
     cat: 'Outros',
     date,
@@ -3616,7 +3638,7 @@ test('syncing legacy pending charges creates the destination commitment in the o
     origem: 'cobranca',
     cobrancaId: 'c1',
     createdAt: charge.createdAt,
-    cobrancaStatus: 'pendente',
+    cobrancaStatus: 'aceita',
     pendente: true,
     cancelado: false,
     updatedAt: expense.updatedAt,
@@ -3682,7 +3704,7 @@ test('syncing legacy paid charges creates a paid commitment and payment link', a
   await service.processarMensagem('5511888888888', 'atualizar cobranças nos gastos');
   const expense = firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1`);
 
-  assert.equal(expense.desc, 'Pagamento cobrança - Cinema');
+  assert.equal(expense.desc, 'Cinema');
   assert.equal(expense.cobrancaStatus, 'paga');
   assert.equal(expense.pendente, false);
   assert.equal(expense.paidAt, charge.paidAt);
@@ -3697,7 +3719,7 @@ test('syncing charges twice does not duplicate destination commitments', async (
     valorCobrado: 80,
     tagOrigem: '482913',
     tagDestino: '123456',
-    status: 'pendente',
+    status: 'aceita',
     createdAt: `${todayIso()}T12:00:00.000Z`,
   };
   const { firebase, service } = createService({
@@ -3727,7 +3749,7 @@ test('syncing charges does not write a commitment for another destination tag', 
     valorCobrado: 80,
     tagOrigem: '482913',
     tagDestino: '654321',
-    status: 'pendente',
+    status: 'aceita',
     createdAt: `${todayIso()}T12:00:00.000Z`,
   };
   const { firebase, service } = createService({
@@ -3745,14 +3767,14 @@ test('syncing charges does not write a commitment for another destination tag', 
   assert.equal(firebase.getValue(`grupos/SALVAMONEY/usuarios/654321/gastos/${currentMonthKey()}/cob_c1`), undefined);
 });
 
-test('monthly summary automatically syncs and sees a legacy pending commitment', async () => {
+test('monthly summary automatically syncs and sees an accepted legacy commitment', async () => {
   const charge = {
     id: 'c1',
     descricao: 'Hambúrguer',
     valorCobrado: 80,
     tagOrigem: '482913',
     tagDestino: '123456',
-    status: 'pendente',
+    status: 'aceita',
     createdAt: `${todayIso()}T12:00:00.000Z`,
   };
   const { service } = createService({
@@ -3809,8 +3831,8 @@ test('short summary automatically syncs accepted legacy charges', async () => {
   assert.match(resposta, /Gastos pagos: R\$ 0,00/);
   assert.match(resposta, /Cobranças pendentes: R\$ 105,00/);
   assert.match(resposta, /Total comprometido: R\$ 105,00/);
-  assert.match(resposta, /Cobrança aceita - Hambúrguer/);
-  assert.match(resposta, /Cobrança aceita - Sorvete/);
+  // Os gastos gravados com o nome de antes ("Cobrança aceita - Hambúrguer") também aparecem só com o nome da conta.
+  assert.match(resposta, /Pendências:\*\n {2}1\. Sorvete — R\$ 25,00\n {2}2\. Hambúrguer — R\$ 80,00\n/);
   assert.deepEqual(Object.keys(expenses).sort(), ['cob_c1', 'cob_c2']);
   assert.equal(expenses.cob_c1.cobrancaStatus, 'aceita');
   assert.equal(expenses.cob_c2.cobrancaStatus, 'aceita');
@@ -3862,7 +3884,7 @@ test('creates a direct charge and notifies the destination phone', async () => {
   assert.deepEqual(
     firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_${id}`),
     {
-      desc: 'Cobrança pendente - Almoço',
+      desc: 'Almoço',
       value: 80,
       cat: 'Outros',
       date: todayIso(),
@@ -4417,7 +4439,7 @@ test('marking an accepted received charge as paid updates both copies and notifi
   assert.deepEqual(
     firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}/cob_c1`),
     {
-      desc: 'Pagamento cobrança - Almoço',
+      desc: 'Almoço',
       value: 80,
       cat: 'Outros',
       date: todayIso(),
@@ -4551,7 +4573,7 @@ test('paying a linked pending charge updates the same destination commitment wit
   const expenses = firebase.getValue(`grupos/SALVAMONEY/usuarios/123456/gastos/${currentMonthKey()}`);
 
   assert.deepEqual(Object.keys(expenses), ['cob_c1']);
-  assert.equal(expenses.cob_c1.desc, 'Pagamento cobrança - Almoço');
+  assert.equal(expenses.cob_c1.desc, 'Almoço');
   assert.equal(expenses.cob_c1.cobrancaStatus, 'paga');
   assert.equal(expenses.cob_c1.pendente, false);
   assert.equal(
@@ -5093,13 +5115,12 @@ test('apagar ultimo removes the latest expense in the fake Firebase tree', async
 
   assert.match(resposta, /Apaguei/);
   assert.match(resposta, /uber/);
-  assert.equal(firebase.removals.length, 1);
-  assert.equal(firebase.removals[0], `grupos/SALVAMONEY/usuarios/482913/gastos/${currentMonthKey()}/ultimo`);
-  assert.deepEqual(firebase.getValue(`transactionsByUser/5511999999999/${currentMonthKey()}/ultimo`), {
-    cat: 'Transporte',
-    desc: 'uber',
-    value: 20,
-  });
+  // A cópia guardada pelo telefone sai junto: o que a pessoa apagou não fica em outro lugar.
+  assert.deepEqual(firebase.removals, [
+    `grupos/SALVAMONEY/usuarios/482913/gastos/${currentMonthKey()}/ultimo`,
+    `transactionsByUser/5511999999999/${currentMonthKey()}/ultimo`,
+  ]);
+  assert.equal(firebase.getValue(`transactionsByUser/5511999999999/${currentMonthKey()}/ultimo`) ?? null, null);
 });
 
 test('apagar mercado lists matching candidates and does not delete immediately', async () => {

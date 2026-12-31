@@ -224,15 +224,19 @@ const REMIND = /^(?:(?:voce )?(?:pode |consegue )?(?:me )?lembr(?:a|e|ar)|(?:(?:
 const REMIND_NOISE = /\b(?:de|do|da|para|pra|pagar|pagamento|vencimento|todo|todos|os|dia|mes|meses|cada|conta|boleto|que|vence|vencer|for|quando|o|a|no|na|reais|me|eu|tenho)\b/g;
 const REMIND_BILL = /\b(?:pagar|pagamento|contas?|boletos?|faturas?|vencimento|vence|vencer|parcelas?|mensalidades?)\b/;
 const REMIND_LINK = /^\s*(?:(?:d[eoa]s?|para|pra|que|pagar|(?:(?:eu )?(?:tenho|preciso) (?:que|de))) )+/i;
+// "2 dias antes" diz quando avisar: não é o nome nem o valor da conta.
+const ADVANCE = /\s*\b(?:com )?(?:\d{1,2}|uma?|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|quinze) dias? (?:antes|de antecedencia)\b.*$/i;
 
 // "Me lembra de pagar o boleto 300 dia 28". `said` é a frase sem o pedido; o resto serve para quando
 // ela não diz o bastante: "me avisa quando a luz vencer".
 function readReminder(value) {
-  const text = clean(value).replace(/\?+$/, '');
+  const whole = clean(value).replace(/\?+$/, '');
+  const text = whole.replace(ADVANCE, '');
   const command = normalizedCommand(text);
   const [, rest] = command.match(REMIND) || [];
 
-  if (rest === undefined || /\bgastar\b/.test(rest)) {
+  // "Me lembra 2 dias antes", sem a conta, é o ajuste dos lembretes, e não uma conta nova.
+  if (rest === undefined || /\bgastar\b/.test(rest) || (text !== whole && !rest.trim())) {
     return null;
   }
 

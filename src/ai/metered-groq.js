@@ -1,5 +1,7 @@
 'use strict';
 
+const { NO_METRICS } = require('./ai-metrics');
+const { isTimeout } = require('./providers/provider-error');
 const { getContext } = require('./request-context');
 
 function blockedError(reason) {
@@ -29,15 +31,29 @@ function createMeteredGroq({
   costTracker,
   groq,
   logger = console,
+  metrics = NO_METRICS,
   now = () => Date.now(),
 }) {
+  function record({ costBrl, durationMs, error = null, provider, task }) {
+    logger.info?.('[ai]', { costBrl, durationMs, provider, status: !error ? 'ok' : isTimeout(error) ? 'timeout' : 'error', task, tokensIn: 0, tokensOut: 0 });
+    metrics.attempt({ costBrl, durationMs, error, model: provider, usage: costBrl ? {} : null });
+    metrics.request({ durationMs, ok: !error, reason: error && (isTimeout(error) ? 'timeout' : 'erro_provedor'), task });
+  }
+
+  function blocked(provider, task, reason) {
+    metrics.attempt({ blocked: reason, model: provider });
+    metrics.request({ ok: false, reason, task });
+
+    return blockedError(reason);
+  }
+
   async function guarded(provider, task, estimatedUsage, fn) {
     if (getContext()?.aiDisabled === true) {
       throw blockedError('ia_desativada_pelo_usuario');
     }
 
     if (circuitBreaker && !circuitBreaker.canRequest(provider)) {
-      throw blockedError('circuit_open');
+      throw blocked(provider, task, 'circuit_open');
     }
 
     let reservation = null;
@@ -48,7 +64,7 @@ function createMeteredGroq({
         .catch(() => ({ allowed: false, reason: 'controle_indisponivel' }));
 
       if (!budget.allowed) {
-        throw blockedError(budget.reason);
+        throw blocked(provider, task, budget.reason);
       }
 
       reservation = budget.reservation;
@@ -61,19 +77,18 @@ function createMeteredGroq({
       const costBrl = reservation ? await costTracker.settle(reservation, { requests: 1, ...usage }).catch(() => 0) : 0;
 
       circuitBreaker?.recordSuccess(provider);
-      logger.info?.('[ai]', { costBrl, durationMs: now() - startedAt, provider, status: 'ok', task, tokensIn: 0, tokensOut: 0 });
+      record({ costBrl, durationMs: now() - startedAt, provider, task });
 
       return result;
     } catch (err) {
       circuitBreaker?.recordFailure(provider);
 
       // Timeout pode ter sido processado (e cobrado): mantém a estimativa. Outros erros devolvem a reserva.
-      const timedOut = err?.code === 'ETIMEDOUT' || err?.code === 'ECONNABORTED' || /timeout|timed out/i.test(String(err?.message || ''));
       const costBrl = reservation
-        ? await costTracker.settle(reservation, timedOut ? { requests: 1, ...estimatedUsage } : null).catch(() => 0)
+        ? await costTracker.settle(reservation, isTimeout(err) ? { requests: 1, ...estimatedUsage } : null).catch(() => 0)
         : 0;
 
-      logger.info?.('[ai]', { costBrl, durationMs: now() - startedAt, provider, status: timedOut ? 'timeout' : 'error', task, tokensIn: 0, tokensOut: 0 });
+      record({ costBrl, durationMs: now() - startedAt, error: err, provider, task });
       throw err;
     }
   }

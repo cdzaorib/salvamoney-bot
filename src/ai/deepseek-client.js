@@ -1,38 +1,12 @@
 'use strict';
 
-// Cliente mínimo da API compatível com OpenAI da DeepSeek. Não registra prompts,
-// respostas nem cabeçalhos; erros carregam somente status e se podem ser repetidos.
+// Cliente da API da DeepSeek, compatível com a da OpenAI. Não registra prompts, respostas nem
+// cabeçalhos; os erros carregam somente o tipo, o status e se vale repetir. O que foi conferido na
+// documentação oficial, com data, está em docs/provedores-de-ia.md.
 
-const { messagesToOpenAi, responseFromOpenAi, toolsToOpenAi } = require('./providers/openai-format');
-
-function providerError(message, { retryable = false, status = null, code = null } = {}) {
-  const error = new Error(message);
-
-  error.retryable = retryable;
-  error.status = status;
-  error.code = code;
-
-  return error;
-}
-
-function classifyHttpError(err) {
-  const status = err?.response?.status || null;
-  const code = err?.code || null;
-
-  if (code === 'ECONNABORTED' || code === 'ETIMEDOUT' || /timeout/i.test(String(err?.message || ''))) {
-    return providerError('timeout', { code: 'timeout', retryable: false, status });
-  }
-
-  if (status === 429 || (status !== null && status >= 500)) {
-    return providerError(`http_${status}`, { retryable: true, status });
-  }
-
-  if (!status && ['ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED'].includes(code)) {
-    return providerError('network', { code, retryable: true });
-  }
-
-  return providerError(status ? `http_${status}` : 'request_failed', { retryable: false, status });
-}
+const { postChat } = require('./providers/chat-http');
+const { messagesToOpenAi, toolsToOpenAi } = require('./providers/openai-format');
+const { providerError } = require('./providers/provider-error');
 
 function createDeepseekClient({ config, httpClient }) {
   const settings = config?.deepseek || {};
@@ -55,32 +29,25 @@ function createDeepseekClient({ config, httpClient }) {
       throw providerError('not_configured');
     }
 
-    try {
-      const response = await http.post(
-        `${String(settings.baseUrl).replace(/\/$/, '')}/chat/completions`,
-        {
-          model: model || settings.model,
-          messages: messagesToOpenAi(messages),
-          max_tokens: maxTokens,
-          temperature,
-          stream: false,
-          // Sem isto o modelo "pensa" antes de responder, e a resposta passa do tempo máximo.
-          thinking: { type: 'disabled' },
-          ...(tools.length ? { tool_choice: 'auto', tools: toolsToOpenAi(tools) } : {}),
-          ...(json && !tools.length ? { response_format: { type: 'json_object' } } : {}),
-        },
-        {
-          headers: {
-            Authorization: `Bearer ${settings.apiKey}`,
-            'Content-Type': 'application/json',
-          },
-          timeout: timeoutMs,
-        }
-      );
-      return responseFromOpenAi(response?.data || {});
-    } catch (err) {
-      throw classifyHttpError(err);
-    }
+    return await postChat({
+      apiKey: settings.apiKey,
+      body: {
+        model: model || settings.model,
+        messages: messagesToOpenAi(messages),
+        max_tokens: maxTokens,
+        temperature,
+        stream: false,
+        // Na DeepSeek o raciocínio vem ligado. Ele conta no limite de saída, passa do tempo da conversa e,
+        // com ferramentas, teria de ser guardado e devolvido em cada rodada (sem isso a API recusa o pedido).
+        thinking: { type: 'disabled' },
+        ...(tools.length ? { tool_choice: 'auto', tools: toolsToOpenAi(tools) } : {}),
+        // Neste modo a API exige a palavra "json" em alguma mensagem.
+        ...(json && !tools.length ? { response_format: { type: 'json_object' } } : {}),
+      },
+      http,
+      timeoutMs,
+      url: `${String(settings.baseUrl).replace(/\/$/, '')}/chat/completions`,
+    });
   }
 
   return {
@@ -89,8 +56,4 @@ function createDeepseekClient({ config, httpClient }) {
   };
 }
 
-module.exports = {
-  classifyHttpError,
-  createDeepseekClient,
-  providerError,
-};
+module.exports = { createDeepseekClient };

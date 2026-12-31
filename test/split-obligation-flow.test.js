@@ -28,17 +28,24 @@ test('divisão: prévia completa e nada é gravado antes da confirmação', asyn
   const harness = createHarness();
   const preview = await harness.say(USERS.ana, 'dividir 150 do almoço no pix com Carlos');
 
-  assert.match(preview, /Almoço — total R\$ 150,00/);
-  assert.match(preview, /Quem divide: você, Carlos/);
-  assert.match(preview, /Você: R\$ 75,00 \(sua parte\)/);
-  assert.match(preview, /Carlos: R\$ 75,00 a cobrar/);
-  assert.match(preview, /Pagamento: Pix/);
-  assert.match(preview, /O seu gasto fica em R\$ 75,00/);
+  assert.equal(preview, [
+    '🍽️ *Almoço*',
+    '',
+    'Total: R$ 150,00',
+    'Pago por: Ana, no Pix',
+    '',
+    'Sua parte: R$ 75,00',
+    'Carlos: R$ 75,00',
+    '',
+    'Você terá R$ 75,00 a receber, caso Carlos aceite.',
+    '',
+    'Posso enviar a solicitação?',
+  ].join('\n'));
   assert.deepEqual(sentCharges(harness), []);
   assert.deepEqual(allExpenses(harness, USERS.ana), []);
 });
 
-test('divisão: confirmação grava tudo de forma atômica (gasto líquido, duas cópias e gasto vinculado)', async () => {
+test('divisão: confirmação grava tudo de uma vez, e quem recebe só ganha o gasto depois de aceitar', async () => {
   const harness = createHarness();
   const updatesBefore = harness.firebase.updates.length;
 
@@ -47,7 +54,6 @@ test('divisão: confirmação grava tudo de forma atômica (gasto líquido, duas
   const [sent] = sentCharges(harness);
   const [received] = receivedCharges(harness);
   const payerExpense = allExpenses(harness, USERS.ana).find((expense) => expense.origem === 'divisao');
-  const linked = allExpenses(harness, USERS.carlos).find((expense) => expense.origem === 'cobranca');
   const splitWrites = harness.firebase.updates.slice(updatesBefore).filter((item) =>
     Object.keys(item.value).some((key) => key.includes('/divisoes/')));
 
@@ -60,10 +66,17 @@ test('divisão: confirmação grava tudo de forma atômica (gasto líquido, duas
   assert.equal(sent.valorOriginal, 75);
   assert.equal(payerExpense.value, 75);
   assert.equal(payerExpense.valorBruto, 150);
-  assert.equal(linked.pendente, true);
-  assert.equal(linked.value, 75);
   assert.equal(sent.phoneOrigem, undefined);
   assert.equal(sent.phoneDestino, undefined);
+  assert.deepEqual(allExpenses(harness, USERS.carlos), []);
+
+  await harness.say(USERS.carlos, 'aceito');
+
+  const [linked, ...others] = allExpenses(harness, USERS.carlos);
+
+  assert.deepEqual(others, []);
+  assert.deepEqual([linked.origem, linked.value, linked.pendente, linked.cobrancaStatus], ['cobranca', 75, true, 'aceita']);
+  assert.equal(allExpenses(harness, USERS.ana).length, 1);
 });
 
 test('divisão: conta que já estava anotada pode virar só a parte da pessoa', async () => {
@@ -116,7 +129,6 @@ test('divisão: parcelamento que o banco já trouxe vira só a parte da pessoa, 
   await harness.say(USERS.ana, 'conciliar banco');
   await harness.say(USERS.ana, 'sim');
   await harness.say(USERS.ana, 'dividir 300 da cadeira em 3x no nubank com Carlos');
-  await harness.say(USERS.ana, '1');
   assert.match(await harness.say(USERS.ana, 'sim'), /Esse parcelamento está duas vezes\?.*3x de R\$ 50,00 \(sua parte de R\$ 100,00\)/s);
   assert.match(await harness.say(USERS.ana, 'sim'), /Juntei os dois parcelamentos/);
   assert.deepEqual(shares(), [['divisao', 50, true], ['divisao', 50, false], ['divisao', 50, false]]);
@@ -194,60 +206,74 @@ test('divisão: a data dita na frase vale para o gasto e não vira a parte do am
   for (const [text, date, month] of rows) {
     const chat = createHarness({ seed: friendsSeed() });
 
-    assert.match(await chat.say(USERS.ana, text), /Você: R\$ 45,00 \(sua parte\)[^]*Carlos: R\$ 45,00 a cobrar/, text);
+    assert.match(await chat.say(USERS.ana, text), /Sua parte: R\$ 45,00\nCarlos: R\$ 45,00\n/, text);
     await chat.say(USERS.ana, 'sim');
     assert.deepEqual(Object.values(chat.userValue(USERS.ana, `gastos/${month}`) || {}).map((spent) => [spent.date, spent.value]), [[date, 45]], text);
   }
 });
 
-test('divisão: sem meio informado pergunta Pix/débito/cartão e oferece o cartão padrão', async () => {
+test('divisão: sem dizer como pagou, a prévia vem direto e aceita o cartão depois', async () => {
   const harness = createHarness();
-  const question = await harness.say(USERS.ana, 'dividir 150 com Carlos');
+  const preview = await harness.say(USERS.ana, 'dividir 150 com Carlos');
 
-  assert.match(question, /1\. Pix/);
-  assert.match(question, /2\. Débito/);
-  assert.match(question, /3\. Cartão \(padrão: Nubank\)/);
-  assert.match(question, /4\. Cartão Inter/);
+  assert.match(preview, /Pago por: Ana\n/);
+  assert.match(preview, /Se foi no cartão, é só me dizer qual\./);
 
-  const cardQuestion = await harness.say(USERS.ana, '3');
+  const onCardPreview = await harness.say(USERS.ana, 'foi no nubank');
 
-  assert.match(cardQuestion, /Qual cartão\?/);
-  assert.match(cardQuestion, /padrão/);
-
-  const preview = await harness.say(USERS.ana, 'padrão');
-
-  assert.match(preview, /Cartão Nubank · fecha ~03\/10\/2026 · vence 10\/10\/2026/);
+  assert.match(onCardPreview, /Pago por: Ana, no Nubank/);
+  assert.match(onCardPreview, /Fatura: fecha por volta de 03\/10 e vence em 10\/10/);
   await harness.say(USERS.ana, 'sim');
 
   const [charge] = sentCharges(harness);
 
-  assert.equal(charge.estado, 'aguardando_fechamento');
+  // A compra no cartão já pode ser aceita: a fatura só diz quando cobrar.
+  assert.equal(charge.estado, 'aguardando_aceite');
   assert.equal(charge.fechamentoPrevisto, '2026-10-03');
   assert.equal(charge.vencimento, '2026-10-10');
   assert.equal(charge.cartaoId, 'c_nubank');
+});
+
+test('divisão: no cartão, com mais de um cadastrado, pergunta qual foi', async () => {
+  const harness = createHarness();
+  const question = await harness.say(USERS.ana, 'dividir 150 no cartão com Carlos');
+
+  assert.match(question, /^Qual cartão foi\?\n1\. Nubank \(padrão\)\n2\. Inter\n/);
+  assert.match(question, /responder só \*padrão\*/);
+  assert.match(await harness.say(USERS.ana, 'sim'), /Me diga o número ou o nome do cartão/);
+  assert.match(await harness.say(USERS.ana, '2'), /no Inter\nFatura: fecha por volta de 20\/10 e vence em 28\/10/);
+  await harness.say(USERS.ana, 'cancelar');
+
+  for (const [answer, card] of [['padrão', /no Nubank/], ['nubank', /no Nubank/], ['foi no inter', /no Inter/], ['nenhum', /Pago por: Ana, no cartão\n/]]) {
+    await harness.say(USERS.ana, 'dividir 150 no cartão com Carlos');
+    assert.match(await harness.say(USERS.ana, answer), card, answer);
+    await harness.say(USERS.ana, 'cancelar');
+  }
+
+  assert.deepEqual(sentCharges(harness), []);
 });
 
 test('divisão: débito e frase explícita com cartão pulam perguntas mas mantêm a prévia', async () => {
   const harness = createHarness();
   const debit = await harness.say(USERS.ana, 'dividir 60 no débito com Carlos');
 
-  assert.match(debit, /Pagamento: Débito/);
-  assert.match(debit, /Responda \*SIM\* para eu /);
+  assert.match(debit, /Pago por: Ana, no débito/);
+  assert.match(debit, /Posso enviar a solicitação\?$/);
   await harness.say(USERS.ana, 'cancelar');
 
   const card = await harness.say(USERS.ana, 'dividir 150 no Inter com Carlos');
 
-  assert.match(card, /Cartão Inter · fecha ~20\/10\/2026 · vence 28\/10\/2026/);
-  assert.match(card, /Responda \*SIM\* para eu /);
+  assert.match(card, /Pago por: Ana, no Inter\nFatura: fecha por volta de 20\/10 e vence em 28\/10/);
+  assert.match(card, /Posso enviar a solicitação\?$/);
 });
 
 test('parcelamento: acerto por parcela gera cobranças ligadas aos ciclos das faturas', async () => {
   const harness = createHarness();
+  const preview = await harness.say(USERS.ana, 'dividir 1000 em 3x no Nubank com Carlos');
 
-  assert.match(await harness.say(USERS.ana, 'dividir 1000 em 3x no Nubank com Carlos'), /Por parcela \(padrão\)/);
-  const preview = await harness.say(USERS.ana, '1');
-
-  assert.match(preview, /3x — acerto por parcela/);
+  assert.match(preview, /Total: R\$ 1\.000,00 em 3x/);
+  assert.match(preview, /Carlos: R\$ 500,00 em 3 parcelas: 2 de R\$ 166,67 e 1 de R\$ 166,66/);
+  assert.match(preview, /Carlos acerta uma parcela por mês\. Para cobrar tudo de uma vez: \*pelo total\*/);
   await harness.say(USERS.ana, 'sim');
 
   const charges = sentCharges(harness).sort((a, b) => a.parcelaNum - b.parcelaNum);
@@ -263,11 +289,28 @@ test('parcelamento: acerto por parcela gera cobranças ligadas aos ciclos das fa
   assert.equal(payerInstallments.reduce((sum, expense) => sum + expense.value, 0), 500);
 });
 
+test('parcelamento: um pedido só, aceito antes de a fatura fechar, vale para todas as parcelas', async () => {
+  const harness = createHarness();
+
+  await harness.say(USERS.ana, 'dividir 1000 em 3x no Nubank com Carlos');
+  await harness.say(USERS.ana, 'sim');
+
+  const notices = harness.takeSent();
+
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].message, /Você reconhece essa despesa\?\n\n1\. Aceitar\n2\. Recusar\n3\. Contestar valor$/);
+  assert.match(await harness.say(USERS.carlos, '1'), /Cobrança aceita ✅/);
+  assert.deepEqual(new Set(sentCharges(harness).map(({ estado }) => estado)), new Set(['aguardando_fechamento']));
+  assert.ok(receivedCharges(harness).every(({ aceitaEm }) => aceitaEm));
+  assert.equal(allExpenses(harness, USERS.carlos).length, 3);
+  assert.equal(allExpenses(harness, USERS.carlos).reduce((total, { value }) => total + Math.round(value * 100), 0), 50000);
+});
+
 test('parcelamento: acerto pelo total gera uma única cobrança', async () => {
   const harness = createHarness();
 
   await harness.say(USERS.ana, 'dividir 1000 em 3x no Nubank com Carlos');
-  await harness.say(USERS.ana, 'pelo total');
+  assert.match(await harness.say(USERS.ana, 'pelo total'), /Carlos: R\$ 500,00\n[^]*acerta tudo de uma vez\. Para cobrar mês a mês: \*por parcela\*/);
   await harness.say(USERS.ana, 'sim');
 
   const charges = sentCharges(harness);
@@ -287,9 +330,9 @@ test('pagamento: devedor informa "paguei", credor confirma "recebi" e só então
   assert.match(informed, /informado/);
   assert.equal(receivedCharges(harness)[0].estado, 'pagamento_informado');
   assert.equal(creditorNotice.phone, USERS.ana.phone);
-  assert.match(creditorNotice.message, /recebi cobrança 1/);
+  assert.match(creditorNotice.message, /O dinheiro chegou\?\n\n1\. Recebi\n2\. Ainda não recebi$/);
 
-  const confirmed = await harness.say(USERS.ana, 'recebi cobrança 1');
+  const confirmed = await harness.say(USERS.ana, '1');
   const [charge] = sentCharges(harness);
   const linked = allExpenses(harness, USERS.carlos).find((expense) => expense.cobrancaId === charge.id);
 
@@ -305,8 +348,9 @@ test('pagamento parcial preserva valor original, total pago e saldo restante', a
   const harness = createHarness();
 
   await createPixSplit(harness);
-  assert.match(await harness.say(USERS.carlos, 'paguei R$ 30'), /Responda SIM/);
-  await harness.say(USERS.carlos, 'sim');
+  // Logo depois do aviso, "paguei 30" só pode ser dele. Mais tarde, o bot confirma antes.
+  assert.match(await harness.say(USERS.carlos, 'paguei R$ 30'), /Pagamento de R\$ 30,00 informado ✅ \*Almoço\* — para Ana\.[^]*Depois dela, ainda faltam R\$ 45,00/);
+  assert.equal(sentCharges(harness)[0].valorPago, 0);
   const partial = await harness.say(USERS.ana, 'recebi cobrança 1');
   let [charge] = sentCharges(harness);
 
@@ -332,8 +376,9 @@ test('pagamento: "não recebi" devolve a cobrança ao estado anterior e avisa o 
   harness.takeSent();
 
   assert.match(await harness.say(USERS.ana, 'não recebi cobrança 1'), /ainda não chegou/);
-  assert.equal(sentCharges(harness)[0].estado, 'aguardando_aceite');
-  assert.match(harness.takeSent()[0].message, /ainda não identificou/);
+  // Quem disse que pagou já tinha reconhecido a despesa.
+  assert.equal(sentCharges(harness)[0].estado, 'aceita');
+  assert.match(harness.takeSent()[0].message, /\*Ana\* ainda não encontrou o seu pagamento de R\$ 75,00 de \*Almoço\*/);
 });
 
 test('recebimento espontâneo ("recebi do Carlos") mostra confirmação antes de encerrar', async () => {
@@ -356,22 +401,27 @@ test('contestação: sugestão não altera dados; credor aprova e reenvia', asyn
 
   const contest = await harness.say(USERS.carlos, 'contestar cobrança 1 valor 50 motivo só comi salada');
 
-  assert.match(contest, /Nada muda até quem cobrou aprovar/);
+  assert.match(contest, /Você sugeriu R\$ 50,00 no lugar de R\$ 75,00\.\nNada muda até Ana responder\./);
 
   let [charge] = sentCharges(harness);
 
   assert.equal(charge.estado, 'contestada');
   assert.equal(charge.valorCobrado, 75);
   assert.equal(charge.contestacao.valorSugerido, 50);
-  assert.match(harness.takeSent()[0].message, /aprovar sugestão 1/);
-  assert.match(await harness.say(USERS.ana, 'aprovar sugestão 1'), /R\$ 75,00 → R\$ 50,00/);
+
+  const { message } = harness.takeSent()[0];
+
+  assert.match(message, /Você pediu R\$ 75,00, e a sugestão é \*R\$ 50,00\*/);
+  assert.match(message, /só comi salada/);
   assert.equal(sentCharges(harness)[0].valorCobrado, 75);
-  await harness.say(USERS.ana, 'sim');
+  assert.match(await harness.say(USERS.ana, 'aprovar sugestão 1'), /Combinado ✅ \*Almoço\* — de Carlos ficou em R\$ 50,00\.[^]*Os R\$ 25,00 voltaram para o seu gasto de Almoço\./);
   [charge] = sentCharges(harness);
 
   assert.equal(charge.valorCobrado, 50);
   assert.equal(charge.valorOriginal, 75);
-  assert.equal(charge.estado, 'aguardando_aceite');
+  // O valor é o que o próprio Carlos sugeriu: não precisa aceitar de novo.
+  assert.equal(charge.estado, 'aceita');
+  assert.deepEqual(allExpenses(harness, USERS.ana).map(({ value }) => value), [100]);
   assert.equal(Object.values(charge.historicoValores)[0].de, 75);
 });
 
@@ -405,14 +455,19 @@ test('lembrete manual: no máximo um a cada 24 horas e respeita silêncio', asyn
   await createPixSplit(harness);
   assert.match(await harness.say(USERS.ana, 'cobrar novamente Carlos'), /Lembrete enviado/);
 
-  const [reminder] = harness.takeSent();
-
-  assert.match(reminder.message, /Almoço — saldo R\$ 75,00/);
-  assert.match(reminder.message, /paguei cobrança 1 · contestar cobrança 1 · silenciar lembretes cobrança 1/);
+  // Sem resposta, o lembrete traz o pedido de novo, com as mesmas opções.
+  assert.match(harness.takeSent()[0].message, /\*Ana\* ainda espera a sua resposta\.[^]*Sua parte: R\$ 75,00[^]*1\. Aceitar\n2\. Recusar\n3\. Contestar valor$/);
   assert.match(await harness.say(USERS.ana, 'cobrar novamente Carlos'), /últimas 24 horas/);
   assert.equal(harness.takeSent().length, 0);
 
+  // Depois do aceite, o lembrete é do pagamento.
+  await harness.say(USERS.carlos, 'aceito');
+  harness.takeSent();
   harness.clock.now = new Date('2026-09-26T16:00:00.000Z');
+  await harness.say(USERS.ana, 'cobrar novamente Carlos');
+  assert.match(harness.takeSent()[0].message, /\*Ana\* pediu para lembrar:\n• Almoço: R\$ 75,00\n\n1\. Já paguei\n2\. Vou pagar outro dia\n3\. Parar de lembrar$/);
+
+  harness.clock.now = new Date('2026-09-27T17:00:00.000Z');
   await harness.say(USERS.carlos, 'silenciar lembretes cobrança 1');
   assert.match(await harness.say(USERS.ana, 'cobrar novamente Carlos'), /silenciou os lembretes/);
 });
@@ -422,6 +477,7 @@ test('scheduler: avisa no fechamento, lembra no vencimento uma vez e para após 
 
   await harness.say(USERS.ana, 'dividir 150 no Nubank com Carlos');
   await harness.say(USERS.ana, 'sim');
+  await harness.say(USERS.carlos, 'aceito');
   harness.takeSent();
 
   const scheduler = createProactiveScheduler({
@@ -440,15 +496,16 @@ test('scheduler: avisa no fechamento, lembra no vencimento uma vez e para após 
 
   assert.equal(sentCharges(harness)[0].estado, 'disponivel_pagamento');
   assert.equal(closing.length, 2);
-  assert.ok(closing.some((item) => item.phone === USERS.carlos.phone && /disponível para pagamento/.test(item.message)));
-  assert.ok(closing.some((item) => item.phone === USERS.ana.phone && /valores a receber/.test(item.message)));
+  assert.ok(closing.some((item) => item.phone === USERS.carlos.phone &&
+    /A fatura fechou\. Agora dá para acertar com \*Ana\* até 10\/10:\n• Divisão: R\$ 75,00\n\n1\. Já paguei/.test(item.message)));
+  assert.ok(closing.some((item) => item.phone === USERS.ana.phone && /já podem ser pagos para você:\n• Carlos: Divisão: R\$ 75,00/.test(item.message)));
 
   await scheduler.runOnce();
   assert.equal(harness.takeSent().length, 0);
 
   harness.clock.now = new Date('2026-10-10T13:00:00.000Z');
   await scheduler.runOnce();
-  assert.match(harness.takeSent()[0].message, /vencimento/);
+  assert.match(harness.takeSent()[0].message, /Hoje vence o acerto com \*Ana\*/);
   await scheduler.runOnce();
   assert.equal(harness.takeSent().length, 0);
 
@@ -488,6 +545,7 @@ test('fechamento corrigido ("fatura fechou hoje") libera a cobrança e notifica 
 
   await harness.say(USERS.ana, 'dividir 150 no Nubank com Carlos');
   await harness.say(USERS.ana, 'sim');
+  await harness.say(USERS.carlos, 'aceito');
   harness.takeSent();
 
   const reply = await harness.say(USERS.ana, 'minha fatura Nubank fechou hoje');
@@ -522,7 +580,7 @@ test('compatibilidade: cobrança antiga (só status) aparece e aceita o fluxo no
 
   const harness = createHarness({ seed });
 
-  assert.match(await harness.say(USERS.carlos, 'cobranças'), /Almoço antigo — R\$ 40,00 para Ana — aguardando aceite/);
+  assert.match(await harness.say(USERS.carlos, 'cobranças'), /Esperando a sua resposta\*\n1\. Almoço antigo: R\$ 40,00 para Ana/);
   await harness.say(USERS.carlos, 'aceitar cobrança 1');
   assert.equal(harness.userValue(USERS.ana, 'cobrancasEnviadas/cob_legacy/estado'), 'aceita');
   assert.equal(harness.userValue(USERS.ana, 'cobrancasEnviadas/cob_legacy/status'), 'aceita');
@@ -548,16 +606,24 @@ test('relatório: separa gasto líquido, a receber, a pagar, confirmações, par
   await createPixSplit(harness, 'dividir 90 no pix com Carlos');
   await harness.say(USERS.bia, 'cobrar 20 da Ana');
   await harness.say(USERS.bia, 'sim');
+  await createPixSplit(harness, 'dividir 60 do cinema no pix com Bia');
   await harness.say(USERS.carlos, 'paguei R$ 10');
-  await harness.say(USERS.carlos, 'sim');
 
+  // Carlos informou 10 dos 45: os outros 35 já estão combinados. O que a Bia pediu e o cinema dela ninguém aceitou.
   const report = await harness.say(USERS.ana, 'balanço');
 
-  assert.match(report, /Gastos pessoais líquidos: R\$ 145,00/);
-  assert.match(report, /Valores a receber: R\$ 0,00 \(0\)/);
-  assert.match(report, /Valores a pagar: R\$ 20,00 \(1\)/);
+  assert.match(report, /Gastos pessoais líquidos: R\$ 175,00/);
+  assert.match(report, /Valores a receber: R\$ 35,00 \(1\)/);
+  assert.match(report, /Valores a pagar: R\$ 0,00 \(0\)/);
+  assert.match(report, /Esperando a resposta de amigos: R\$ 30,00 \(1\)/);
+  assert.match(report, /Esperando a sua resposta: R\$ 20,00 \(1\)/);
   assert.match(report, /Pagamentos aguardando confirmação: R\$ 10,00 \(1\)/);
-  assert.match(report, /Gastos compartilhados no mês: total R\$ 190,00 · sua parte R\$ 95,00/);
+  assert.match(report, /Gastos compartilhados no mês: total R\$ 250,00 · sua parte R\$ 125,00/);
+
+  // Aceito, o pedido da Bia vira valor a pagar.
+  await harness.say(USERS.ana, 'aceitar cobrança do cinema');
+  await harness.say(USERS.ana, 'aceitar 1');
+  assert.match(await harness.say(USERS.ana, 'balanço'), /Valores a pagar: R\$ 20,00 \(1\)/);
 });
 
 test('privacidade entre amigos: cada um vê só as operações em que participa', async () => {
@@ -581,10 +647,11 @@ test('scheduler: consulta antes do scheduler não faz o aviso de fechamento se p
 
   await harness.say(USERS.ana, 'dividir 150 no Nubank com Carlos');
   await harness.say(USERS.ana, 'sim');
+  await harness.say(USERS.carlos, 'aceito');
   harness.takeSent();
   harness.clock.now = new Date('2026-10-03T13:00:00.000Z');
 
-  assert.match(await harness.say(USERS.carlos, 'cobranças'), /disponível para pagamento/);
+  assert.match(await harness.say(USERS.carlos, 'cobranças'), /A pagar \(R\$ 75,00\)\*\n1\. Ana: Divisão, R\$ 75,00 · vence em 10\/10/);
   assert.equal(harness.takeSent().length, 0);
 
   const scheduler = createProactiveScheduler({

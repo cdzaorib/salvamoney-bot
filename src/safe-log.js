@@ -2,6 +2,8 @@
 
 const { hasAmount, plainAmounts } = require('./bot/amount-text');
 
+const FRIEND_PIN = /(?<![\p{L}\p{N}])SM[\s–—-]*(?=[\p{L}\p{N}]*\d)[\p{L}\p{N}]{6}(?![\p{L}\p{N}])/giu;
+
 // Nem o log detalhado mostra valor, saldo, fatura, tag ou código. Uma frase curta fica com "•" no lugar dos
 // algarismos, o que ainda explica por que o bot entendeu ou não. Resposta com dinheiro e lista somem inteiras.
 function withoutNumbers(text) {
@@ -28,8 +30,8 @@ function createSafeLog(logSensitiveData) {
   }
 
   function logText(value, limit = 120) {
-    // O segredo do link do painel não vai para o log nem com o log detalhado ligado.
-    const text = String(value || '').replace(/(\/painel)#[\w-]+/g, '$1#[oculto]');
+    // O segredo do link do painel e o PIN de amizade não vão para o log nem com o log detalhado ligado.
+    const text = String(value || '').replace(/(\/painel)#[\w-]+/g, '$1#[oculto]').replace(FRIEND_PIN, 'SM-••••••');
 
     if (!text) {
       return '';

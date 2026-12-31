@@ -6,12 +6,10 @@ const { createTransactionStore } = require('../services/transaction-store');
 const { DEFAULT_GROUP, normalizeAccessTag } = require('../services/user-service');
 const { detectarCategoria } = require('./categories');
 const { chargeTitle, confirmedPayments } = require('./charge-list');
-const { saldoCents } = require('./charge-state');
+const { ACEITE, ESTADOS, aceiteDe, isOpen, saldoCents, storedEstado, wasAccepted } = require('./charge-state');
 const { fromCents } = require('./finance-utils');
-const { createNotifier } = require('./notifier');
-const { createObligationService } = require('./obligation-service');
+const { INVITE } = require('./missing-piece');
 const { normalizeText } = require('./text-utils');
-const { createUserDataStore } = require('./user-data');
 
 const CHARGE_REQUIRED_MESSAGE = 'Para isso você precisa estar na sua conta. Envie *entrar* para voltar ou *criar conta* para começar.';
 const MONEY_PATTERN_TEXT = '(?:R\\$\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:[,.]\\d{1,2})?';
@@ -560,18 +558,23 @@ function paidBlockedMessage(status) {
   return `Essa cobrança está ${status || 'indisponível'} e não pode ser marcada como paga.`;
 }
 
+// "O banco vai me cobrar juros?" fala de cobrança, mas não pede nenhuma.
+const ASKS_CHARGE = /^(?:(?:quero|queria|preciso|pode|vou|vamos|bora) )?(?:cobr(?:ar|a|e)|(?:criar|fazer|nova) (?:uma )?cobranca|divid(?:ir|e|a))\b/;
+
+// `obligations` entrega o serviço das regras novas (obligation-service.js). `friendsOnly` diz que amizades e divisões
+// estão ligadas: aí quem cria e responde cobranças é ele, e aqui só chega o que ele não entendeu.
 function createChargeService({
   dateUtils,
   db,
   firebaseOps,
+  friendsOnly = false,
   now = () => new Date().toISOString(),
   notificationSender,
-  obligations: providedObligations = null,
+  obligations,
   transactionStore: providedTransactionStore,
   idGenerator = () => `cob_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
 }) {
   const { get, push, ref, set, update } = firebaseOps;
-  let obligations = providedObligations;
   const transactionStore = providedTransactionStore || createTransactionStore({
     db,
     firebaseOps: { get, push, ref, set },
@@ -586,29 +589,16 @@ function createChargeService({
 
   // A cobrança do fluxo novo guarda o andamento em `estado`. Mudar só o `status` aqui deixaria a cobrança
   // aberta nas listas com a resposta dizendo que deu certo: quem mexe nela é o serviço de lá.
-  function newFlow() {
-    obligations ||= createObligationService({
-      dateUtils,
-      db,
-      firebaseOps,
-      notify: createNotifier({ notificationSender }),
-      now: () => new Date(now()),
-      userData: createUserDataStore({ db, firebaseOps }),
-    });
-
-    return obligations;
-  }
-
   // O número que um aviso do fluxo novo mostrou vale para a cobrança daquele aviso, não para a posição na lista daqui.
   async function notedCharge(tag, index, role = null) {
-    const entry = index ? await newFlow().notedEntry(tag, index) : null;
+    const entry = index ? await obligations().notedEntry(tag, index) : null;
 
     return entry?.charge.estado && (!role || entry.role === role) ? entry.charge : null;
   }
 
   async function handOver(session, charge, action) {
     try {
-      const reply = await newFlow().actOn(session, charge.id, action);
+      const reply = await obligations().actOn(session, charge.id, action);
 
       return typeof reply === 'string' ? reply : reply?.message || null;
     } catch (err) {
@@ -749,21 +739,11 @@ function createChargeService({
     };
 
     if (status === 'paga') {
-      fields.desc = `Pagamento cobrança - ${chargeTitle(charge)}`;
+      fields.desc = chargeTitle(charge);
       fields.paidAt = charge.paidAt || timestamp;
     }
 
     return fields;
-  }
-
-  function linkedExpenseDescription(charge, status) {
-    if (status === 'paga') {
-      return `Pagamento cobrança - ${chargeTitle(charge)}`;
-    }
-
-    return status === 'aceita'
-      ? `Cobrança aceita - ${chargeTitle(charge)}`
-      : `Cobrança pendente - ${chargeTitle(charge)}`;
   }
 
   // Na cobrança com andamento novo, o gasto guarda só o que falta pagar (ou o último pagamento, se ela já
@@ -784,7 +764,7 @@ function createChargeService({
 
   function newLinkedExpense(charge, status, date, timestamp) {
     return {
-      desc: linkedExpenseDescription(charge, status),
+      desc: chargeTitle(charge),
       value: linkedExpenseValue(charge, status),
       cat: 'Outros',
       date: dateUtils.todayIso(date),
@@ -797,7 +777,7 @@ function createChargeService({
   }
 
   function chargeReferenceDate(charge) {
-    const value = charge.data || charge.date || charge.createdAt || '';
+    const value = (Number(charge.parcelaTotal) > 1 && charge.vencimento) || charge.data || charge.date || charge.createdAt || '';
     const parsed = /^\d{4}-\d{2}-\d{2}$/.test(value)
       ? new Date(`${value}T12:00:00`)
       : new Date(value);
@@ -948,7 +928,7 @@ function createChargeService({
     const tag = normalizeAccessTag(session.tag || session.user);
 
     // Quem vê a lista passa a usar os números dela.
-    await newFlow().forgetNumbers(tag).catch(() => null);
+    await obligations().forgetNumbers(tag).catch(() => null);
 
     if (scope === 'received') {
       return listReceivedMessage(await listReceivedCharges(tag));
@@ -973,7 +953,11 @@ function createChargeService({
     let added = 0;
 
     for (const charge of charges) {
-      if (!['pendente', 'aceita', 'paga'].includes(charge.status)) {
+      // Sem aceite, nada entra nos gastos de quem recebeu a cobrança.
+      const isNew = charge.modelo >= 3;
+      const isPaid = storedEstado(charge) === ESTADOS.PAGA;
+
+      if (isNew ? !wasAccepted(charge) || !(isPaid || isOpen(charge)) : aceiteDe(charge) !== ACEITE.ACEITA) {
         continue;
       }
 
@@ -989,10 +973,15 @@ function createChargeService({
         tagDestino: tag,
         tagOrigem: originTag,
       };
-      const linkedExpense = await prepareLinkedExpenseUpdate(safeCharge, safeCharge.status, {
+      const linkedExpense = await prepareLinkedExpenseUpdate(safeCharge, isPaid ? 'paga' : 'aceita', {
         onlyIfChanged,
         useChargeDate: true,
       });
+
+      // As cobranças novas cuidam do próprio gasto: aqui ele só volta se tiver sumido.
+      if (isNew && !linkedExpense.created) {
+        continue;
+      }
 
       Object.assign(multipathUpdate, linkedExpense.extraPaths);
       addChargeCopyFields(multipathUpdate, safeCharge, linkedExpense.chargeFields, { onlyIfChanged });
@@ -1181,8 +1170,16 @@ function createChargeService({
       return null;
     }
 
+    if (friendsOnly && command.action === 'create' && !ASKS_CHARGE.test(normalizedCommand(text))) {
+      return null;
+    }
+
     if (!hasValidAccessSession(session)) {
       return CHARGE_REQUIRED_MESSAGE;
+    }
+
+    if (friendsOnly && command.action === 'create') {
+      return `Para cobrar alguém, me diga o valor e o nome do amigo, como *cobrar 80 do Carlos*. ${INVITE}`;
     }
 
     if (command.error) {

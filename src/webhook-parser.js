@@ -138,6 +138,14 @@ function createWebhookParser() {
     return body?.messageId || body?.id || body?.data?.key?.id || body?.key?.id;
   }
 
+  // O id da mensagem que a pessoa citou ao responder. Vem junto do texto ou na raiz do evento.
+  function getQuotedId(body) {
+    const data = body?.data || body;
+    const id = getEvolutionMsg(body)?.extendedTextMessage?.contextInfo?.stanzaId || data?.contextInfo?.stanzaId;
+
+    return typeof id === 'string' ? id : '';
+  }
+
   // Um contato compartilhado na conversa: o nome e o número de WhatsApp que vêm no cartão.
   function sharedContacts(message) {
     const cards = [message?.contactMessage, ...(message?.contactsArrayMessage?.contacts || [])].filter(Boolean);
@@ -250,6 +258,7 @@ function createWebhookParser() {
     getMessageId,
     getPhoneCandidatesFromWebhook,
     getPhoneFromWebhook,
+    getQuotedId,
     getTextFromWebhook,
     isFromMeWebhook,
     isGroupWebhook,

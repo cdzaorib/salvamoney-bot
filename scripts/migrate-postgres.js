@@ -5,6 +5,7 @@ require('dotenv').config();
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
 const { config } = require('../src/config');
+const { KEEP_DAYS, takeBackup } = require('../src/db/deploy-backup');
 const { errorSummary } = require('../src/error-summary');
 const { createFirebaseDb, get, ref } = require('../src/firebase-db');
 const { createPool, createPostgresDb, toJson } = require('../src/postgres-db');
@@ -25,6 +26,10 @@ function countAccounts(root) {
 
 async function migrate({ firebase, pool, apply }) {
   if (apply && await hasImport(pool)) {
+    // Este comando roda antes de cada versão nova: sem a cópia de segurança, o Railway não troca a versão.
+    const { bytes, id } = await takeBackup(pool);
+
+    console.log(`Cópia de segurança ${id} feita e conferida: ${Math.ceil(bytes / 1024)} KB. Fica guardada por ${KEEP_DAYS} dias.`);
     console.log('O Postgres já tem os dados do bot. Nada foi copiado.');
     return;
   }

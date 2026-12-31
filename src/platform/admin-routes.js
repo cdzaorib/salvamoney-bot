@@ -29,7 +29,7 @@ function registerAdminRoutes({ app, botService, costTracker = null, limits = {},
     return false;
   }
 
-  const { entitlements, metrics, tagOfPhone } = botService.platform;
+  const { aiMetrics = null, entitlements, metrics, tagOfPhone } = botService.platform;
   const router = express.Router();
   const clock = () => now().getTime();
   const limiter = Object.fromEntries(Object.entries({ ...LIMITS, ...limits }).map(([name, settings]) => [name, createRateLimiter({ ...settings, now: clock })]));
@@ -72,6 +72,7 @@ function registerAdminRoutes({ app, botService, costTracker = null, limits = {},
   };
 
   // Contagens por dia: contas ativas, mensagens, respostas da IA, importações, exportações, contas novas.
+  // `qualidadeIa` soma o período (até 30 dias): tempo, erros, descartes, tokens e custo por modelo e por tarefa.
   router.get('/metrics', handle(async (req, res) => {
     const days = req.query.days === undefined ? 30 : Number(req.query.days);
 
@@ -83,6 +84,7 @@ function registerAdminRoutes({ app, botService, costTracker = null, limits = {},
       ia: costTracker?.usage ? await aiSpend() : null,
       metricas: await metrics.summary({ days }),
       planos: await entitlements.overview(),
+      qualidadeIa: aiMetrics ? await aiMetrics.summary({ days }) : null,
     });
   }));
 

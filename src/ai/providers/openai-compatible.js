@@ -1,7 +1,8 @@
 'use strict';
 
-const { classifyHttpError, providerError } = require('./provider-error');
-const { messagesToOpenAi, responseFromOpenAi, toolsToOpenAi } = require('./openai-format');
+const { postChat } = require('./chat-http');
+const { messagesToOpenAi, toolsToOpenAi } = require('./openai-format');
+const { providerError } = require('./provider-error');
 
 // Um cliente para qualquer serviço que fale a API de "chat completions": OpenAI, Gemini (no
 // endereço compatível do Google) e servidores próprios. Não registra o que envia nem o que recebe.
@@ -53,19 +54,7 @@ function createOpenAiCompatibleProvider({
       ...extraBody(model),
     };
 
-    try {
-      const response = await http.post(`${root}/chat/completions`, body, {
-        headers: {
-          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-          'Content-Type': 'application/json',
-        },
-        timeout: timeoutMs,
-      });
-
-      return responseFromOpenAi(response?.data || {});
-    } catch (err) {
-      throw classifyHttpError(err);
-    }
+    return await postChat({ apiKey, body, http, timeoutMs, url: `${root}/chat/completions` });
   }
 
   return {

@@ -7,7 +7,7 @@ const {
 } = require('../bank/match');
 const { SAME_NAME, merchantSimilarity, parseInstallment, sameMerchant } = require('../bank/merchant');
 const { shortHash } = require('../bank/pluggy-client');
-const { isCardPurchase, isImported, isPendingChargeCommitment } = require('../services/transaction-store');
+const { isCardPurchase, isImported, isPendingChargeCommitment, isShared } = require('../services/transaction-store');
 const { toCents } = require('./finance-utils');
 
 const SAME_PLAN_DAYS = 35;
@@ -21,6 +21,10 @@ function gapInDays(a, b) {
 
   return Number.isFinite(days) ? days : Infinity;
 }
+
+// Duas partes de contas divididas têm cada uma a sua cobrança: tirar um gasto não desfaz a outra. Quem dividiu a mesma conta duas vezes
+// é avisado antes de enviar, e cancela a divisão que sobra.
+const bothShared = (a, b) => isShared(a) && isShared(b);
 
 // Duas linhas do mesmo extrato ou da mesma fatura são duas cobranças, não um erro de anotação.
 function confirmedApart(a, b) {
@@ -112,7 +116,7 @@ function repeatedPlans(plans, { add, used }) {
     const chargedTwice = plan.itens.some((a) => other.itens.some((b) => a.parcelaNum === b.parcelaNum && confirmedApart(a, b)));
 
     // O caso é do parcelamento, não da parcela: no mês seguinte continua sendo o mesmo.
-    if (plan.total === other.total && isSamePrice(first, second, plan.total) && !chargedTwice && gap <= SAME_PLAN_DAYS &&
+    if (plan.total === other.total && !bothShared(first, second) && isSamePrice(first, second, plan.total) && !chargedTwice && gap <= SAME_PLAN_DAYS &&
         alike(first, second, gap, FULL_PURCHASE_DAYS) &&
         add('parcelamento_repetido', [first, second], plan.cents * plan.total, {
           ids: [plan.id, other.id], planos: [plan.id, other.id],
@@ -130,7 +134,7 @@ function repeatedInstallments(expenses, { add, used }) {
     const samePlan = a.expense.parcelaId && a.expense.parcelaId === b.expense.parcelaId;
 
     if (a.num !== b.num || a.total !== b.total || used.has(a.expense) || used.has(b.expense) ||
-        (a.expense.parcelaId && b.expense.parcelaId && !samePlan) || confirmedApart(a.expense, b.expense) ||
+        (a.expense.parcelaId && b.expense.parcelaId && !samePlan) || confirmedApart(a.expense, b.expense) || bothShared(a.expense, b.expense) ||
         !isSamePrice(a.expense, b.expense, a.total) ||
         gapInDays(a.expense.date, b.expense.date) > SAME_PLAN_DAYS ||
         !(samePlan || alike(a.expense, b.expense, gapInDays(a.expense.date, b.expense.date), 1))) {
@@ -160,7 +164,7 @@ function fullPurchases(singles, plans, { add, used }) {
 
 // O que duas anotações têm em comum, ou null quando não parecem ser o mesmo gasto.
 function compareExpenses(a, b) {
-  const rounding = closeness(a, b);
+  const rounding = bothShared(a, b) ? null : closeness(a, b);
   const days = rounding ? gapInDays(a.date, b.date) : Infinity;
 
   if (days > LATE_DAYS) {

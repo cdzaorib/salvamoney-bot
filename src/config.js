@@ -1,6 +1,7 @@
 'use strict';
 
 const { resolveBankProvider } = require('./bank/providers/select');
+const { checkCloudConfig, describeInvalid } = require('./channels/cloud-check');
 const { DEFAULT_PLAN, resolvePlans } = require('./platform/plans');
 
 const nodeEnv = process.env.NODE_ENV || 'production';
@@ -151,11 +152,13 @@ const config = {
   groqAudioUrl: 'https://api.groq.com/openai/v1/audio/transcriptions',
   groqModel: resolveGroqModel('GROQ_MODEL', 'openai/gpt-oss-20b'),
   groqTextModel: resolveGroqModel('GROQ_TEXT_MODEL', 'qwen/qwen3.8-27b'),
-  groqTextTimeoutMs: envNumber('GROQ_TEXT_TIMEOUT_MS', 2500),
+  // Tempo de uma chamada de texto. Sem a variável, vale o tempo de cada tarefa (src/ai/tasks.js); com ela,
+  // o valor vale para todas as tarefas desse provedor. O mesmo para os outros provedores, abaixo.
+  groqTextTimeoutMs: envNumber('GROQ_TEXT_TIMEOUT_MS', null),
   groqVisionModel: resolveGroqModel('GROQ_VISION_MODEL', 'qwen/qwen3.8-27b'),
   groqAudioModel: process.env.GROQ_AUDIO_MODEL || 'whisper-large-v3-turbo',
   groqFallbackModel: resolveGroqModel('GROQ_FALLBACK_MODEL', 'openai/gpt-oss-20b'),
-  groqFallbackTimeoutMs: envNumber('GROQ_FALLBACK_TIMEOUT_MS', 2500),
+  groqFallbackTimeoutMs: envNumber('GROQ_FALLBACK_TIMEOUT_MS', null),
   groqMaxRetries: envNumber('GROQ_MAX_RETRIES', 1),
   // Download + transcrição/leitura cabem na meta de 20 segundos para áudio e imagem.
   groqAudioTimeoutMs: envNumber('GROQ_AUDIO_TIMEOUT_MS', 14000),
@@ -169,12 +172,16 @@ const config = {
     provider: resolveWhatsAppProvider(),
     // API oficial do WhatsApp (Cloud API). Tudo vem do painel do app na Meta. Ver docs/canais-whatsapp.md.
     cloud: {
-      accessToken: String(process.env.WHATSAPP_CLOUD_ACCESS_TOKEN || ''),
+      accessToken: String(process.env.WHATSAPP_CLOUD_ACCESS_TOKEN || '').trim(),
       // A versão da Graph API mostrada no painel do app, como "v23.0". Sem padrão: não se adivinha.
       apiVersion: String(process.env.WHATSAPP_CLOUD_API_VERSION || '').trim(),
-      appSecret: String(process.env.WHATSAPP_CLOUD_APP_SECRET || ''),
+      appSecret: String(process.env.WHATSAPP_CLOUD_APP_SECRET || '').trim(),
+      // Mostra à pessoa que a mensagem dela foi lida (os dois risquinhos azuis).
+      markRead: process.env.WHATSAPP_CLOUD_MARK_READ === 'true',
       phoneNumberId: String(process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID || '').trim(),
-      verifyToken: String(process.env.WHATSAPP_CLOUD_VERIFY_TOKEN || ''),
+      // Os modelos aprovados pela Meta, em JSON. Ver src/channels/cloud-templates.js.
+      templates: String(process.env.WHATSAPP_CLOUD_TEMPLATES || '').trim(),
+      verifyToken: String(process.env.WHATSAPP_CLOUD_VERIFY_TOKEN || '').trim(),
     },
   },
   timeZone: process.env.TZ || 'America/Sao_Paulo',
@@ -221,7 +228,7 @@ const config = {
     apiKey: String(process.env.DEEPSEEK_API_KEY || ''),
     baseUrl: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
     model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
-    timeoutMs: envNumber('DEEPSEEK_TIMEOUT_MS', 2500),
+    timeoutMs: envNumber('DEEPSEEK_TIMEOUT_MS', null),
     maxTokens: envNumber('DEEPSEEK_MAX_TOKENS', 600),
   },
   // Outros provedores de IA. Só são usados quando aparecem em AI_MODELS (ver docs/provedores-de-ia.md).
@@ -229,25 +236,25 @@ const config = {
     apiKey: String(process.env.OPENAI_API_KEY || ''),
     baseUrl: process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
     sendTemperature: process.env.OPENAI_SEND_TEMPERATURE === 'true',
-    timeoutMs: envNumber('OPENAI_TIMEOUT_MS', 15000),
+    timeoutMs: envNumber('OPENAI_TIMEOUT_MS', null),
   },
   gemini: {
     apiKey: String(process.env.GEMINI_API_KEY || ''),
     baseUrl: process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai',
-    timeoutMs: envNumber('GEMINI_TIMEOUT_MS', 15000),
+    timeoutMs: envNumber('GEMINI_TIMEOUT_MS', null),
   },
   anthropic: {
     apiKey: String(process.env.ANTHROPIC_API_KEY || ''),
     effort: String(process.env.ANTHROPIC_EFFORT || '').trim().toLowerCase(),
     maxTokens: envNumber('ANTHROPIC_MAX_TOKENS', 4096),
     refusalFallback: process.env.ANTHROPIC_REFUSAL_FALLBACK !== 'false',
-    timeoutMs: envNumber('ANTHROPIC_TIMEOUT_MS', 20000),
+    timeoutMs: envNumber('ANTHROPIC_TIMEOUT_MS', null),
   },
   // Qualquer outro serviço que fale a API de "chat completions" (um servidor próprio, por exemplo).
   compat: {
     apiKey: String(process.env.AI_COMPAT_API_KEY || ''),
     baseUrl: String(process.env.AI_COMPAT_BASE_URL || '').trim(),
-    timeoutMs: envNumber('AI_COMPAT_TIMEOUT_MS', 15000),
+    timeoutMs: envNumber('AI_COMPAT_TIMEOUT_MS', null),
   },
   brave: {
     apiKey: String(process.env.BRAVE_API_KEY || ''),
@@ -287,6 +294,18 @@ const config = {
       fast: String(process.env.AI_MODELS_FAST || '').trim(),
       smart: String(process.env.AI_MODELS_SMART || '').trim(),
     },
+    // Troca o papel, o limite de saída ou o tempo de uma tarefa: "tarefa:valor, tarefa:valor" (src/ai/tasks.js).
+    tasks: {
+      maxTokens: String(process.env.AI_TASK_MAX_TOKENS || '').trim(),
+      roles: String(process.env.AI_TASK_ROLES || '').trim(),
+      timeoutMs: String(process.env.AI_TASK_TIMEOUT_MS || '').trim(),
+    },
+    // Explicações de termos que servem para qualquer pessoa, guardadas na memória do servidor (0 em
+    // qualquer um dos dois desliga). Nada com dado de alguém entra aqui (src/ai/answer-cache.js).
+    cache: {
+      maxEntries: envNumber('AI_CACHE_MAX_ENTRIES', 200),
+      ttlMs: envNumber('AI_CACHE_TTL_MS', 24 * 60 * 60 * 1000),
+    },
     // Teto de uso por pessoa (0 desliga aquele teto). O teto do sistema inteiro é AI_MONTHLY_BUDGET_BRL.
     userLimits: {
       dailyCalls: envNumber('AI_USER_DAILY_CALLS', 300),
@@ -305,6 +324,7 @@ const config = {
   },
   pricing: {
     usdBrlRate: envOptionalNumber('USD_BRL_RATE'),
+    deepseekCachedInputUsdPerMTok: envOptionalNumber('DEEPSEEK_PRICE_CACHED_INPUT_USD_PER_MTOK'),
     deepseekInputUsdPerMTok: envOptionalNumber('DEEPSEEK_PRICE_INPUT_USD_PER_MTOK'),
     deepseekOutputUsdPerMTok: envOptionalNumber('DEEPSEEK_PRICE_OUTPUT_USD_PER_MTOK'),
     groqTextInputUsdPerMTok: envOptionalNumber('GROQ_TEXT_PRICE_INPUT_USD_PER_MTOK'),
@@ -353,9 +373,9 @@ function planSettingsProblem({ adminToken, plans }) {
 }
 
 function validateEnv() {
-  const requiredEnv = config.whatsapp.provider === 'cloud'
-    ? ['WHATSAPP_CLOUD_ACCESS_TOKEN', 'WHATSAPP_CLOUD_API_VERSION', 'WHATSAPP_CLOUD_APP_SECRET', 'WHATSAPP_CLOUD_PHONE_NUMBER_ID', 'WHATSAPP_CLOUD_VERIFY_TOKEN']
-    : ['EVOLUTION_API_URL', 'EVOLUTION_API_KEY', 'EVOLUTION_INSTANCE'];
+  const isCloud = config.whatsapp.provider === 'cloud';
+  const cloudCheck = checkCloudConfig();
+  const requiredEnv = isCloud ? [] : ['EVOLUTION_API_URL', 'EVOLUTION_API_KEY', 'EVOLUTION_INSTANCE'];
 
   const provider = String(process.env.WHATSAPP_PROVIDER || '').trim().toLowerCase();
 
@@ -369,7 +389,7 @@ function validateEnv() {
   }
   requiredEnv.push(config.storageBackend === 'postgres' ? 'DATABASE_URL' : 'FIREBASE_DB_URL');
 
-  const missingEnv = requiredEnv.filter((key) => !process.env[key]);
+  const missingEnv = [...(isCloud ? cloudCheck.missing : []), ...requiredEnv.filter((key) => !process.env[key])];
 
   if (missingEnv.length) {
     console.error(`❌ Variáveis ausentes: ${missingEnv.join(', ')}`);
@@ -390,8 +410,8 @@ function validateEnv() {
     process.exit(1);
   }
 
-  if (config.whatsapp.provider === 'cloud' && !/^v\d{1,3}\.\d{1,2}$/.test(config.whatsapp.cloud.apiVersion)) {
-    console.error('❌ WHATSAPP_CLOUD_API_VERSION deve ter o formato v23.0 (a versão mostrada no painel do app na Meta).');
+  if (isCloud && cloudCheck.invalid.length) {
+    console.error(`❌ ${cloudCheck.invalid.map(describeInvalid).join('; ')}.`);
     process.exit(1);
   }
 
@@ -414,7 +434,7 @@ function validateEnv() {
     console.warn('⚠️ GROQ_API_KEY ausente. Áudio e imagem do WhatsApp ficam indisponíveis.');
   }
 
-  if (!config.webhookToken && config.whatsapp.provider !== 'cloud') {
+  if (!config.webhookToken && !isCloud) {
     console.warn(
       config.requireRouteTokens
         ? '⚠️ WEBHOOK_TOKEN ausente. O webhook recusará chamadas enquanto o token não for configurado.'
@@ -503,7 +523,7 @@ function featureWarnings(currentConfig = config) {
     warnings.push('⚠️ FEATURE_SPLITS depende de FEATURE_FRIENDS para usar apelidos.');
   }
 
-  warnings.push(...modelChainWarnings(currentConfig));
+  warnings.push(...modelChainWarnings(currentConfig), ...taskWarnings(currentConfig));
 
   return warnings;
 }
@@ -519,6 +539,53 @@ const PROVIDER_KEY_ENV = {
   openai: ['OPENAI_API_KEY', (c) => c.openai?.apiKey],
 };
 const MODEL_CHAIN_ENV = { chat: 'AI_MODELS', fast: 'AI_MODELS_FAST', smart: 'AI_MODELS_SMART' };
+
+// Acima deste custo (em dólares, a cada mil respostas curtas) um modelo já não é barato para tarefa simples.
+const CHEAP_USD_PER_THOUSAND = 1;
+
+// Sem AI_MODELS_FAST, as tarefas simples usam o que houver de mais barato em AI_MODELS. Se nem esse é
+// barato, quem opera o bot fica sabendo na hora de subir, e não na fatura.
+function expensiveSimpleTasks(currentConfig) {
+  const { cheapModels, parseChain, simpleReplyCost } = require('./ai/model-chain');
+  const models = currentConfig.ai?.models || {};
+  const usable = parseChain(models.chat).entries.filter(({ provider }) => PROVIDER_KEY_ENV[provider][1](currentConfig));
+
+  if (parseChain(models.fast).entries.length || !usable.length) {
+    return [];
+  }
+
+  const [cheapest] = cheapModels(usable, currentConfig);
+  const cost = simpleReplyCost(cheapest, currentConfig);
+
+  return Number.isFinite(cost) && cost > CHEAP_USD_PER_THOUSAND
+    ? [`⚠️ AI_MODELS_FAST vazia: as tarefas simples usam ${cheapest.provider}:${cheapest.model}, o mais barato de AI_MODELS, a cerca de US$ ${cost.toFixed(2).replace('.', ',')} por mil respostas curtas. Um modelo barato em AI_MODELS_FAST reduz esse gasto.`]
+    : [];
+}
+
+// Os dois provedores que já vieram com um tempo preenchido no .env.example. Um tempo curto servia para
+// uma frase; na conversa com ferramentas ele corta a resposta no meio.
+const SHORT_TIMEOUT_MS = 5000;
+const CHAT_TIMEOUT_ENV = {
+  deepseek: ['DEEPSEEK_TIMEOUT_MS', (c) => c.deepseek?.timeoutMs],
+  groq: ['GROQ_TEXT_TIMEOUT_MS', (c) => c.groqTextTimeoutMs],
+};
+
+function taskWarnings(currentConfig = config) {
+  const { parseChain } = require('./ai/model-chain');
+  const { resolveTasks } = require('./ai/tasks');
+  const { ai = {}, features = {}, ollama = {} } = currentConfig;
+  const { invalid } = resolveTasks(ai.tasks);
+  const chosen = parseChain(ai.models?.chat).entries.map(({ provider }) => provider);
+  const chatting = features.conversationalAi && ai.agent !== false ? (chosen.length ? chosen : ollama.baseUrl ? [] : [ai.textProvider]) : [];
+
+  return [
+    ...[...new Set(invalid.map(({ env }) => env))].map((env) =>
+      `⚠️ ${env} tem ${invalid.filter((item) => item.env === env).length} item(ns) fora do formato tarefa:valor ou com um valor não aceito. Eles foram ignorados.`),
+    ...Object.entries(CHAT_TIMEOUT_ENV)
+      .filter(([provider, [, read]]) => chatting.includes(provider) && Number(read(currentConfig)) > 0 && read(currentConfig) < SHORT_TIMEOUT_MS)
+      .map(([, [env, read]]) => `⚠️ ${env}=${read(currentConfig)} limita também a conversa com ferramentas e as análises. Vazia, cada tarefa usa o tempo dela.`),
+  ];
+}
 
 // Problemas nas filas de modelos, sem mostrar chaves: só nomes de variáveis e de provedores.
 function modelChainWarnings(currentConfig = config) {
@@ -559,7 +626,7 @@ function modelChainWarnings(currentConfig = config) {
     warnings.push('⚠️ Configure FEATURE_CONVERSATIONAL_AI=true para a fila de modelos (AI_MODELS) ser usada.');
   }
 
-  return warnings;
+  return [...warnings, ...expensiveSimpleTasks(currentConfig)];
 }
 
 module.exports = {
@@ -579,5 +646,6 @@ module.exports = {
   resolvePanelUrl,
   resolveWhatsAppProvider,
   retiredModelWarnings,
+  taskWarnings,
   validateEnv,
 };

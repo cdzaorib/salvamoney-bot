@@ -32,6 +32,8 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th:first-child, td:first-child { text-align: left; }
 th { font-size: .85rem; color: var(--soft); font-weight: 600; }
+.scroll + .scroll { margin-top: 12px; }
+.motivos :is(th, td):last-child, .dois :is(th, td):nth-last-child(2) { text-align: left; white-space: normal; min-width: 190px; }
 .msg { min-height: 1.5em; margin-top: 10px; }
 .msg.bad { color: var(--bad); }
 [hidden] { display: none !important; }
@@ -92,6 +94,7 @@ const SCRIPT = `
     $('periodo').textContent = 'De ' + day(data.metricas.periodo.de) + ' a ' + day(data.metricas.periodo.ate) + '.';
     $('dias').replaceChildren(...[...data.metricas.dias].reverse().map((item) => row([day(item.dia), number(item.contasAtivas), number(item.contasNovas), number(item.mensagens), number(item.respostasIa), number(item.importacoes), number(item.exportacoes)])));
     $('semDias').hidden = data.metricas.dias.length > 0;
+    showAi(data.qualidadeIa);
     $('estado').textContent = data.planos.ligado
       ? 'Planos ligados. Conta sem plano atribuído usa o plano ' + (data.planos.catalogo.find((plan) => plan.id === data.planos.padrao) || {}).nome + '.'
       : 'Planos desligados: nenhum limite de plano está valendo. Dá para atribuir planos desde já; eles passam a valer quando forem ligados.';
@@ -99,6 +102,27 @@ const SCRIPT = `
     $('plano').replaceChildren(...data.planos.catalogo.map((plan) => { const option = el('option', plan.nome); option.value = plan.id; return option; }));
     $('painel').hidden = false;
     $('entrada').hidden = true;
+  }
+
+  const sum = (counts) => Object.values(counts || {}).reduce((total, count) => total + Number(count || 0), 0);
+  const seconds = (ms) => (ms === null ? '—' : (ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' s');
+  const reasons = (counts) => Object.entries(counts || {}).sort((a, b) => b[1] - a[1]).map(([name, count]) => name.replaceAll('_', ' ') + ' ' + number(count)).join(', ') || '—';
+
+  function showAi(ai) {
+    $('ia').hidden = !ai || !(ai.modelos.length || ai.tarefas.length);
+
+    if ($('ia').hidden) return;
+
+    $('iaPeriodo').textContent = 'De ' + day(ai.periodo.de) + ' a ' + day(ai.periodo.ate) + '. Os tempos são aproximados: metade das respostas sai até o primeiro, 95 em cada 100 até o segundo.';
+    $('modelos').replaceChildren(...ai.modelos.map((item) => row([
+      item.modelo, number(item.chamadas), money(item.custo), seconds(item.p50Ms), seconds(item.p95Ms), number(item.tokens.entrada), number(item.tokens.cache), number(item.tokens.saida),
+      reasons(item.erros), reasons({ ...item.descartadas, ...item.bloqueadas }),
+    ])));
+    $('tarefas').replaceChildren(...ai.tarefas.map((item) => row([
+      item.tarefa, number(item.pedidos), seconds(item.p50Ms), seconds(item.p95Ms), number(item.reserva), number(item.repeticoes),
+      number((item.qualidade.conferidas || 0) - (item.qualidade.aprovadas || 0)) + ' de ' + number(item.qualidade.conferidas), number(item.guardadas.acertos) + ' de ' + number(sum(item.guardadas)),
+      reasons(item.semResposta),
+    ])));
   }
 
   async function load() {
@@ -190,6 +214,23 @@ function adminPage({ nonce }) {
 <tbody id="dias"></tbody>
 </table>
 <p id="semDias" class="soft">Ainda não há contagens neste período.</p>
+</div>
+
+<div id="ia" hidden>
+<h2>Inteligência artificial</h2>
+<p id="iaPeriodo" class="soft"></p>
+<div class="card scroll">
+<table class="motivos dois">
+<thead><tr><th>Modelo</th><th>Chamadas</th><th>Custo estimado</th><th>Tempo comum</th><th>Tempo pior</th><th>Tokens lidos</th><th>Lidos do cache</th><th>Tokens escritos</th><th>Erros</th><th>Descartadas ou bloqueadas</th></tr></thead>
+<tbody id="modelos"></tbody>
+</table>
+</div>
+<div class="card scroll">
+<table class="motivos">
+<thead><tr><th>Tarefa</th><th>Pedidos</th><th>Tempo comum</th><th>Tempo pior</th><th>Pelo modelo reserva</th><th>Repetições</th><th>Reprovadas na conferência</th><th>Respostas guardadas usadas</th><th>Sem resposta da IA</th></tr></thead>
+<tbody id="tarefas"></tbody>
+</table>
+</div>
 </div>
 
 <h2>Planos</h2>

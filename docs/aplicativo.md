@@ -48,13 +48,16 @@ contexto (ver [arquitetura da conversa](arquitetura-conversa.md)), e o aplicativ
 Limites, para não prometer o que não existe:
 
 - É a conversa **recente**, não o histórico: últimas 24 mensagens dos últimos 30 dias.
-- É uma **cópia resumida**: cada mensagem em uma linha só, com até 600 caracteres, e com documentos,
-  e-mails e números longos escondidos. Um resumo de várias linhas aparece em uma linha só.
+- É uma **cópia**: cada mensagem com até 2.000 caracteres, e com documentos, e-mails e números longos
+  escondidos.
 - Só existe para quem aceitou a IA e está com a memória ligada, e só quando o assistente está ligado
   no servidor. Fora disso, a tela diz que a conversa não fica guardada, e conversar funciona igual.
-- A tela não diz em qual canal cada mensagem foi dita: o servidor não guarda isso.
+- A tela não diz em qual canal cada mensagem foi dita. O servidor já informa isso (`channel`).
 - Com o aplicativo aberto na frente, o que for dito no WhatsApp só aparece quando a pessoa sair do
-  aplicativo e voltar. Não há atualização em tempo real nem aviso (push).
+  aplicativo e voltar. **Isto é da tela, e não do servidor:** ele já avisa na hora o que mudou
+  (`GET /sync`) e dá a cada mensagem um identificador que não muda, para a tela juntar as duas conversas sem repetir
+  e sem os cinco minutos de espera. O que a tela precisa fazer está no
+  [guia do painel](web-integration.md#12-manter-a-tela-atualizada).
 - Se a pessoa escrever no aplicativo antes de a conversa recente chegar (rede lenta), ela não é
   mostrada naquela hora, para a mensagem não aparecer duas vezes. Aparece na volta seguinte.
 
@@ -104,7 +107,7 @@ no servidor, atendendo o WhatsApp) e depois da tela.
 | Metas | Só leitura, no Início | Pela conversa |
 | Simulador, investimentos | Não feito | Pela conversa |
 | Agentes e notificações | Não feito. Não há notificação no celular (push) | Avisos pelo WhatsApp |
-| Finanças compartilhadas (amigos, divisões) | Não feito | Pela conversa |
+| Finanças compartilhadas (amigos, divisões) | Sem tela. As rotas existem: [`web-integration.md`](web-integration.md) | Pela conversa |
 | Privacidade e memória (ver, corrigir, apagar) | Não feito | Pela conversa |
 | Assinatura | Só mostra o plano e o uso. Não há botão de compra, porque não existe cobrança | Não se aplica |
 | Editar ou apagar um lançamento na lista | Não feito | Pela conversa (*apagar último*, por exemplo) |

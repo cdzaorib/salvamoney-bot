@@ -215,13 +215,15 @@ Sem `month`, o mês atual no fuso do bot. A resposta diz qual é.
   "month": "2026-12",
   "count": 5,
   "total": { "cents": 27180, "formatted": "R$ 271,80" },
+  "pendingTotal": { "cents": 0, "formatted": "R$ 0,00" },
   "items": [
-    { "id": "o2", "date": "2026-12-19", "description": "Casa do Zé", "category": "Outros", "source": "texto", "cents": 4200, "formatted": "R$ 42,00" }
+    { "id": "exp_yaTRyUjheqSvlSUk9pxOiw", "date": "2026-12-19", "description": "Casa do Zé", "category": "Outros", "source": "texto", "pending": false, "cents": 4200, "formatted": "R$ 42,00" }
   ]
 }
 ```
 
-Do mais novo para o mais antigo. `total` é somado pelo servidor.
+Do mais novo para o mais antigo. `total` é somado pelo servidor e é o que já saiu do bolso. A parte de
+uma conta dividida que ainda não foi paga vem com `pending: true` e só entra em `pendingTotal`.
 
 ## Servidor MCP
 
@@ -246,7 +248,7 @@ outras nem aparecem em `tools/list`.
 |---|---|---|---|
 | `minha_conta` | nenhum | nenhum | O mesmo que `GET /me` |
 | `resumo_financeiro` | `summary:read` | nenhum | O mesmo que `GET /summary` |
-| `gastos_do_mes` | `expenses:read` | `mes` (`AAAA-MM`), `categoria` (até 40 letras), `limite` (1 a 200; padrão 50) | Gastos do mês, `monthTotal`, e com filtro também `categoryTotal` |
+| `gastos_do_mes` | `expenses:read` | `mes` (`AAAA-MM`), `categoria` (até 40 letras), `limite` (1 a 200; padrão 50) | Gastos do mês, `monthTotal`, `pendingTotal` (contas divididas ainda não pagas), e com filtro também `categoryTotal` |
 
 Em `gastos_do_mes`, `categoryTotal` e `monthTotal` são somados pelo servidor sobre **todos** os gastos,
 não só sobre os que couberam na resposta. `truncated: true` avisa que há mais gastos que o limite.

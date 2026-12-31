@@ -83,7 +83,7 @@ test('boas-vindas: conta criada explica que não tem senha e mostra o código s�
   assert.match(created, /^Prontinho, Cris! 🎉 Sua conta está criada e ligada a este WhatsApp\.\nNão tem senha nem código para decorar/);
   assert.match(created, /Para entrar no site, use o código \*123456\*\./);
   assert.match(created, /_recebo 3000 todo dia 5_/);
-  assert.match(created, /Envie \*adicionar amigo\* e o WhatsApp da pessoa, com DDD\.$/);
+  assert.match(created, /Envie \*adicionar amigo\* e o WhatsApp da pessoa, com DDD\. Ou passe o seu \*PIN de amizade\* para ela te adicionar\.$/);
   assert.doesNotMatch(welcome.created({ code: '123456', name: 'Cris' }), /123456|adicionar amigo/);
   assert.match(welcome.backIn({ name: 'Cris' }), /^Que bom ter você de volta, Cris! ✅/);
   assert.match(welcome.loggedOut(), /Seu cadastro e seus gastos continuam guardados\.[\s\S]*\*entrar\*/);

@@ -61,13 +61,13 @@ test('dividir e cobrar perguntam o que falta e terminam o pedido', async () => {
 
   assert.match(await split.say('dividir a pizza'), /Qual foi o valor total\?/);
   assert.match(await split.say('80'), /Com quem você quer dividir\? Quem você tem por aqui/);
-  assert.match(await split.say('com o Carlos'), /Como você pagou R\$ 80,00\?/);
+  assert.match(await split.say('com o Carlos'), /\*Pizza\*[^]*Total: R\$ 80,00[^]*Carlos: R\$ 40,00[^]*Posso enviar a solicitação\?$/);
 
   const charge = chatWithFriends();
 
   assert.match(await charge.say('cobrar o Carlos'), /Quanto você quer cobrar de \*Carlos\*\?/);
-  assert.match(await charge.say('50'), /Carlos: R\$ 50,00 a cobrar[^]*Responda \*SIM\* para eu cobrar Carlos/);
-  assert.match(await charge.say('sim'), /Cobrança criada ✅ Carlos: R\$ 50,00/);
+  assert.match(await charge.say('50'), /Carlos: R\$ 50,00\n\nNada entra nos seus gastos: é só a cobrança\.\n\nPosso enviar a solicitação\?$/);
+  assert.match(await charge.say('sim'), /Cobrança criada ✅ Carlos: R\$ 50,00\.\n\nEnviei a solicitação para Carlos/);
 });
 
 test('cartão, dívida e preço também são completados pela resposta', async () => {

@@ -7,6 +7,7 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 - O [guia para colocar no ar](docs/colocar-no-ar.md) leva do backup até o primeiro teste no WhatsApp.
 - O [guia do banco de dados](docs/banco-de-dados.md) explica as migrações do PostgreSQL e o formato com uma linha por conta.
 - A [arquitetura](docs/arquitetura.md) mostra como as partes se encaixam; a [API](docs/api.md) traz os contratos do aplicativo e do navegador.
+- A [integração com o painel web](docs/web-integration.md) é o contrato completo de amigos, divisões, cobranças, pagamentos, pendências e notificações, com os tipos em TypeScript e um servidor de ensaio para testar no computador.
 - O [aplicativo](docs/aplicativo.md) (Android, iPhone e navegador) fica em [`mobile/`](mobile): o que ele faz, o que falta e como rodar.
 - O [guia do WhatsApp](docs/canais-whatsapp.md) explica os dois provedores (Evolution e API oficial).
 - [Open Finance](docs/open-finance.md) explica os provedores de dados bancários (Pluggy, demonstração e o estado do Banco MCP).
@@ -37,7 +38,10 @@ Assistente financeiro no WhatsApp. Anota gastos, junta banco, fatura e lançamen
 
 **Com outras pessoas**
 
-- Amigos adicionados pelo número de WhatsApp, divisões de contas e cobranças com confirmação
+- Amigos adicionados pelo PIN de amizade ou pelo número de WhatsApp. Amigo não vê saldo, renda nem gastos
+- Divisões de contas iguais, por valor ou por percentual, parceladas ou de todo mês, com prévia antes de enviar
+- Cada um aceita, recusa ou contesta a própria parte. Nada é dívida antes do aceite, nem pago antes de quem recebe confirmar
+- Pagamento em partes, parcelas combinadas, compensação quando os dois se devem e uma lista única do que está pendente
 - Vários cartões com ciclo estimado de fatura e parcelamentos
 - Lembretes de fechamento e vencimento
 
@@ -78,7 +82,7 @@ Variáveis novas para produção (detalhes no `.env.example`):
 - Modelos Groq: `GROQ_TEXT_MODEL=qwen/qwen3.8-27b` para conversar, `GROQ_MODEL=openai/gpt-oss-20b` para achar a categoria de um gasto e `GROQ_VISION_MODEL=qwen/qwen3.8-27b` para fotos. Os antigos `llama-3.1-8b-instant` e `llama-4-scout` [foram desligados](https://console.groq.com/docs/deprecations); quem ainda tem esses nomes nas variáveis usa os novos, com um aviso no log
 - Flags: `FEATURE_*`. Amigos, divisões, cartões e o que personaliza a conversa já vêm ligados; IA, pesquisa, lembretes automáticos, painel e banco só ligam com `true` ([tabela](#-feature-flags-e-rollback))
 - Convite de amigos: `BOT_WHATSAPP_NUMBER`, só quando o bot não descobre o próprio número sozinho
-- Timeouts/schedulers: `AI_*_MS`, `GROQ_TEXT_TIMEOUT_MS`, `BRAVE_TIMEOUT_MS`, `PROACTIVE_*`
+- Timeouts/schedulers: `AI_*_MS`, `BRAVE_TIMEOUT_MS`, `PROACTIVE_*`. Deixe `GROQ_TEXT_TIMEOUT_MS` e `DEEPSEEK_TIMEOUT_MS` vazias: cada tarefa de IA tem o seu tempo ([tabela](docs/provedores-de-ia.md#qual-tarefa-usa-qual-modelo))
 
 O envio automático do fechamento semanal fica ativo por padrão, mas só alcança quem pediu pelo WhatsApp com `ativar fechamento semanal`. Para desativar a rotina no processo, configure:
 
@@ -145,7 +149,7 @@ custos em [`docs/arquitetura-conversa.md`](docs/arquitetura-conversa.md).
 |---|---|
 | Código local (motor de regras) | parsers, cálculos, permissões, validações, prévias e gravações. Funciona sem IA |
 | Modelo de conversa (`AI_MODELS`) | entende a conversa, decide qual ferramenta consultar e escreve a resposta (somente com consentimento) |
-| Modelo rápido (`AI_MODELS_FAST`) | diz com naturalidade respostas curtas do motor e resume a conversa |
+| Modelo rápido (`AI_MODELS_FAST`) | diz com naturalidade respostas curtas do motor, explica um termo e resume a conversa |
 | Groq Whisper e visão | transcrição de áudio e leitura de fotos |
 | Brave Search API | pesquisa atual de investimentos, só quando o usuário pede |
 
@@ -171,7 +175,8 @@ Garantias:
 - **O sim nunca é interpretado pelo modelo:** quem confirma é a pessoa, e quem lê a confirmação é o servidor.
 - **Falha de IA nunca bloqueia** registro, correção, consulta ou exclusão de gastos: essas rotas são determinísticas e rodam antes da IA.
 - **Logs técnicos** da IA contêm só tarefa, provedor, duração, status, tokens, custo estimado e os nomes das ferramentas usadas. Nenhum conteúdo de conversa.
-- **Avaliação:** `npm run eval:ia` mede um modelo em 12 conversas fictícias ([`docs/avaliacao-conversa.md`](docs/avaliacao-conversa.md)).
+- **Acompanhamento:** tempo, erros, respostas reprovadas, tokens e custo por modelo e por tarefa aparecem na tela do operador (`/admin`). São só contagens por dia, sem texto de ninguém.
+- **Avaliação:** `npm run eval:ia` mede um modelo em 96 conversas fictícias ([`docs/avaliacao-conversa.md`](docs/avaliacao-conversa.md)). Sem `--confirmo-gasto`, nada é gasto.
 
 ## 💸 Controle de custos
 
@@ -185,9 +190,9 @@ Garantias:
 
 Antes do primeiro recurso com IA, o bot mostra um aviso curto e pede `aceito`. Ficam guardados estado, versão (`AI_CONSENT_VERSION`) e data. Mudar a versão pede novo aceite.
 
-Enviado à IA: valores agregados em reais inteiros (livre até o salário, médias, faixas de economia, valor e prazo das metas, total de parcelas por mês), percentuais, categorias padrão, prazos e dados calculados. **Nunca** vão: nome, telefone, e-mail, tag, apelidos (viram `PESSOA_1`), nome das metas, identificadores do Firebase, extrato do banco nem histórico bruto. A frase de um gasto só vai quando o bot não o reconhece, para achar a categoria, sem nome, telefone nem tag. Há uma camada de redação no gateway como trava final.
+Enviado à IA: valores agregados em reais inteiros (livre até o salário, médias, faixas de economia, valor e prazo das metas, total de parcelas por mês), percentuais, categorias padrão, prazos e dados calculados. **Nunca** vão: PIN, senha, código de aparelho, chave, token, nome, telefone, e-mail, tag, apelidos (viram `PESSOA_1`), nome das metas, identificadores do Firebase, extrato do banco nem histórico bruto. A frase de um gasto só vai quando o bot não o reconhece, para achar a categoria, sem nome, telefone nem tag. Há uma camada de redação no gateway como trava final.
 
-Com a conversa por IA ligada, cada pessoa tem uma **memória** guardada junto dos dados dela: as últimas mensagens (24, por até 30 dias, já sem nome, telefone e documentos), um resumo automático sem valores e o que ela pediu para lembrar, com as palavras dela. Suposição do modelo não vira fato: um item só entra com um trecho que a pessoa escreveu. Ela pode ver, corrigir, apagar e desligar.
+Com a conversa por IA ligada, cada pessoa tem uma **memória** guardada junto dos dados dela: as últimas mensagens (24, por até 30 dias, já sem nome, telefone, documentos, senhas e PINs), um resumo automático sem valores e o que ela pediu para lembrar, com as palavras dela. Suposição do modelo não vira fato: um item só entra com um trecho que a pessoa escreveu. Ela pode ver, corrigir, apagar e desligar.
 
 | Mensagem | O que faz |
 |---|---|
@@ -215,24 +220,34 @@ Com a conversa por IA ligada, cada pessoa tem uma **memória** guardada junto do
 
 ## 👥 Amigos
 
-Cada pessoa é encontrada pelo número de WhatsApp dela, completo e com DDD. Só o final do número não serve: dois números podem terminar igual, e o convite iria para a pessoa errada. O código de 6 dígitos continua sendo o identificador interno e ainda é aceito no lugar do número.
+Uma amizade é o que permite dividir contas, e só começa com o sim dos dois. Dá para adicionar alguém de dois jeitos:
+
+- **Pelo PIN de amizade** dela, como `SM-7K4P9X`. Cada conta tem o seu, que não muda até a pessoa trocar e pode ser passado para quem ela quiser. Ele não abre a conta nem mostra gastos.
+- **Pelo número de WhatsApp**, completo e com DDD. Só o final não serve: dois números podem terminar igual, e o convite iria para a pessoa errada.
+
+> O PIN de amizade não é o **PIN de acesso**. Quem manda só `pin` recebe o de acesso: oito números que valem cinco minutos, uma vez só, para entrar no painel. Esse é secreto; o de amizade é para compartilhar.
 
 | Mensagem | O que faz |
 |---|---|
-| `adicionar amigo 11 98888-7777` | Envia o convite. O outro lado vê só o primeiro nome e o final do número |
-| `adicionar amigo`, sem o número | O bot pergunta o WhatsApp da pessoa. A resposta seguinte, só com o número ou com o contato compartilhado, já envia o convite |
-| compartilhar o contato da pessoa na conversa | O bot pergunta se é para adicionar e só envia o convite depois do `sim` |
-| `aceitar amigo` · `recusar amigo` | Responde ao convite. Só `aceitar` ou `recusar` também vale quando há um convite esperando. Com mais de um, o bot pergunta qual: `aceitar amigo 7777` |
-| `cancelar convite` | Desfaz um convite que ainda não foi respondido |
+| `meu PIN de amizade` | Mostra o seu, com um texto pronto para encaminhar |
+| `trocar PIN de amizade` | Cria outro e desliga o anterior na hora. Quem já é amigo continua |
+| `adicionar amigo SM-7K4P9X` · `adicionar amigo 11 98888-7777` | Diz de quem é e pergunta se é para convidar. Só envia depois do `sim` |
+| `adicionar amigo`, sem mais nada | O bot pergunta o PIN ou o WhatsApp da pessoa |
+| compartilhar o contato da pessoa na conversa | O bot pergunta se é para adicionar |
+| `1` ou `aceitar amigo` · `2` ou `recusar amigo` | Responde ao convite. Com mais de um esperando, o bot pergunta qual |
+| `convites recebidos` · `convites enviados` · `cancelar convite` | O que está em aberto, dos dois lados |
+| `meus amigos` · `perfil do Carlos` | A lista, e o que existe entre vocês: a receber, a pagar, pendências |
 | `renomear Carlos para Carlão` | Troca o nome pelo qual você chama o amigo |
-| `meus amigos` | Lista amigos e convites |
-| `remover amigo Carlos` | Pede confirmação; bloqueia novas operações, mantém histórico e pendências |
+| `remover amigo Carlos` | Pede confirmação. Impede novas divisões e mantém as contas em aberto e o histórico |
+| `bloquear Carlos` · `pessoas bloqueadas` · `desbloquear Carlos` | A pessoa não consegue mais convidar, dividir nem cobrar, e não é avisada |
 
-Depois do aceite, cada lado já chama o outro pelo primeiro nome, sem passo a mais. Só quando o nome já existe na lista o bot pede outro (`apelido Carlos trabalho`), e nunca inventa um "Carlos 2".
+Depois do aceite, cada lado já chama o outro pelo primeiro nome. Só quando o nome já existe na lista o bot pede outro, e nunca inventa um "Carlos 2". Se os dois se convidarem ao mesmo tempo, a amizade já nasce aceita.
 
-Se o número ainda não tem conta, o bot não manda mensagem para ele. O convite fica guardado por 30 dias, sem o número (só um código embaralhado dele), e aparece para a pessoa quando ela criar a conta. Quem convidou recebe um texto pronto para encaminhar, com o link da conversa com o bot. Há um limite de 15 convites por dia.
+Se o número ainda não tem conta, o bot não manda mensagem para ele. O convite fica guardado por 30 dias, sem o número (só um código embaralhado dele), e aparece para a pessoa quando ela criar a conta. Quem convidou recebe um texto pronto para encaminhar.
 
-Amigos só são reconhecidos perto de verbos financeiros (dividir, cobrar, dever, pagar, receber): "almocei com Carlos" não gera cobrança. Amigos veem apenas as operações em que participam; carteira compartilhada é outra permissão (não ativada).
+Limites por dia, por pessoa: 15 convites, 30 procuras, 10 PINs errados e 5 trocas de PIN. Quem teve um convite recusado espera 1, 7 e 30 dias para tentar de novo. Um PIN que não existe e o PIN de quem bloqueou dão a mesma resposta.
+
+Amigos só são reconhecidos perto de verbos financeiros (dividir, cobrar, dever, pagar, receber): "almocei com Carlos" não gera cobrança. Um amigo vê o seu primeiro nome e as contas em que os dois participam, e nada mais: nem saldo, nem salário, nem gastos, nem cartões.
 
 ## ➗ Divisões
 
@@ -257,12 +272,19 @@ Prioridade de interpretação: **1)** valor devido explícito, **2)** percentual
 | `comprei 2 pizzas por 80 e dividi com Carlos` · `2 ingressos por 150 cada` | O número antes da coisa é a quantidade: divide R$ 80 (com `cada`, R$ 300) |
 | `dividi 100 com Carlos, ele que pagou` · `o Carlos dividiu o almoço comigo` | Nada é gravado: quem pagou é quem registra, e a resposta mostra a mensagem pronta para ele enviar |
 | `cobrar 80 do Carlos pelo almoço` | Cobrança direta, sem gasto para quem cobra |
+| `devo 40 pro Carlos do uber` | Anota a sua dívida e avisa o Carlos |
+| `divide minha última compra com Carlos` | Divide um gasto que já está anotado, sem anotar de novo |
+| `dividir 200 com Carlos e Ana, Carlos 25%` | Percentual por pessoa. Quem não tem valor divide igual o que sobra |
+| `dividir 1500 de aluguel com Carlos todo mês dia 10` | Repete todo mês. No dia, o bot pergunta o valor e só envia depois do seu `sim` |
+| `divisões mensais` | Mostra as que se repetem, para mudar, pular o mês ou parar |
 
 Toda divisão mostra prévia com total, quem divide, parte de cada um, valores a cobrar, meio de pagamento, cartão/ciclo e em quanto fica o gasto de quem pagou — e só grava após `sim`, numa única atualização multipath. A resposta só diz "já avisei" para quem recebeu a mensagem de verdade. Se a conta já estava nos gastos, anotada antes ou trazida pelo banco, o bot pergunta na hora se é a mesma e deixa só a parte de quem pagou.
 
 Só se divide e se cobra de quem é amigo: um nome, código ou número que não é de um amigo recebe a orientação de adicionar a pessoa, e nada é gravado. O código de 6 dígitos de um amigo ainda vale como o apelido (`cobrar 80 de 123456`) e passa pela mesma prévia. Com as divisões desligadas (`FEATURE_SPLITS=false`), essas mensagens seguem o fluxo antigo.
 
-Parcelado no cartão (`dividir 1200 em 3x no Nubank com Carlos`): o bot pergunta se o acerto é **por parcela** (padrão, uma cobrança por fatura) ou **pelo total**.
+Parcelado no cartão (`dividir 1200 em 3x no Nubank com Carlos`): o bot pergunta se o acerto é **por parcela** (padrão, uma cobrança por fatura) ou **pelo total**. O amigo aceita ou recusa na hora, sem esperar a fatura fechar.
+
+Quando alguém **recusa** a parte dela, quem pagou escolhe: assumir o valor, mandar outro ou `dividir entre todos` que ficaram. Quem já tinha aceitado precisa concordar com o aumento.
 
 ## 💳 Cartões
 
@@ -283,27 +305,34 @@ Compras no dia do fechamento ou depois entram na fatura seguinte. O fechamento �
 
 ## 🧾 Cobranças e pagamentos
 
-Estados: aguardando aceite, aceita, aguardando fechamento, disponível para pagamento, pagamento parcial, pagamento informado, paga, recusada, contestada e cancelada. O campo antigo `status` continua sincronizado (compatível com cobranças existentes e com o site).
+**Nada é dívida antes do aceite**: a parte só entra nos gastos de quem deve depois do sim. **E nada é pago antes da confirmação**: quem deve informa, e só vale quando quem recebe confirma.
 
-Ligada a cartão, a cobrança aparece na hora como **aguardando fechamento**; no fechamento estimado vai para "a receber"/"a pagar", os dois são avisados e vale o vencimento do cartão de quem pagou.
+Aceite, pagamento e fatura são três coisas separadas. Ligada a cartão, a cobrança pode ser aceita na hora e fica **aguardando a fatura**; no fechamento estimado vai para "a receber" e "a pagar", os dois são avisados e vale o vencimento do cartão de quem pagou.
 
 | Mensagem | Quem | O que faz |
 |---|---|---|
+| `pendentes` · `minhas pendências` · `tenho alguma coisa pendente?` | ambos | Tudo o que está em aberto, começando pelo que espera você: convites, contas para aceitar, pagamentos para confirmar, a pagar, a receber |
+| `quem me deve?` · `quanto eu devo pro Carlos?` · `cobranças vencidas` · `contas que dividi` | ambos | A resposta com os números, por pessoa. Aceita período: `quem me deve de setembro?` |
+| `histórico de pagamentos` · `pagamentos aguardando confirmação` | ambos | O que já foi pago e o que espera um sim |
 | `cobranças` · `a receber` · `a pagar` · `cobranças com Carlos` | ambos | Lista numerada |
 | `paguei` · `paguei cobrança 2` · `paguei R$ 40` · `paguei 40 pro Carlos` | devedor | Informa pagamento (valor sem número da cobrança pede confirmação) |
 | `recebi cobrança 2` · `recebi` | credor | Confirma e encerra (ou registra parcial) |
 | `recebi do Carlos` · `Carlos me pagou 50` | credor | Recebimento espontâneo, com confirmação |
 | `não recebi cobrança 2` | credor | Volta ao estado anterior |
 | `aceitar cobrança 2` · `recusar cobrança 2 motivo ...` | devedor | Responde |
-| `aceitar 2` · `recusar 2` · `aceitar cobrança` (quando só uma espera resposta) | devedor | Formas curtas do mesmo pedido |
-| `contestar cobrança 2 valor 50 motivo ...` | devedor | Sugestão; nada muda sozinho |
+| `aceitar 2` · `recusar 2` · `aceitar cobrança` · `recusar o café porque não fui` | devedor | Formas curtas do mesmo pedido, pelo número ou pelo nome da conta |
+| `contestar cobrança 2 valor 50 motivo ...` · `contestar o almoço, foi 60` | devedor | Sugestão; nada muda sozinho |
 | `aprovar sugestão 2` · `manter cobrança 2` · `cancelar cobrança 2` | credor | Reenvia/mantém/cancela (com confirmação) |
-| `cancelar cobrança Carlos` · `apagar cobrança do almoço` | credor | Acha a cobrança pelo nome; com mais de uma, mostra as opções |
+| `cancelar cobrança Carlos` · `apagar cobrança do almoço` · `o Carlos não precisa mais pagar o uber` | credor | Acha a cobrança pelo nome; com mais de uma, mostra as opções |
+| `cancelar a divisão do almoço` · `não quero mais cobrar o Carlos` | credor | Desiste da conta inteira, ou de tudo o que a pessoa deve. Mostra a lista e espera o sim; o que já foi pago continua no histórico |
 | `cobrar novamente Carlos` | credor | 1 lembrete por cobrança a cada 24 h |
-| `silenciar lembretes` · `reativar lembretes` | devedor | Controla lembretes |
+| `vou pagar dia 10` | devedor | Combina uma data. Quem cobra é avisado |
+| `parcelar a dívida com o Carlos em 3 vezes` | ambos | Proposta de parcelas. Só vale quando o outro aceita |
+| `juntar as contas com o Carlos` | ambos | Quando os dois se devem, propõe um pagamento só com a diferença. Só vale com o sim dos dois, e cada conta guarda o histórico |
+| `silenciar lembretes` · `reativar lembretes` · `me lembra 2 dias antes` | devedor | Controla lembretes |
 | `balanço` | ambos | Gasto líquido, a receber, a pagar, aguardando confirmação, parciais e compartilhados |
 
-Quem recebe um aviso pode responder do jeito que fala: `aceito`, `recuso`, `não aceito`, `paguei`, `chegou`, `recebi sim`, `não chegou`, `o Carlos pagou`, `contesto, era 50`. A resposta só é usada quando existe uma única cobrança esperando por ela (ou quando o aviso das últimas 48 horas aponta para uma) e não há outra pergunta em aberto; com mais de uma, o bot mostra as opções. `cobrar o Carlos de novo` e `lembrar Carlos` mandam o lembrete quando o Carlos tem cobrança aberta.
+Quem recebe um aviso pode responder do jeito que fala: `blz, aceito`, `eu nem fui nesse almoço`, `só comi 30`, `pago sexta`, `só chegou 20`, `não caiu ainda`, `que conta é essa?`. A resposta só é usada quando existe uma única cobrança esperando por ela (ou quando o aviso das últimas 48 horas aponta para uma) e não há outra pergunta em aberto; com mais de uma, o bot mostra as opções. `ok` e `beleza` podem ser só um "vi": para aceitar uma dívida, o bot mostra as opções de novo. Um valor diferente do que foi avisado também só vale depois do `sim`. `cobrar o Carlos de novo` e `lembrar Carlos` mandam o lembrete quando o Carlos tem cobrança aberta.
 
 O número de uma cobrança é a posição dela na lista. O número citado em um aviso continua valendo para aquela cobrança por 7 dias, mesmo que a lista ande; ao ver a lista de novo, valem os números dela.
 
@@ -362,6 +391,18 @@ Mudanças só aditivas, sob `grupos/SALVAMONEY/usuarios/{tag}`: `amigos`, `carto
 
 As aulas e as preferências ficam em `preferencias/educacao` e `preferencias/perfil`. As conexões do link ficam em `bancos`; fora do usuário, `bankLinks` guarda o resumo do link em aberto e `pluggyPendingDeletes`, os encerramentos que o Pluggy ainda não confirmou.
 
+Amigos, divisões e cobranças também só acrescentam campos:
+
+| Caminho | O que guarda |
+|---|---|
+| `pinsAmizade/{PIN}` | De quem é cada PIN de amizade |
+| `amizades/{menor}_{maior}` | A relação entre duas contas: estado, datas e quem convidou. É ela que decide; a lista de cada pessoa é uma cópia |
+| `convitesAmizade` | Convite para um número que ainda não tem conta, sem o número (só um código embaralhado), por 30 dias |
+| `avisosPendentes` · `notificacoes` | Mensagens entre amigos que ainda não saíram, para tentar de novo, e a lista que o painel mostra (90 dias, 200 itens) |
+| `travas` | Impede duas mudanças ao mesmo tempo na mesma cobrança ou amizade |
+| No usuário: `pinAmizade` · `amigos` · `usoAmizade` | O próprio PIN, a cópia das amizades e os limites do dia |
+| No usuário: `divisoes` · `divisoesRecorrentes` · `cobrancasEnviadas` · `cobrancasRecebidas` · `acertos` | As contas divididas, as de todo mês, cada parte e as propostas de compensação |
+
 O assistente financeiro usa estes campos, também só aditivos:
 
 | Caminho dentro do usuário | O que guarda |
@@ -376,6 +417,7 @@ O assistente financeiro usa estes campos, também só aditivos:
 | `saldoInformado` · `faturasInformadas` · `pagamentosFatura` | Saldo digitado, valor da fatura contado pela pessoa (com o dia em que ela vai pagar) e faturas pagas, que não entram como gasto |
 | `painel` | Link ativo (só o resumo SHA-256) e a última ação, para desfazer |
 | `ultimoRegistro` | O que a última mensagem anotou e como estava antes, para `desfazer` |
+| `gastosApagados` | Gastos apagados, por 30 dias, para o painel poder recuperar |
 
 Fora do usuário ficam `metasCompartilhadas/{id}` (nome, valor, prazo e participantes) e `painelAcessos/{resumo}` (validade do link).
 
@@ -393,7 +435,7 @@ Nada é apagado ou renomeado; tags, sessões, usuários, gastos, cobranças, par
 - O valor livre é tão bom quanto os dados: sem banco conectado nem saldo informado, ele parte da renda menos os gastos anotados, e a mensagem avisa que é uma estimativa.
 - As mudanças de várias etapas usam uma fila em memória. Rode uma única instância do bot.
 - O custo de imagem é estimado por requisição; tokens das chamadas antigas ao Groq são estimados pelo tamanho do texto.
-- Com a IA conversacional ligada, as chamadas antigas ao Groq (resumo, dicas, classificador de categoria) também exigem o consentimento do usuário e recebem conteúdo sanitizado.
+- Com a IA conversacional ligada, as chamadas antigas ao Groq (resumo, dicas, classificador de categoria) também exigem o consentimento do usuário e recebem conteúdo sanitizado. Com ela desligada e uma `GROQ_API_KEY` preenchida, essas chamadas continuam existindo, sem pedir aceite. O bot apaga segredos, telefone, e-mail, documento e tag antes de enviar; nomes e descrições de gastos vão.
 - O contexto da IA fica em memória: reiniciar o processo limpa a conversa (dados financeiros não se perdem).
 - Pesquisa depende da disponibilidade da Brave e das fontes; sem tarifa configurada ela fica em modo "sem verificação ao vivo".
 - Orientações são educativas e não substituem consultoria profissional personalizada.
@@ -461,16 +503,21 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/safe-log.js` | Máscaras para logs de telefone, texto, valores e mídia |
 | `src/dashboard-page.js` | HTML atual do dashboard |
 | `src/expense-parser.js` | Parser de valor, gasto simples e parcelamento |
-| `src/ai/ai-gateway.js` | Qwen → GPT-OSS com timeout, retry único, circuit breaker, orçamento e consentimento |
-| `src/ai/privacy.js` | Redação e sanitização de tudo que sai para provedores externos |
+| `src/ai/ai-gateway.js` | Fila de modelos com timeout, retry único, circuit breaker, orçamento e consentimento |
+| `src/ai/tasks.js` | Qual tarefa usa qual fila, com o limite de resposta e o tempo de cada uma |
+| `src/ai/privacy.js` · `secret-filter.js` | Redação e sanitização de tudo que sai para provedores externos, inclusive PINs, senhas e tokens |
+| `src/ai/ai-metrics.js` · `answer-cache.js` | Contagens da IA por dia, e explicações de termos guardadas para não pagar duas vezes |
 | `src/ai/cost-tracker.js` | Orçamento mensal com reserva atômica, tarifas configuráveis e alertas ao administrador |
 | `src/ai/request-context.js` | Contexto por mensagem (consentimento, `messageId`) |
 | `src/services/idempotency-store.js` | Chaves idempotentes (hash) para ações mutáveis |
 | `src/services/migration-service.js` | Migrações aditivas e idempotentes por usuário |
 | `src/bot/assistant-service.js` | Orquestra os recursos novos e as prévias pendentes |
-| `src/bot/split-parser.js` · `split-service.js` | Interpretação, prévia e gravação de divisões |
-| `src/bot/obligation-service.js` · `charge-state.js` | Máquina de estados de cobranças, pagamentos e lembretes |
-| `src/bot/friend-service.js` · `card-service.js` | Amigos/apelidos e cartões/ciclos |
+| `src/social/*` | Regras de amigos, divisões, cobranças, pagamentos, acertos e pendências. É a mesma regra para o WhatsApp e para o painel |
+| `src/platform/api/*` | As rotas de `/api/v1` que o painel usa para gastos, renda, amigos, divisões, cobranças, pagamentos, pendências e notificações |
+| `src/bot/split-parser.js` · `split-service.js` | A conversa de uma divisão: ler o pedido, mostrar a prévia e pedir o sim |
+| `src/bot/obligation-service.js` · `charge-commands.js` · `charge-answers.js` | A conversa sobre cobranças e pagamentos: comandos e respostas do dia a dia |
+| `src/bot/notice-desk.js` | Descobre a qual aviso a pessoa está respondendo |
+| `src/bot/friend-service.js` · `card-service.js` | A conversa sobre amigos e apelidos, e cartões e ciclos |
 | `src/bot/advisor-service.js` · `financial-planner.js` | Perfil ampliado e plano determinístico |
 | `src/bot/investment-research-service.js` · `src/research/*` | Pesquisa com Brave, política de fontes e catálogo |
 | `src/bot/proactive-scheduler.js` | Lembretes de fechamento e vencimento |
@@ -494,6 +541,7 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/bot/goal-service.js` · `goals.js` | Metas com nome, convites e o que cada um mostra |
 | `src/bot/everyday-phrases.js` · `suggestions.js` · `help.js` · `money-glossary.js` | Frases do dia a dia, sugestões com SIM/NÃO, ajuda e explicação de termos |
 | `src/bot/ai-actions.js` · `money-facts.js` · `reply-check.js` | Pedidos que a IA pode escolher, números que ela recebe e conferência do que ela escreve |
+| `src/bot/expense-desk.js` · `expense-record.js` · `expense-trash.js` · `money-profile.js` | Criar, corrigir, apagar e recuperar um gasto pelo painel, com o mesmo formato da conversa, e a renda e o orçamento do mês |
 | `src/panel/*` · `src/bot/panel-service.js` | Página, link de acesso e dados do painel |
 
 ---
@@ -503,6 +551,12 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 ```bash
 npm run check
 npm test
+```
+
+Para desenvolver o painel sem WhatsApp nem banco de dados, este comando sobe a API com três contas de mentira, e o terminal faz o papel do WhatsApp:
+
+```bash
+npm run dev:api
 ```
 
 ---

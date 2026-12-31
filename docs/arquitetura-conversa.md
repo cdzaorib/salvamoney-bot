@@ -58,8 +58,13 @@ O modelo não tem acesso ao banco de dados e não escreve consulta nenhuma. Ele 
 | `lembrar` | Guarda algo que a pessoa pediu para lembrar, com o trecho que ela escreveu | Sim (memória) |
 | `esquecer` | Apaga um item da memória | Sim (memória) |
 
-Limites de uma resposta: 6 rodadas, 8 chamadas de ferramenta, 15 s por chamada ao modelo
-(`AI_CHAT_DEADLINE_MS`) e 45 s no total (`AI_AGENT_DEADLINE_MS`).
+Limites de uma resposta: 6 rodadas, 8 chamadas de ferramenta, 15 s por rodada, com a troca de modelo dentro
+(`AI_CHAT_DEADLINE_MS`), e 45 s no total (`AI_AGENT_DEADLINE_MS`). O tempo e o tamanho de cada tarefa estão em
+`src/ai/tasks.js`.
+
+"O que é amortização?", fora de uma conversa, não passa por nada disso: vai só a pergunta, sem dado nenhum da
+pessoa, para o modelo rápido, e a explicação aprovada na conferência fica guardada por um dia para quem perguntar o
+mesmo (`src/agent/concepts.js`, `src/ai/answer-cache.js`).
 
 ## Decisões, e o que foi descartado
 
@@ -117,7 +122,8 @@ quando a pessoa apaga a conta.
 | Caminho | Conteúdo | Prazo |
 |---|---|---|
 | `memoria/ativa` | `false` desliga: nada novo é guardado nem usado | — |
-| `memoria/conversa/mensagens` | Últimas mensagens (`AI_MEMORY_MAX_MESSAGES`, padrão 24; até 600 caracteres cada), já sem dados pessoais | `AI_MEMORY_RETENTION_DAYS`, padrão 30 dias |
+| `memoria/conversa/mensagens` | Últimas mensagens (`AI_MEMORY_MAX_MESSAGES`, padrão 24), já sem dados pessoais. Ficam guardados até 2.000 caracteres de cada uma, para a tela do painel; o modelo relê só os 600 primeiros. Cada uma tem a ordem, o canal e, no aplicativo, o identificador que o aparelho deu | `AI_MEMORY_RETENTION_DAYS`, padrão 30 dias |
+| `memoria/conversa/serie`, `memoria/conversa/saiu` | Só números e um código sorteado: servem para uma tela aberta saber que a conversa foi apagada, ou que as mais antigas saíram da lista | Junto com a conversa |
 | `memoria/resumo` | Resumo automático do que saiu da janela: `{ texto, origem: 'resumo_automatico', atualizadoEm }`. Sem valores | 90 dias |
 | `memoria/itens/{id}` | O que a pessoa pediu para lembrar: `{ texto, tipo, origem: 'dito_pela_pessoa', confianca: 'declarado', criadoEm }` | Até ela apagar (máximo 40) |
 
@@ -133,7 +139,11 @@ Regras:
 - **A conversa é uma só para os dois canais.** O que a pessoa escreve no aplicativo entra na mesma
   lista de mensagens, e o modelo relê tudo em qualquer canal. O aplicativo lê essa lista
   (`GET /api/v1/chat/messages`, só a da conta da sessão do aparelho) para mostrar a conversa recente
-  na tela. Nada a mais é guardado por causa disso, e o que sai é a cópia já sem dados pessoais.
+  na tela. O que sai é a cópia já sem dados pessoais.
+- **Fica guardado o que a pessoa viu.** A troca é gravada em um lugar só, no fim de cada mensagem
+  (`guardarConversa`, em `src/bot-service.js`), venha a resposta do modelo, do motor de regras ou da resposta de
+  reserva quando a IA está fora do ar. Uma foto aparece como `[foto]`. Códigos, PINs e respostas sobre a própria
+  memória não entram.
 
 ## Privacidade no caminho até o provedor
 

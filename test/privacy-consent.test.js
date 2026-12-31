@@ -50,6 +50,20 @@ test('sanitização: o sobrenome da própria pessoa sai com um marcador e volta 
   assert.deepEqual(findSensitiveData(text, privacy), []);
 });
 
+test('sanitização: nenhum PIN nem senha segue para o modelo; valores e palavras parecidas ficam', () => {
+  for (const [typed, clean] of [
+    ['meu pin de amizade é SM-7K4P9X, anota aí', 'meu pin de amizade é [pin de amizade], anota aí'],
+    ['adiciona sm 7k4p9x', 'adiciona [pin de amizade]'],
+    ['meu pin é 48213097', 'meu pin é [numero]'],
+    ['a senha do banco é 4821 e gastei 50', 'a senha do banco é [numero] e gastei 50'],
+    ['comprei um smartphone por 1500', 'comprei um smartphone por 1500'],
+    ['smartwatch 900 em 10x', 'smartwatch 900 em 10x'],
+    ['gastei 120 no mercado', 'gastei 120 no mercado'],
+  ]) {
+    assert.equal(redactText(typed).text, clean, typed);
+  }
+});
+
 test('sanitização: com dez amigos ou mais, cada marcador volta para o nome certo', () => {
   const nicknames = ['Ana', 'Bia', 'Caio', 'Davi', 'Enzo', 'Fabi', 'Gabi', 'Hugo', 'Igor', 'Júlia', 'Kátia'];
   const placeholders = placeholdersFor({ nicknames });
@@ -163,10 +177,30 @@ test('meus dados e exportação mostram os dados sem telefones', async () => {
 
   assert.match(view, /Gastos: 1 · Fixos: 0 · Contas avulsas: 1/);
   assert.match(exported, /"desc":"Boleto"/);
-  assert.match(view, /Amigos: 2 · Cartões: 2/);
+  assert.match(view, /Amigos: 2 · Cartões: 2 · Convites, bloqueios e amizades encerradas: 0/);
+  assert.match(view, /PIN de amizade: ainda não · Avisos sobre as contas com amigos: 0/);
   assert.match(exported, /"desc":"café"/);
   assert.doesNotMatch(exported, /5511911111111/);
   assert.deepEqual(stripPhones({ a: { phone: '1', phoneOrigem: '2', x: 1 } }), { a: { x: 1 } });
+});
+
+test('meus dados: as contas com amigos, o PIN e os avisos aparecem na tela e na exportação, sem telefone', async () => {
+  const harness = createHarness();
+
+  await harness.say(USERS.ana, 'meu PIN de amizade');
+  await harness.say(USERS.ana, 'dividir 60 de pizza com Carlos todo mês dia 5');
+  await harness.say(USERS.ana, 'sim');
+  await harness.say(USERS.carlos, '1');
+
+  const pin = harness.userValue(USERS.ana, 'pinAmizade');
+  const view = await harness.say(USERS.ana, 'meus dados');
+  const exported = await harness.say(USERS.ana, 'exportar meus dados');
+
+  assert.match(view, /Divisões: 1 · Divisões de todo mês: 1 · Propostas de compensação: 0/);
+  assert.match(view, /PIN de amizade: criado · Avisos sobre as contas com amigos: 1/);
+  assert.ok(pin, 'o PIN existe');
+  assert.match(exported, /"avisosDeAmigos":\[\{[^\]]*"tipo":"cobranca_aceita"/);
+  assert.doesNotMatch(exported, /55119\d{8}/);
 });
 
 test('apagar meus dados exige frase reforçada e preserva cópias dos amigos', async () => {

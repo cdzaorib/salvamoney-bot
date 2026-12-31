@@ -131,8 +131,8 @@ test('quanto eu devo junta dívida, parcelas e cobranças', async () => {
 test('"divida 150 com Carlos" divide a conta, e "dívida" continua sendo dívida', async () => {
   const chat = createHarness({ seed: friendsSeed() });
 
-  assert.match(await chat.say(ana, 'divida 150 com Carlos'), /Como você pagou R\$ 150,00\?/);
-  assert.match(await chat.say(ana, 'pix'), /Carlos: R\$ 75,00/);
+  assert.match(await chat.say(ana, 'divida 150 com Carlos'), /Total: R\$ 150,00\nPago por: Ana\n\nSua parte: R\$ 75,00\nCarlos: R\$ 75,00/);
+  assert.match(await chat.say(ana, 'foi no pix'), /Pago por: Ana, no Pix\n/);
   await chat.say(ana, 'não');
   assert.match(await chat.say(ana, 'divida cartão 2000 juros 12%'), /Dívida registrada/);
   assert.match(await chat.say(ana, 'devo 50 pro João'), /\*paguei 50 para João\*/);

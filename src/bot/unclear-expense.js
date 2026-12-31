@@ -1,6 +1,6 @@
 'use strict';
 
-const { parseMoney, parsearGasto, parsearListaIncerta, parsearParcelaIncerta, parsearParcelamento } = require('../expense-parser');
+const { parseMoney, parsearGasto, parsearListaIncerta, parsearParcelaIncerta, parsearParcelamento, parsearPrecoIncerto } = require('../expense-parser');
 const { MONEY_TEXT, formatMoney, plainValue } = require('./finance-utils');
 const { readForeign } = require('./foreign-amount');
 
@@ -31,6 +31,22 @@ function askInstallment(text, today) {
   ]);
 }
 
+// "2 livros de 40": o preço de cada um ou dos dois juntos?
+function askPrice(text, today) {
+  const readings = parsearPrecoIncerto(text, today);
+
+  if (!readings) {
+    return null;
+  }
+
+  const [each, total] = readings;
+
+  return ask(`*${total.desc}*: ${formatMoney(total.valor)} é o preço de cada ou o total? 🤔`, [
+    { comando: each.texto, palavras: 'cada|unidade', texto: `De cada: ${formatMoney(each.valor)} no total` },
+    { comando: total.texto, palavras: 'total|tudo|junt[oa]s?|as duas|os dois', texto: `O total: ${formatMoney(total.valor)}` },
+  ]);
+}
+
 // "Almoço 35 sobremesa 12" pode ser uma lista sem vírgula ou o nome de um gasto só.
 function askList(text, today) {
   const { gasto, gastos, lista } = parsearListaIncerta(text, today) || {};
@@ -58,7 +74,7 @@ function explainDownPayment(text, today) {
 
 // Uma frase com duas leituras não vira gasto sem perguntar.
 function readUnclear(text, today) {
-  return explainDownPayment(text, today) || askInstallment(text, today) || askList(text, today);
+  return explainDownPayment(text, today) || askInstallment(text, today) || askPrice(text, today) || askList(text, today);
 }
 
 const ASKS_RATE = /^(?:quant|qual|convert|cota)/i;

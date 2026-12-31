@@ -76,7 +76,7 @@ function friendsText(friends) {
   return names.length > MAX_FRIENDS_SHOWN ? `${names.slice(0, MAX_FRIENDS_SHOWN).join(', ')}…` : joinE(names);
 }
 
-const INVITE = 'Para adicionar alguém: *adicionar amigo* e o WhatsApp da pessoa, com DDD.';
+const INVITE = 'Para adicionar alguém: *adicionar amigo* e o PIN de amizade ou o WhatsApp da pessoa, com DDD.';
 
 function askFriend(command, friends) {
   return `${/^cobr/i.test(command) ? 'De quem você quer cobrar?' : 'Com quem você quer dividir?'} ${friends.length

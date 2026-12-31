@@ -375,6 +375,16 @@ test('fila de modelos: lê "provedor:modelo@entrada/saida" e recusa o que não e
   assert.equal(parseChain('gemini:g-1@0,3/2,5').entries.length, 0, 'preço com vírgula não é aceito pela metade');
 });
 
+test('fila de modelos: o terceiro preço é o da entrada lida do cache, menos na Anthropic, que já desconta na contagem', () => {
+  const cached = { cachedInputUsdPerMTok: 0.006, inputUsdPerMTok: 0.3, outputUsdPerMTok: 1.2 };
+
+  assert.deepEqual(parseEntry('deepseek:deepseek-flash@0.30/1.20/0.006').price, cached);
+  assert.deepEqual(parseEntry('anthropic:claude-haiku-5-5@0.10/0.50/0.01').price, { inputUsdPerMTok: 0.1, outputUsdPerMTok: 0.5 });
+  assert.equal(parseEntry('deepseek:deepseek-flash@0.30'), null, 'um preço só não basta');
+  assert.equal(parseEntry('deepseek:deepseek-flash@0.30/1.20/x'), null);
+  assert.equal(parseEntry('deepseek:deepseek-flash@0.30/1.20/0.006/1'), null);
+});
+
 const CHAIN_CONFIG = {
   ai: { models: {}, textProvider: 'groq' },
   anthropic: { apiKey: 'k' },
@@ -589,6 +599,8 @@ test('gateway: falha, recusa ou resposta cortada no primeiro modelo passam a con
     Object.assign(new Error('http_429'), { code: 'rate_limit', retryable: false }),
     { stopReason: 'refusal', text: '', toolCalls: [], usage: {} },
     { stopReason: 'length', text: 'Você gas', toolCalls: [], usage: {} },
+    { stopReason: 'interrupted', text: 'Você gas', toolCalls: [], usage: {} },
+    { stopReason: 'end', text: '   ', toolCalls: [], usage: {} },
   ]) {
     const anthropic = fakeChatProvider([bad]);
     const groq = fakeChatProvider([{ stopReason: 'end', text: 'Foram R$ 120,00.', toolCalls: [], usage: {} }]);

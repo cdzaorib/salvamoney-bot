@@ -8,7 +8,7 @@ const { questionOf } = require('../bot/open-question');
 const { takeWhen } = require('../bot/relative-date');
 const { normalizeText } = require('../bot/text-utils');
 const { sessionTag } = require('../bot/user-data');
-const { isImported } = require('../services/transaction-store');
+const { isImported, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const { validateArgs } = require('./args');
 const { calculate } = require('./calculator');
 const { readText } = require('./facts');
@@ -121,10 +121,12 @@ function createTools({
 
     const wantedCategory = categoria ? normalizeText(categoria) : '';
     const wantedText = texto ? normalizeText(texto) : '';
-    const found = (await financeData.listExpenses(sessionTag(session), { from, to }))
+    const matched = (await financeData.listExpenses(sessionTag(session), { from, to }))
       .filter(({ date }) => date >= from && date <= to)
       .filter(({ cat }) => !wantedCategory || normalizeText(cat || 'Outros') === wantedCategory)
       .filter(({ desc }) => !wantedText || normalizeText(desc || '').includes(wantedText));
+    // A parte de uma conta dividida que ainda não foi paga não é dinheiro gasto.
+    const { paidExpenses: found, pendingCommitments: unpaid } = splitExpensesByPaymentStatus(matched);
     const byCategory = {};
 
     found.forEach(({ cat, value }) => {
@@ -135,7 +137,7 @@ function createTools({
       byCategory[name].quantidade += 1;
     });
 
-    const sorted = [...found].sort((a, b) => (ordem === 'maiores' ? toCents(b.value) - toCents(a.value) : String(b.date).localeCompare(String(a.date))));
+    const sorted = [...matched].sort((a, b) => (ordem === 'maiores' ? toCents(b.value) - toCents(a.value) : String(b.date).localeCompare(String(a.date))));
 
     return {
       data: {
@@ -145,6 +147,7 @@ function createTools({
           // O que veio do banco ou da fatura pode trazer nome de terceiros: só a categoria segue.
           ...(isImported(expense) ? { origem: 'banco' } : { rotulo: String(expense.desc || '').slice(0, 60) }),
           ...(expense.parcelaId ? { parcelado: true } : {}),
+          ...(unpaid.includes(expense) ? { situacao: 'a_pagar' } : {}),
           valor: roundMoney(expense.value),
         })),
         periodo: { ate: to, de: from },
@@ -152,6 +155,12 @@ function createTools({
           .map(([name, { cents, quantidade }]) => ({ categoria: name, quantidade, total: cents / 100 })),
         quantidade: found.length,
         total: found.reduce((sum, { value }) => sum + toCents(value), 0) / 100,
+        ...(unpaid.length ? {
+          aPagar: {
+            observacao: 'Partes de contas divididas que a pessoa aceitou e ainda não pagou. Não entram no total.',
+            quantidade: unpaid.length, total: unpaid.reduce((sum, { value }) => sum + toCents(value), 0) / 100,
+          },
+        } : {}),
       },
     };
   }

@@ -3,26 +3,28 @@
 const { errorSummary } = require('../error-summary');
 const { getFirebaseOps } = require('../firebase-db');
 
+// O gasto de uma cobrança que a pessoa ainda não aceitou, recusou ou que foi cancelada não é um gasto dela.
+// (As cobranças de antes criavam esse gasto assim que eram enviadas.)
+const NOT_MINE = new Set(['cancelada', 'pendente', 'recusada']);
+
 function isCountableExpense(item) {
-  const canceledCharge = item?.origem === 'cobranca' && (
-    item.cancelado === true ||
-    item.cobrancaStatus === 'recusada' ||
-    item.cobrancaStatus === 'cancelada'
-  );
+  const isNotMine = item?.origem === 'cobranca' && (item.cancelado === true || NOT_MINE.has(item.cobrancaStatus));
 
   return item &&
     Number.isFinite(Number(item.value)) &&
-    !canceledCharge;
+    !isNotMine;
 }
 
+// O gasto de uma cobrança já se chamou "Cobrança aceita - Almoço" e "Pagamento cobrança - Almoço". A situação está nos campos dele, e o
+// nome é só "Almoço", como a pessoa diz. Os antigos continuam gravados como estavam.
+const OLD_NAME = /^(?:Cobrança (?:aceita|pendente)|Pagamento cobrança) - (?=\S)/;
+const withPlainName = (item) => (item?.origem === 'cobranca' && OLD_NAME.test(item.desc) ? { ...item, desc: item.desc.replace(OLD_NAME, '') } : item);
+
+// Aceita e ainda não paga: já é um compromisso, mas o dinheiro não saiu.
 function isPendingChargeCommitment(item) {
   return item?.origem === 'cobranca' &&
     item.cancelado !== true &&
-    (
-      item.pendente === true ||
-      item.cobrancaStatus === 'pendente' ||
-      item.cobrancaStatus === 'aceita'
-    );
+    (item.pendente === true || item.cobrancaStatus === 'pendente' || item.cobrancaStatus === 'aceita');
 }
 
 // Compra no cartão conta quando é feita, mas o dinheiro só sai quando a fatura vence.
@@ -54,6 +56,9 @@ function splitExpensesByPaymentStatus(expenses = []) {
     pendingCommitments: [],
   });
 }
+
+// O que já saiu do bolso. A parte de uma conta dividida que a pessoa aceitou e ainda não pagou não entra em nenhum total de gastos.
+const onlyPaid = (expenses) => splitExpensesByPaymentStatus(expenses).paidExpenses;
 
 function createTransactionStore({
   db,
@@ -102,7 +107,7 @@ function createTransactionStore({
     const snap = await get(ref(db, legacyMonthlyExpensesPath(group, user, date)));
 
     return Object.entries(snap.val() || {})
-      .map(([id, item]) => ({ id, ...item }))
+      .map(([id, item]) => ({ id, ...withPlainName(item) }))
       .filter(isCountableExpense);
   }
 
@@ -142,7 +147,7 @@ function createTransactionStore({
           expenses.push({
             id,
             monthKey: expenseMonthKey,
-            ...item,
+            ...withPlainName(item),
           });
         }
       });
@@ -218,8 +223,14 @@ function createTransactionStore({
 
     await remove(ref(db, legacyExpensePath(group, user, date, id, resolvedMonthKey)));
 
-    if (removePhoneCopy && normalizePhone(phone)) {
-      await remove(ref(db, `${transactionsByUserMonthlyPathByMonthKey(phone, resolvedMonthKey)}/${id}`));
+    if (removePhoneCopy) {
+      await removeCopyByPhone({ expenseMonthKey: resolvedMonthKey, id, phone });
+    }
+  }
+
+  async function removeCopyByPhone({ expenseMonthKey, id, phone }) {
+    if (normalizePhone(phone)) {
+      await remove(ref(db, `${transactionsByUserMonthlyPathByMonthKey(phone, expenseMonthKey)}/${id}`));
     }
   }
 
@@ -271,6 +282,7 @@ function createTransactionStore({
     listFixedExpensesWithIds,
     listExpensesByParcelaId,
     listMonthlyExpensesWithIds,
+    removeCopyByPhone,
     removeExpenseById,
     removeFixedExpenseById,
     removeExpensesByParcelaId,
@@ -285,9 +297,11 @@ function createTransactionStore({
 module.exports = {
   createTransactionStore,
   isCardPurchase,
-  isImported,
   isCountableExpense,
+  isImported,
   isPendingChargeCommitment,
   isShared,
+  onlyPaid,
   splitExpensesByPaymentStatus,
+  withPlainName,
 };
