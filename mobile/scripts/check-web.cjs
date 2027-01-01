@@ -17,15 +17,28 @@ const assert = require('node:assert/strict');
         const overflow = await page.locator('.sm').evaluate(el=>el.scrollWidth-el.clientWidth);
         assert.ok(overflow<=1, label+' overflow '+overflow+'px at '+width);
       }
+      const summary = page.locator('.balance summary');
+      await summary.click();
+      await page.getByText(/A separar · Sua meta/).waitFor();
+      assert.ok(await page.locator('.balance').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      await summary.click();
+      if (width <= 390) {
+        for (const tab of ['gastos', 'conversa', 'conta', 'inicio']) {
+          await page.getByTestId('aba-'+tab).click();
+          const screen = page.getByTestId('tela-'+tab);
+          await screen.waitFor();
+          assert.ok(await screen.evaluate(el => el.scrollWidth <= el.clientWidth + 1), tab+' at '+width);
+        }
+      }
       console.log('Painel OK', width);
     }
     await click('Simular');
     await page.locator('.sm input').first().fill('100,00');
     await page.locator('.sm select').selectOption('3');
     await page.getByText(/Primeira parcela de .*33,34/).waitFor();
-    await click('Ocultar valores');
+    await page.getByRole('button',{name:'Ocultar valores'}).click();
     assert.equal(await page.locator('.sm-body').count(),0);
-    await click('Mostrar valores');
+    await page.getByRole('button',{name:'Mostrar valores'}).click();
     await click('Visão geral');
     if (await page.locator('.legend button').count()) {
       await page.locator('.legend button').first().click();
