@@ -523,7 +523,7 @@ firebase database:rules:set database.rules.json --project SEU_PROJECT_ID
 | `src/bot/proactive-scheduler.js` | Lembretes de fechamento e vencimento |
 | `src/bot/copilot-service.js` | Conduz as conversas do assistente financeiro, uma mensagem por vez por pessoa |
 | `src/bank/*` | Cliente do Pluggy, classificação das movimentações, correspondência com o que já foi anotado e plano de gravação |
-| `src/bot/bank-sync-service.js` · `invoice-import-service.js` · `statement-ofx.js` | Conciliação com o banco e importação de fatura ou extrato (CSV e OFX), com prévia, duplicados e desfazer |
+| `src/bot/bank-sync-service.js` · `invoice-import-service.js` · `csv-table.js` · `invoice-csv.js` · `statement-ofx.js` | Conciliação com o banco e importação de fatura ou extrato (CSV e OFX), com prévia, duplicados e desfazer |
 | `src/bot/bank-link-service.js` · `src/bank-routes.js` · `src/bank-connect-page.js` | Link para conectar o banco e a página que abre a tela do Pluggy |
 | `src/bot/spending-insights-service.js` · `spending-insights.js` · `merchants.js` | Raio-x dos gastos e catálogo de lojas |
 | `src/bot/education-service.js` · `education-topics.js` | Aulas e temas |

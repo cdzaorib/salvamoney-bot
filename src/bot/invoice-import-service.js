@@ -9,8 +9,9 @@ const { parseInstallment } = require('../bank/merchant');
 const { exactValues } = require('./bank-sync-service');
 const { addMonthsIso } = require('./card-cycle');
 const { formatCents, formatDateBr, normalizedCommand, toCents } = require('./finance-utils');
-const { decodeAttachment, fingerprint, parseInvoiceCsv } = require('./invoice-csv');
+const { parseBankCsv } = require('./invoice-csv');
 const { decodeStatement, parseOfx } = require('./statement-ofx');
+const { fingerprint, shortDescription } = require('./statement-rows');
 const { hasValidAccessSession, sessionTag } = require('./user-data');
 
 const DRAFT_TTL = 15 * 60 * 1000;
@@ -28,13 +29,37 @@ const SOURCES = {
   extrato: { by: 'pelo extrato', from: 'do extrato', of: 'de extrato' },
   fatura: { by: 'pela fatura', from: 'da fatura', of: 'de fatura' },
 };
-const EXAMPLE = 'Envie um CSV UTF-8 com a legenda “prévia fatura” ou cole “prévia fatura” numa linha, seguida do CSV. Colunas: data;descricao;valor. Valores positivos são compras.';
+const EXAMPLE = [
+  '📄 *Importar extrato ou fatura*',
+  '1. No app ou no site do banco, exporte o extrato ou a fatura em *CSV* ou *OFX*.',
+  '2. Mande o arquivo aqui, do jeito que veio. Não precisa de legenda.',
+  '3. Eu mostro a prévia. Só lanço depois do seu *SIM*.',
+  '',
+  'Também dá para colar: *prévia fatura* (ou *prévia extrato*) numa linha e, embaixo, as linhas do CSV, com data;descricao;valor. No extrato, o que saiu leva sinal de menos.',
+].join('\n');
+// O que fazer com um arquivo que o bot não abre.
+const UNSUPPORTED = {
+  excel: 'Ainda não leio planilha do *Excel*. Abra e salve como *CSV*, ou exporte o extrato em *OFX* no app ou no site do banco, e mande aqui.',
+  outro: 'Esse tipo de arquivo eu não leio. Para importar gastos, mande o extrato ou a fatura do banco em *CSV* ou *OFX*. Nota ou comprovante, mande como foto.',
+  pdf: [
+    'Ainda não leio *PDF*.',
+    '• Extrato ou fatura: no app ou no site do banco, exporte em *CSV* ou *OFX* e mande aqui.',
+    '• Comprovante: escreva, por exemplo, *gastei 50 no mercado*.',
+  ].join('\n'),
+};
+const DOUBTS = {
+  extrato: 'Li como *extrato de conta*. Se for fatura de cartão, mande de novo com a legenda *fatura*.',
+  fatura: 'Li como *fatura de cartão*. Se for extrato de conta, mande de novo com a legenda *extrato*.',
+  sem_sinal: 'Nenhum valor veio com sinal de menos, então li tudo como dinheiro que *entrou*. Se forem compras, mande de novo com a legenda *fatura*.',
+};
 
-const OFX_PROBLEMS = {
+const FILE_PROBLEMS = {
   binario: 'Esse arquivo não é um extrato em texto, então não abri. Exporte o extrato ou a fatura em *OFX* ou *CSV* no site ou no app do banco.',
+  colunas: 'Não achei data, descrição e valor nesse arquivo. Mande o *CSV* do jeito que o banco exporta, ou o *OFX*. Se foi você que montou, a primeira linha precisa ser: data;descricao;valor',
   formato: 'Não reconheci esse arquivo como OFX. Exporte o extrato ou a fatura em *OFX* no site ou no app do banco e envie de novo.',
   grande: 'Arquivo grande demais. O limite é de 300 KB e 400 movimentações: exporte um período menor, de um mês por vez.',
-  ilegivel: 'Não consegui ler o anexo. Envie o arquivo OFX de novo.',
+  ilegivel: 'Não consegui ler o anexo. Envie o arquivo de novo.',
+  linhas: 'Arquivo com linhas demais. O limite é de 400 movimentações: exporte um período menor, de um mês por vez.',
   perigoso: 'Esse arquivo traz instruções que um extrato de banco não tem, então não abri. Exporte o OFX de novo no site ou no app do banco.',
   vazio: 'Não achei nenhuma movimentação válida nesse OFX.',
 };
@@ -103,31 +128,42 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, onImp
     };
   }
 
-  async function preview(key, tag, source) {
-    const parsed = parseInvoiceCsv(source);
+  async function previewFile(key, tag, media, asked) {
+    const { error, text } = decodeStatement(media.base64);
 
-    if (!parsed) {
-      return `CSV inválido ou indisponível. Limite de 64 KB e 150 compras. ${EXAMPLE}`;
-    }
-
-    return await previewMovements(key, tag, { ...parsed, movements: [...parsed.rows.map(toMovement), ...parsed.refunds.map(toRefund)] });
+    // O que vale é o conteúdo: há banco que manda o OFX com nome de .txt.
+    return error ? FILE_PROBLEMS[error] : media.type === 'statement-ofx' || /<OFX>/i.test(text) ? await previewOfx(key, tag, text) : await previewCsv(key, tag, text, asked);
   }
 
-  // Extrato de conta ou fatura em OFX. As linhas passam pelo mesmo classificador da conciliação
-  // bancária: pagamento de fatura, entrada de dinheiro e investimento não viram gasto.
-  async function previewOfx(key, tag, base64) {
-    const decoded = decodeStatement(base64);
-    const parsed = decoded.error ? decoded : parseOfx(decoded.text);
+  async function previewCsv(key, tag, text, asked) {
+    const parsed = parseBankCsv(text, asked);
 
     if (parsed.error) {
-      return OFX_PROBLEMS[parsed.error];
+      return FILE_PROBLEMS[parsed.error];
     }
 
-    const typed = classifyMovements(parsed.rows);
-    const movements = typed.filter(({ flow, tipo }) => (tipo === TIPOS.GASTO && flow === 'saida') || tipo === TIPOS.ESTORNO);
-    const isCard = parsed.rows.every(({ kind }) => kind === 'CREDIT');
+    const hint = DOUBTS[parsed.doubt] || '';
 
-    return await previewMovements(key, tag, { excluded: typed.length - movements.length, invalid: parsed.invalid, movements }, isCard ? LABELS.fatura : LABELS.extrato);
+    return parsed.kind === 'extrato'
+      ? await previewStatement(key, tag, parsed, hint)
+      : await previewMovements(key, tag, { ...parsed, hint, movements: [...parsed.rows.map(toMovement), ...parsed.refunds.map(toRefund)] });
+  }
+
+  async function previewOfx(key, tag, text) {
+    const parsed = parseOfx(text);
+
+    return parsed.error ? FILE_PROBLEMS[parsed.error] : await previewStatement(key, tag, parsed);
+  }
+
+  // Extrato de conta, ou fatura em OFX. As linhas passam pelo mesmo classificador da conciliação
+  // bancária: pagamento de fatura, entrada de dinheiro e investimento não viram gasto.
+  async function previewStatement(key, tag, parsed, hint = '') {
+    const typed = classifyMovements(parsed.rows);
+    const movements = typed.filter(({ flow, tipo }) => (tipo === TIPOS.GASTO && flow === 'saida') || tipo === TIPOS.ESTORNO)
+      .map((row) => ({ ...row, description: shortDescription(row.description) }));
+    const isCard = parsed.rows.length > 0 && parsed.rows.every(({ kind }) => kind === 'CREDIT');
+
+    return await previewMovements(key, tag, { excluded: typed.length - movements.length, hint, invalid: parsed.invalid, movements }, isCard ? LABELS.fatura : LABELS.extrato);
   }
 
   async function previewMovements(key, tag, parsed, labels = LABELS.csv) {
@@ -145,6 +181,7 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, onImp
       items.length > 6 ? `Outras ${items.length - 6} compras incluídas no total.` : '',
       returned.length ? `↩️ Não entram, porque a loja devolveu: ${returned.map((row) => `${row.description} ${formatCents(row.cents)}`).join(', ')}.` : '',
       ...exactValues(adjusted, SOURCES[labels.source].by),
+      parsed.hint,
     ].filter(Boolean);
 
     if (!items.length && !doubts.length && !adjusted.length) {
@@ -170,7 +207,7 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, onImp
     const draft = drafts.get(key);
 
     if (!draft || draft.code !== code) {
-      return 'Prévia indisponível ou expirada. Envie o CSV novamente.';
+      return 'Prévia indisponível ou expirada. Envie o arquivo de novo.';
     }
 
     // Refaz a conta com o que está gravado agora: algo pode ter mudado desde a prévia.
@@ -216,12 +253,13 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, onImp
   async function process(session, phone, text, media) {
     const [first, ...lines] = String(text).split(/\r?\n/);
     const command = normalizedCommand(first);
-    const isPreview = /^(previa|revisar) fatura$/.test(command);
+    const [, pasted] = /^(?:previa|revisar|importar) (?:(?:d[ao]|o|a|meu|minha|um|uma) )?(fatura|extrato)$/.exec(command) || [];
     const isUndo = /^desfazer (?:a )?(?:ultima )?importacao(?: (?:d[ao] |de )?(?:fatura|extrato))?$/.test(command);
-    const isOfx = media?.type === 'statement-ofx';
+    const isFile = media?.type === 'statement-ofx' || media?.type === 'invoice-csv';
+    const isUnsupported = media?.type === 'file-unsupported';
     const confirmation = /^(confirmar|cancelar) fatura ([a-f0-9]{6})$/.exec(command);
 
-    if (!isPreview && !isUndo && !confirmation && !isOfx && media?.type !== 'invoice-csv') {
+    if (!pasted && !isUndo && !confirmation && !isFile && !isUnsupported) {
       return null;
     }
 
@@ -239,6 +277,15 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, onImp
     }
 
     try {
+      if (isUnsupported) {
+        return UNSUPPORTED[media.fileKind] || UNSUPPORTED.outro;
+      }
+
+      // O arquivo já diz o que é. A legenda só decide quando ele serviria para os dois.
+      if (isFile) {
+        return await previewFile(key, tag, media, /\bextrato\b/.test(command) ? 'extrato' : /\b(?:fatura|cartao)\b/.test(command) ? 'fatura' : '');
+      }
+
       if (isUndo) {
         return await undo(tag);
       }
@@ -248,21 +295,16 @@ function createInvoiceImportService({ dateUtils, financeData, logger, now, onImp
 
         return known && drafts.delete(key)
           ? { clear: true, message: 'Prévia cancelada.' }
-          : 'Prévia indisponível ou expirada. Envie o CSV novamente.';
+          : 'Prévia indisponível ou expirada. Envie o arquivo de novo.';
       }
 
       if (confirmation) {
         return await confirm(key, tag, confirmation[2]);
       }
 
-      // Um OFX não precisa de legenda: o arquivo já diz o que é.
-      if (isOfx) {
-        return await previewOfx(key, tag, media.base64);
-      }
+      const source = lines.join('\n').trim();
 
-      return isPreview
-        ? await preview(key, tag, media?.type === 'invoice-csv' ? decodeAttachment(media.base64) : lines.join('\n'))
-        : EXAMPLE;
+      return source ? await previewCsv(key, tag, source, pasted) : EXAMPLE;
     } catch {
       logger?.error?.('Falha ao processar prévia da fatura.');
 

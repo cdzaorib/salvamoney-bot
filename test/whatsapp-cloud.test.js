@@ -236,16 +236,22 @@ test('WhatsApp oficial: áudio, foto e fatura em CSV são baixados com a chave e
   assert.ok(meta.requests.filter(({ method }) => method === 'GET').every(({ auth }) => auth === `Bearer ${CLOUD.accessToken}`), 'os dois pedidos do arquivo levam a chave');
   assert.equal(sent().length, 3);
 
-  // Arquivo grande demais, arquivo que não existe mais e documento que não é fatura.
+  const downloads = () => meta.requests.filter(({ method, url }) => method === 'GET' && url.includes('C1')).length;
+  const before = downloads();
+
+  // Arquivo grande demais, arquivo que não existe mais e documento que o bot não lê.
   await post(payload([message({ id: 'wamid.GRANDE', image: { id: 'G1', mime_type: 'image/jpeg' }, text: undefined, type: 'image' })]));
   await post(payload([message({ audio: { id: 'SUMIU' }, id: 'wamid.SUMIU', text: undefined, type: 'audio' })]));
   await post(payload([message({ document: { filename: 'contrato.pdf', id: 'C1', mime_type: 'application/pdf' }, id: 'wamid.PDF', text: undefined, type: 'document' })]));
 
-  assert.equal(received.length, 3, 'nada disso chega ao bot');
-  assert.deepEqual(sent().slice(3).map(({ body }) => body.text.body), [
+  assert.deepEqual(sent().slice(3, 5).map(({ body }) => body.text.body), [
     'Não consegui abrir o arquivo que você mandou. Tente de novo ou escreva em texto.',
     'Não consegui abrir o arquivo que você mandou. Tente de novo ou escreva em texto.',
   ]);
+  // O que o bot não lê chega só com o tipo, para ele responder o que mandar no lugar. O arquivo nem é baixado.
+  assert.deepEqual(received.slice(3).map(({ mediaInfo }) => mediaInfo), [{ base64: null, fileKind: 'pdf', mediaUrl: null, mimeType: null, type: 'file-unsupported' }]);
+  assert.ok(before > 0);
+  assert.equal(downloads(), before, 'nenhum pedido novo do arquivo');
 });
 
 test('WhatsApp oficial: botão, lista e contato compartilhado viram o que o bot já entende', async (t) => {

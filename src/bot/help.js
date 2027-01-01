@@ -67,8 +67,7 @@ const TOPICS = [
       'meu cartão vence dia 12',
       'gastei 50 no mercado no cartão',
       'minha fatura · minha fatura está em 800',
-      'prévia fatura (e cole o arquivo CSV)',
-      'ou envie o arquivo OFX do extrato ou da fatura: eu mostro a prévia antes de lançar',
+      'mande aqui o arquivo CSV ou OFX da fatura ou do extrato, sem legenda: eu mostro a prévia antes de lançar',
       ['cards', 'adicionar cartão Nubank fecha dia 3 vence dia 10'],
       ['cards', 'meus cartões'],
       ['cards', 'minha fatura Nubank fechou hoje'],
@@ -118,6 +117,7 @@ const TOPICS = [
     lines: [
       ['bankLink', 'conectar banco · meus bancos · desconectar banco'],
       ['bankLink', 'saldo bancário · extrato bancário'],
+      'sem conectar: mande aqui o arquivo CSV ou OFX do extrato',
       'conciliar banco',
       'gastos do banco',
       'revisar duplicadas',

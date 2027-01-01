@@ -20,7 +20,7 @@ Trocar de provedor não muda contas, conversas nem dados. O resto do bot não sa
 | Perguntas no meio da conversa | Texto com opções numeradas | Igual |
 | Quem pode receber | O bot envia para qualquer pessoa | Só quem escreveu ao bot nas últimas 24 horas. Fora disso, só um modelo aprovado pela Meta |
 | Saber se a mensagem chegou | O bot não acompanha | Sim: enviada, entregue, lida ou não entregue |
-| O que o bot recebe | Texto, áudio, foto, CSV, OFX e contato | O mesmo, mais o toque em um botão ou em uma lista |
+| O que o bot recebe | Texto, áudio, foto, CSV, OFX e contato. Para PDF, Excel e outros arquivos, ele responde o que mandar no lugar | O mesmo, mais o toque em um botão ou em uma lista |
 | Custo | O da sua Evolution | Da Meta: [confira na página da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing) |
 
 Os botões ficam desligados na Evolution de propósito: no WhatsApp comum eles não funcionam de forma
@@ -221,7 +221,7 @@ Os comandos com a chave preenchida não vão para conversa, print nem repositór
 | Faça | O certo é |
 |---|---|
 | Mande "oi" | A resposta chega em segundos |
-| Mande um áudio com um gasto, uma foto de nota, uma fatura em CSV e um extrato em OFX | O bot entende cada um |
+| Mande um áudio com um gasto, uma foto de nota, uma fatura ou um extrato em CSV e um em OFX | O bot entende cada um |
 | Divida uma conta com um amigo que escreveu ao bot hoje | O aviso chega com botões, e o toque em "Aceitar" aceita aquela conta |
 | Divida uma conta com quem não escreve há mais de 24 horas | Chega o modelo. Sem modelo, não chega nada, e o log diz "Fora das 24 horas" |
 

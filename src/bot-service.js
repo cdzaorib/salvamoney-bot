@@ -134,7 +134,7 @@ const DAILY_LIMIT_NOTICE = 'Por hoje a conversa livre chegou ao limite de uso. E
 const MONTHLY_LIMIT_NOTICE = 'A conversa livre chegou ao limite de uso deste mês. Ela volta no mês que vem.\nOs comandos continuam funcionando normalmente, como *gastei 30 no mercado* e *quanto posso gastar?* Para ver todos: *ajuda*';
 const NOTHING_TO_CANCEL = 'Não há nenhuma pergunta em aberto para cancelar.\nPara voltar atrás no que você acabou de anotar, envie *desfazer*.';
 // Como um arquivo aparece na conversa guardada.
-const SENT_MEDIA = { contact: '[contato]', image: '[foto]', 'invoice-csv': '[arquivo]', 'statement-ofx': '[arquivo]' };
+const SENT_MEDIA = { contact: '[contato]', 'file-unsupported': '[arquivo]', image: '[foto]', 'invoice-csv': '[arquivo]', 'statement-ofx': '[arquivo]' };
 const AI_DISABLED_MEDIA_MESSAGE = 'Você desativou a IA, e áudio/imagem precisam dela. Envie em texto (ex.: mercado 45,90) ou reative com: ativar IA';
 
 function defaultFirebaseOps() {

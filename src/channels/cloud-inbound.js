@@ -1,6 +1,7 @@
 'use strict';
 
 const { digitsOf } = require('../bot/phone');
+const { fileKind } = require('../file-kind');
 
 // Uma mensagem da Meta no formato que o bot entende, o mesmo da Evolution (ver inbound.js).
 //
@@ -8,10 +9,7 @@ const { digitsOf } = require('../bot/phone');
 // número também chegam como "mensagem", mas a documentação não diz que valem: contam como se não valessem.
 const FROM_PERSON = new Set(['audio', 'button', 'contacts', 'document', 'image', 'interactive', 'location', 'order', 'sticker', 'text', 'video']);
 
-const isDocument = ({ document, type }, extension, mimeType) =>
-  type === 'document' && (extension.test(document?.filename || '') || mimeType.test(document?.mime_type || ''));
-
-// Devolve null para o que o bot não trata: figurinha, vídeo, localização, reação, outros documentos.
+// Devolve null para o que o bot não trata: figurinha, vídeo, localização, reação.
 function toInbound(message, { botPhone, fetchMedia }) {
   const base = {
     botPhone, messageId: message.id, phone: digitsOf(message.from), text: '',
@@ -37,12 +35,12 @@ function toInbound(message, { botPhone, fetchMedia }) {
     return media(message.type, message[message.type]);
   }
 
-  if (isDocument(message, /\.csv$/i, /^text\/csv(?:;|$)/i)) {
-    return media('invoice-csv', message.document, 'text/csv');
-  }
+  if (message.type === 'document' && message.document?.id) {
+    const kind = fileKind(message.document.filename, message.document.mime_type);
 
-  if (isDocument(message, /\.ofx$/i, /^application\/(?:x-)?ofx(?:;|$)/i)) {
-    return media('statement-ofx', message.document, 'application/x-ofx');
+    // O que o bot não abre nem é baixado: ele só diz o que mandar no lugar.
+    return kind.mimeType ? media(kind.type, message.document, kind.mimeType)
+      : { ...base, mediaInfo: { base64: null, mediaUrl: null, mimeType: null, ...kind }, text: String(message.document.caption || '') };
   }
 
   // `interactive` é a resposta aos botões e às listas do bot; `button`, a dos botões de um modelo aprovado.
