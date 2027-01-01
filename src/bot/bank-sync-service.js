@@ -303,7 +303,12 @@ function createBankSyncService({
 
     return {
       message: `${text}\n\nResponda *SIM* para lançar as novas ou *NÃO* para deixar como está.`,
-      pending: { acao: 'conciliar', dias: days },
+      // A pergunta guardada não leva a lista: o extrato não é gravado.
+      pending: {
+        acao: 'conciliar',
+        dias: days,
+        resumo: `🏦 Lanço nos seus gastos ${plan.importadas.length === 1 ? 'a *compra nova*' : `as *${plan.importadas.length} compras novas*`} do banco (${formatCents(sumCents(plan.importadas))})? Responda *SIM* para lançar ou *NÃO* para deixar como está.`,
+      },
     };
   }
 

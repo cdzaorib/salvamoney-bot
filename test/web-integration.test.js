@@ -148,8 +148,20 @@ test('dois canais: o que o Open Finance trouxe aparece no painel com a origem, e
 
     const { cursor } = await panel.get('/sync');
 
+    // Conectar não lança nada: até o sim, o painel diz que há compras esperando.
+    const waiting = (await panel.get('/dashboard')).painel;
+
+    assert.deepEqual(waiting.banco, { comprasParaLancar: 1, paraLancarCents: 3150 });
+    assert.match(waiting.livre.dicas[0], /^Achei \*1 compra\* no seu banco \(R\$ 31,50\) que ainda não está nos seus gastos\. Na conversa, envie \*conciliar banco\*/);
+    assert.deepEqual(await list(), ['mercado central 8840']);
+
     await whatsapp('conciliar banco');
     await whatsapp('sim');
+
+    const launched = (await panel.get('/dashboard')).painel;
+
+    assert.equal(launched.banco, null);
+    assert.doesNotMatch(launched.livre.dicas.join(), /Achei/);
 
     const areas = (await panel.get(`/sync?cursor=${cursor}`)).events.map(({ area }) => area);
 

@@ -55,6 +55,10 @@ const { createWeeklyClosingService } = require('./weekly-closing-service');
 const PENDING_TYPE = 'copiloto';
 const PENDING_MINUTES = 30;
 const OPTION = /^(?:(?:e |a |o )?(?:opcao |numero )?([1-9])|(?:a |o )?(primeir[oa]|segund[oa]|terceir[oa]))$/;
+// "Pode lançar tudo" e "lança as compras aí" respondem à conciliação tanto quanto o SIM. "Não lança" e "deixa como está", o NÃO.
+const THEM = '(?: (?:ai|aqui|agora|entao|ja|la|tudo|tod[ao]s?|elas|eles|as|os|ess[ae]s|nov[ao]s|compras?|gastos?|(?:do|no) (?:banco|painel|salvamoney|site)|(?:pra|para) (?:la|mim)|por favor|pf|pfv|sim))*';
+const LAUNCH = new RegExp(`^(?:(?:sim|s|isso|pode|quero|quero que|ok|ta|entao|por favor|vai|ja|eu) )*(?:lanc(?:a|e|ar)|anot(?:a|e|ar)|import(?:a|e|ar)|coloc(?:a|ar)|coloque|bot(?:a|ar|e)|salv(?:a|e|ar)|adicion(?:a|e|ar)|confirm(?:a|o|e|ar)|registr(?:a|e|ar))${THEM}$`);
+const KEEP_OUT = new RegExp(`^(?:nao (?:quero |precisa |e para |pode )?(?:lanc(?:a|e|ar)|anot(?:a|e|ar)|import(?:a|e|ar)|coloc(?:a|ar)|coloque)${THEM}|deixa? (?:tudo )?(?:como|do jeito que) (?:esta|ta))$`);
 const CANCEL_CSV = /^cancel(?:ar?|e) (?:a |essa )?fatura$/;
 // Nestas perguntas o "não" também grava: a fatura vira gasto, as compras ficam separadas, a pessoa não tem dívida.
 const NO_SAVES = new Set(['fatura_manual', 'investir', 'revisar']);
@@ -253,7 +257,7 @@ function createCopilotService({
     const message = [result.message, next?.pending ? next.message : ''].filter(Boolean).join('\n\n');
 
     if (pending) {
-      await writePending(phone, session, { ...pending, pergunta: questionOf(message) });
+      await writePending(phone, session, { ...pending, pergunta: pending.resumo || questionOf(message) });
     } else if (result.clear) {
       await writePending(phone, session, null);
     }
@@ -322,12 +326,19 @@ function createCopilotService({
     conta_avulsa: async (phone, session, pending, answer) => await upcoming.reply(session, phone, pending, answer),
     contas: async (phone, session, pending, answer) =>
       await upcoming.replyMonthly(session, phone, pending, answer) || await bills.reply(session, pending, answer),
-    async conciliar(phone, session, pending, { no, yes }) {
-      if (no) {
+    async conciliar(phone, session, pending, { justAsked, no, text, yes }) {
+      const said = normalizedCommand(String(text || '').replace(/[,;.!]+/g, ' '));
+
+      if (no || KEEP_OUT.test(said)) {
         return { clear: true, message: 'Tudo bem, não lancei nada. Quando quiser, envie *conciliar banco*.' };
       }
 
-      return yes ? { clear: true, ...await bankSync.confirm(session, phone, pending) } : null;
+      // Depois de outro assunto, "anota tudo" pode ser sobre ele: a pergunta aparece de novo antes de lançar.
+      if (!yes && LAUNCH.test(said) && !justAsked) {
+        return await openQuestion.repeat(phone);
+      }
+
+      return yes || LAUNCH.test(said) ? { clear: true, ...await bankSync.confirm(session, phone, pending) } : null;
     },
     async fatura_csv(phone, session, pending, { no, text, yes }) {
       return yes || no || CANCEL_CSV.test(normalizedCommand(text))

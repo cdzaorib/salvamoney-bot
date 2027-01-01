@@ -89,7 +89,7 @@ test('um sim depois de outro assunto confirma a pergunta antes de lançar', asyn
 
   assert.match(await chat.say(ana, 'conciliar banco'), /1 compra nova/);
   assert.match(await chat.say(ana, 'gastei 30 no açougue'), /30,00/);
-  assert.match(await chat.say(ana, 'sim'), /é sobre isto\?[\s\S]*Padaria do Ze · R\$ 18,50[\s\S]*Responda \*SIM\*/);
+  assert.match(await chat.say(ana, 'sim'), /^🤔 \*Ainda não fiz nada\.\* Só para eu não errar, é sobre isto\?\n\n🏦 Lanço nos seus gastos a \*compra nova\* do banco \(R\$ 18,50\)\? Responda \*SIM\*/);
   assert.deepEqual(names(chat), ['açougue']);
   assert.match(await chat.say(ana, 'sim'), /Lancei 1 compra/);
   assert.deepEqual(names(chat), ['Padaria do Ze', 'açougue']);

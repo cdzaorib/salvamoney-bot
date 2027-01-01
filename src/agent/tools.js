@@ -1,6 +1,5 @@
 'use strict';
 
-const { replaceFolded } = require('../ai/privacy');
 const { getContext } = require('../ai/request-context');
 const { HELP_TOPICS, QUESTIONS, REQUESTS, actionLines, resolveAction, spokenName } = require('../bot/ai-actions');
 const { addMonthsIso } = require('../bot/card-cycle');
@@ -11,6 +10,7 @@ const { normalizeText } = require('../bot/text-utils');
 const { sessionTag } = require('../bot/user-data');
 const { isImported, splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const { validateArgs } = require('./args');
+const { createBankLabels, hideLabels } = require('./bank-text');
 const { calculate } = require('./calculator');
 const { readText } = require('./facts');
 const { NOT_UNDERSTOOD } = require('./signals');
@@ -29,9 +29,6 @@ const { NOT_UNDERSTOOD } = require('./signals');
 //   escolher, link, relatório inteiro) vai direto para ela, sem passar pelo modelo.
 
 const MAX_TEXT = 2500;
-const BANK_ITEM = '[compra do banco]';
-const BANK_MONTHS = 3;
-const MIN_LABEL = 3;
 // Estes assuntos listam o que veio do banco e ainda nem virou gasto: o texto vai só para a pessoa.
 const ONLY_FOR_THE_PERSON = new Set(['review_duplicates', 'sync_bank']);
 const MAX_ITEMS = 30;
@@ -97,6 +94,7 @@ function createTools({
   suggestCommand,
   todayIso,
 }) {
+  const bankLabels = createBankLabels({ financeData, todayIso });
   const lines = actionLines(features);
   const questionTopics = [
     ...Object.keys(QUESTIONS).filter((topic) => topic !== 'panel' || features.webPanel === true),
@@ -174,17 +172,9 @@ function createTools({
   // As descrições que vieram do banco ou da fatura podem trazer nome de terceiros. Elas saem de
   // qualquer texto que vá para o modelo; a pessoa continua vendo o texto inteiro.
   async function hideBankLabels(content, context) {
-    context.bankLabels = context.bankLabels || (async () => {
-      const today = todayIso();
-      const expenses = await financeData.listExpenses(sessionTag(context.session), {
-        from: addMonthsIso(`${today.slice(0, 7)}-01`, -BANK_MONTHS), to: addMonthsIso(today, BANK_MONTHS),
-      });
+    context.bankLabels = context.bankLabels || bankLabels.list(sessionTag(context.session));
 
-      return [...new Set(expenses.filter(isImported).map(({ desc }) => String(desc || '').trim()).filter((label) => label.length >= MIN_LABEL))]
-        .sort((a, b) => b.length - a.length);
-    })();
-
-    return (await context.bankLabels).reduce((result, label) => replaceFolded(result, label, BANK_ITEM), String(content || ''));
+    return hideLabels(content, await context.bankLabels);
   }
 
   // Roda um comando do motor de regras e devolve o texto dele. Se o comando abriu uma pergunta

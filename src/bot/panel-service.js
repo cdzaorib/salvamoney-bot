@@ -3,7 +3,7 @@
 const { splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const { addMonthsIso } = require('./card-cycle');
 const { validCategories } = require('./categories');
-const { firstName, toCents } = require('./finance-utils');
+const { firstName, formatCents, toCents } = require('./finance-utils');
 const { forecastView } = require('./free-balance');
 const { GROUPS, headline, hintLines, joinPt, paceLine, sourceLine } = require('./free-balance-service');
 const { savedTowardsGoal } = require('./month-goal');
@@ -21,7 +21,12 @@ function sumCents(items) {
   return items.reduce((total, { cents }) => total + cents, 0);
 }
 
-function freeView({ balance, bankFailed, notes }) {
+// Conectar o banco não lança nada sozinho: sem este aviso, a tela parece ter perdido as compras.
+function waitingLine({ cents, count }) {
+  return `Achei *${count} ${count === 1 ? 'compra' : 'compras'}* no seu banco (${formatCents(cents)}) que ainda ${count === 1 ? 'não está' : 'não estão'} nos seus gastos. Na conversa, envie *conciliar banco* e depois *sim*.`;
+}
+
+function freeView({ balance, bankFailed, bankWaiting, notes }) {
   if (!balance) {
     return { bancoFalhou: bankFailed, faltaDado: true };
   }
@@ -38,7 +43,7 @@ function freeView({ balance, bankFailed, notes }) {
     contas: contas.map(({ atrasada = false, cents, date, desc, guardar = false, tipo }) => ({
       atrasada, cents, data: date, guardar, nome: desc, parte: PARTS.find(([, tipos]) => tipos.includes(tipo))[0],
     })),
-    dicas: [sourceLine(balance), ...hintLines(balance), ...notes],
+    dicas: [...(bankWaiting ? [waitingLine(bankWaiting)] : []), sourceLine(balance), ...hintLines(balance), ...notes],
     livreCents,
     partes: [...PARTS.map(part), { cents: metaCents, nome: 'Sua meta', parte: 'meta' }].filter(({ cents }) => cents > 0),
     // O que é fato, o que a pessoa informou e o que é estimativa, para a tela dizer com as palavras certas.
@@ -114,6 +119,7 @@ function createPanelService({
         antesCents: mudou?.antes || null, cents, dia: day || null, grupo, nome: label, varia: Boolean(varia),
       })),
       atualizadoEm: now().toISOString(),
+      banco: free.bankWaiting ? { comprasParaLancar: free.bankWaiting.count, paraLancarCents: free.bankWaiting.cents } : null,
       categorias: validCategories(custom || {}),
       gastos: { categorias: spent.categories.map(({ name, value }) => ({ cents: toCents(value), nome: name })), mes: today.slice(0, 7), totalCents: toCents(spent.total) },
       livre: freeView(free),

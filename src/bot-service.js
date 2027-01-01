@@ -1339,6 +1339,13 @@ function createBotService({
   const AI_QUESTION_TTL_MS = 15 * 60 * 1000;
   const iaPerguntou = (phone) => now().getTime() - (perguntasDaIA.get(phone) || 0) <= AI_QUESTION_TTL_MS;
 
+  // A pergunta que continua valendo depois da resposta da IA, a não ser que a IA tenha aberto outra no lugar.
+  async function perguntaDeVolta(phone, pending) {
+    const atual = (await getSession(phone))?.pendingAction;
+
+    return atual && JSON.stringify(atual) === JSON.stringify(pending) ? questions.remind(phone, pending) : null;
+  }
+
   // O motor de regras não reconheceu o pedido: a IA conversa, usando as ferramentas do bot.
   // Se ela não puder responder (fornecedor fora do ar, limite atingido), vale a resposta de sempre.
   async function conversarComAgente(phone, texto, options) {
@@ -1349,13 +1356,15 @@ function createBotService({
     let answer = null;
 
     try {
-      answer = await assistantService.agent.reply({ openQuestion, phone, session: sessao, text: String(texto || '').trim() });
+      answer = await assistantService.agent.reply({ openQuestion, phone, repeats: Boolean(openQuestion && pending.resumo), session: sessao, text: String(texto || '').trim() });
     } catch (err) {
       console.error('Erro na conversa com a IA:', errorSummary(err));
     }
 
+    const lembrete = answer?.text && openQuestion && pending.resumo ? await perguntaDeVolta(phone, pending) : null;
+
     // Se a IA terminou com uma pergunta, a próxima mensagem curta da pessoa é a resposta a ela.
-    if (answer?.asks) {
+    if (answer?.asks && !lembrete) {
       perguntasDaIA.set(phone, now().getTime());
     } else {
       perguntasDaIA.delete(phone);
@@ -1364,7 +1373,7 @@ function createBotService({
     if (answer?.text) {
       metrics.bump('respostasIa');
 
-      return answer.text;
+      return [answer.text, lembrete].filter(Boolean).join('\n\n');
     }
 
     // A pessoa conversou bastante hoje: melhor dizer isso do que responder "não entendi".

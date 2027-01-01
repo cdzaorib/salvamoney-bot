@@ -105,6 +105,18 @@ function createOpenQuestion({ getSession, now = () => new Date(), saveSession })
     waiting.set(phone, { ...stateOf(phone, pending), kept: true });
   }
 
+  // A IA respondeu no meio da pergunta: ela volta por último, e o "sim" seguinte é a resposta a ela. Depois de
+  // algumas mensagens sem resposta, a pergunta deixa de voltar e é esquecida como as outras.
+  function remind(phone, pending) {
+    if (stateOf(phone, pending).messages + 1 >= MAX_MESSAGES) {
+      return null;
+    }
+
+    keep(phone, pending);
+
+    return pending.pergunta;
+  }
+
   async function repeat(phone, { onlyIfLast = false } = {}) {
     const pending = (await getSession(phone))?.pendingAction;
 
@@ -120,7 +132,7 @@ function createOpenQuestion({ getSession, now = () => new Date(), saveSession })
 
     keep(phone, pending);
 
-    return `🤔 ${moved ? 'Só para eu não errar, é sobre isto?' : 'Não entendi. Esta pergunta ficou em aberto:'}\n\n${pending.pergunta}\n\nPara deixar para lá, responda *cancelar*.`;
+    return `🤔 ${moved ? `${pending.resumo ? '*Ainda não fiz nada.* ' : ''}Só para eu não errar, é sobre isto?` : 'Não entendi. Esta pergunta ficou em aberto:'}\n\n${pending.pergunta}\n\nPara deixar para lá, responda *cancelar*.`;
   }
 
   // Chamado depois de cada mensagem da pessoa, com a pergunta que estava aberta antes dela e o que o bot respondeu.
@@ -143,7 +155,7 @@ function createOpenQuestion({ getSession, now = () => new Date(), saveSession })
     await saveSession(phone, rest);
   }
 
-  return { afterMessage, isLast, keep, read, repeat };
+  return { afterMessage, isLast, keep, read, remind, repeat };
 }
 
 module.exports = { createOpenQuestion, inFull, isShortAnswer, questionOf, readAnswer, readAsSaid };

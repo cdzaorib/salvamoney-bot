@@ -61,7 +61,7 @@ function weekdayOf(iso) {
 }
 
 // O que muda a cada conversa: o dia, o que a pessoa pediu para lembrar e a pergunta em aberto.
-function situation({ memory = null, openQuestion = '', preferences = [], today }) {
+function situation({ memory = null, openQuestion = '', preferences = [], repeats = false, today }) {
   const items = memory?.items || [];
 
   return [
@@ -80,7 +80,9 @@ function situation({ memory = null, openQuestion = '', preferences = [], today }
     ] : []),
     ...(openQuestion ? [
       '',
-      'O servidor fez esta pergunta à pessoa e ainda espera a resposta. Se a mensagem dela não responder, ajude no que ela pediu e lembre da pergunta em uma frase:',
+      `O servidor fez esta pergunta à pessoa e ainda espera a resposta. ${repeats
+        ? 'Ajude no que ela pediu. O servidor repete a pergunta logo abaixo do seu texto: não repita, e não termine com outra pergunta:'
+        : 'Se a mensagem dela não responder, ajude no que ela pediu e lembre da pergunta em uma frase:'}`,
       openQuestion,
     ] : []),
   ].join('\n');
