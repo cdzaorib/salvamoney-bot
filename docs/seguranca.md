@@ -12,6 +12,7 @@ ausência de falhas.** Nenhum teste de invasão foi feito por terceiros.
 | API do aplicativo (`/api/v1`) | Sessão do aparelho, criada depois de um "sim" enviado do WhatsApp da pessoa | A conta daquela sessão |
 | Painel web (`/painel`) | Link pessoal pedido pelo WhatsApp, que vale 2 horas | A conta de quem pediu |
 | Página de conexão do banco | Link de uso único pedido pelo WhatsApp | Registrar uma conexão bancária naquela conta |
+| Aviso de conexão do Pluggy (`/api/banco/aviso/…`) | Não prova nada sozinho: o servidor pergunta ao Pluggy de quem é a conexão | Registrar, na conta de quem pediu, a conexão que nasceu do pedido dela |
 | Rota antiga `/api/dashboard` | Uma chave única (`DASHBOARD_TOKEN`) | Ver "Riscos conhecidos" |
 | Leitura por outros programas (`/api/public/v1` e `/mcp`) | Chave de acesso criada pela própria pessoa no aplicativo. Desligada por padrão (`FEATURE_PUBLIC_API`) | **Só leitura**, só da conta de quem criou a chave e só do que os escopos dela liberam. Ver [`api-publica.md`](api-publica.md) |
 | Operador (`/admin` e `/api/admin`) | Uma senha única (`ADMIN_TOKEN`, 32 caracteres ou mais). Sem ela configurada, a tela e as rotas não existem | Contagens do sistema e a troca de plano de uma conta. **Nenhum gasto, saldo, conversa ou memória.** Ver [`planos.md`](planos.md) |
@@ -132,7 +133,7 @@ Detalhes em [`arquitetura-conversa.md`](arquitetura-conversa.md).
 - As chaves do provedor ficam só no servidor. Nunca vão para o navegador, para a conversa, para o log
   nem para o modelo.
 - Uma conexão só é aceita quando o provedor confirma que ela nasceu do pedido daquela conta. O id de
-  uma conexão informado pelo navegador não basta.
+  uma conexão informado pelo navegador, ou por um aviso recebido de fora, não basta.
 - Só consulta. Não existe pagamento, Pix nem transferência.
 - Desconectar encerra a conexão também no provedor; se ele não responder, o servidor repete até
   conseguir.

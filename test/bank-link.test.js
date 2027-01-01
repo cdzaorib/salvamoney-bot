@@ -13,7 +13,7 @@ const NUBANK = 'aaaaaaaa-0000-4000-8000-000000000001';
 const INTER = 'aaaaaaaa-0000-4000-8000-000000000002';
 const MOVEMENTS = [onCard('a', 'PADARIA', 18.5, '2026-12-20'), fromBank('b', 'PIX RECEBIDO', 300, '2026-12-21')];
 
-function setup({ configOverrides = {}, env = {}, features = ALL_FEATURES, ...world } = {}) {
+function setup({ configOverrides = {}, env = {}, features = ALL_FEATURES, firebaseOptions, ...world } = {}) {
   const state = {
     accounts: [{ ...CARD, itemId: NUBANK }, { ...BANK, itemId: NUBANK }], items: {}, pages: [MOVEMENTS], ...world,
   };
@@ -22,7 +22,7 @@ function setup({ configOverrides = {}, env = {}, features = ALL_FEATURES, ...wor
     configOverrides: {
       panelUrl: 'https://salva.example', pluggy: { clientId: 'app-exemplo', clientSecret: 'chave-exemplo', includeSandbox: true }, ...configOverrides,
     },
-    env, features, fetchImpl: fake.fetchImpl, now: new Date('2026-12-22T15:00:00.000Z'),
+    env, features, fetchImpl: fake.fetchImpl, firebaseOptions, now: new Date('2026-12-22T15:00:00.000Z'),
   });
   const tokenIn = (text) => text.match(/https:\/\/salva\.example\/banco\/conectar#([\w-]{43})/)?.[1];
   const askLink = async (user) => {
@@ -141,6 +141,160 @@ test('ninguém registra a conexão de outra pessoa', async () => {
   assert.match(await chat.say(bia, 'meus bancos'), /ainda não tem banco conectado/);
 });
 
+// O que o Pluggy faz quando a pessoa autoriza o banco no celular e a página do link já não está aberta.
+function pluggyNotice(chat, { event = 'item/created', id = NUBANK, name = 'Nubank', ...fields } = {}) {
+  const { clientUserId, webhookUrl } = chat.calls.findLast(({ pathname }) => pathname === '/connect_token').body.options;
+
+  chat.world.items[id] = { clientUserId, connector: { name } };
+
+  return chat.service.bankLink.receiveNotice(webhookUrl.split('/').pop(), { event, itemId: id, triggeredBy: 'USER', ...fields });
+}
+
+const connectedMessages = (chat) => chat.takeSent().filter(({ message }) => /conectado ✅/.test(message));
+
+test('celular que fecha a página: o aviso do Pluggy registra o banco, mesmo com o link vencido', async () => {
+  const chat = setup();
+
+  await chat.service.bankLink.openLink(await chat.askLink(ana));
+
+  const { avoidDuplicates, oauthRedirectUri, webhookUrl } = chat.calls.find(({ pathname }) => pathname === '/connect_token').body.options;
+
+  assert.match(webhookUrl, /^https:\/\/salva\.example\/api\/banco\/aviso\/[a-f0-9]{64}$/);
+  assert.equal(oauthRedirectUri, 'https://salva.example/banco/retorno');
+  // Uma conexão que se perdeu antes não pode impedir a pessoa de conectar de novo.
+  assert.equal(avoidDuplicates, false);
+
+  chat.clock.now = new Date(chat.clock.now.getTime() + 40 * 60000);
+  chat.takeSent();
+  assert.deepEqual(await pluggyNotice(chat), {});
+
+  const [notice, ...rest] = connectedMessages(chat);
+
+  assert.equal(notice.phone, ana.phone);
+  assert.match(notice.message, /\*Nubank\* conectado ✅/);
+  assert.equal(rest.length, 0);
+  assert.match(await chat.say(ana, 'meus bancos'), /1\. Nubank/);
+  assert.match(await chat.say(ana, 'saldo bancário'), /R\$ 1\.250,50/);
+});
+
+test('mais de um banco: cada um entra pelo próprio aviso, até o limite', async () => {
+  const chat = setup();
+  const ids = [1, 2, 3, 4, 5].map((number) => `aaaaaaaa-0000-4000-8000-00000000001${number}`);
+
+  for (const [index, id] of ids.entries()) {
+    await chat.service.bankLink.openLink(await chat.askLink(ana));
+    assert.equal(chat.calls.findLast(({ pathname }) => pathname === '/connect_token').body.options.avoidDuplicates, index > 0);
+    await pluggyNotice(chat, { id, name: `Banco ${index + 1}` });
+  }
+
+  assert.match(await chat.say(ana, 'meus bancos'), /1\. Banco 1[\s\S]*5\. Banco 5/);
+  assert.match(await chat.say(ana, 'conectar banco'), /já tem 5 bancos conectados/);
+
+  chat.takeSent();
+  await pluggyNotice(chat, { id: INTER, name: 'Inter' });
+  assert.equal(connectedMessages(chat).length, 0);
+  assert.doesNotMatch(await chat.say(ana, 'meus bancos'), /Inter/);
+});
+
+test('a página e o aviso do Pluggy chegam juntos: um registro e uma mensagem só', async () => {
+  const chat = setup({ firebaseOptions: { optimisticTransactions: true } });
+  const token = await chat.askLink(ana);
+
+  await chat.service.bankLink.openLink(token);
+  chat.takeSent();
+
+  const notice = pluggyNotice(chat);
+  const [page] = await Promise.all([chat.service.bankLink.registerItem(token, NUBANK), notice, pluggyNotice(chat, { event: 'item/login_succeeded' })]);
+
+  assert.deepEqual(page, { banco: 'Nubank' });
+  await pluggyNotice(chat, { event: 'item/updated' });
+  assert.equal(connectedMessages(chat).length, 1);
+  assert.equal(Object.keys(chat.userValue(ana, 'bancos').itens).length, 1);
+});
+
+test('renovar pelo celular também avisa uma vez, e a atualização diária do Pluggy não avisa nada', async () => {
+  const chat = setup();
+
+  await chat.connect(ana);
+  await chat.say(ana, 'reconectar banco');
+
+  const link = await chat.say(ana, 'reconectar banco');
+  const token = link.match(/#([\w-]{43})/)[1];
+
+  await chat.service.bankLink.openLink(token);
+  chat.takeSent();
+  await pluggyNotice(chat, { event: 'item/updated', triggeredBy: 'SYNC' });
+  assert.equal(connectedMessages(chat).length, 0);
+
+  await pluggyNotice(chat, { event: 'item/updated' });
+  await pluggyNotice(chat, { event: 'item/login_succeeded' });
+  assert.deepEqual(await chat.service.bankLink.registerItem(token, NUBANK), { banco: 'Nubank' });
+  assert.equal(connectedMessages(chat).length, 1);
+});
+
+test('aviso falso, de outra pessoa ou atrasado não registra nada', async () => {
+  const chat = setup();
+
+  await chat.service.bankLink.openLink(await chat.askLink(bia));
+  await chat.service.bankLink.openLink(await chat.askLink(ana));
+  chat.takeSent();
+
+  const { bankLink } = chat.service;
+  const hash = chat.calls.findLast(({ pathname }) => pathname === '/connect_token').body.options.webhookUrl.split('/').pop();
+  const calls = chat.calls.length;
+
+  // O que não tem como ser verdade nem chega a perguntar ao Pluggy.
+  for (const [code, body] of [
+    ['a'.repeat(64), { event: 'item/created', itemId: NUBANK }], ['x', { event: 'item/created', itemId: NUBANK }], ['../bancos', { event: 'item/created', itemId: NUBANK }],
+    [hash, { event: 'item/error', itemId: NUBANK }], [hash, { event: 'transactions/created', itemId: NUBANK }], [hash, { event: 'item/created', itemId: '../accounts' }],
+    [hash, { event: ['item/created'], itemId: NUBANK }], [hash, {}], [hash, undefined],
+  ]) {
+    assert.deepEqual(await bankLink.receiveNotice(code, body), {});
+  }
+
+  assert.equal(chat.calls.length, calls);
+
+  // A conexão da Bia avisada no endereço da Ana, e a conexão que o Pluggy não conhece.
+  chat.world.items[INTER] = { clientUserId: chat.userValue(bia, 'bancos').codigo, connector: { name: 'Inter' } };
+  chat.world.fail = (pathname) => pathname === `/items/${NUBANK}`;
+  assert.deepEqual(await bankLink.receiveNotice(hash, { event: 'item/created', itemId: INTER }), {});
+  // Falha do Pluggy vira erro, e ele avisa de novo mais tarde.
+  await assert.rejects(bankLink.receiveNotice(hash, { event: 'item/created', itemId: NUBANK }));
+  chat.world.fail = () => false;
+  assert.equal(connectedMessages(chat).length, 0);
+  assert.match(await chat.say(ana, 'meus bancos'), /ainda não tem banco conectado/);
+
+  // Depois de desconectar, um aviso que ficou para trás não traz o banco de volta.
+  await pluggyNotice(chat);
+  await chat.say(ana, 'desconectar banco');
+  await chat.say(ana, 'sim');
+  chat.takeSent();
+  await pluggyNotice(chat, { event: 'item/updated' });
+  assert.equal(connectedMessages(chat).length, 0);
+
+  // Quem apaga a conta leva junto o endereço dos avisos.
+  await chat.say(ana, 'apagar meus dados');
+  await chat.say(ana, 'APAGAR MEUS DADOS 111111');
+  assert.equal(chat.firebase.getValue(`bankCodes/${hash}`) ?? null, null);
+});
+
+test('conta apagada enquanto o Pluggy respondia: o aviso não grava nada de volta', async () => {
+  const chat = setup();
+
+  await chat.service.bankLink.openLink(await chat.askLink(ana));
+  chat.takeSent();
+  chat.world.fail = (pathname) => {
+    if (pathname === `/items/${NUBANK}`) {
+      chat.firebase.ops.remove('grupos/SALVAMONEY/usuarios/111111');
+    }
+
+    return false;
+  };
+  assert.deepEqual(await pluggyNotice(chat), {});
+  assert.equal(chat.userValue(ana) ?? null, null);
+  assert.equal(chat.takeSent().length, 0);
+});
+
 test('reconectar só renova o banco escolhido', async () => {
   const chat = setup();
 
@@ -239,6 +393,21 @@ test('rotas: a página não tem dado nenhum e as chaves nunca saem do servidor',
 
   assert.deepEqual(opened, { data: { accessToken: 'autorizacao-da-tela', includeSandbox: true, mode: 'widget', updateItem: null }, status: 200 });
   assert.deepEqual(await post('/api/banco/abrir', {}), { data: { error: 'link_invalido' }, status: 410 });
+
+  // A volta do banco no celular: só um recado, sem script e sem repetir nada que venha no endereço.
+  const back = await fetch(`${base}/banco/retorno?itemId=${NUBANK}&error=<b>x</b>`);
+
+  assert.match(back.headers.get('content-security-policy'), /default-src 'none'/);
+  assert.match(await back.text(), /^(?![\s\S]*(?:<script|aaaaaaaa|<b>x))[\s\S]*Pode voltar ao WhatsApp/);
+
+  // O aviso chega pelo endereço que o bot deu ao Pluggy. Quem chuta um endereço recebe a mesma resposta.
+  const { clientUserId, webhookUrl } = chat.calls.findLast(({ pathname }) => pathname === '/connect_token').body.options;
+
+  assert.deepEqual(await post(`/api/banco/aviso/${'0'.repeat(64)}`, { event: 'item/created', itemId: NUBANK }), { data: {}, status: 200 });
+  assert.doesNotMatch(await chat.say(ana, 'meus bancos'), /Nubank/);
+  chat.world.items[NUBANK] = { clientUserId, connector: { name: 'Nubank' } };
+  assert.deepEqual(await post(new URL(webhookUrl).pathname, { clientUserId, event: 'item/created', eventId: 'x', itemId: NUBANK, triggeredBy: 'USER' }), { data: {}, status: 200 });
+  assert.match(await chat.say(ana, 'meus bancos'), /1\. Nubank/);
 
   chat.world.fail = () => true;
   assert.deepEqual(await post('/api/banco/abrir', { token }), { data: { error: 'indisponivel' }, status: 502 });

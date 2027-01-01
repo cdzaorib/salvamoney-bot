@@ -7,6 +7,8 @@ const { formatCents, formatDateBr, normalizedCommand } = require('./finance-util
 const { hasValidAccessSession, sessionTag, userPath } = require('./user-data');
 
 const LINKS = 'bankLinks';
+// De quem é cada código que o provedor recebe no lugar do nome: { phone, tag }, na chave o resumo do código.
+const CODES = 'bankCodes';
 const DELETES = 'pluggyPendingDeletes';
 const NODE = 'bancos';
 const CONSENT_VERSION = 'bancos-v2';
@@ -14,6 +16,9 @@ const LINK_MINUTES = 30;
 const MAX_ITEMS = 5;
 const STATEMENT_LINES = 12;
 const TOKEN = /^[\w-]{43}$/;
+const CODE_HASH = /^[a-f0-9]{64}$/;
+// O que o provedor avisa quando o banco aceitou a conexão. O resto (movimentação nova, erro) não registra nada.
+const CONNECTED_NOTICES = new Set(['item/created', 'item/login_succeeded', 'item/updated']);
 
 const NOT_READY = 'A conexão com o banco ainda não está pronta por aqui. Enquanto isso, anote por mensagem: *gastei 30 no mercado*.';
 const NO_BANK = 'Você ainda não tem banco conectado. Para conectar: *conectar banco*';
@@ -152,6 +157,9 @@ function createBankLinkService({
   async function createLink(tag, phone, item) {
     const token = randomBytes(32).toString('base64url');
     const data = await bankOf(tag);
+    // Identifica a pessoa no Pluggy sem dizer quem ela é. Só ela pode registrar a conexão que nascer daqui.
+    const code = data.codigo || randomBytes(20).toString('hex');
+
     // O banco de dados guarda só o resumo do segredo, e cada pessoa tem um link por vez.
     await update(ref(db), {
       ...(data.link ? { [`${LINKS}/${data.link}`]: null } : {}),
@@ -159,8 +167,8 @@ function createBankLinkService({
         expiraEm: new Date(now().getTime() + LINK_MINUTES * 60000).toISOString(), phone: digits(phone), tag, ...(item ? { itemId: item.id } : {}),
       },
       [`${userPath(tag)}/${NODE}/link`]: hashOf(token),
-      // Identifica a pessoa no Pluggy sem dizer quem ela é. Só ela pode registrar a conexão que nascer daqui.
-      ...(data.codigo ? {} : { [`${userPath(tag)}/${NODE}/codigo`]: randomBytes(20).toString('hex') }),
+      [`${userPath(tag)}/${NODE}/codigo`]: code,
+      [`${CODES}/${hashOf(code)}`]: { phone: digits(phone), tag },
     });
 
     return [
@@ -186,9 +194,112 @@ function createBankLinkService({
       return { error: 'link_invalido', status: 410 };
     }
 
-    const { codigo } = await bankOf(link.tag);
+    const data = await bankOf(link.tag);
 
-    return { ...await provider.startConnection({ clientRef: codigo, connectionId: link.itemId || null }), updateItem: link.itemId || null };
+    return {
+      ...await provider.startConnection({
+        // Quem ainda não tem banco aqui pode ter uma conexão que o provedor fez e o bot nunca soube. Ela não pode impedir a nova.
+        avoidDuplicates: itemsOf(data).length > 0,
+        clientRef: data.codigo, connectionId: link.itemId || null, noticeUrl: `${baseUrl}/api/banco/aviso/${hashOf(data.codigo)}`,
+        redirectUri: `${baseUrl}/banco/retorno`,
+      }),
+      updateItem: link.itemId || null,
+    };
+  }
+
+  // A página do link e o aviso do provedor podem chegar juntos: só o primeiro registra e manda a mensagem.
+  // `renewal`: o resumo do link que renovou uma conexão que já existe. Cada link de renovar também avisa uma vez só.
+  async function saveItem({ item, itemId, phone, renewal = null, tag }) {
+    const { max } = await limitOf(tag);
+    const banco = String(item.institution || 'Banco').replace(/[*_~`]/g, '').slice(0, 40);
+    let problem = null;
+    const { committed } = await userData.changeChild(tag, NODE, (current) => {
+      const data = current || {};
+      const items = itemsOf(data);
+      const known = data.itens?.[itemId];
+
+      problem = null;
+
+      // Outro número com a mesma tag não herda os bancos de quem conectou antes. E quem apagou a conta enquanto o
+      // provedor respondia não tem mais código: nada volta a ser gravado.
+      if (data.codigo !== item.clientRef || (items.length && data.telefone !== phone)) {
+        problem = { error: 'conexao_recusada', status: 403 };
+      } else if (!known && items.length >= max) {
+        // O limite vale de novo aqui: o link pode ter sido criado antes de o plano mudar.
+        problem = { error: 'limite', status: 409 };
+      }
+
+      return problem || (known && (!renewal || known.renovacao === renewal)) ? undefined : {
+        ...data,
+        itens: {
+          ...data.itens,
+          [itemId]: { banco, conectadoEm: known?.conectadoEm || now().toISOString(), provedor: provider.name, ...(renewal ? { renovacao: renewal } : {}) },
+        },
+        telefone: phone,
+      };
+    });
+
+    if (problem) {
+      return problem;
+    }
+
+    if (committed) {
+      // A conexão é feita na página do link, fora da conversa.
+      await audit?.record(tag, 'banco_conectado', { canal: 'web', detalhe: banco });
+      await notify(phone, [
+        `🏦 *${banco}* conectado ✅`,
+        'O banco pode levar alguns minutos para mandar tudo. Depois envie:',
+        '• *conciliar banco*: mostro as compras e lanço só o que você confirmar',
+        '• *saldo bancário* · *extrato bancário*',
+      ].join('\n'));
+    }
+
+    return { banco };
+  }
+
+  // O provedor avisa o servidor direto, porque no celular a página do link costuma ser fechada antes de a conexão terminar.
+  // O aviso não tem assinatura, então só diz o que conferir: quem diz de quem é a conexão é o provedor, como na página.
+  async function receiveNotice(codeHash, { event, itemId, triggeredBy } = {}) {
+    // `SYNC` é a atualização que o provedor faz sozinho todo dia: a pessoa não acabou de conectar nada.
+    if (!isReady || !CONNECTED_NOTICES.has(event) || triggeredBy === 'SYNC' || !CODE_HASH.test(codeHash) || !provider.isConnectionId(itemId)) {
+      return {};
+    }
+
+    const owner = await userData.read(`${CODES}/${codeHash}`);
+
+    if (!owner) {
+      return {};
+    }
+
+    const [data, closing] = await Promise.all([bankOf(owner.tag), userData.read(`${DELETES}/${itemId}`)]);
+    const known = data.itens?.[itemId];
+    const link = known && data.link ? await userData.read(`${LINKS}/${data.link}`) : null;
+    const renewal = link?.itemId === itemId ? data.link : null;
+
+    // Já registrada e ninguém pediu para renovar, ou a pessoa desconectou: um aviso atrasado não traz o banco de volta.
+    if (!data.codigo || hashOf(data.codigo) !== codeHash || (known && !renewal) || closing || !hasConsent(data)) {
+      return {};
+    }
+
+    const item = await provider.describeConnection(itemId).catch((error) => {
+      if (error.status === 404) {
+        return null;
+      }
+
+      throw error;
+    });
+
+    if (item?.id !== itemId || item.clientRef !== data.codigo) {
+      logger.warn?.('[banco] aviso sobre uma conexão que não é desta pessoa: ignorado.');
+
+      return {};
+    }
+
+    const { error } = await saveItem({ item, itemId, phone: owner.phone, renewal, tag: owner.tag });
+
+    logger.info?.(error ? `[banco] conexão avisada pelo provedor não registrada: ${error}.` : '[banco] conexão registrada pelo aviso do provedor.');
+
+    return {};
   }
 
   // A página avisa qual conexão foi criada. Vale só a que nasceu com o código desta pessoa.
@@ -212,35 +323,13 @@ function createBankLinkService({
       return { error: 'conexao_recusada', status: 403 };
     }
 
-    const items = itemsOf(data);
-    // Outro número com a mesma tag não herda os bancos de quem conectou antes.
-    if (items.length && data.telefone !== link.phone) {
-      return { error: 'conexao_recusada', status: 403 };
+    const saved = await saveItem({ item, itemId, phone: link.phone, renewal: link.itemId === itemId ? link.hash : null, tag: link.tag });
+
+    if (!saved.error) {
+      await update(ref(db), { [`${LINKS}/${link.hash}`]: null, [`${userPath(link.tag)}/${NODE}/link`]: null });
     }
 
-    // O limite vale de novo aqui: o link pode ter sido criado antes de o plano mudar.
-    if (!data.itens?.[itemId] && items.length >= (await limitOf(link.tag)).max) {
-      return { error: 'limite', status: 409 };
-    }
-
-    const banco = String(item.institution || 'Banco').replace(/[*_~`]/g, '').slice(0, 40);
-
-    await update(ref(db), {
-      [`${LINKS}/${link.hash}`]: null,
-      [`${userPath(link.tag)}/${NODE}/itens/${itemId}`]: { banco, conectadoEm: data.itens?.[itemId]?.conectadoEm || now().toISOString(), provedor: provider.name },
-      [`${userPath(link.tag)}/${NODE}/link`]: null,
-      [`${userPath(link.tag)}/${NODE}/telefone`]: link.phone,
-    });
-    // A conexão é feita na página do link, fora da conversa.
-    await audit?.record(link.tag, 'banco_conectado', { canal: 'web', detalhe: banco });
-    await notify(link.phone, [
-      `🏦 *${banco}* conectado ✅`,
-      'O banco pode levar alguns minutos para mandar tudo. Depois envie:',
-      '• *conciliar banco*: mostro as compras e lanço só o que você confirmar',
-      '• *saldo bancário* · *extrato bancário*',
-    ].join('\n'));
-
-    return { banco };
+    return saved;
   }
 
   // Apaga aqui na hora. Se o Pluggy não responder, o encerramento lá fica na fila.
@@ -283,6 +372,7 @@ function createBankLinkService({
     const data = record?.[NODE];
 
     return {
+      ...(data?.codigo ? { [`${CODES}/${hashOf(data.codigo)}`]: null } : {}),
       ...(data?.link ? { [`${LINKS}/${data.link}`]: null } : {}),
       ...await closeItems(itemsOf(data)),
     };
@@ -453,8 +543,8 @@ function createBankLinkService({
   }
 
   return {
-    connectionFor, deletionPaths, isReady, openLink, page: { label: provider.label, mode: provider.capabilities.connect }, process, registerItem, replyConnect, replyDisconnect,
-    retryDeletes,
+    connectionFor, deletionPaths, isReady, openLink, page: { label: provider.label, mode: provider.capabilities.connect }, process, receiveNotice, registerItem, replyConnect,
+    replyDisconnect, retryDeletes,
   };
 }
 

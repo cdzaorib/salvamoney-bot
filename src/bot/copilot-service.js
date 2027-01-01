@@ -650,7 +650,7 @@ function createCopilotService({
     askUnclear,
     askUpcoming,
     bankDeletion: bankLink.deletionPaths,
-    bankLink: { openLink: bankLink.openLink, registerItem: bankLink.registerItem, retryDeletes: bankLink.retryDeletes },
+    bankLink: { openLink: bankLink.openLink, receiveNotice: bankLink.receiveNotice, registerItem: bankLink.registerItem, retryDeletes: bankLink.retryDeletes },
     beforeExpense,
     confirmExpense,
     // Os gastos, para o painel: a mesma fila da conversa, para as duas telas nunca mudarem a mesma coisa ao mesmo tempo.

@@ -48,9 +48,15 @@ function createPluggyLinkClient({ clientId, clientSecret, fetchImpl = fetch, tim
 
   return {
     // Autorização de curta duração para a tela do banco. `itemId` renova uma conexão que já existe.
-    async createConnectToken({ clientUserId, itemId = null }) {
+    // `noticeUrl`: para onde o Pluggy avisa que a conexão terminou. `redirectUri`: para onde o celular volta depois do banco.
+    // `avoidDuplicates`: o Pluggy recusa um banco que já foi conectado com os mesmos dados.
+    async createConnectToken({ avoidDuplicates = true, clientUserId, itemId = null, noticeUrl = '', redirectUri = '' }) {
       const response = await request('/connect_token', {
-        body: { ...(itemId ? { itemId } : {}), options: { avoidDuplicates: true, clientUserId } }, method: 'POST',
+        body: {
+          ...(itemId ? { itemId } : {}),
+          options: { avoidDuplicates, clientUserId, ...(redirectUri ? { oauthRedirectUri: redirectUri } : {}), ...(noticeUrl ? { webhookUrl: noticeUrl } : {}) },
+        },
+        method: 'POST',
       });
       const { accessToken } = await response.json();
 

@@ -571,7 +571,7 @@ function createBotService({
     env,
     features,
     fetchImpl,
-    firebaseOps: { get, ref, update },
+    firebaseOps: { get, ref, transaction, update },
     getSession,
     loadFriends: async (session) => await assistantService.activeFriends(session),
     logger,
