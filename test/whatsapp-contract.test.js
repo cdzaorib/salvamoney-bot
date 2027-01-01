@@ -11,6 +11,7 @@ const { createMessageDedupe } = require('../src/message-dedupe');
 const { registerRoutes } = require('../src/routes');
 const { createSafeLog } = require('../src/safe-log');
 const { createWebhookParser } = require('../src/webhook-parser');
+const { withApi } = require('./helpers/api-harness');
 const { ANA, CLOUD, captureLogs, message, payload, startCloud } = require('./helpers/fake-meta');
 
 // O contrato do canal (src/channels/whatsapp.js), conferido do mesmo jeito nos dois provedores. É só disto que o resto
@@ -39,6 +40,7 @@ const PROVIDERS = {
       other: { document: { filename: 'contrato.pdf', id: 'O', mime_type: 'application/pdf' }, type: 'document' },
       photo: { image: { caption: 'almoço', id: 'F' }, type: 'image' },
       quote: { context: { id: 'AVISO-1' }, text: { body: 'aceito' } },
+      pin: { text: { body: 'Qual o meu PIN de acesso?' } },
       text: { text: { body: 'mercado 45,90' } },
     };
 
@@ -91,7 +93,7 @@ const PROVIDERS = {
         processarMensagem: async (phone, text, mediaInfo, options) => {
           received.push({ mediaInfo, options, phone, text });
 
-          return await bot();
+          return await bot(phone, text, mediaInfo, options);
         },
       },
       config, messageDedupe: createMessageDedupe(), safeLog, sendMessage: channel.sendMessage, sessionStore: {}, webhookParser: createWebhookParser(),
@@ -113,6 +115,7 @@ const PROVIDERS = {
       other: document('contrato.pdf', 'application/pdf', OFX),
       photo: { imageMessage: { base64: PHOTO.toString('base64'), caption: 'almoço', mimetype: 'image/jpeg' } },
       quote: { extendedTextMessage: { contextInfo: { stanzaId: 'AVISO-1' }, text: 'aceito' } },
+      pin: { conversation: 'Qual o meu PIN de acesso?' },
       text: { conversation: 'mercado 45,90' },
     };
 
@@ -148,6 +151,31 @@ for (const [name, start] of Object.entries(PROVIDERS)) {
     assert.deepEqual(Object.keys(channel.capabilities).sort(), ['buttons', 'deliveryStatus', 'lists', 'sessionWindow', 'templates']);
     assert.ok(Object.values(channel.capabilities).every((value) => typeof value === 'boolean'));
     assert.deepEqual([typeof channel.sendMessage, typeof channel.sendMessage.tracked, typeof channel.registerWebhook], ['function', 'function', 'function']);
+  });
+
+  test(`contrato do WhatsApp (${name}): quem pede o PIN recebe a mensagem inteira em texto, entra no painel com ela, e nada disso vai para o log`, async (t) => {
+    const logs = captureLogs(t);
+
+    await withApi(async ({ call, service }) => {
+      const { receive, sent } = await open(t, service.processarMensagem);
+
+      await receive('pin', 'M1');
+
+      const [{ seen, to }] = sent();
+      const [pin] = seen.match(/(?<!\d)\d{8}(?!\d)/);
+
+      assert.equal(to, ANA);
+      assert.match(seen, /^Ana, aqui está seu PIN[^]*Acesse:\nhttps:\/\/painel\.example\/\n/);
+
+      // O provedor entrega a mesma mensagem outra vez: a pessoa não recebe um segundo PIN no lugar do que está digitando.
+      await receive('pin', 'M1');
+      assert.equal(sent().length, 1);
+
+      const { json, status } = await call('/auth/pin', { body: { device: 'Navegador', phone: ANA, pin } });
+
+      assert.equal(status, 200);
+      assert.ok(!logs.some((line) => line.includes(pin) || line.includes(json.token)));
+    }, { harness: { configOverrides: { appWebUrl: 'https://painel.example' } } });
   });
 
   test(`contrato do WhatsApp (${name}): uma mensagem sai, com o id dela, e as respostas possíveis sempre chegam à pessoa`, async (t) => {

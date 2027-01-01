@@ -17,7 +17,7 @@ const { createWorlds } = require('./world');
 // `authed` é o que confere a sessão em api-routes.js. Cada rota daqui recebe quem pediu (`me`, sempre da sessão), um jeito
 // de ler as contas dessa pessoa (`see`) e devolve o que vai na resposta.
 function registerAccountRoutes({ authed, now, platform, router }) {
-  const { cardsOf, categoriesOf, currentMonth, dateUtils, expenses, idempotency, listExpenses, moneyProfile, outbox, publicIds, sharedBills: bills, social, todayIso } = platform;
+  const { cardsOf, categoriesOf, currentMonth, dateUtils, expenses, idempotency, listExpenses, moneyProfile, noticeSettings, outbox, publicIds, sharedBills: bills, social, todayIso } = platform;
   const route = (method, path, work, options) => router[method](path, authed(async (req, res, { phone, session, tag }) => {
     const me = { phone, tag };
     const ids = await publicIds.load();
@@ -27,7 +27,7 @@ function registerAccountRoutes({ authed, now, platform, router }) {
   const shared = { bills, dayOf: (at) => dateUtils.todayIso(new Date(at)), nowMs: () => now().getTime(), once: createOnce(idempotency), route, todayIso };
 
   registerExpenseRoutes({ ...shared, cardsOf, categoriesOf, currentMonth, expenses, listExpenses, now, publicIds });
-  registerProfileRoutes({ profile: moneyProfile, route });
+  registerProfileRoutes({ noticeSettings, profile: moneyProfile, route });
 
   if (!social) {
     return;

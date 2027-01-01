@@ -1,6 +1,6 @@
 'use strict';
 
-const { ApiError, is, readChanges } = require('./kit');
+const { ApiError, is, read, readChanges } = require('./kit');
 
 // A renda, o dia em que ela cai e o orçamento do mês. É com eles que o bot calcula quanto está livre para gastar.
 const KINDS = ['fixed', 'variable'];
@@ -13,7 +13,19 @@ const profileJson = ({ budgetCents, countedCents, isVariable, minimumCents, mont
   income: { kind: isVariable ? 'variable' : 'fixed', monthlyCents, minimumCents, countedCents }, payday, monthlyBudgetCents: budgetCents,
 });
 
-function registerProfileRoutes({ profile, route }) {
+// O que chega no WhatsApp por conta própria. Os avisos de amigos não entram aqui: eles respondem a alguém.
+const noticesJson = ({ available, hours, maxPerDay, whatsapp }) => ({ available, whatsapp, maxPerDay, hours: { from: hours.from, until: hours.until } });
+
+function registerProfileRoutes({ noticeSettings, profile, route }) {
+  route('get', '/notifications/settings', async ({ session }) => ({ settings: noticesJson(await noticeSettings.get(session)) }));
+
+  route('patch', '/notifications/settings', async ({ req, session }) => {
+    const { whatsapp } = read(req.body, { whatsapp: is.bool({ required: true }) });
+    const { changed, settings } = await noticeSettings.change(session, whatsapp);
+
+    return { changed, result: changed ? 'changed' : 'already_done', notified: null, settings: noticesJson(settings) };
+  });
+
   route('get', '/profile', async ({ session }) => ({ profile: profileJson(await profile.get(session)) }));
 
   route('patch', '/profile', async ({ req, session }) => {

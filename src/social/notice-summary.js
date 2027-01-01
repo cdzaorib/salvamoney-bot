@@ -28,8 +28,12 @@ const SENTENCE = {
   convite_entregue: ({ who }) => `${who} criou a conta e já recebeu o seu convite de amizade.`,
   divida_anotada: ({ value, what, who }) => `${who} anotou que deve ${value || 'um valor'} para você: ${what}.`,
   fatura_fechada: ({ what, who }) => `A fatura fechou, e já dá para acertar ${what} com ${who}.`,
+  // Da conta da própria pessoa (src/bot/account-notices.js). `title` é o nome da meta, do limite ou da fatura com o dia.
+  fatura_vence: ({ title, value }) => `${title || 'Uma fatura vence nos próximos dias'}${value && `: ${value}`}.`,
   faturas_fechadas: ({ what }) => `A fatura fechou, e já dá para receber ${what}.`,
   lembrete: ({ what, who }) => `Lembrete: ${what}, com ${who}, está em aberto.`,
+  limite_passado: ({ title, value }) => `Você passou do limite${title ? ` de ${title}` : ''}${value && `: ${value} neste mês`}.`,
+  meta_alcancada: ({ title, value }) => `Você chegou na meta${title ? ` ${title}` : ''}${value && `: ${value}`}.`,
   pagamento_confirmado: ({ value, what, who }) => `${who} confirmou que recebeu ${value || 'o pagamento'} de ${what}.`,
   pagamento_informado: ({ value, what, who }) => `${who} disse que ${value ? `pagou ${value} de` : 'já pagou'} ${what}.`,
   pagamento_nao_reconhecido: ({ what, who }) => `${who} não reconheceu o pagamento que você confirmou em ${what}.`,
@@ -45,7 +49,7 @@ const SENTENCE = {
 function summaryOf({ tipo, valor }, { title = null, who }) {
   const write = SENTENCE[tipo];
 
-  return write ? write({ value: valor ? formatCents(toCents(valor)) : '', what: title || 'uma conta', who: who || 'Alguém' }) : null;
+  return write ? write({ value: valor ? formatCents(toCents(valor)) : '', title, what: title || 'uma conta', who: who || 'Alguém' }) : null;
 }
 
 module.exports = { NOTICE_TYPES: Object.keys(SENTENCE), summaryOf };

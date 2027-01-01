@@ -167,13 +167,20 @@ const metricsTimer = setInterval(flushMetrics, 60 * 1000);
 
 metricsTimer.unref();
 
-// Avisos entre amigos que não saíram na hora (o WhatsApp caiu, o servidor reiniciou). São respostas que alguém
-// espera: não dependem das mensagens proativas.
+// Avisos que não saíram na hora (o WhatsApp caiu, o servidor reiniciou, era madrugada). São respostas que alguém espera
+// ou que a própria pessoa pediu: não dependem das mensagens proativas.
 const noticesTimer = botService.platform.outbox && setInterval(() => {
   botService.platform.outbox.flush().catch(() => console.error('[avisos] falha ao repetir avisos.'));
 }, 60 * 1000);
 
 noticesTimer?.unref();
+
+// Fatura vencendo e limite que o banco fez passar, uma vez por dia, para quem mandou *ativar avisos*.
+const accountNoticesTimer = config.features.accountNotices && setInterval(() => {
+  botService.accountNotices.runDue().catch(() => console.error('[avisos] falha ao conferir as contas.'));
+}, config.schedulers.proactiveIntervalMs);
+
+accountNoticesTimer?.unref?.();
 
 if (config.features.bankLink) {
   registerBankRoutes({ app, bankLink: botService.bankLink, scriptUrl: config.pluggy.connectScriptUrl });
@@ -210,6 +217,7 @@ async function shutdown() {
   clearInterval(backupTimer);
   clearInterval(metricsTimer);
   clearInterval(noticesTimer);
+  clearInterval(accountNoticesTimer);
   await flushMetrics();
   await pool?.end();
   process.exit(0);

@@ -245,6 +245,7 @@ A lista completa, com comentários, está em `.env.example`. As que a Fase 2 tro
 |---|---|---|
 | `FEATURE_APP_API` | desligada | Liga a API do aplicativo e do navegador (`/api/v1`) |
 | `API_ALLOWED_ORIGINS` | vazio | Sites que podem ler a API dentro de um navegador, separados por vírgula |
+| `APP_WEB_URL` | vazio | O endereço do painel web que o bot manda com o PIN e nas respostas ([`web-integration.md`](web-integration.md#16-do-whatsapp-para-o-painel)) |
 | `TRUST_PROXY_HOPS` | 1 no Railway, 0 fora | Quantos intermediários ficam na frente do servidor (para o limite por endereço) |
 | `WHATSAPP_PROVIDER` | `evolution` | `evolution` ou `cloud` |
 | `WHATSAPP_CLOUD_*` (cinco obrigatórias, duas opcionais) | vazio | Só com `WHATSAPP_PROVIDER=cloud` |

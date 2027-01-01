@@ -2,6 +2,7 @@
 
 const { resolveBankProvider } = require('./bank/providers/select');
 const { checkCloudConfig, describeInvalid } = require('./channels/cloud-check');
+const { appWebUrl } = require('./platform/app-links');
 const { DEFAULT_PLAN, resolvePlans } = require('./platform/plans');
 
 const nodeEnv = process.env.NODE_ENV || 'production';
@@ -16,6 +17,8 @@ const FEATURE_FLAG_ENV = {
   advisor: 'FEATURE_FINANCIAL_ADVISOR',
   investmentResearch: 'FEATURE_INVESTMENT_RESEARCH',
   proactive: 'FEATURE_PROACTIVE_MESSAGES',
+  // Meta alcançada, limite passado e fatura vencendo, no WhatsApp. Só para quem manda *ativar avisos*.
+  accountNotices: 'FEATURE_ACCOUNT_NOTICES',
   sharedGoals: 'FEATURE_SHARED_GOALS',
   webPanel: 'FEATURE_WEB_PANEL',
   insights: 'FEATURE_SPENDING_INSIGHTS',
@@ -31,8 +34,8 @@ const FEATURE_FLAG_ENV = {
 
 // O que funciona sozinho já vem ligado: amigos, divisões, cartões e o que personaliza a conversa.
 // O que depende de um serviço de fora (IA, pesquisa, painel, banco) ou manda mensagem por conta
-// própria continua pedindo "true".
-const ON_BY_DEFAULT = new Set(['personalities', 'friends', 'splits', 'cards', 'advisor', 'sharedGoals', 'insights', 'education', 'personalization']);
+// própria continua pedindo "true". Os avisos da conta já vêm ligados porque só saem para quem pediu.
+const ON_BY_DEFAULT = new Set(['accountNotices', 'personalities', 'friends', 'splits', 'cards', 'advisor', 'sharedGoals', 'insights', 'education', 'personalization']);
 const OFF_WORDS = new Set(['false', '0', 'off', 'no', 'nao', 'não', 'desligado', 'desligada']);
 
 // Sem a variável, vale o padrão do recurso (em desenvolvimento, tudo ligado). Um recurso que já vem
@@ -144,6 +147,8 @@ const config = {
   webhookToken: String(process.env.WEBHOOK_TOKEN || ''),
   dashboardToken: String(process.env.DASHBOARD_TOKEN || ''),
   panelUrl: resolvePanelUrl(),
+  // O painel web publicado, para onde o bot manda a pessoa. Vazio ou inválido: o bot não fala dele.
+  appWebUrl: appWebUrl(process.env.APP_WEB_URL),
   // O número de WhatsApp do próprio bot, só com dígitos. Vazio: o bot aprende com a primeira mensagem recebida.
   botPhone: String(process.env.BOT_WHATSAPP_NUMBER || '').replace(/\D/g, ''),
   logSensitiveData: process.env.LOG_SENSITIVE_DATA === 'true',
@@ -456,7 +461,7 @@ function validateEnv() {
 }
 
 // Avisos de configuração sem valores secretos: apenas nomes de variáveis.
-function featureWarnings(currentConfig = config) {
+function featureWarnings(currentConfig = config, env = process.env) {
   const warnings = [];
   const { ai = {}, features = {}, deepseek = {}, brave = {}, ollama = {}, pluggy = {}, pricing = {} } = currentConfig;
   // Com AI_MODELS preenchida, quem responde é a fila de modelos: a Groq e a DeepSeek só entram se
@@ -471,6 +476,18 @@ function featureWarnings(currentConfig = config) {
 
   if (features.webPanel && !currentConfig.panelUrl) {
     warnings.push('⚠️ FEATURE_WEB_PANEL ativa sem PANEL_URL. O bot não consegue enviar o link do painel.');
+  }
+
+  if (String(env.APP_WEB_URL || '').trim() && !currentConfig.appWebUrl) {
+    warnings.push('⚠️ APP_WEB_URL não é um endereço https completo. O bot não vai mandar o link do painel web.');
+  }
+
+  if (currentConfig.appWebUrl && !features.appApi) {
+    warnings.push('⚠️ APP_WEB_URL configurada sem FEATURE_APP_API=true. O painel web abre, mas ninguém consegue entrar.');
+  }
+
+  if (currentConfig.appWebUrl && features.appApi && !(currentConfig.http?.allowedOrigins || []).includes(new URL(currentConfig.appWebUrl).origin)) {
+    warnings.push('⚠️ O endereço de APP_WEB_URL não está em API_ALLOWED_ORIGINS. O navegador vai bloquear o painel web.');
   }
 
   if (features.bankLink && !(pluggy.clientId && pluggy.clientSecret)) {

@@ -30,7 +30,7 @@ const REMOVE_ALL = /^(?:desconectar|desconecte|desconecta|remover|remova|remove|
 
 const day = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
-function createDevicePairing({ audit = null, botPhone = () => '', db, deviceSessions, firebaseOps, getSession, now = () => new Date(), ttlMs = TTL_MS }) {
+function createDevicePairing({ audit = null, botPhone = () => '', db, deviceSessions, firebaseOps, getSession, now = () => new Date(), onPinLogin = () => {}, ttlMs = TTL_MS }) {
   const { get, ref, transaction, update } = firebaseOps;
   const tries = new Map();
 
@@ -271,10 +271,12 @@ function createDevicePairing({ audit = null, botPhone = () => '', db, deviceSess
     return null;
   }
 
+  // Devolve { pin } ou { error: 'no_account' | 'wait' }. Quem escreve a mensagem é src/platform/app-access.js.
   async function issuePin(phone, session) {
     if (!hasValidAccessSession(session) || !/^\d{10,15}$/.test(phone)) {
-      return 'Conclua seu cadastro pelo WhatsApp antes de pedir um PIN.';
+      return { error: 'no_account' };
     }
+
     const pin = String(randomInt(100000000)).padStart(8, '0');
     const salt = newToken();
     const at = now().getTime();
@@ -282,8 +284,8 @@ function createDevicePairing({ audit = null, botPhone = () => '', db, deviceSess
       if (old && at - old.at < 60000) return undefined;
       return { at, salt, digest: hashOf(salt + pin), tag: sessionTag(session), attempts: 0 };
     });
-    if (!result.committed) return 'Espere um minuto antes de pedir outro PIN.';
-    return 'Seu PIN de acesso ao SalvaMoney é *' + pin + '*. Vale por 5 minutos e só funciona uma vez. Digite apenas no painel oficial. Nunca compartilhe, nem com amigos.';
+
+    return result.committed ? { pin } : { error: 'wait' };
   }
 
   async function redeemPin({ phone, pin, device }) {
@@ -303,6 +305,8 @@ function createDevicePairing({ audit = null, botPhone = () => '', db, deviceSess
     const aparelho = deviceName(device);
     const created = await deviceSessions.create({ canal: 'app', device: aparelho, phone: owner, tag });
     await audit?.record(tag, 'aparelho_conectado', { canal: 'app', detalhe: aparelho });
+    // No código APP-123456 a pessoa respondeu "sim" no WhatsApp. Aqui foi só o PIN: ela fica sabendo na hora.
+    void Promise.resolve(onPinLogin({ device: created.aparelho, phone: owner, tag })).catch(() => {});
     return created.token;
   }
 

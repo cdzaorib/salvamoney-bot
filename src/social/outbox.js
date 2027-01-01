@@ -12,6 +12,8 @@ const { randomBytes } = require('node:crypto');
 //
 // Na API oficial do WhatsApp, quem não escreve há 24 horas não pode receber texto livre (docs/canais-whatsapp.md). O
 // aviso fica com `espera` e sai quando a pessoa escrever.
+//
+// De madrugada ninguém é acordado: o aviso espera a manhã, ou a pessoa escrever.
 const QUEUE = 'avisosPendentes';
 const LOG = 'notificacoes';
 // Enquanto o próprio pedido entrega o aviso, a fila não mexe nele.
@@ -23,15 +25,20 @@ const WAIT_CHECK_MS = 6 * 60 * MINUTE;
 const WAIT_MAX_MS = 30 * 24 * 60 * MINUTE;
 const KEEP_MS = 90 * 24 * 60 * MINUTE;
 const KEEP_MAX = 200;
+// Quem escreveu há pouco está acordado: a conta dividida no bar às 23h30 chega na hora.
+const AROUND_MS = 30 * MINUTE;
+const MESSAGE = 'recado';
 
-// `canRetry` diz se agora é hora de repetir um aviso: de madrugada, o que falhou espera a manhã.
-function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console, now = () => new Date() }) {
+// `canRetry` diz se agora é hora de repetir um aviso: à noite, o que falhou espera a manhã. `mustWait` diz se um aviso novo
+// também precisa esperar; `isAround` é se a pessoa usou o bot há pouco. `onDeliver` roda antes de cada entrega, saia ela agora ou não.
+function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console, mustWait = () => false, now = () => new Date(), onDeliver = () => {} }) {
   const { get, ref, transaction, update } = firebaseOps;
   const senders = new Map();
   const read = async (path) => (await get(ref(db, path))).val();
   const later = (ms) => new Date(now().getTime() + ms).toISOString();
   // Quem escreveu no WhatsApp desde a última passada pela fila.
   const back = new Set();
+  const seen = new Map();
   let last = 0;
 
   // Cresce com o tempo: a ordem dos ids é a ordem dos acontecimentos, e o último visto serve de marcador.
@@ -53,11 +60,12 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
     const records = [];
     const em = now().toISOString();
 
-    for (const { dados = {}, de, para, pedido, silent = false, subject, tipo, valor = null } of notices) {
+    // `log` é o que só a lista do painel precisa saber, como o nome da meta.
+    for (const { dados = {}, de, log = {}, para, pedido, silent = false, subject, tipo, valor = null } of notices) {
       const id = newId();
       const record = { assunto: subject, dados, de, em, para, pedido, tipo };
 
-      changes[`${LOG}/${para}/${id}`] = { assunto: subject, de, em, pedido, tipo, ...(valor === null ? {} : { valor }) };
+      changes[`${LOG}/${para}/${id}`] = { assunto: subject, de, em, pedido, tipo, ...(valor === null ? {} : { valor }), ...log };
 
       if (!silent) {
         changes[`${QUEUE}/${id}`] = { ...record, livreEm: later(FIRST_TRY_MS), tentativas: 0 };
@@ -87,7 +95,17 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
     return reason || RETRY_AFTER[tentativas] === undefined ? null : { livreEm: later(RETRY_AFTER[tentativas]), tentativas: tentativas + 1 };
   }
 
+  const isAround = (tag) => now().getTime() - (seen.get(tag) || 0) < AROUND_MS;
+
   async function deliver(record) {
+    onDeliver(record);
+
+    if (mustWait(record, { isAround: isAround(record.para) })) {
+      await update(ref(db, `${QUEUE}/${record.id}`), { livreEm: now().toISOString() });
+
+      return false;
+    }
+
     const send = senders.get(record.assunto);
     let result = { ok: false };
 
@@ -106,9 +124,25 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
     return Boolean(result?.ok);
   }
 
+  // Um texto pronto para uma pessoa, sem lugar na lista do painel. Devolve se saiu agora; se não, ele continua na fila.
+  async function say(para, texto) {
+    const id = newId();
+    const record = { assunto: MESSAGE, dados: { texto }, de: para, em: now().toISOString(), para, pedido: id, tentativas: 0, tipo: MESSAGE };
+
+    await update(ref(db), { [`${QUEUE}/${id}`]: { ...record, livreEm: later(FIRST_TRY_MS) } });
+
+    return await deliver({ ...record, id });
+  }
+
   // A pessoa escreveu no WhatsApp: o que esperava por isso sai na próxima passada, depois da resposta a ela.
   function heard(tag) {
     back.add(tag);
+
+    if (seen.size > 5000) {
+      [...seen.keys()].filter((other) => !isAround(other)).forEach((other) => seen.delete(other));
+    }
+
+    seen.set(tag, now().getTime());
   }
 
   // De vários avisos iguais sobre a mesma conta que ficaram esperando, só o mais novo interessa.
@@ -127,12 +161,16 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
 
   // Tenta de novo os avisos que ficaram para trás. Dois servidores não pegam o mesmo aviso.
   async function flush() {
-    if (!canRetry()) {
+    const isOpen = canRetry();
+
+    if (!isOpen && !back.size) {
       return { sent: 0 };
     }
 
     const awake = new Set(back);
-    const isDue = (record) => !(Date.parse(record?.livreEm) > now().getTime()) || Boolean(record.espera && awake.has(record.para));
+    // Fora do horário, só quem acabou de escrever recebe.
+    const isDue = (record) => (isOpen || awake.has(record?.para)) &&
+      (!(Date.parse(record?.livreEm) > now().getTime()) || Boolean(record.espera && awake.has(record.para)));
 
     back.clear();
 
@@ -195,7 +233,7 @@ function createOutbox({ canRetry = () => true, db, firebaseOps, logger = console
     return { [`${LOG}/${tag}`]: null, ...Object.fromEntries(waiting.map(([id]) => [`${QUEUE}/${id}`, null])) };
   }
 
-  return { deletionPaths, deliver, flush, heard, list, markRead, prepare, register };
+  return { deletionPaths, deliver, flush, heard, list, markRead, prepare, register, say };
 }
 
-module.exports = { LOG, QUEUE, createOutbox };
+module.exports = { LOG, MESSAGE, QUEUE, createOutbox };

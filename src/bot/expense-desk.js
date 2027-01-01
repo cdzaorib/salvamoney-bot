@@ -83,7 +83,7 @@ function createExpenseDesk({ categoryFor, dateUtils, financeData, followUps = as
 
     await financeData.note(tag, Object.fromEntries(records.map((record, index) => [`gastos/${financeData.monthKeyOf(record.date)}/${isSingle ? id : `${id}_p${index + 1}`}`, record])));
 
-    return { changed: true, notes: await followUps(session, { cat: about.category, data: about.day, desc: description, valor: fromCents(cents) }, { isSingle }) };
+    return { changed: true, notes: await followUps(session, { cat: about.category, data: about.day, desc: description, origem: 'painel', valor: fromCents(cents) }, { isSingle }) };
   }
 
   // ─── CORRIGIR ─────────────────────────────────────────────

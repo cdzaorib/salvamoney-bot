@@ -175,6 +175,7 @@ const TOPICS = [
       'resumo da semana',
       'me avise quando eu gastar mais de 300 com mercado',
       'meus alertas',
+      'ativar avisos · desativar avisos',
     ],
     name: 'avisos',
     names: 'avisos?|alertas?|limites?|fechamento(?: semanal)?|relatorios?|resumos?|lembretes?',

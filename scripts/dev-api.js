@@ -81,7 +81,11 @@ async function run(api) {
 
 withApi(run, {
   config: { features: { appApi: true, cards: true }, http: { allowedOrigins: ORIGINS } },
-  harness: { logger: { error: console.error, info() {}, warn() {} }, now: new Date(), seed: friendsSeed(), sendResult },
+  // No ensaio, o aviso aparece na hora mesmo de madrugada, e o PIN vem com o endereço de onde o painel costuma rodar.
+  harness: {
+    configOverrides: { appWebUrl: process.env.APP_WEB_URL || 'http://localhost:8081', schedulers: { night: { from: 24, until: 0 }, quietHourStart: 24, reminderHour: 0 } },
+    logger: { error: console.error, info() {}, warn() {} }, now: new Date(), seed: friendsSeed(), sendResult,
+  },
   limits: { claim: ROOMY, create: ROOMY, pairing: ROOMY },
   port: PORT,
 }).then(() => process.exit(0), (error) => {

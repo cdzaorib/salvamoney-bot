@@ -76,7 +76,8 @@ Variáveis novas para produção (detalhes no `.env.example`):
 
 - IA: `GROQ_TEXT_MODEL`, `GROQ_FALLBACK_MODEL`, `AI_CONSENT_VERSION`. Para usar a DeepSeek: `AI_TEXT_PROVIDER=deepseek` e `DEEPSEEK_API_KEY`
 - Banco: `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` para o link do WhatsApp, ou `PLUGGY_PERSONAL_CONNECTIONS` para o Meu Pluggy ([como preencher](docs/pluggy-preview.md))
-- Painel: `PANEL_URL`, só quando o bot não está no domínio público do Railway
+- Painel web: `APP_WEB_URL`, o endereço publicado, e o mesmo endereço em `API_ALLOWED_ORIGINS` ([contrato](docs/web-integration.md#16-do-whatsapp-para-o-painel))
+- Painel antigo e link do banco: `PANEL_URL`, só quando o bot não está no domínio público do Railway
 - Pesquisa: `BRAVE_API_KEY`
 - Custos: `AI_MONTHLY_BUDGET_BRL` e divisão por categoria, `ADMIN_PHONE`, `USD_BRL_RATE` e as tarifas `*_PRICE_*` (obrigatórias para qualquer chamada externa, inclusive áudio e imagem)
 - Modelos Groq: `GROQ_TEXT_MODEL=qwen/qwen3.8-27b` para conversar, `GROQ_MODEL=openai/gpt-oss-20b` para achar a categoria de um gasto e `GROQ_VISION_MODEL=qwen/qwen3.8-27b` para fotos. Os antigos `llama-3.1-8b-instant` e `llama-4-scout` [foram desligados](https://console.groq.com/docs/deprecations); quem ainda tem esses nomes nas variáveis usa os novos, com um aviso no log
@@ -131,7 +132,8 @@ No painel da Evolution API:
 | `mercado R$ 50` · `mercado 50 uber 20` · “recebi 3000 e paguei 900 de aluguel” | Anota um gasto, dois de uma vez ou atende pedidos diferentes na mesma mensagem |
 | `desfazer` · `errei, foi 700` | Volta atrás ou corrige o valor do que acabou de ser anotado: gasto, conta, fatura, dinheiro guardado, saldo ou salário |
 | `mudar aluguel para 950` · `não paguei a luz` | Muda o valor de uma conta ou tira um pagamento anotado, pelo nome |
-| `painel` | Envia o link do painel (com `FEATURE_WEB_PANEL=true`) |
+| `pin` · `abrir meu painel` | Envia o PIN de acesso e o endereço do painel web (com `FEATURE_APP_API=true` e `APP_WEB_URL`) |
+| `ativar avisos` · `desativar avisos` | Liga e desliga os avisos da conta no WhatsApp: meta alcançada, limite passado, fatura vencendo |
 | `ajuda` · `ajuda guardar` | Mostra os assuntos ou os comandos de um deles |
 
 Não é preciso decorar comandos. O bot também entende perguntas do dia a dia, como “tô gastando muito com delivery?”, “dá pra comprar um celular de 1500 em 10x?”, “vou fechar o mês no azul?” e “o que é CDB?”.
@@ -368,13 +370,14 @@ Pesquisa: exige idade, perfil de risco, objetivo, prazo, liquidez, reserva e dí
 | `FEATURE_PERSONALITIES` | Personalidades | ligado |
 | `FEATURE_FINANCIAL_ADVISOR` | Consultoria financeira | ligado |
 | `FEATURE_SHARED_GOALS` | Convites e avisos de metas em dupla | ligado |
+| `FEATURE_ACCOUNT_NOTICES` | Avisos da própria conta no WhatsApp, só para quem mandou `ativar avisos` | ligado |
 | `FEATURE_SPENDING_INSIGHTS` | Raio-x: gastos por tipo e por lugar | ligado |
 | `FEATURE_FINANCIAL_EDUCATION` | Aulas, temas e dica do dia | ligado |
 | `FEATURE_PERSONALIZATION` | Nome, nível, foco e dicas de cada pessoa | ligado |
 | `FEATURE_CONVERSATIONAL_AI` | IA conversacional (Qwen na Groq + consentimento) | desligado |
 | `FEATURE_INVESTMENT_RESEARCH` | Pesquisa de investimentos | desligado |
 | `FEATURE_PROACTIVE_MESSAGES` | Lembretes automáticos (requer divisões) | desligado |
-| `FEATURE_WEB_PANEL` | Painel no navegador, com link pessoal enviado pelo WhatsApp | desligado |
+| `FEATURE_WEB_PANEL` | Painel antigo no navegador, com link pessoal enviado pelo WhatsApp. Com `APP_WEB_URL`, o bot manda o endereço do painel web no lugar dele | desligado |
 | `FEATURE_BANK_SYNC` | Link para cada pessoa conectar o próprio banco | desligado |
 | `FEATURE_APP_API` | API do aplicativo e do navegador (`/api/v1`) | desligado |
 | `FEATURE_PUBLIC_API` | Leitura por outros programas: chaves de acesso, `/api/public/v1` e servidor MCP em `/mcp` (requer a API do aplicativo) | desligado |

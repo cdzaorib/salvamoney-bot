@@ -2,6 +2,7 @@
 
 const { daysBetween, isBillDescription, namesIssuer } = require('../bank/classify');
 const { bestFirst } = require('../bank/match');
+const { sameMerchant } = require('../bank/merchant');
 const { isCardPurchase, isImported } = require('../services/transaction-store');
 const { nameMatches } = require('./annual-expense');
 const { billTitle, findNickname, invoiceOf, isSameInvoice, isStoreName, readCardBill } = require('./card-bill-name');
@@ -404,6 +405,16 @@ function createExpenseGuard({
     };
   }
 
+  // A mesma compra anotada na conversa e também no painel: cada canal guardou a sua, e só a pessoa sabe se foram duas. Duas
+  // iguais no mesmo canal ficam como estão: quem mandou duas vezes viu as duas respostas.
+  function otherChannelWarning({ date, desc, value }, expenses, isPanel) {
+    const same = expenses.find((other) => (other.origem === 'painel') !== isPanel && !isImported(other) && !other.previsto && !other.parcelaId &&
+      other.date === date && toCents(other.value) === toCents(value) && sameMerchant(other.desc, desc));
+
+    return same ? `⚠️ Você já tinha anotado *${same.desc}* de ${formatMoney(same.value)} nesse mesmo dia, ${isPanel ? 'pela conversa' : 'pelo painel'}. ${
+      isPanel ? 'Se for a mesma compra, apague uma das duas.' : 'Se for a mesma compra, envie *apagar último*.'}` : '';
+  }
+
   // Avisa na hora, em vez de esperar o fechamento da semana.
   async function duplicateWarning(session, expense) {
     const manual = {
@@ -417,7 +428,7 @@ function createExpenseGuard({
       .map((other) => ({ ...compareExpenses(manual, other), other })).filter(({ tipo }) => tipo).sort(bestFirst);
 
     if (!twin) {
-      return '';
+      return otherChannelWarning(manual, expenses, expense.origem === 'painel');
     }
 
     const { other, rounding } = twin;

@@ -163,6 +163,7 @@ O servidor precisa estar com a API ligada:
 |---|---|
 | `FEATURE_APP_API=true` | Liga a API v1. Vem desligada |
 | `API_ALLOWED_ORIGINS` | Só para o site: o endereço dele (por exemplo `https://app.seudominio.com.br`). Aplicativo de celular não precisa |
+| `APP_WEB_URL` | Só para o site: o mesmo endereço, com https. É o que o bot manda com o PIN |
 | `BOT_WHATSAPP_NUMBER` | O número do bot, para o botão "Abrir o WhatsApp com o código". Sem ele o botão não aparece e a pessoa copia o código |
 
 ### O endereço do servidor

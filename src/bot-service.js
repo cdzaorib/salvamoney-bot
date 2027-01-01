@@ -19,6 +19,7 @@ const {
   isSummaryCommand,
   isTodayCommand,
 } = require('./bot/commands');
+const { createAccountNotices } = require('./bot/account-notices');
 const { createAccountService } = require('./bot/account-service');
 const { isPlanCommand } = require('./bot/advisor-service');
 const { createAlertService } = require('./bot/alert-service');
@@ -54,6 +55,7 @@ const { createSavingsGoalService } = require('./bot/savings-goal-service');
 const { createSerialQueue } = require('./bot/serial-queue');
 const { normalizeText } = require('./bot/text-utils');
 const { createWeeklyPlannerService } = require('./bot/weekly-planner-service');
+const { createNotifier } = require('./bot/notifier');
 const { createUserDataStore, hasOpenQuestion } = require('./bot/user-data');
 const { createVoice, currentStyle, greeting, unknown, promptStyle: voicePrompt } = require('./bot/voice');
 const { createWatchlistService } = require('./bot/watchlist-service');
@@ -62,6 +64,8 @@ const { createWeeklyReportService, isWeeklyReportCommand } = require('./bot/week
 const welcome = require('./bot/welcome');
 const { couldBeAnAnswer, isClearExpense, parsearGasto, parsearParcelamento, parsearVariosGastos, pedidosJuntos, soundsLikeTalk } = require('./expense-parser');
 const { createAccessKeys } = require('./platform/access-keys');
+const { createAppAccess, richTopic } = require('./platform/app-access');
+const { createAppLinks } = require('./platform/app-links');
 const { createAuditLog } = require('./platform/audit-log');
 const { createChangeFeed } = require('./platform/changes');
 const { createChatView } = require('./platform/chat-view');
@@ -308,7 +312,7 @@ function createBotService({
   aiMetrics = null,
   braveClient,
   circuitBreaker: providedCircuitBreaker,
-  config,
+  config: givenConfig,
   conversationContext: providedConversationContext,
   costTracker: providedCostTracker,
   db,
@@ -324,14 +328,17 @@ function createBotService({
   sessionStore,
   userService: providedUserService,
 }) {
+  // O painel web (APP_WEB_URL). Com ele, "painel" abre o aplicativo publicado, e não mais a página antiga do bot.
+  const appLinks = createAppLinks({ baseUrl: givenConfig.appWebUrl });
+  const config = appLinks.isOn ? { ...givenConfig, features: { ...givenConfig.features, webPanel: true } } : givenConfig;
   const SITE_URL = config.siteUrl;
   // O número de WhatsApp do próprio bot: vem da configuração ou da primeira mensagem recebida.
   let ownPhone = String(config.botPhone || '').replace(/\D/g, '');
   const TIME_ZONE = config.timeZone;
   const features = config.features || {};
-  const panelIsOn = Boolean(features.webPanel && config.panelUrl);
+  const panelIsOn = Boolean(appLinks.isOn || (features.webPanel && config.panelUrl));
   // O site lê o Firebase. Com os dados no Postgres, ele fica parado no tempo: quem mostra tudo é o painel.
-  const siteFollowsBot = config.storageBackend !== 'postgres';
+  const siteFollowsBot = config.storageBackend !== 'postgres' && !appLinks.isOn;
   const siteLines = siteFollowsBot ? `🌐 Site:\n${SITE_URL}` : '';
   const panelLine = panelIsOn ? '🌐 Para ver tudo no navegador, envie *painel*' : '';
   const helpReply = createHelp({ features, seeMore: ({ hasAccount }) => siteLines || (hasAccount ? panelLine : '') });
@@ -399,8 +406,10 @@ function createBotService({
     now,
     onCategoryRemoved: async (session, name) => await copilot.forgetCategory(session, name),
     onSaved: async (session, path) => await copilot.onExpenseSaved(session, path),
+    queue: async (session, task) => await copilot.inLine(session, task),
     remember,
-    seeMore: siteFollowsBot ? `🌐 Ver no site:\n${SITE_URL}` : panelLine,
+    // Com o painel novo, quem decide quando vale a pena falar dele é src/platform/app-access.js.
+    seeMore: siteFollowsBot ? `🌐 Ver no site:\n${SITE_URL}` : appLinks.isOn ? '' : panelLine,
     whyKeep: sharedExpense.whyKeep,
   });
   const {
@@ -503,6 +512,7 @@ function createBotService({
     db,
     firebaseOps: { get, push, ref, update },
     now,
+    onPassed: async (session, alerta, total) => await accountNotices.limitPassed(session, alerta, total),
     remember,
   });
   // O que outra pessoa já recebeu não volta atrás. O aviso fica marcado para "desfazer" não mexer em outro gasto.
@@ -518,6 +528,8 @@ function createBotService({
   const notifyPerson = typeof notificationSender === 'function' ? Object.assign(markNotified(notificationSender),
     // O canal que informa o id da mensagem e mostra botões oferece também esta forma de enviar.
     typeof notificationSender.tracked === 'function' ? { tracked: markNotified(notificationSender.tracked) } : {}) : notificationSender;
+  // O que só a própria pessoa recebe não prende o "desfazer" dela.
+  const notifyOwner = createNotifier({ logger, notificationSender });
   const chargeService = createChargeService({
     dateUtils,
     db,
@@ -578,6 +590,8 @@ function createBotService({
     nodeEnv: config.nodeEnv,
     notificationSender: notifyPerson,
     now,
+    onGoalReached: async (session, goal) => await accountNotices.goalReached(session, goal),
+    tell: async (tag, message) => await assistantService.outbox.say(tag, message),
     panelUrl: config.panelUrl,
     pluggy: config.pluggy,
     questions,
@@ -605,7 +619,23 @@ function createBotService({
   const identity = createIdentity({ db, firebaseOps: platformOps, now });
   const publicIds = createPublicIds({ db, firebaseOps: platformOps, now });
   const deviceSessions = createDeviceSessions({ db, firebaseOps: platformOps, getSession, now });
-  const devicePairing = createDevicePairing({ audit, botPhone: () => ownPhone, db, deviceSessions, firebaseOps: platformOps, getSession, now });
+  const devicePairing = createDevicePairing({
+    audit, botPhone: () => ownPhone, db, deviceSessions, firebaseOps: platformOps, getSession, now,
+    // O aviso não atrasa nem impede a entrada: se o WhatsApp falhar, a pessoa entra do mesmo jeito.
+    onPinLogin: async ({ device, phone, tag }) => {
+      const time = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', hourCycle: 'h23', minute: '2-digit', timeZone: TIME_ZONE }).format(now());
+
+      const invite = await accountNotices.invite(tag).catch(() => '');
+
+      await notifyOwner(phone, [
+        '🔐 *Entraram na sua conta pelo painel*', `Aparelho: ${device} · às ${time}`, '',
+        'Foi você? Então está tudo certo. Se não foi, envie *desconectar todos os aparelhos* agora.', ...(invite ? ['', `🔔 ${invite}`] : []),
+      ].join('\n'));
+    },
+  });
+  const appAccess = createAppAccess({
+    closeOld: async (session) => await copilot.panel.close(session), devicePairing, deviceSessions, links: appLinks, nameOf: async (session) => await nomeDeQuemFala(session), now,
+  });
   // Chaves que a pessoa cria para outro programa ler os dados dela. Ver e revogar vale sempre.
   const accessKeys = createAccessKeys({ audit, db, firebaseOps: platformOps, getSession, now });
   const assistantService = createAssistantService({
@@ -667,6 +697,25 @@ function createBotService({
       monthKey: dateUtils.monthKey,
     }),
     weeklyReportService,
+  });
+  // O que aconteceu na conta da própria pessoa fora da conversa do WhatsApp.
+  const accountNotices = createAccountNotices({
+    dateUtils,
+    db,
+    enabled: config.features?.accountNotices === true,
+    firebaseOps: { get, ref, update },
+    goalNow: async ({ tag }, id) => await copilot.goalText(tag, id),
+    hours: assistantService.noticeHours,
+    invoicesNow: copilot.invoicesNow,
+    limitNow: alertService.passedText,
+    localHour: assistantService.localHour,
+    logger,
+    notify: notifyOwner,
+    now,
+    outbox: assistantService.outbox,
+    passLimits: alertService.verificarAlertas,
+    remember,
+    userData: createUserDataStore({ db, firebaseOps: { get, ref, update } }),
   });
 
   async function classificarCategoriaDoGastoParseado(session, msg, desc) {
@@ -1370,7 +1419,25 @@ function createBotService({
     await assistantService.agent.remember(normalizeAccessTag(sessao?.tag || sessao?.user), dito, resposta);
   }
 
-  async function processarMensagem(phone, texto, mediaInfo = null, options = {}) {
+  // Depois de uma resposta com números, de vez em quando: "a lista completa está no painel". Nunca dentro do próprio painel,
+  // com uma pergunta em aberto ou em um texto que precisa sair como está. Fica fora da conversa guardada.
+  async function comDicaDoPainel(phone, resposta, { channel = 'whatsapp' } = {}) {
+    const { assunto, literal } = getContext() || {};
+
+    if (!assunto || literal || channel !== 'whatsapp' || typeof resposta !== 'string') {
+      return resposta;
+    }
+
+    const sessao = await getSession(phone);
+    const dica = hasOpenQuestion(sessao, now()) ? '' : await appAccess.suggest(sessao, assunto, resposta);
+
+    return dica ? `${resposta}\n\n${dica}` : resposta;
+  }
+
+  async function processarMensagem(phone, texto, received = null, options = {}) {
+    // A Evolution manda o campo de mídia em toda mensagem, vazio quando é só texto. Sem tipo, não há arquivo.
+    const mediaInfo = received?.type ? received : null;
+
     // Sem o número configurado, vale o que veio com a mensagem.
     if (!config.botPhone && options.botPhone) {
       ownPhone = String(options.botPhone).replace(/\D/g, '');
@@ -1385,10 +1452,13 @@ function createBotService({
       ...(options.nested ? { novos: getContext()?.novos } : {}),
     };
     const run = () => runWithContext(context, async () => {
-      // Credencial só na conversa direta. Não passa pela IA nem pela memória do chat.
-      if (!mediaInfo && !options.nested && /^(?:meu )?pin(?: de (?:acesso|login))?$/i.test(String(texto || '').trim())) {
-        if (options.channel && options.channel !== 'whatsapp') return 'Peça o PIN na conversa privada com o SalvaMoney no WhatsApp.';
-        return await devicePairing.issuePin(phone, sessaoAtual);
+      // Entrar no painel. Credencial só na conversa direta: não passa pela IA, pela memória do chat nem pelo log.
+      const entrada = mediaInfo || options.nested ? null : await appAccess.process(phone, sessaoAtual, texto, {
+        channel: options.channel, direct: true, isWaiting: hasOpenQuestion(sessaoAtual, now()),
+      });
+
+      if (entrada) {
+        return voice.finish(entrada, context.voice);
       }
 
       // Com o agente ligado para esta pessoa, o motor de regras avisa quando não reconhece o pedido
@@ -1438,13 +1508,15 @@ function createBotService({
       }
 
       // O áudio já chega aqui transcrito por dentro de outra mensagem: conta uma vez só.
-      if (!options.nested) {
-        await acompanharPergunta(phone, sessaoAtual?.pendingAction, resposta);
-        metrics.bump('mensagens');
-        metrics.seen(tagAtual);
+      if (options.nested) {
+        return resposta;
       }
 
-      return resposta;
+      await acompanharPergunta(phone, sessaoAtual?.pendingAction, resposta);
+      metrics.bump('mensagens');
+      metrics.seen(tagAtual);
+
+      return await comDicaDoPainel(phone, resposta, options);
     });
 
     // Webhook repetido (mesmo após reinício) não reprocessa a mensagem.
@@ -1538,6 +1610,11 @@ function createBotService({
       return options.agentFallback ? NOT_UNDERSTOOD : greeting({ name: await nomeDeQuemFala(sessao), text: typed });
     }
 
+    // O assunto desta resposta, para saber se o painel mostra mais do que cabe aqui. Vale também para o que a IA consulta.
+    if (comConta && !openQuestion && getContext()) {
+      getContext().assunto = richTopic(msg) || getContext().assunto;
+    }
+
     // "Quem é você?" e "o que você faz?" também são conversa: com o agente, a IA responde, e mostra o
     // menu se for o caso. Quem pede ajuda pelo nome continua recebendo o menu direto.
     const asksAboutBot = asksWhoIAm(typed) || (known === 'ajuda' && !/\b(?:ajuda|help|menu|comandos?|socorro)\b/.test(plainWords(typed)));
@@ -1562,6 +1639,15 @@ function createBotService({
 
     if (respostaAjuda) {
       return respostaAjuda;
+    }
+
+    // O mesmo pedido dito em um áudio, no meio de outros ou pela IA: vai o endereço, nunca o PIN.
+    const entrada = comConta && !openQuestion ? await appAccess.process(phone, sessao, SITE_COMMAND.test(normalizedQuestionCommand(msg)) ? 'painel' : msg) : null;
+
+    if (entrada) {
+      Object.assign(getContext() || {}, { literal: true });
+
+      return entrada;
     }
 
     if (SITE_COMMAND.test(normalizedQuestionCommand(msg))) {
@@ -1737,6 +1823,12 @@ function createBotService({
 
     if (talk?.reply && openQuestion) {
       return talk.reply;
+    }
+
+    const sobreAvisos = hasValidAccessSession(sessaoComPhone) ? await accountNotices.process(sessaoComPhone, msg) : null;
+
+    if (sobreAvisos) {
+      return sobreAvisos;
     }
 
     const respostaPreferenciaRelatorioSemanal =
@@ -2029,6 +2121,7 @@ function createBotService({
 
   return {
     MESES,
+    accountNotices,
     apagarGastoPorId,
     bankLink: copilot.bankLink,
     dateParts,
@@ -2066,14 +2159,28 @@ function createBotService({
       deviceSessions,
       entitlements,
       // Criar, corrigir, apagar e recuperar gastos, com as mesmas regras da conversa e na mesma fila dela.
-      expenses: copilot.expenses,
+      expenses: {
+        ...copilot.expenses,
+        // Uma correção no painel também pode fazer um limite passar. Quem não ligou os avisos fica sabendo no próximo gasto.
+        change: async (session, ...args) => {
+          const result = await copilot.expenses.change(session, ...args);
+
+          if (result.changed && await accountNotices.isOn(normalizeAccessTag(session.tag || session.user))) {
+            await alertService.verificarAlertas(session);
+          }
+
+          return result;
+        },
+      },
       // O que garante que um pedido repetido não rode duas vezes. É o mesmo registro das mensagens do WhatsApp.
       idempotency: idempotencyStore,
       identity,
       metrics,
       // Quanto entra por mês, em que dia cai e o orçamento.
       moneyProfile: copilot.moneyProfile,
-      // O que cada pessoa precisa saber porque um amigo agiu: a lista do painel e a fila de avisos. Null sem amigos.
+      // O que cada pessoa escolheu sobre os avisos da própria conta no WhatsApp.
+      noticeSettings: { change: accountNotices.choose, get: async ({ tag }) => await accountNotices.settings(tag) },
+      // O que cada pessoa precisa saber: a lista do painel e a fila de avisos.
       outbox: assistantService.outbox,
       publicIds,
       // Contas entre amigos: divisões, cobranças, pagamentos, pendências. Null com a divisão desligada.

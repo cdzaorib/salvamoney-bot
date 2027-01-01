@@ -2,7 +2,7 @@
 
 const { randomUUID } = require('node:crypto');
 const { parseMoney } = require('../expense-parser');
-const { createTransactionStore, isImported, isPendingChargeCommitment, isShared, splitExpensesByPaymentStatus } = require('../services/transaction-store');
+const { createTransactionStore, isImported, isPendingChargeCommitment, isShared, splitExpensesByPaymentStatus, withPlainName } = require('../services/transaction-store');
 const {
   categoriaFinal,
   customCategoryId,
@@ -317,12 +317,15 @@ function createExpenseService({
   now = () => new Date(),
   onCategoryRemoved = async () => {},
   onSaved = async () => {},
+  // A fila da pessoa, a mesma do painel: apagar aqui e corrigir lá ao mesmo tempo deixaria um gasto pela metade.
+  queue = async (session, task) => await task(),
   remember = async () => {},
   seeMore = '',
   transactionStore: providedTransactionStore,
   // Por que um gasto não pode sair agora: ele é parte de uma conta dividida que ainda está em aberto.
   whyKeep = async () => null,
 }) {
+  const oneAtATime = (work) => async (session, ...args) => await queue(session, async () => await work(session, ...args));
   const moreLines = seeMore ? `\n\n${seeMore}` : '';
   const dateParts = (date = now()) => dateUtils.dateParts(date);
   const monthKey = (date = now()) => dateUtils.monthKey(date);
@@ -685,8 +688,22 @@ A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCas
     };
   }
 
-  async function apagarGastoSelecionado(session, expense) {
-    const reason = await whyKeepSaved(session, expense.id, expense.monthKey);
+  // O gasto como ele está agora. Entre a lista e a escolha, o painel pode ter corrigido, mudado de mês ou apagado.
+  async function currentOf(session, { id, monthKey: month }) {
+    const saved = (await get(ref(db, `${transactionStore.legacyMonthlyExpensesPathByMonthKey(session.group, session.user, month)}/${id}`))).val();
+
+    return saved ? { ...withPlainName(saved), id, monthKey: month }
+      : (await transactionStore.listAllExpensesWithIds({ group: session.group, user: session.user })).find((expense) => expense.id === id) || null;
+  }
+
+  async function apagarGastoSelecionado(session, chosen) {
+    const expense = await currentOf(session, chosen);
+
+    if (!expense) {
+      return 'Esse gasto já não está mais na sua lista. Nada mudou.';
+    }
+
+    const reason = await whyKeep(session.user, [expense]);
 
     if (reason) {
       return reason;
@@ -862,10 +879,10 @@ A última parcela está prevista para ${MESES[Number(last.month) - 1].toLowerCas
   }
 
   return {
-    apagarGastoPorId,
-    apagarGastoSelecionado,
-    apagarGastoPorTexto,
-    apagarParcelamentoSelecionado,
+    apagarGastoPorId: oneAtATime(apagarGastoPorId),
+    apagarGastoSelecionado: oneAtATime(apagarGastoSelecionado),
+    apagarGastoPorTexto: oneAtATime(apagarGastoPorTexto),
+    apagarParcelamentoSelecionado: oneAtATime(apagarParcelamentoSelecionado),
     buscarParcelamentosParaApagar,
     categoryFor,
     installmentConfirmationMessage,
