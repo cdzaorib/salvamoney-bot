@@ -2,6 +2,7 @@
 
 const { randomBytes } = require('node:crypto');
 const { redactText } = require('../ai/privacy');
+const { hideLabels, toKeep, toReread } = require('./bank-text');
 const { normalizedCommand } = require('../bot/finance-utils');
 const { normalizeText } = require('../bot/text-utils');
 const { sessionTag } = require('../bot/user-data');
@@ -59,7 +60,7 @@ function numbered(messages) {
   });
 }
 
-function createMemory({ aiGateway = null, audit = null, config = {}, listTags = async () => [], logger = console, now = () => new Date(), userData }) {
+function createMemory({ aiGateway = null, audit = null, bankLabels = async () => [], config = {}, listTags = async () => [], logger = console, now = () => new Date(), userData }) {
   const settings = { ...DEFAULTS, ...(config.ai?.memory || {}) };
   const background = new Set();
 
@@ -102,7 +103,7 @@ function createMemory({ aiGateway = null, audit = null, config = {}, listTags = 
     return {
       active: true,
       items: itemsOf(node),
-      messages: messagesOf(node).map(({ em, p, t }) => ({ at: em, role: p === 'a' ? 'assistant' : 'user', text: clean(t, settings.maxChars) })),
+      messages: messagesOf(node).map(({ em, p, t }) => ({ at: em, role: p === 'a' ? 'assistant' : 'user', text: clean(p === 'a' ? toReread(t) : t, settings.maxChars) })),
       summary: summaryOf(node),
     };
   }
@@ -127,13 +128,15 @@ function createMemory({ aiGateway = null, audit = null, config = {}, listTags = 
       return;
     }
 
+    const labels = await bankLabels(tag);
+    const reread = ({ p, t }) => (p === 'a' ? `Assistente: ${clean(hideLabels(toReread(t), labels), settings.maxChars)}` : `Pessoa: ${clean(t, settings.maxChars)}`);
     const result = await aiGateway.chat({
       messages: [
         { cache: true, content: SUMMARIZE, role: 'system' },
         {
           content: [
             `Resumo atual:\n${summaryOf(node) || '(vazio)'}`,
-            `Mensagens novas:\n${dropped.map(({ p, t }) => `${p === 'a' ? 'Assistente' : 'Pessoa'}: ${clean(t, settings.maxChars)}`).join('\n')}`,
+            `Mensagens novas:\n${dropped.map(reread).join('\n')}`,
           ].join('\n\n'),
           role: 'user',
         },
@@ -175,7 +178,7 @@ function createMemory({ aiGateway = null, audit = null, config = {}, listTags = 
       return { em, p, t: full.slice(0, settings.maxStored), ...(full.length > settings.maxStored ? { x: true } : {}), ...(isApp ? { c: 'a' } : {}), ...more };
     };
     const said = written('u', receivedAt || at, userText, isApp && clientId ? { k: clientId } : {});
-    const answered = written('a', at, assistantText, {});
+    const answered = written('a', at, toKeep(assistantText), {});
     const series = randomBytes(6).toString('base64url');
     let dropped = [];
 

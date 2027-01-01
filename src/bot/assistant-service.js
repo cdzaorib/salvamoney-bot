@@ -1,6 +1,7 @@
 'use strict';
 
 const { createAgent } = require('../agent/agent');
+const { createBankLabels } = require('../agent/bank-text');
 const { createMemory } = require('../agent/memory');
 const { createTools } = require('../agent/tools');
 const { getContext } = require('../ai/request-context');
@@ -98,10 +99,13 @@ function createAssistantService({
 
   const notify = createNotifier({ logger, notificationSender });
   const agentIsOn = Boolean(features.conversationalAi && aiGateway?.chat && config?.ai?.agent !== false);
+  const financeData = agentIsOn ? createFinanceData({ dateUtils, db, firebaseOps, now }) : null;
+  const bankLabels = agentIsOn ? createBankLabels({ financeData, todayIso: () => dateUtils.todayIso(now()) }).list : null;
   // A conversa guardada de cada pessoa e o que ela pediu para lembrar. Só existe com o agente ligado.
   const memory = agentIsOn ? createMemory({
     aiGateway,
     audit,
+    bankLabels,
     config,
     listTags: async () => Object.keys((await firebaseOps.get(firebaseOps.ref(db, 'grupos/SALVAMONEY/usuarios'))).val() || {}),
     logger,
@@ -361,6 +365,7 @@ function createAssistantService({
   // serviço que já existe, sempre na conta de quem mandou a mensagem.
   const agent = agentIsOn ? createAgent({
     aiGateway,
+    bankLabels,
     config,
     forbidden: containsForbiddenWord,
     logger,
@@ -376,7 +381,7 @@ function createAssistantService({
       categoryFor: expenseService?.categoryFor,
       customCategories: async (session) => await expenseService?.getCategoriasPersonalizadas?.(session) || {},
       features,
-      financeData: createFinanceData({ dateUtils, db, firebaseOps, now }),
+      financeData,
       getSession,
       memory,
       respond: (phone, session, result) => respond(phone, session, result),

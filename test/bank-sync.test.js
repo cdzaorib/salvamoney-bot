@@ -464,3 +464,32 @@ test('duas respostas SIM seguidas não lançam duas vezes', async () => {
   await say(ana, 'desfazer conciliação');
   assert.equal(expenses().length, 0);
 });
+
+test('a resposta à prévia vale dita de outros jeitos, e só lança quando é isso que a pessoa disse', async () => {
+  const rows = [onCard('a', 'PADARIA DO ZE', 18.5, '2026-12-20'), onCard('b', 'IFOOD', 42, '2026-12-21')];
+
+  for (const text of ['pode lançar tudo', 'lança as compras', 'sim, pode lançar todas', 'quero que lance tudo aí', 'coloca no painel', 'pode anotar todas', 'confirmo todas']) {
+    const { expenses, say } = setup(rows);
+
+    await say(ana, 'conciliar banco');
+    assert.match(await say(ana, text), /^✅ Pronto! Lancei 2 compras/, text);
+    assert.equal(expenses().length, 2, text);
+  }
+
+  for (const text of ['não lança', 'não quero lançar', 'deixa como está', 'não precisa lançar nada disso']) {
+    const { expenses, say } = setup(rows);
+
+    await say(ana, 'conciliar banco');
+    assert.doesNotMatch(await say(ana, text), /Lancei/, text);
+    assert.equal(expenses().length, 0, text);
+  }
+
+  const { expenses, say } = setup(rows);
+
+  await say(ana, 'conciliar banco');
+  await say(ana, 'lança 50 no mercado');
+  assert.deepEqual(expenses().map(({ desc, value }) => [desc, value]), [['mercado', 50]], 'um gasto novo não é um sim');
+  assert.match(await say(ana, 'anota tudo'), /Ainda não fiz nada\.\* Só para eu não errar, é sobre isto\?/, 'depois de outro assunto, pergunta antes');
+  assert.equal(expenses().length, 1);
+  assert.match(await say(ana, 'sim'), /^✅ Pronto! Lancei 2 compras/);
+});

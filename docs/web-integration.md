@@ -905,7 +905,7 @@ Mostre o horário e o limite de `hours` e `maxPerDay`, e esconda a chave com `av
 ## 11. Números e conversa
 
 ```ts
-type Panel = Record<string, unknown>;          // o formato completo é o Panel de mobile/src/lib/types.ts, que já está certo
+type Panel = Record<string, unknown>;          // o Panel de mobile/src/lib/types.ts está certo; falta nele só o `banco` (veja "Compras do banco")
 type Expense = {
   id: Id;                                      // com o mês, serve em POST /splits para dividir este gasto
   date: Day | '';
@@ -1247,6 +1247,7 @@ estado novo. Nada é renomeado ou removido em `/api/v1`.
 | 2026-12-30 | `GET /sync`: o que mudou na conta, na hora, por qualquer canal. As mensagens da conversa ganharam `id`, `seq`, `channel`, `clientMessageId`, `replyTo` e `truncated`; `GET /chat/messages` aceita `after`, `before` e `limit`; `POST /chat/messages` devolve em `messages` a pergunta e a resposta como ficaram guardadas |
 | 2026-12-31 | Gastos: `POST /expenses`, `GET`, `PATCH` e `DELETE /expenses/:id`, `GET /expenses/deleted` e `POST /expenses/:id/restore`. `GET` e `PATCH /profile`, com a renda, o dia do pagamento e o orçamento do mês. Cada gasto da lista ganhou `installment`, `paymentMethod`, `cardId`, `billCents`, `resource`, `editable` e `actions`. `GET /categories`, com os nomes que valem em `category`. `GET /cards` existe também com a parte de amigos desligada |
 | 2027-01-01 | `GET` e `PATCH /notifications/settings`. Três notificações da própria conta: `goal_reached`, `invoice_due` e `limit_exceeded`, com `person` e `resource` vazios. O aviso entre pessoas espera a manhã quando é madrugada (`notified: false`). Em `POST /expenses`, `notes` também diz quando a mesma compra já tinha sido anotada pela conversa. O bot passou a mandar o endereço do painel com o PIN ([16](#16-do-whatsapp-para-o-painel)) |
+| 2027-01-01 | `GET /dashboard`: `painel.banco` diz quantas compras do banco esperam o sim da pessoa, e o aviso também vem em `painel.livre.dicas`. As listas do banco deixaram de ficar guardadas na conversa ([16](#compras-do-banco)) |
 
 ## 15. Tabelas
 
@@ -1449,6 +1450,25 @@ os gastos da outra.
   recarregar. O laço pronto está em [12](#12-manter-a-tela-atualizada).
 - A tela de gastos só lê. Criar, corrigir, apagar e recuperar já têm rota ([11](#criar-corrigir-apagar-e-recuperar-um-gasto)).
 - A lista de notificações e a escolha dos avisos no WhatsApp ainda não têm tela ([10](#10-notificações)).
+
+### Compras do banco
+
+Conectar o banco **não lança nada**. As compras só viram gasto depois que a pessoa pede *conciliar banco* e responde *sim*, ou
+com a conciliação automática ligada. Até lá, elas não estão em `GET /expenses`, e a tela de gastos parece vazia.
+
+Em `GET /dashboard`, `painel.banco` diz isso:
+
+| `painel.banco` | O que quer dizer |
+|---|---|
+| `{ "comprasParaLancar": 11, "paraLancarCents": 57876 }` | O banco mostrou 11 compras que esperam o sim |
+| `null` | Nada esperando, banco não conectado ou banco fora do ar agora |
+
+- O mesmo aviso já vem escrito em `painel.livre.dicas`, que a tela de início mostra hoje. Falta mostrar na tela **Gastos**, que é
+  onde a pessoa procura: "11 compras do banco esperam você. Na conversa, envie *conciliar banco* e depois *sim*."
+- A conversa do painel (`POST /chat/messages`) aceita os dois comandos: um botão pode abrir a conversa com *conciliar banco* escrito.
+- Cada compra fica **no mês em que foi feita**. No começo do mês, quase tudo está no mês anterior (`GET /expenses?month=`).
+- Saldo, extrato e fatura do banco não têm rota: quem mostra é a conversa (*saldo bancário*, *extrato bancário*).
+- As listas do banco não ficam guardadas na conversa. Em `GET /chat/messages`, no lugar delas vem uma frase dizendo que foram mostradas.
 
 ### A mesma conta nos dois lados ao mesmo tempo
 

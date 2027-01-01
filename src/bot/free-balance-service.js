@@ -425,6 +425,10 @@ function createFreeBalanceService({
     return {
       balance: balance && { ...balance, bankFailed: Boolean(bank && !plan), esperandoSalario, semDia },
       bankFailed: Boolean(bank && !plan),
+      // Compras que o banco mostrou e só entram nos gastos depois do SIM da pessoa.
+      bankWaiting: plan && !bank.applied && plan.importadas.length
+        ? { cents: plan.importadas.reduce((total, { value }) => total + toCents(value), 0), count: plan.importadas.length }
+        : null,
       cards,
       expenses,
       notes: extras.notes,

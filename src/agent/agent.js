@@ -5,6 +5,7 @@ const { redactSecrets, redactText, restorePlaceholders } = require('../ai/privac
 const { getContext } = require('../ai/request-context');
 const { factsMessage } = require('../bot/money-facts');
 const { sessionTag } = require('../bot/user-data');
+const { hideLabels, toReread } = require('./bank-text');
 const { conceptIn } = require('./concepts');
 const { createFacts, readText, sameAmount } = require('./facts');
 const { CONCEPT, NARRATE, STABLE, formatDay, situation } = require('./prompt');
@@ -47,8 +48,8 @@ function restoreDeep(value, placeholders) {
     : value;
 }
 
-// O que o modelo relê do que o bot já disse, sem os links.
-const reread = ({ role, text }) => ({ content: role === 'assistant' ? hideLinks(text) : text, role });
+// O que o modelo relê do que o bot já disse, sem os links e sem os nomes que vieram do banco.
+const rereadWithout = (labels) => ({ role, text }) => ({ content: role === 'assistant' ? hideLabels(hideLinks(text), labels) : text, role });
 
 // O WhatsApp usa um asterisco para negrito e não tem títulos.
 function tidy(text) {
@@ -112,6 +113,8 @@ function narratable(text) {
 
 function createAgent({
   aiGateway,
+  // As descrições de compras importadas, que não saem do servidor.
+  bankLabels = async () => [],
   config = {},
   forbidden = () => false,
   logger = console,
@@ -214,14 +217,16 @@ function createAgent({
 
   // Responde a uma mensagem que o motor de regras não resolveu. Devolve { text, source } ou, quando
   // não há o que enviar, { text: null, reason }.
-  async function reply({ openQuestion = '', phone, session, text }) {
+  // `repeats`: o servidor mostra a pergunta em aberto de novo logo depois da resposta.
+  async function reply({ openQuestion: asked = '', phone, repeats = false, session, text }) {
     if (!enabled()) {
       return { reason: 'desligado', text: null };
     }
 
     const tag = sessionTag(session);
     const today = todayIso();
-    const [remembered, privacy, configured] = await Promise.all([memory ? memory.load(tag) : null, privacyTerms(tag), preferences(session)]);
+    const [remembered, privacy, configured, labels] = await Promise.all([memory ? memory.load(tag) : null, privacyTerms(tag), preferences(session), bankLabels(tag)]);
+    const openQuestion = hideLabels(toReread(asked), labels);
     const history = remembered?.messages || [];
     const last = history[history.length - 1];
     const deadline = now().getTime() + Number(settings.agentDeadlineMs || 45000);
@@ -246,12 +251,12 @@ function createAgent({
       { cache: true, content: STABLE, role: 'system' },
       {
         content: [
-          situation({ memory: remembered, openQuestion, preferences: configured, today }),
+          situation({ memory: remembered, openQuestion, preferences: configured, repeats, today }),
           ...(last ? [`A última mensagem guardada da conversa é de ${formatDay(String(last.at).slice(0, 10))}.`] : []),
         ].join('\n'),
         role: 'system',
       },
-      ...history.map(reread),
+      ...history.map(rereadWithout(labels)),
       { content: text, role: 'user' },
     ];
     // O nome da própria pessoa também sai trocado por um marcador; ele volta na resposta.
@@ -399,7 +404,13 @@ function createAgent({
 
     const tag = sessionTag(session);
     const today = todayIso();
-    const [remembered, privacy] = await Promise.all([memory ? memory.load(tag) : null, privacyTerms(tag)]);
+    const [remembered, privacy, labels] = await Promise.all([memory ? memory.load(tag) : null, privacyTerms(tag), bankLabels(tag)]);
+
+    // Com o nome de uma compra do banco, a resposta sai como está: a IA não pode ler nem repetir esse nome.
+    if (hideLabels(engineText, labels) !== engineText || toReread(engineText) !== engineText) {
+      return null;
+    }
+
     const facts = createFacts();
 
     knownDays(facts, today);
@@ -409,7 +420,7 @@ function createAgent({
     const result = await aiGateway.chat({
       messages: [
         { cache: true, content: NARRATE, role: 'system' },
-        ...(remembered?.messages || []).slice(-NARRATION_HISTORY).map(reread),
+        ...(remembered?.messages || []).slice(-NARRATION_HISTORY).map(rereadWithout(labels)),
         { content: `Mensagem da pessoa:\n${text}\n\nResultado do servidor:\n${engineText}`, role: 'user' },
       ],
       privacy,
