@@ -1,6 +1,7 @@
 'use strict';
 
 const { replaceFolded } = require('../ai/privacy');
+const { getContext } = require('../ai/request-context');
 const { HELP_TOPICS, QUESTIONS, REQUESTS, actionLines, resolveAction, spokenName } = require('../bot/ai-actions');
 const { addMonthsIso } = require('../bot/card-cycle');
 const { formatMoney, roundMoney, toCents } = require('../bot/finance-utils');
@@ -136,6 +137,11 @@ function createTools({
       byCategory[name].cents += toCents(value);
       byCategory[name].quantidade += 1;
     });
+
+    // Uma lista comprida é melhor de olhar no painel: a dica, quando for a hora, sai depois da resposta.
+    if (found.length > limite && getContext()) {
+      getContext().assunto = 'expenses';
+    }
 
     const sorted = [...matched].sort((a, b) => (ordem === 'maiores' ? toCents(b.value) - toCents(a.value) : String(b.date).localeCompare(String(a.date))));
 

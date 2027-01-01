@@ -98,7 +98,8 @@ function leaveChanges(id, goal, tag) {
 // "Minha meta está boa?" pergunta da meta do mês, não de uma meta chamada "boa".
 const NOT_A_NAME = /\b(?:e|esta|ta|foi|vai|era|boa|bem|ruim|alta|baixa|batida|atingida|certa|atual|mensal|semanal|anual|principal|pessoal|financeira|nova)\b/;
 
-function createGoalService({ canShare = false, dateUtils, db, financeData, firebaseOps, loadSituation, notify, now = () => new Date(), userData }) {
+function createGoalService({ canShare = false, dateUtils, db, financeData, firebaseOps, loadSituation, now = () => new Date(), onReached = async () => {}, tell = async () => false, userData }) {
+  // `tell` escreve para outra pessoa pelo código dela e devolve se saiu agora. `onReached` é quando a pessoa completa a meta.
   const today = () => dateUtils.todayIso(now());
 
   async function write(changes) {
@@ -167,7 +168,7 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
   async function notifyOthers(goal, tag, message) {
     const others = canShare ? goal.people.filter((item) => item.tag !== tag) : [];
 
-    await Promise.all(others.map(async (other) => await notify((await userData.getContact(other.tag))?.phone, message)));
+    await Promise.all(others.map(async (other) => await tell(other.tag, message)));
   }
 
   // Quem não é amigo nem divide outra meta com você recebe no máximo um convite por dia,
@@ -224,7 +225,7 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
       [`${userPath(contact.tag)}/metas/${goal.id}`]: 'convite',
     });
 
-    const sent = await notify(contact.phone, [
+    const sent = await tell(contact.tag, [
       `💞 ${me?.firstName || 'Alguém'}${me?.phone ? ` (WhatsApp com final ${phoneEnding(me.phone)})` : ''} convidou você para juntar *${formatShort(goal.alvoCents)}* para *${goal.nome}*${goal.prazo ? ` até ${formatDateBr(goal.prazo)}` : ''}.`,
       'Cada um guarda na própria conta e mantém o próprio orçamento. Vocês só acompanham juntos o progresso.',
       '',
@@ -235,7 +236,7 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
       message: [
         sent
           ? `Convite enviado para ${contact.firstName} ✅`
-          : `Convite criado, mas não consegui avisar ${contact.firstName} pelo WhatsApp. Peça para enviar *aceitar meta ${goal.nome}*.`,
+          : `Convite criado, mas não consegui avisar ${contact.firstName} pelo WhatsApp agora. O aviso vai depois, ou peça para enviar *aceitar meta ${goal.nome}*.`,
         privacyQuestion(goal, [contact.firstName]),
       ].join('\n\n'),
       pending: { acao: 'meta', meta: goal.id, passo: 'mostrar' },
@@ -434,7 +435,6 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
       return error === NOT_FOUND ? 'Não achei convite de meta para você.' : error;
     }
 
-    const inviter = await userData.getContact(goal.participantes[tag].convidadoPor);
     const timestamp = now().toISOString();
 
     await write(accepted ? {
@@ -445,7 +445,7 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
       [`${ROOT}/${goal.id}/participantes/${tag}/estado`]: 'recusado',
       [`${userPath(tag)}/metas/${goal.id}`]: null,
     });
-    await notify(inviter?.phone, accepted
+    await tell(goal.participantes[tag].convidadoPor, accepted
       ? `💞 ${goal.participantes[tag].nome} aceitou juntar para *${goal.nome}* com você. Para acompanhar: *meta ${goal.nome}*.`
       : `${goal.participantes[tag].nome} não aceitou o convite para a meta *${goal.nome}*.`);
 
@@ -528,6 +528,10 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
       ].join('\n'));
     }
 
+    if (cents > 0 && reached) {
+      await onReached(session, updated);
+    }
+
     return `${cents > 0 ? `Anotado ✅ *${formatShort(cents)}* guardados.` : `Anotado. Você tirou *${formatShort(-cents)}*.`}\n\n${progressText(updated)}`;
   }
 
@@ -597,7 +601,15 @@ function createGoalService({ canShare = false, dateUtils, db, financeData, fireb
     return await actions[command.action]();
   }
 
-  return { active, deposit, process, reply };
+  // O aviso de que a meta foi alcançada, com os números de agora. Null: alguém tirou dinheiro dela, ou ela não existe mais.
+  async function reachedText(tag, id) {
+    const goal = (await active(tag)).find((item) => item.id === id);
+
+    return goal && !goal.missingCents
+      ? [`🎉 *${goal.people.length > 1 ? 'Vocês chegaram' : 'Você chegou'} na meta ${goal.nome}!*`, `${bar(goal.percent)}\n${totalLine(goal)}`].join('\n') : null;
+  }
+
+  return { active, deposit, process, reachedText, reply };
 }
 
 module.exports = { ROOT, createGoalService, leaveChanges };

@@ -8,7 +8,8 @@ const { createMigrationService } = require('../services/migration-service');
 const { splitExpensesByPaymentStatus } = require('../services/transaction-store');
 const { createCharges } = require('../social/charges');
 const { createLocks } = require('../social/locks');
-const { createOutbox } = require('../social/outbox');
+const { SUBJECT: OWN_ACCOUNT } = require('./account-notices');
+const { MESSAGE, createOutbox } = require('../social/outbox');
 const { createPaymentPlans } = require('../social/payment-plans');
 const { createPendingCenter } = require('../social/pending-center');
 const { createRecurringSplits } = require('../social/recurring-splits');
@@ -44,6 +45,8 @@ const { createWeeklyReportComposer } = require('./weekly-report-composer');
 const { localDateParts } = require('./weekly-report-scheduler');
 
 const PENDING_TTL_MS = 15 * 60 * 1000;
+// A hora em que um aviso de outra pessoa espera a manhã.
+const NIGHT = { from: 23, until: 7 };
 const FRIEND_QUESTIONS = new Set(['friend_block', 'friend_invite', 'friend_number', 'friend_pick', 'friend_pin_new', 'friend_remove', 'friend_rename']);
 
 // Orquestra os recursos novos. Cada subsistema respeita a própria feature flag
@@ -117,14 +120,33 @@ function createAssistantService({
   const todayIso = () => dateUtils.todayIso(now());
 
   // O horário em que o bot pode escrever sem ninguém ter falado com ele, o mesmo das mensagens proativas.
-  function isDaytime() {
-    const { hour } = localDateParts(now(), config?.timeZone || 'America/Sao_Paulo');
-
-    return hour >= (config?.schedulers?.reminderHour ?? 9) && hour < (config?.schedulers?.quietHourStart ?? 21);
-  }
+  const localHour = () => localDateParts(now(), config?.timeZone || 'America/Sao_Paulo').hour;
+  const hours = { from: config?.schedulers?.reminderHour ?? 9, until: config?.schedulers?.quietHourStart ?? 21 };
+  const isDaytime = () => localHour() >= hours.from && localHour() < hours.until;
+  // O que um amigo acabou de fazer também é esperado à noite, e só a madrugada espera. O que o bot conta por conta própria
+  // respeita o horário das mensagens automáticas.
+  const night = config?.schedulers?.night || NIGHT;
+  const isNight = () => localHour() >= night.from || localHour() < night.until;
+  const mustWait = ({ assunto }, { isAround }) => (assunto === OWN_ACCOUNT ? !isDaytime() : isNight() && !isAround);
 
   // O que uma pessoa precisa saber porque outra agiu: a central de notificações do painel e a fila do WhatsApp.
-  const outbox = createOutbox({ canRetry: isDaytime, db, firebaseOps, logger, now });
+  const outbox = createOutbox({
+    canRetry: isDaytime, db, firebaseOps, logger, mustWait, now,
+    // A outra pessoa vai saber, agora ou de manhã: "desfazer" não mexe mais nisso.
+    onDeliver: ({ assunto }) => {
+      const context = getContext();
+
+      if (context && assunto !== OWN_ACCOUNT) {
+        context.avisou = true;
+      }
+    },
+  });
+
+  outbox.register(MESSAGE, async ({ dados, para }) => {
+    const contact = await userData.getContact(para);
+
+    return contact?.phone ? await notify.tracked(contact.phone, dados?.texto) : null;
+  });
   const friendService = createFriendService({
     botPhone: botPhone || (() => config?.botPhone),
     dateOf: (iso) => dateUtils.todayIso(new Date(iso)),
@@ -969,8 +991,11 @@ function createAssistantService({
     memory,
     offerContact,
     obligationService,
-    // Os avisos entre amigos, inclusive os que ainda não saíram: o servidor tenta de novo a cada minuto.
-    outbox: features.friends ? outbox : null,
+    // O horário dos avisos que o bot manda por conta própria.
+    noticeHours: hours,
+    localHour,
+    // Os avisos, inclusive os que ainda não saíram: o servidor tenta de novo a cada minuto.
+    outbox,
     personalityService,
     process,
     processFallback,

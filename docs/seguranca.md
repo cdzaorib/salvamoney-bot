@@ -49,6 +49,11 @@ Aqui duas contas se encontram, e cada uma só pode ver o que é das duas.
 - **Dois PINs que nunca se misturam.** O **PIN de acesso** (8 números, 5 minutos, uso único) só serve para
   entrar no painel. O **PIN de amizade** (`SM-` e 6 letras e números) pode ser compartilhado e só serve para
   convidar: não entra em conta nenhuma, e trocar por outro desliga o anterior na hora.
+- **O PIN de acesso só aparece na conversa privada de quem o pediu.** Ele não vai no endereço do painel, não passa pela
+  IA, não fica na conversa guardada e sai mascarado do registro do servidor. Quem entra com ele é avisado no WhatsApp,
+  com o nome do aparelho e o jeito de desconectar tudo.
+- **Aviso só para quem pediu.** Os avisos da própria conta precisam de *ativar avisos*, saem de dia e no máximo duas vezes
+  por dia. Cada um é conferido de novo na hora de sair, e para de sair assim que a pessoa desliga.
 - **Convite não é amizade.** Nada é dividido nem cobrado antes de a outra pessoa aceitar.
 - **O que um amigo vê:** o nome que a pessoa cadastrou, a data da amizade e as contas em que os dois estão.
   Saldo, renda, gastos, cartões, telefone e outros amigos nunca saem. Os testes conferem isso no perfil do

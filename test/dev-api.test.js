@@ -59,7 +59,7 @@ test('servidor de ensaio: o painel entra com o PIN, e o que ele faz aparece no W
 
     child.stdin.write('ana: pin\n');
 
-    const [, pin] = await until(/PIN de acesso ao SalvaMoney é \*(\d{8})\*/);
+    const [, pin] = await until(/🔑 (\d{8})[\s\S]*http:\/\/localhost:8081\//);
     const { json: { token }, origin } = await call('/auth/pin', { body: { device: 'Navegador', phone: '5511911111111', pin } });
 
     assert.equal(origin, 'http://localhost:8081');

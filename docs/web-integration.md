@@ -21,13 +21,14 @@ contrato mudam somando, e nunca trocando o que já está aqui: veja [Mudanças](
 | Cobranças: aceitar, recusar, contestar, corrigir o valor, lembrar, cancelar | Pronto | [7](#7-cobranças) |
 | Pagamentos parciais com confirmação, dívida em parcelas, compensação | Pronto | [8](#8-pagamentos-parcelas-e-compensação) |
 | Central de pendências, com filtros, histórico e ações | Pronto | [9](#9-pendências) |
-| Notificações dentro do painel | Pronto. Aviso com o painel fechado não existe | [10](#10-notificações) |
+| Notificações dentro do painel, e a escolha de receber avisos da própria conta no WhatsApp | Pronto. Aviso do navegador com o painel fechado não existe | [10](#10-notificações) |
 | Resumo do mês, livre para gastar, metas, parcelas, assinaturas, revisão | Leitura pronta, em um objeto só | [11](#11-números-e-conversa) |
 | Gastos do mês e planilha. Criar, corrigir, apagar e recuperar um gasto | Pronto | [11](#11-números-e-conversa) |
 | Renda, dia do pagamento e orçamento do mês | Pronto. Uma lista de entradas avulsas não existe | [11](#11-números-e-conversa) |
 | Conversa com o assistente | Pronta, com a mesma memória do WhatsApp | [11](#11-números-e-conversa) |
 | Tela sempre em dia com o que acontece no WhatsApp, em outro aparelho e nas contas com amigos | Pronto | [12](#12-manter-a-tela-atualizada) |
 | Faturas, metas, assinaturas, grupos, agentes, simulações, bancos | Ainda sem rota própria | [13](#13-o-que-ainda-não-existe) |
+| Ser aberto pelo WhatsApp: PIN com o endereço, links para cada tela | Pronto no servidor. Faltam telas no painel | [16](#16-do-whatsapp-para-o-painel) |
 
 ## 2. Testar no seu computador
 
@@ -91,11 +92,11 @@ Toda rota que muda alguma coisa responde com estes três campos, mais o que mudo
 type Change<Result> = {
   changed: boolean;          // falso quando já estava feito: um segundo toque no botão não é um erro
   result: Result;            // o que aconteceu, em uma palavra
-  notified: boolean | null;  // o aviso no WhatsApp da outra pessoa. null: ninguém precisava ser avisado
+  notified: boolean | null;  // o aviso no WhatsApp da outra pessoa já saiu? null: ninguém precisava ser avisado
 };
 ```
 
-Com `notified: false`, a mudança **valeu**: só o WhatsApp falhou, e o servidor tenta de novo sozinho. Não repita o
+Com `notified: false`, a mudança **valeu**: o WhatsApp falhou, ou é madrugada para a outra pessoa, e o servidor manda depois, sozinho. Não repita o
 pedido. A tela pode dizer "feito, e vamos avisar Carlos assim que der".
 
 ### O que dá para fazer com cada coisa
@@ -219,9 +220,11 @@ Passar dos primeiros responde `429 too_many_requests`; dos da última linha, `42
 >
 > A tela de entrar não aceita o PIN de amizade, e a tela de adicionar amigo não pede nem mostra o PIN de acesso.
 
-**Com o PIN.** A pessoa manda `pin` para o bot, no WhatsApp dela, e digita o número e os 8 dígitos no painel. O
+**Com o PIN.** A pessoa manda `pin` (ou "quero entrar no aplicativo", "qual o meu PIN de acesso?"…) para o bot, no WhatsApp dela, e digita o número e os 8 dígitos no painel. O
 número vai só com dígitos, com o 55 na frente; com ou sem o nono dígito, tanto faz. PIN errado, vencido, já usado ou de outro número dão a
 mesma resposta, `401`, de propósito. Cinco erros inutilizam o PIN, e um novo pode ser pedido a cada minuto.
+Depois de entrar, a pessoa recebe no WhatsApp o nome do aparelho e a hora, com o jeito de desconectar tudo. A mensagem do PIN está em
+[16](#16-do-whatsapp-para-o-painel).
 
 **Com o código `APP-123456`.** É o caminho contrário: o painel mostra um código e a pessoa o envia ao bot. Passo a
 passo em [`api.md`](api.md#entrar).
@@ -830,8 +833,8 @@ Uma pendência some da lista quando é resolvida, em qualquer lugar: `GET /pendi
 
 ## 10. Notificações
 
-O que **outra pessoa** fez e que interessa a esta. Ficam 90 dias, até 200. São as mesmas que chegam no WhatsApp, com um texto
-pronto e mais curto.
+O que **outra pessoa** fez e que interessa a esta, e o que aconteceu na conta dela fora da conversa: meta alcançada, limite
+passado, fatura vencendo. Ficam 90 dias, até 200, com um texto pronto e curto.
 
 ```ts
 type Notice = {
@@ -853,6 +856,7 @@ type NoticeType =
   | 'charge_accepted' | 'charge_amount_changed' | 'charge_amount_kept' | 'charge_amount_lowered' | 'charge_cancelled'
   | 'charge_contested' | 'charge_received' | 'charge_refused' | 'contest_approved' | 'debt_recorded'
   | 'friend_invite_delivered' | 'friend_request_accepted' | 'friend_request_declined' | 'friend_request_received'
+  | 'goal_reached' | 'invoice_due' | 'limit_exceeded'         // da própria conta: person e resource vêm null
   | 'invoice_closed' | 'invoices_closed'
   | 'payment_confirmed' | 'payment_denied' | 'payment_not_recognized' | 'payment_promised' | 'payment_reported'
   | 'payment_plan_agreed' | 'payment_plan_declined' | 'payment_plan_proposed'
@@ -864,11 +868,39 @@ type NoticeRoutes = {
     response: Page<Notice> & { latestId: string | null; unreadCount: number };
   };
   'POST /notifications/read': { body: { ids: string[] } | { all: boolean }; response: Change<'read'> & { readCount: number; unreadCount: number } };
+  'GET /notifications/settings': { response: { settings: NoticeSettings } };
+  'PATCH /notifications/settings': { body: { whatsapp: boolean }; response: Change<'already_done' | 'changed'> & { settings: NoticeSettings } };
+};
+type NoticeSettings = {
+  available: boolean;                          // false: desligado no servidor. A escolha fica guardada, mas nada é enviado
+  whatsapp: boolean;                           // a pessoa quer receber os avisos da própria conta no WhatsApp
+  maxPerDay: number;
+  hours: { from: number; until: number };      // entre que horas eles saem, no horário de São Paulo
 };
 ```
 
 Vêm da mais nova para a mais antiga. `after` traz só o que chegou depois do último `latestId` que o painel já tem;
 `cursor` continua a lista para trás. Um tipo que o painel não conhece ainda pode ser mostrado com `text`: não esconda.
+
+### O que também chega no WhatsApp
+
+| | Entre pessoas | Da própria conta |
+|---|---|---|
+| O que é | Amizade pedida ou aceita, cobrança, aceite, recusa, contestação, pagamento informado ou confirmado, compensação, divisão de todo mês | `goal_reached`, `limit_exceeded`, `invoice_due` (dois dias antes) |
+| Quem recebe | A outra pessoa. Quem agiu já viu o resultado na tela | Só quem ligou: *ativar avisos* no WhatsApp, ou `PATCH /notifications/settings` |
+| Horário | Na hora. Das 23h às 7h espera até as 9h, a não ser que a pessoa tenha escrito no WhatsApp na última meia hora, ou escreva depois | Das 9h às 21h. Fora disso, sai na manhã seguinte |
+| Quantos | Um por acontecimento, mais os limites por dia de convites e cobranças ([3](#limites)) | Um por acontecimento, e no máximo 2 por dia. O que passa disso fica só na lista do painel |
+| Se o WhatsApp falhar | Tenta de novo sozinho, até 5 vezes | Igual |
+| Como desligar | Bloquear a pessoa, ou parar os lembretes da conta | *desativar avisos*, ou a mesma rota |
+
+- O texto é escrito na hora de enviar. Se a meta deixou de estar completa, o gasto foi corrigido ou a fatura foi paga, o aviso não sai.
+- O que a pessoa fez **na conversa do WhatsApp** já foi respondido lá: entra na lista do painel, e não vira outra mensagem.
+- O que é dito na conversa do painel nunca é repassado ao WhatsApp.
+- Na API oficial do WhatsApp, quem não escreve há 24 horas não pode receber texto livre: o aviso espera a pessoa escrever.
+- Com `notified: false`, a resposta da mudança pode dizer "o aviso vai assim que for possível". De madrugada isso é o normal.
+
+Uma chave "Receber avisos no WhatsApp" na tela da conta, com `GET` e `PATCH /notifications/settings`, é o que falta no painel.
+Mostre o horário e o limite de `hours` e `maxPerDay`, e esconda a chave com `available: false`.
 
 ## 11. Números e conversa
 
@@ -1087,7 +1119,8 @@ Só vai o nome da parte que mudou, e nunca o conteúdo. O conteúdo vem da rota 
 | `devices` | `GET /devices` |
 | `activity` | `GET /activity` |
 | `plan` | `GET /plan` |
-| `memory`, `settings` | Ainda sem rota própria: nada a fazer |
+| `settings` | `GET /notifications/settings`, se a escolha estiver na tela |
+| `memory` | Ainda sem rota própria: nada a fazer |
 | `other` e qualquer nome que o painel não conheça | Recarregue a tela aberta |
 
 Ignore as partes que não estão na tela: elas são pedidas quando a pessoa abrir. Uma ação feita no próprio painel também
@@ -1193,10 +1226,10 @@ perdeu.
 
 ## 13. O que ainda não existe
 
-- Aviso no celular ou no navegador com o painel fechado. Quem avisa é o WhatsApp.
+- Aviso do celular ou do navegador com o painel fechado. Quem avisa é o WhatsApp ([10](#o-que-também-chega-no-whatsapp)).
 - Uma lista do dinheiro que entrou fora do salário. O bot também não tem uma: quando a pessoa conta que recebeu algo a mais,
   ele pede o saldo da conta, e é o saldo que entra no "livre para gastar".
-- Rotas próprias de faturas, assinaturas, metas e preferências, orçamento por categoria, e criar ou apagar uma categoria. O
+- Rotas próprias de faturas, assinaturas e metas, orçamento por categoria, e criar ou apagar uma categoria. O
   que existe hoje está dentro de `GET /dashboard`.
 - Grupos, agentes financeiros, simulações e integrações bancárias.
 - Áudio, foto e arquivo pela conversa do painel.
@@ -1213,6 +1246,7 @@ estado novo. Nada é renomeado ou removido em `/api/v1`.
 | 2026-12-30 | `POST /splits/:id/cancel` desiste da conta inteira, e `Split` ganhou `actions`. Em `POST /charges/:id/propose-value`, propor o mesmo valor que a pessoa sugeriu ao contestar agora fecha o acordo: `result` é `suggested_amount_approved`, e a cobrança já volta aceita |
 | 2026-12-30 | `GET /sync`: o que mudou na conta, na hora, por qualquer canal. As mensagens da conversa ganharam `id`, `seq`, `channel`, `clientMessageId`, `replyTo` e `truncated`; `GET /chat/messages` aceita `after`, `before` e `limit`; `POST /chat/messages` devolve em `messages` a pergunta e a resposta como ficaram guardadas |
 | 2026-12-31 | Gastos: `POST /expenses`, `GET`, `PATCH` e `DELETE /expenses/:id`, `GET /expenses/deleted` e `POST /expenses/:id/restore`. `GET` e `PATCH /profile`, com a renda, o dia do pagamento e o orçamento do mês. Cada gasto da lista ganhou `installment`, `paymentMethod`, `cardId`, `billCents`, `resource`, `editable` e `actions`. `GET /categories`, com os nomes que valem em `category`. `GET /cards` existe também com a parte de amigos desligada |
+| 2027-01-01 | `GET` e `PATCH /notifications/settings`. Três notificações da própria conta: `goal_reached`, `invoice_due` e `limit_exceeded`, com `person` e `resource` vazios. O aviso entre pessoas espera a manhã quando é madrugada (`notified: false`). Em `POST /expenses`, `notes` também diz quando a mesma compra já tinha sido anotada pela conversa. O bot passou a mandar o endereço do painel com o PIN ([16](#16-do-whatsapp-para-o-painel)) |
 
 ## 15. Tabelas
 
@@ -1337,3 +1371,90 @@ type HistoryType =
 | `reminded` | Lembrete enviado |
 | `cancelled` | Cancelada |
 | `sent`, `proposed` | Só em solicitações de amizade e em propostas de compensação |
+
+## 16. Do WhatsApp para o painel
+
+### O endereço
+
+O bot só conhece o painel por uma variável do servidor:
+
+| Variável | Exemplo | Para quê |
+|---|---|---|
+| `APP_WEB_URL` | `https://salvamoney-painel.vercel.app/` | O endereço que o bot manda. Precisa de https. Vazia ou errada, o bot não fala do painel, e o servidor avisa ao ligar |
+| `API_ALLOWED_ORIGINS` | `https://salvamoney-painel.vercel.app` | Quem pode chamar a API de dentro do navegador. Sem barra no fim |
+| `FEATURE_APP_API` | `true` | Liga a API e o PIN |
+
+Trocar de domínio, de hospedagem ou de marca é trocar as duas primeiras. `SITE_URL` é outra coisa: o site antigo, que lê o
+Firebase. O bot não usa uma no lugar da outra.
+
+### Entrar
+
+| A pessoa escreve | O bot responde |
+|---|---|
+| *PIN* · *qual o meu PIN de acesso?* · *quero entrar no aplicativo* · *acessar minha conta* | O PIN novo e o endereço |
+| *abrir meu painel* · *site* · *me manda o link do painel* | Com um aparelho já conectado, só o endereço. Sem nenhum, o endereço e o PIN |
+| *ver meus gastos no painel* · *acompanhar metas no app* · *quero ver um gráfico* | O mesmo, com o endereço da tela certa |
+| *sair do painel* | A lista dos aparelhos conectados, para escolher qual sai |
+| *meu PIN de amizade* · *PIN do cartão* | Outro assunto: nunca recebe um PIN de acesso |
+
+```text
+Carlos, aqui está seu PIN para acessar o SalvaMoney:
+
+🔑 48216930
+
+Acesse:
+https://salvamoney-painel.vercel.app/
+
+Informe seu número de WhatsApp e esse PIN.
+
+Ele vale por 5 minutos e só pode ser usado uma vez. Não passe para ninguém, nem para amigos.
+```
+
+- O PIN nunca vai no endereço, e o painel não deve aceitar um que venha nele.
+- Ele só sai na conversa privada, para quem o escreveu agora. Por áudio, pela IA ou pela conversa do painel, o bot explica como pedir.
+- Ele não fica na memória da conversa, não vai para a IA e é mascarado no registro do servidor. Vale igual na Evolution e na
+  API oficial do WhatsApp.
+
+### Os endereços de cada tela
+
+O bot só manda endereços que existem no painel publicado. Hoje são quatro: `/`, `/gastos`, `/conversa` e `/conta`. Quem ainda
+não entrou passa pela tela de entrar e volta para o endereço pedido: preserve isso.
+
+| Assunto | O que o bot manda hoje | O que falta no painel |
+|---|---|---|
+| Gastos detalhados | `/gastos` | |
+| Gráficos | `/` | |
+| Metas | `/`, e diz para abrir *Detalhes* | Um endereço próprio, como `/metas` |
+| Parcelas | `/`, e diz para abrir *Detalhes* | Um endereço próprio, como `/parcelas` |
+| Simular uma compra | `/`, e diz para abrir *Simular* | Um endereço próprio, como `/simular` |
+| Amigos | Não manda. Diz *meus amigos* | `/amigos` ([5](#5-amigos)) |
+| Pendências | Não manda. Diz *minhas pendências* | `/pendencias` ([9](#9-pendências)) |
+| Faturas | Não manda. Diz *minha fatura* | `/faturas`. A rota da API também não existe |
+| Bancos conectados | Não manda. Diz *meus bancos* | `/bancos`. A rota da API também não existe |
+
+Os nomes da última coluna são uma proposta. Quando a tela existir, basta acrescentá-la em `SCREENS` e `TOPICS`, em
+`src/platform/app-links.js`: nada mais no bot muda.
+
+Além do pedido direto, o bot **sugere** o painel depois de uma resposta com números em que ele ajuda (a lista de gastos, as
+metas, as parcelas, uma simulação, a comparação de meses). No máximo uma vez por dia por pessoa, e o mesmo assunto só depois
+de uma semana.
+
+### O que já foi conferido, e o que falta no painel
+
+Conferido com o painel publicado e um servidor de teste, com pessoas inventadas: entrar com o PIN, PIN usado, vencido ou de
+outro número, endereço que continua depois de entrar, sair do painel quando a pessoa desconecta pelo WhatsApp, e uma pessoa não ver
+os gastos da outra.
+
+- **A tela não se atualiza sozinha.** O painel publicado ainda não chama `GET /sync`: o gasto anotado no WhatsApp só aparece ao
+  recarregar. O laço pronto está em [12](#12-manter-a-tela-atualizada).
+- A tela de gastos só lê. Criar, corrigir, apagar e recuperar já têm rota ([11](#criar-corrigir-apagar-e-recuperar-um-gasto)).
+- A lista de notificações e a escolha dos avisos no WhatsApp ainda não têm tela ([10](#10-notificações)).
+
+### A mesma conta nos dois lados ao mesmo tempo
+
+- Cada mudança entra em uma fila por pessoa, venha de onde vier: corrigir no painel enquanto o WhatsApp apaga não deixa um
+  gasto pela metade. O segundo pedido recebe `404 not_found`, ou o gasto como ficou.
+- A mesma compra anotada nos dois lados **não é apagada sozinha**, porque podem ter sido duas. Quem anotou por último recebe um
+  aviso: no WhatsApp, na resposta; no painel, em `notes`. Mostre `notes`.
+- O que o banco trouxe e já estava anotado é ligado ao gasto que existe, em vez de virar outro.
+- Uma pergunta aberta na conversa pode ser respondida do outro lado. Vale o gasto como ele está na hora da resposta.

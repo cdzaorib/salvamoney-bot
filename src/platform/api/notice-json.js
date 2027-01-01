@@ -1,5 +1,6 @@
 'use strict';
 
+const { SUBJECT: OWN_ACCOUNT } = require('../../bot/account-notices');
 const { toCents } = require('../../bot/finance-utils');
 const { summaryOf } = require('../../social/notice-summary');
 const { paymentsOf } = require('../../social/payments-view');
@@ -28,8 +29,11 @@ const TYPES = {
   convite_entregue: 'friend_invite_delivered',
   divida_anotada: 'debt_recorded',
   fatura_fechada: 'invoice_closed',
+  fatura_vence: 'invoice_due',
   faturas_fechadas: 'invoices_closed',
   lembrete: 'reminder',
+  limite_passado: 'limit_exceeded',
+  meta_alcancada: 'goal_reached',
   pagamento_confirmado: 'payment_confirmed',
   pagamento_informado: 'payment_reported',
   pagamento_nao_reconhecido: 'payment_not_recognized',
@@ -49,7 +53,11 @@ function createNoticeJson(world, { friendRequests }) {
   const at = (kind, base, id) => ({ kind, id, path: `${base}/${id}` });
   const payments = new Map(paymentsOf(world.lists).map((payment) => [payment.id, payment]));
 
-  function subjectOf({ assunto, de, pedido, tipo }) {
+  function subjectOf({ assunto, de, pedido, tipo, titulo = null }) {
+    if (assunto === OWN_ACCOUNT) {
+      return { resource: null, title: titulo };
+    }
+
     if (assunto === 'amizade') {
       const isOpen = isRequest(tipo) && friendRequests.has(pedido);
       const isFriend = world.friends.some(({ estado, tag }) => tag === de && estado === 'ativa');

@@ -6,6 +6,7 @@ const { describe } = require('../../src/platform/changes');
 const { createFakeFirebase } = require('./fake-firebase');
 
 const ALL_FEATURES = {
+  accountNotices: true,
   advisor: true,
   bankLink: true,
   cards: true,
@@ -161,6 +162,8 @@ function createHarness({
   // O servidor reiniciou: o que estava só na memória se perde, e o banco continua como estava.
   function restart() {
     service = build();
+
+    return service;
   }
 
   function takeSent() {

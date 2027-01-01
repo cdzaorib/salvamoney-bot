@@ -271,6 +271,8 @@ function createAlertService({
   db,
   firebaseOps,
   now = () => new Date().toISOString(),
+  // Um limite acabou de passar: entra nos avisos da conta (src/bot/account-notices.js).
+  onPassed = async () => {},
   remember = async () => {},
   transactionStore: providedTransactionStore,
 }) {
@@ -444,12 +446,21 @@ function createAlertService({
         updatedAt: new Date(now()).toISOString(),
       });
       messages.push(triggerMessage(alerta, Math.round(total * 100) / 100));
+      await onPassed(session, alerta, Math.round(total * 100) / 100);
     }
 
     return messages;
   }
 
+  // O texto de um limite que continua passado, com o total de agora. Null: o gasto foi corrigido, ou o limite mudou.
+  async function passedText(session, id) {
+    const [alerta] = await withTotals(session, (await listAlerts(session)).filter((item) => item.id === id));
+
+    return alerta && alerta.total > Number(alerta.limite || 0) ? triggerMessage(alerta, Math.round(alerta.total * 100) / 100) : null;
+  }
+
   return {
+    passedText,
     processarComandoAlerta,
     verificarAlertas,
   };

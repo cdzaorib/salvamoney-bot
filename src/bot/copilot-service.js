@@ -90,6 +90,9 @@ function createCopilotService({
   alertsFor = async () => [],
   categoryFor = async () => 'Outros',
   listTags = async () => [],
+  // Para contar que a pessoa completou uma meta, e para escrever a quem junta com ela.
+  onGoalReached = async () => {},
+  tell = async () => false,
   removeCopy = async () => {},
 }) {
   const financeData = createFinanceData({ dateUtils, db, firebaseOps, now });
@@ -142,8 +145,9 @@ function createCopilotService({
     financeData,
     firebaseOps,
     loadSituation,
-    notify,
     now,
+    onReached: onGoalReached,
+    tell,
     userData,
   });
   const savings = createSavingsAdviceService({ destinations: [annual.deposit, goals.deposit], financeData, loadSituation, now });
@@ -666,7 +670,12 @@ function createCopilotService({
       ? await inOrder(sessionTag(session), async () => await lastRecord.explain(session, text)) : null),
     forgetCategory: categories.forgetCategory,
     freeBalance,
+    // Para quem muda os dados da pessoa por fora daqui: entra na mesma fila da conversa e do painel.
+    inLine: async (session, task) => await inOrder(sessionTag(session), task),
     keepDeleted: async (session, expenses) => await trash.keep(sessionTag(session), expenses),
+    goalText: goals.reachedText,
+    // As faturas dos próximos dias que ainda não foram pagas.
+    invoicesNow: async (session) => await inOrder(sessionTag(session), async () => (await balances.openInvoices(session, session.phone)).invoices),
     learnedCategory: categories.learnedCategory,
     // A compra parcelada grava muitos gastos de uma vez, sem passar por `onExpenseSaved`.
     markSaved: () => { financeData.markNoted(); },
