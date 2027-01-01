@@ -13,7 +13,7 @@ const { factsMessage, safeCategory } = require('./money-facts');
 const { goalCents } = require('./month-goal');
 const { containsForbiddenWord, promptStyle } = require('./personality-service');
 const { takeWhen } = require('./relative-date');
-const { hasMadeUpNumbers } = require('./reply-check');
+const { hasMadeUpLinks, hasMadeUpNumbers } = require('./reply-check');
 const { sessionTag } = require('./user-data');
 
 const DESCRIPTION_STOP_WORDS = new Set([
@@ -237,11 +237,11 @@ function createConversationService({
     };
   }
 
-  // Resposta curta, sem ofensa e sem número que não esteja nos dados ou na mensagem da pessoa.
+  // Resposta curta, sem ofensa, sem site inventado e sem número que não esteja nos dados ou na mensagem da pessoa.
   function finalizeReply(text, placeholders, sources) {
     const reply = limitLines(restorePlaceholders(text, placeholders), 6);
 
-    return !reply || containsForbiddenWord(reply) || hasMadeUpNumbers(reply, sources) ? null : reply;
+    return !reply || containsForbiddenWord(reply) || hasMadeUpNumbers(reply, sources) || hasMadeUpLinks(reply, sources) ? null : reply;
   }
 
   // Sem uma resposta confiável da IA, vão os números da pessoa, prontos.

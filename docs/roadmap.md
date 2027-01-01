@@ -34,7 +34,7 @@ entre duas pessoas reais passou por esta versão.**
 | 2. Plataforma | Feito, sem produção. Ver abaixo |
 | 3. Aplicativo | Feito em parte. Cinco telas sobre a API v1, testadas e ensaiadas no navegador. **Nunca rodou em um celular**, não foi publicado, e várias telas do pedido não existem. [`aplicativo.md`](aplicativo.md) |
 | 4. Open Finance | Feito em parte. Interface comum, Pluggy e banco de demonstração: feito. Banco MCP: parcial, não lê dados, não pode ser escolhido. [`open-finance.md`](open-finance.md) |
-| 5. Inteligência financeira avançada | Feito em parte. Novo: importação de OFX, previsão com a natureza de cada número, exportação em CSV. Faltam Excel, PDF e regra livre. [`inteligencia-financeira.md`](inteligencia-financeira.md) |
+| 5. Inteligência financeira avançada | Feito em parte. Novo: importação de extrato e fatura em CSV e OFX, previsão com a natureza de cada número, exportação em CSV. Faltam Excel, PDF e regra livre. [`inteligencia-financeira.md`](inteligencia-financeira.md) |
 | 6. Comercialização | Feito em parte, **sem cobrança**. Catálogo de planos, limites aplicados pelo servidor, cota de uso, métricas agregadas e tela do operador: feito e desligado por padrão. Pagamento: não existe. [`planos.md`](planos.md) |
 | 7. Expansão | Feito em parte, **desligado**. Leitura por outros programas: chaves de acesso com escopos, API de leitura e servidor MCP próprio, só de leitura. Ensaiado localmente com o cliente oficial do protocolo; **nunca usado por um assistente de verdade**. Login por OAuth: não feito. [`api-publica.md`](api-publica.md) |
 
@@ -181,8 +181,8 @@ serviço de verdade.
 | Limites de uso e de plano | Automático | `plans.test.js` |
 | Revogar o acesso ao banco | Automático | `bank-link.test.js`, `bank-providers.test.js` |
 | Apagar memórias | Automático | `agent-memory.test.js`, `activity-log.test.js` |
-| Importar documentos com repetição e com erros | **Parcial** | Extrato e fatura em OFX e fatura em CSV (`statement-ofx.test.js`). Excel e PDF não existem |
-| Documento ou texto malicioso | Automático, no que existe | `statement-ofx.test.js`, `agent-conversation.test.js`, `investment-research.test.js`, `public-api.test.js` |
+| Importar documentos com repetição e com erros | **Parcial** | Extrato e fatura em CSV e OFX (`statement-csv.test.js`, `statement-ofx.test.js`). Excel e PDF não são lidos: o bot diz o que mandar no lugar |
+| Documento ou texto malicioso | Automático, no que existe | `statement-csv.test.js`, `statement-ofx.test.js`, `agent-conversation.test.js`, `investment-research.test.js`, `public-api.test.js` |
 | Recuperar depois de uma falha | Automático, **com uma brecha conhecida** | `failure-recovery.test.js`: o banco de dados cai antes, durante e depois de cada gravação de um gasto, no meio de uma confirmação e junto com o WhatsApp; a pessoa é avisada, nunca ouve que algo foi anotado sem ter sido, e no fim há um registro só. `idempotency.test.js` cobre a peça por trás disso. Reinício do servidor: `agent-memory.test.js`, `bank-webhook.test.js`, `corrections.test.js`. Banco conectado fora do ar: `card-bills.test.js`. Ensaio com o servidor e o PostgreSQL de verdade, desligando o banco no meio da conversa: 17 de 17 conferências. A brecha e o que não tem reenvio estão em [`arquitetura.md`](arquitetura.md#quando-algo-cai-no-meio) |
 | Conta dividida entre três, com aceite, recusa, pagamento em partes, aviso repetido e reinício | Automático | `api-splits.test.js`, `api-backends.test.js` (em PostgreSQL), `charge-lifecycle.test.js`, `api-sync.test.js` |
 | Um amigo não vê a vida financeira do outro | Automático | `api-friends.test.js`, `social.test.js` |

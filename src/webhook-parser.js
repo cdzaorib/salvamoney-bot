@@ -1,5 +1,7 @@
 'use strict';
 
+const { fileKind } = require('./file-kind');
+
 function createWebhookParser() {
 
   function normalizeEvent(body) {
@@ -39,13 +41,8 @@ function createWebhookParser() {
     return (body?.data || body)?.message || {};
   }
 
-  // Fatura em CSV ou extrato em OFX: os dois documentos que o bot sabe abrir.
-  function invoiceDocument(message) {
-    const doc = message?.documentMessage || message?.documentWithCaptionMessage?.message?.documentMessage;
-    const isOfx = doc && (/\.ofx$/i.test(doc.fileName || '') || /^application\/(?:x-)?ofx(?:;|$)/i.test(doc.mimetype || ''));
-    const isCsv = doc && (/\.csv$/i.test(doc.fileName || '') || /^text\/csv(?:;|$)/i.test(doc.mimetype || ''));
-
-    return isOfx || isCsv ? Object.assign(doc, { importType: isOfx ? 'statement-ofx' : 'invoice-csv' }) : null;
+  function documentOf(message) {
+    return message?.documentMessage || message?.documentWithCaptionMessage?.message?.documentMessage || null;
   }
 
   function getTextFromWebhook(body) {
@@ -56,7 +53,7 @@ function createWebhookParser() {
       msg?.extendedTextMessage?.text ||
       msg?.imageMessage?.caption ||
       msg?.videoMessage?.caption ||
-      invoiceDocument(msg)?.caption ||
+      documentOf(msg)?.caption ||
       ''
     );
   }
@@ -167,14 +164,13 @@ function createWebhookParser() {
       return { type: 'contact', base64: null, contacts, mediaUrl: null, mimeType: null };
     }
 
-    const invoice = invoiceDocument(msg);
-    if (invoice) {
-      return {
-        type: invoice.importType,
-        base64: invoice.base64 || msg.base64 || data.base64 || body?.base64 || null,
-        mediaUrl: null,
-        mimeType: invoice.importType === 'statement-ofx' ? 'application/x-ofx' : 'text/csv',
-      };
+    const doc = documentOf(msg);
+
+    if (doc) {
+      const kind = fileKind(doc.fileName, doc.mimetype);
+      const base64 = kind.mimeType ? doc.base64 || msg.base64 || data.base64 || body?.base64 || null : null;
+
+      return { base64, mediaUrl: null, mimeType: null, ...kind };
     }
 
     const audioMsg =

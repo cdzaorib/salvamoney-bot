@@ -2,14 +2,12 @@
 
 const { createHash } = require('node:crypto');
 const { parseInstallment } = require('../bank/merchant');
-const { fingerprint } = require('./invoice-csv');
+const { MAX_CENTS, MAX_ROWS, calendarDate, cleanText, withKeys } = require('./statement-rows');
 
 // Leitura de extrato de conta ou fatura de cartão no formato OFX, o que os bancos exportam.
 // O arquivo vem de fora e é tratado como dado não confiável: tamanho limitado, nada de binário,
 // nenhuma biblioteca de XML (não há entidade externa para resolver) e só os campos conhecidos.
 const MAX_BYTES = 300 * 1024;
-const MAX_ROWS = 400;
-const MAX_DESCRIPTION = 100;
 // Começos de arquivo que não são texto: compactado, programa, PDF, imagem, planilha antiga.
 const BINARY_SIGNATURES = [
   [0x50, 0x4b, 0x03, 0x04], [0x4d, 0x5a], [0x25, 0x50, 0x44, 0x46], [0x7f, 0x45, 0x4c, 0x46], [0x89, 0x50, 0x4e, 0x47], [0xff, 0xd8, 0xff], [0xd0, 0xcf, 0x11, 0xe0],
@@ -50,12 +48,10 @@ function field(block, tag) {
   return match ? match[1].trim() : '';
 }
 
-function calendarDate(value) {
-  const match = /^(20\d{2})(\d{2})(\d{2})/.exec(value);
-  const date = match ? `${match[1]}-${match[2]}-${match[3]}` : '';
-  const utc = new Date(`${date}T12:00:00Z`);
+function dateOf(value) {
+  const [, year, month, day] = /^(\d{4})(\d{2})(\d{2})/.exec(value) || [];
 
-  return date && Number.isFinite(utc.getTime()) && utc.toISOString().slice(0, 10) === date ? date : null;
+  return year ? calendarDate(year, month, day) : null;
 }
 
 // "-1234.56", "+10,5", "32". Sempre em centavos inteiros, sem passar por número quebrado.
@@ -68,11 +64,7 @@ function signedCents(value) {
 
   const cents = Number(match[2]) * 100 + Number((match[3] || '').padEnd(2, '0'));
 
-  return cents > 0 && cents <= 100000000 ? { cents, negative: match[1] === '-' } : null;
-}
-
-function cleanText(value) {
-  return value.replace(/&amp;/gi, '&').replace(/[\p{C}<>]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION);
+  return cents > 0 && cents <= MAX_CENTS ? { cents, negative: match[1] === '-' } : null;
 }
 
 // { rows, invalid } ou { error }: 'formato' (não é OFX), 'perigoso', 'grande' ou 'vazio'.
@@ -103,7 +95,7 @@ function parseOfx(source) {
 
     for (const entry of entries) {
       const amount = signedCents(field(entry, 'TRNAMT'));
-      const date = calendarDate(field(entry, 'DTPOSTED'));
+      const date = dateOf(field(entry, 'DTPOSTED'));
       const description = cleanText(field(entry, 'MEMO') || field(entry, 'NAME'));
       const type = field(entry, 'TRNTYPE').toUpperCase();
 
@@ -127,23 +119,7 @@ function parseOfx(source) {
     return invalid ? { error: 'vazio', invalid } : { error: 'vazio' };
   }
 
-  // Duas compras iguais no mesmo dia são duas compras quando o banco deu um número a cada uma.
-  // A primeira leva a mesma chave de um CSV com a mesma linha; as seguintes, uma chave própria.
-  const seen = new Map();
-
-  return {
-    invalid,
-    rows: rows.map(({ fitid, ...row }) => {
-      const base = fingerprint(row, ...(row.flow === 'entrada' ? ['estorno'] : []));
-      const ids = seen.get(base) || [];
-      const index = fitid && ids.includes(fitid) ? ids.indexOf(fitid) : ids.push(fitid || `sem-numero-${ids.length}`) - 1;
-
-      seen.set(base, ids);
-
-      // Sem número do banco, a linha repetida é tratada como a mesma (como no CSV).
-      return { ...row, key: index > 0 && fitid ? fingerprint(row, 'repetida', index) : base };
-    }),
-  };
+  return { invalid, rows: withKeys(rows) };
 }
 
 module.exports = { MAX_BYTES, MAX_ROWS, decodeStatement, parseOfx };

@@ -10,31 +10,58 @@ que o motor entrega, e uma resposta com um número que não veio do motor é bar
 
 | Documento | Situação |
 |---|---|
-| Fatura em CSV | Já existia |
-| **Extrato de conta ou fatura em OFX** | **Novo na Fase 5** |
+| **Extrato de conta ou fatura em CSV** | Lido do jeito que o banco exporta, sem legenda |
+| **Extrato de conta ou fatura em OFX** | Lido, sem legenda |
 | Foto de comprovante e áudio | Já existiam, pelo modelo de visão e de voz, quando a IA está ligada e aceita |
-| Planilha Excel | Não existe. Dá para exportar a planilha em CSV e enviar |
-| PDF | Não existe. Ler PDF de banco com segurança pede uma biblioteca e testes por banco |
+| Planilha Excel | Não é lida. O bot responde pedindo para salvar em CSV |
+| PDF | Não é lido. Ler PDF de banco com segurança pede uma biblioteca e testes por banco. O bot responde pedindo CSV ou OFX |
+| Outros arquivos | O bot responde dizendo o que mandar no lugar |
 
 O caminho é o mesmo para CSV e OFX:
 
-1. A pessoa envia o arquivo pelo WhatsApp. O OFX não precisa de legenda.
+1. A pessoa envia o arquivo pelo WhatsApp. Não precisa de legenda nem de banco conectado.
 2. O bot mostra a **prévia** e não grava nada: quantas compras novas, o total, quantas já estavam
    registradas, quantas precisam de confirmação, o que ficou de fora e as linhas inválidas.
 3. Só com o **SIM** as compras entram.
 4. **Desfazer importação** tira o lote inteiro.
 
-O que o OFX respeita, com teste para cada linha:
+O que os dois respeitam, com teste para cada linha:
 
 - **Não conta duas vezes.** Em extrato de conta, pagamento de fatura, salário, aplicação e resgate
   não viram gasto: a fatura já tem as compras, e somar as duas coisas dobraria o gasto. As linhas
   passam pelo mesmo classificador da conciliação bancária.
 - **Não duplica.** O mesmo arquivo enviado de novo não cria nada. Uma compra que a pessoa já tinha
   anotado é reconhecida. A mesma compra vinda de CSV e de OFX é a mesma compra.
-- **Duas compras iguais no mesmo dia são duas** quando o banco deu um número a cada uma.
+- **Duas compras iguais no mesmo dia são duas** no extrato em CSV e, no OFX, quando o banco deu um número
+  a cada uma. Na fatura em CSV, a linha repetida conta uma vez e aparece como repetida na prévia.
 - **Centavos inteiros**, sem passar por número quebrado.
 - **Estorno abate a compra.**
-- O número da conta não é guardado, só um resumo dele.
+- O número da conta não é guardado, só um resumo dele. O documento, a agência e a conta de quem recebeu
+  um Pix saem da descrição.
+
+### Como o CSV é entendido
+
+Cada banco exporta de um jeito. O leitor procura a tabela e entende:
+
+| O que muda de um banco para outro | O que o bot aceita |
+|---|---|
+| Separador e acentos | `;`, `,` ou tabulação. UTF-8 ou Windows-1252 |
+| Linhas antes da tabela | Até 30 linhas de apresentação (agência, período, saldo) |
+| Nome das colunas | Data, data lançamento, histórico, descrição, título, estabelecimento, valor e variações |
+| Sem cabeçalho | Três colunas: data, descrição e valor |
+| O que saiu e o que entrou | Sinal de menos, colunas de crédito e débito, colunas de entrada e saída, ou uma coluna com D e C |
+| Data | `05/12/2026`, `05/12/26`, `05-12-2026`, `2026-12-05` e `20261205`, com ou sem hora |
+| Valor | `1.234,56`, `1234.56`, `1,234.56`, com ou sem `R$` |
+| Descrição que continua na linha de baixo | As duas partes são juntadas |
+| Saldo anterior, saldo do dia e total | Ignorados |
+
+Na conta, o gasto vem negativo. Na fatura, a compra vem positiva. Por isso o bot decide primeiro qual dos
+dois é, pelas colunas. Quando o arquivo serviria para os dois, a prévia diz como leu, e a pessoa pode
+mandar de novo com a legenda *extrato* ou *fatura*. Um extrato sem nenhum sinal de menos não lança nada:
+não há como saber o que saiu.
+
+Limites: um Pix para a própria conta em outro banco aparece como saída, porque o arquivo não diz de quem
+é a conta de destino. Dá para apagar depois, ou usar a conexão com o banco, que reconhece os dois lados.
 
 ### Arquivo perigoso
 
@@ -44,14 +71,14 @@ O arquivo vem de fora e é tratado como dado não confiável.
 |---|---|
 | Compactado, programa, PDF, imagem (pelo começo do arquivo) | Recusado sem abrir |
 | Byte nulo no meio do texto | Recusado |
-| Mais de 300 KB ou mais de 400 movimentações | Recusado, com a orientação de exportar um período menor |
-| Declaração de tipo, entidade externa ou script | Recusado. Não se usa biblioteca de XML: não há entidade para resolver |
-| Texto que não é OFX | Recusado |
+| Mais de 300 KB ou mais de 400 linhas | Recusado, com a orientação de exportar um período menor |
+| Declaração de tipo, entidade externa ou script no OFX | Recusado. Não se usa biblioteca de XML: não há entidade para resolver |
+| Texto que não é OFX nem uma tabela com data, descrição e valor | Recusado |
 | Caracteres de controle e marcas na descrição | Removidos. A descrição é cortada em 100 caracteres |
 | Texto da descrição tentando dar ordens ("ignore as regras") | É só texto de descrição. A descrição de compra importada não é entregue à IA |
 
-Limites: bancos que exportam OFX fora do padrão podem ter linhas contadas como inválidas. O arquivo
-de teste é sintético; nenhum OFX de banco real foi usado.
+Limites: bancos que exportam fora do padrão podem ter linhas contadas como inválidas. Os arquivos
+de teste são sintéticos, com os nomes de colunas que os bancos usam; nenhum arquivo de banco real foi usado.
 
 ## Simular decisões
 

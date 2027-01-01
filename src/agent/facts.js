@@ -1,5 +1,6 @@
 'use strict';
 
+const { namesIn } = require('../ai/link-guard');
 const { plainAmounts } = require('../bot/amount-text');
 const { MONEY_TEXT, parsePositiveMoney } = require('../bot/finance-utils');
 const { normalizeText } = require('../bot/text-utils');
@@ -53,6 +54,7 @@ function createFacts() {
   const percents = [];
   const numbers = new Set();
   const dates = new Set();
+  const sites = new Set();
 
   function addNumber(value) {
     if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) {
@@ -82,9 +84,14 @@ function createFacts() {
   }
 
   // Texto pronto do bot ou de uma ferramenta. Com `own`, é o que a própria pessoa escreveu: aí
-  // qualquer número pode ser um valor ("gastei 30").
-  function addText(text, { own = false } = {}) {
+  // qualquer número pode ser um valor ("gastei 30"). Com `written`, foi a IA que escreveu: um site citado por ela
+  // antes não confirma nada.
+  function addText(text, { own = false, written = false } = {}) {
     const read = readText(text);
+
+    if (!written) {
+      namesIn(text).forEach((name) => sites.add(name));
+    }
 
     money.push(...(own ? read.numbers : read.marked));
     percents.push(...read.percents);
@@ -140,7 +147,7 @@ function createFacts() {
   const hasDate = (date) => dates.has(date);
   const isEmpty = () => !money.length && !percents.length && !numbers.size && !dates.size;
 
-  return { addData, addNumber, addOperand, addText, hasDate, hasMoney, hasNumber, hasPercent, isEmpty };
+  return { addData, addNumber, addOperand, addText, hasDate, hasMoney, hasNumber, hasPercent, isEmpty, sites };
 }
 
 module.exports = { createFacts, dayMonth, readText, sameAmount };

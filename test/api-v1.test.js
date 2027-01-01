@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DUPLICATE_MESSAGE_REPLY } = require('../src/bot-service');
-const { parseInvoiceCsv } = require('../src/bot/invoice-csv');
+const { parseBankCsv } = require('../src/bot/invoice-csv');
 const { expensesCsv, moneyCell, textCell } = require('../src/platform/csv-export');
 const { withApi: serveApi } = require('./helpers/api-harness');
 const { USERS, baseSeed } = require('./helpers/assistant-harness');
@@ -362,7 +362,7 @@ test('exportação: o arquivo abre em planilha e pode ser importado de volta com
   assert.match(csv, /11\/09\/2026;"'=1\+1; ""teste""";Outros;19,90;banco;pago\r\n/);
   assert.match(csv, /12\/09\/2026;Almoço;Alimentação;50,00;anotado;a pagar\r\n/);
 
-  const back = parseInvoiceCsv(csv);
+  const back = parseBankCsv(csv);
 
   assert.deepEqual(back.rows.map(({ cents, date }) => [date, cents]), [['2026-09-10', 31245], ['2026-09-11', 1990]]);
   assert.deepEqual([back.excluded, back.invalid], [1, 0], 'o que ainda falta pagar não volta como gasto');

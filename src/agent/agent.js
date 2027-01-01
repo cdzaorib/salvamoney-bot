@@ -1,5 +1,6 @@
 'use strict';
 
+const { hideLinks } = require('../ai/link-guard');
 const { redactSecrets, redactText, restorePlaceholders } = require('../ai/privacy');
 const { getContext } = require('../ai/request-context');
 const { factsMessage } = require('../bot/money-facts');
@@ -45,6 +46,9 @@ function restoreDeep(value, placeholders) {
     ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, restoreDeep(item, placeholders)]))
     : value;
 }
+
+// O que o modelo relê do que o bot já disse, sem os links.
+const reread = ({ role, text }) => ({ content: role === 'assistant' ? hideLinks(text) : text, role });
 
 // O WhatsApp usa um asterisco para negrito e não tem títulos.
 function tidy(text) {
@@ -231,7 +235,7 @@ function createAgent({
     const facts = createFacts();
 
     knownDays(facts, today);
-    history.forEach((message) => facts.addText(message.text, { own: message.role === 'user' }));
+    history.forEach((message) => facts.addText(message.text, { own: message.role === 'user', written: message.role === 'assistant' }));
     (remembered?.items || []).forEach(({ texto }) => facts.addText(texto, { own: true }));
     facts.addText(text, { own: true });
     facts.addText(openQuestion);
@@ -247,7 +251,7 @@ function createAgent({
         ].join('\n'),
         role: 'system',
       },
-      ...history.map((message) => ({ content: message.text, role: message.role })),
+      ...history.map(reread),
       { content: text, role: 'user' },
     ];
     // O nome da própria pessoa também sai trocado por um marcador; ele volta na resposta.
@@ -405,7 +409,7 @@ function createAgent({
     const result = await aiGateway.chat({
       messages: [
         { cache: true, content: NARRATE, role: 'system' },
-        ...(remembered?.messages || []).slice(-NARRATION_HISTORY).map((message) => ({ content: message.text, role: message.role })),
+        ...(remembered?.messages || []).slice(-NARRATION_HISTORY).map(reread),
         { content: `Mensagem da pessoa:\n${text}\n\nResultado do servidor:\n${engineText}`, role: 'user' },
       ],
       privacy,

@@ -208,9 +208,9 @@ for (const [name, start] of Object.entries(PROVIDERS)) {
     captureLogs(t);
 
     const { receive, received, sent } = await open(t);
-    const kinds = ['text', 'quote', 'audio', 'photo', 'csv', 'ofx', 'contact'];
+    const kinds = ['text', 'quote', 'audio', 'photo', 'csv', 'ofx', 'other', 'contact'];
 
-    for (const kind of [...kinds, ...kinds, 'other']) {
+    for (const kind of [...kinds, ...kinds]) {
       await receive(kind, `M-${kind}`);
     }
 
@@ -223,6 +223,7 @@ for (const [name, start] of Object.entries(PROVIDERS)) {
       ['photo', 'almoço', file('image', PHOTO, 'image/jpeg')],
       ['csv', '', file('invoice-csv', CSV, 'text/csv')],
       ['ofx', '', file('statement-ofx', OFX, 'application/x-ofx')],
+      ['other', '', { base64: null, fileKind: 'pdf', mediaUrl: null, mimeType: null, type: 'file-unsupported' }],
       ['contact', '', { base64: null, contacts: [{ name: 'Carlos Lima', phone: '5511922222222' }], mediaUrl: null, mimeType: null, type: 'contact' }],
     ].map(([kind, text, mediaInfo]) => ({
       mediaInfo, options: { botPhone: '5511900000000', messageId: `M-${kind}`, ...(kind === 'quote' ? { quotedId: 'AVISO-1' } : {}) }, phone: ANA, text,
