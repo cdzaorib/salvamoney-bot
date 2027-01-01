@@ -86,3 +86,20 @@ test('o envio pela Evolution devolve o id da mensagem, que é o que liga uma res
   assert.deepEqual(await send.tracked('5521999990001', 'oi'), { id: null, ok: false });
   assert.deepEqual(await send.tracked('5521999990001', ''), { id: null, ok: false });
 });
+
+test('a mensagem com link sai sem miniatura: com ela, a Evolution diz que entregou e o celular não mostra nada', async (t) => {
+  t.mock.method(console, 'log', () => {});
+
+  const bodies = [];
+
+  t.mock.method(axios, 'post', async (_, body) => {
+    bodies.push(body);
+
+    return { data: { key: { id: 'EVO-1' } }, status: 201 };
+  });
+
+  const message = '🔗 Seu link para conectar o banco:\nhttps://bot.example/banco/conectar#segredo';
+
+  await createSendMessage({ evolutionApiUrl: 'https://evolution.example', evolutionInstance: 'bot' }, detailed)('5521999990001', message);
+  assert.deepEqual(bodies, [{ linkPreview: false, number: '5521999990001', text: message }]);
+});
