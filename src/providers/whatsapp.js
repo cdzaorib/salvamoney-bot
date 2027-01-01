@@ -27,6 +27,9 @@ function createSendMessage(config, safeLog) {
       const response = await axios.post(
         url,
         {
+          // Sem isto, a Evolution 2.4.0 monta uma miniatura para cada link, e o celular descarta a mensagem inteira sem avisar:
+          // ela aparece como enviada e entregue, e a pessoa nunca vê. https://github.com/evolution-foundation/evolution-api/issues/2762
+          linkPreview: false,
           number: cleanPhone,
           text: message,
         },
