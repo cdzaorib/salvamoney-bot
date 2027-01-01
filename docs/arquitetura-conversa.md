@@ -87,7 +87,7 @@ uma ferramenta devolveu nesta conversa. Descartado: confiar no valor que o model
 modelo mais erra, e o erro vira um gasto falso.
 
 **4. Conferir a resposta em vez de confiar na instrução.**
-O texto do modelo passa por `reply-guard.js`: valores em reais, percentuais, parcelas, prazos e
+O texto do modelo passa por `reply-guard.js`: endereços de internet, valores em reais, percentuais, parcelas, prazos e
 números soltos precisam estar entre os fatos da conversa (resultados de ferramenta, histórico,
 memória, o que a pessoa escreveu). Também é barrado: dizer que anotou ou apagou sem ter gravado,
 dizer que fez Pix, pagamento ou transferência (o bot não movimenta dinheiro, nunca), e deixar um

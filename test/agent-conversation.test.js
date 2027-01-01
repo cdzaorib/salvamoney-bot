@@ -580,7 +580,7 @@ test('contexto: "e no mês passado?" chega ao modelo junto do que veio antes, in
 
   assert.deepEqual(history, [
     'user: gastei 30 no mercado',
-    'assistant: ✅ Anotei: *mercado* — R$ 30,00 (Alimentação) 🌐 Ver no site: https://site.example/ Se eu errei alguma coisa: _apagar último_',
+    'assistant: ✅ Anotei: *mercado* — R$ 30,00 (Alimentação) 🌐 Ver no site: [link] Se eu errei alguma coisa: _apagar último_',
     'user: e no mês passado, teve mercado?',
   ]);
 });

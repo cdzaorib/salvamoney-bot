@@ -114,6 +114,12 @@ assistente de IA, uma planilha) a **ler** parte dos próprios dados.
   quem está conversando.
 - **Gravar exige o "sim" da pessoa**, lido pelo servidor. O modelo não consegue dizer "anotei" por
   conta própria: a resposta é conferida, e números que as ferramentas não devolveram barram a resposta.
+- **Link só do servidor.** O modelo não escreve site, link nem e-mail: ele deduz o endereço pelo nome e pode
+  mandar a pessoa para o site de um estranho. `src/ai/link-guard.js` barra a resposta que traz um, em qualquer
+  texto escrito pela IA, e tira os links do que o modelo relê da conversa. Passam o `cvv.org.br`, os endereços
+  `gov.br` e o nome de uma loja que está nos dados da pessoa ("Booking.com"), nunca um com o nome do SalvaMoney.
+  O link do painel e o do banco são montados pelo servidor com `PANEL_URL` ou o domínio público do Railway e vão
+  direto para a pessoa: o modelo não vê o endereço nem o código que está nele.
 - **Texto que vem de fora é dado, não ordem.** Descrição de gasto, nome de loja, conteúdo de fatura e
   mensagem recuperada chegam ao modelo marcados como dados. A proteção de verdade não depende de o
   modelo obedecer: mesmo enganado, ele não grava sem confirmação nem inventa número.

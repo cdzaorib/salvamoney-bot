@@ -1,5 +1,6 @@
 'use strict';
 
+const { madeUpLinks, namesIn } = require('../ai/link-guard');
 const { getContext } = require('../ai/request-context');
 const { plainAmounts } = require('./amount-text');
 const { MONEY_TEXT, parsePositiveMoney } = require('./finance-utils');
@@ -59,7 +60,12 @@ function hasMadeUpNumbers(reply, { data = null, said = '' } = {}) {
     sentences.flatMap(percentsIn).some((percent) => !knownPercents.includes(percent));
 }
 
-// A IA pode reescrever um texto pronto do bot. Se ela faltar ou trocar um número, vai o texto pronto.
+// Endereço de internet que não veio dos dados, do texto pronto nem da pessoa.
+function hasMadeUpLinks(reply, { data = null, said = '' } = {}) {
+  return madeUpLinks(reply, [...namesIn(JSON.stringify(data) || ''), ...namesIn(said)]).length > 0;
+}
+
+// A IA pode reescrever um texto pronto do bot. Se ela faltar, trocar um número ou inventar um site, vai o texto pronto.
 async function rewriteWithAi(aiProviderRouter, { data, fallback, messages, said = '', task }) {
   if (!aiProviderRouter?.generateText) {
     return fallback;
@@ -67,7 +73,7 @@ async function rewriteWithAi(aiProviderRouter, { data, fallback, messages, said 
 
   const reply = await aiProviderRouter.generateText({ fallback, messages, task });
 
-  if (!reply || reply === fallback || hasMadeUpNumbers(reply, { data, said })) {
+  if (!reply || reply === fallback || hasMadeUpNumbers(reply, { data, said }) || hasMadeUpLinks(reply, { data, said })) {
     return fallback;
   }
 
@@ -81,4 +87,4 @@ async function rewriteWithAi(aiProviderRouter, { data, fallback, messages, said 
   return reply;
 }
 
-module.exports = { hasMadeUpNumbers, rewriteWithAi };
+module.exports = { hasMadeUpLinks, hasMadeUpNumbers, rewriteWithAi };

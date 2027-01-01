@@ -1,11 +1,13 @@
 'use strict';
 
+const { madeUpLinks } = require('../ai/link-guard');
 const { formatMoney } = require('../bot/finance-utils');
 const { normalizeText } = require('../bot/text-utils');
 const { readText } = require('./facts');
 
 // Confere a resposta que o modelo escreveu antes de ela ir para a pessoa. A regra é uma só: número
-// vem das ferramentas ou do que a pessoa disse, e ação só é dita como feita se o servidor fez.
+// vem das ferramentas ou do que a pessoa disse, e ação só é dita como feita se o servidor fez. Endereço
+// de internet o modelo não escreve: quem monta o link é o servidor.
 // Quando algo não fecha, o agente pede uma nova resposta ao modelo uma vez; se continuar errado,
 // vai uma resposta mínima montada só com dados conferidos.
 
@@ -76,6 +78,12 @@ function checkReply(reply, { did = false, facts, forbidden = () => false, year =
 
   if (!text) {
     return { ok: false, problems: [{ kind: 'vazio', note: 'A resposta veio vazia.' }] };
+  }
+
+  const links = madeUpLinks(text, facts.sites);
+
+  if (links.length) {
+    problems.push({ kind: 'endereco', note: `Estes endereços não são do SalvaMoney e podem ser de um estranho: ${links.join(', ')}. Não escreva site, link nem e-mail. Quem quer abrir no navegador recebe o link pela ferramenta consultar, com o assunto panel; se ele não existir, diga que é só enviar *site*.` });
   }
 
   const read = readText(text);
