@@ -14,6 +14,8 @@ Há dois jeitos de ligar o banco, e os dois usam a mesma conciliação:
 | `reconectar banco` | Manda um link para renovar a autorização |
 | `desconectar banco` | Encerra a conexão no Pluggy e aqui. As compras já lançadas continuam |
 
+- Cada pessoa pode ter até 5 bancos. Para o segundo, envie `conectar banco` de novo. Cada conexão traz as contas e os cartões daquele banco.
+- No celular, a autorização abre o aplicativo ou o site do banco, e a página do link pode ser fechada no caminho. Por isso, quem registra a conexão também é o Pluggy, que avisa o servidor direto. O bot responde `conectado ✅` no WhatsApp, mesmo com a página fechada ou o link já vencido.
 - A senha é digitada na tela do Pluggy e não passa pelo servidor do bot.
 - O Pluggy recebe um código aleatório no lugar de nome, telefone e tag. Só entra a conexão que nasceu com o código da própria pessoa.
 - Os dados do banco só aparecem no número de WhatsApp que fez a conexão, mesmo que outro número entre com a mesma tag.

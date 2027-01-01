@@ -159,6 +159,7 @@ Os avisos aparecem no log do serviço, no Railway.
 | `❌ Variáveis ausentes` no log | Preencha as variáveis que ele lista |
 | O bot não responde e o log mostra `Webhook recusado` | O token do endereço na Evolution está diferente do `WEBHOOK_TOKEN` |
 | O bot não responde e o log não mostra `Webhook recebido` | Confira o endereço, o evento e se a instância do WhatsApp está conectada |
+| O banco foi autorizado, mas o `conectado ✅` não chegou | Espere 15 minutos: o Pluggy avisa o bot quando a conexão termina. Se não vier, envie `conectar banco` de novo. Nos registros do serviço deve aparecer `conexão registrada pelo aviso do provedor` |
 | `conectar banco` responde que ainda não está pronta | Confira `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` e se o serviço tem domínio público |
 | Foto e áudio não funcionam | Confira `GROQ_API_KEY`, os preços da Groq, `USD_BRL_RATE` e o `webhookBase64` |
 | A IA não responde e o log mostra `[ai]` com `bloqueado_` | Falta preço ou cotação, ou o limite do mês acabou |

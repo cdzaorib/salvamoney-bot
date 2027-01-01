@@ -13,7 +13,8 @@
 //   isReady         tem as chaves de que precisa
 //   isConnectionId  (valor) → o valor tem o formato de um id de conexão deste provedor
 //   connectionOf    (ids) → o que o leitor precisa para consultar essas conexões. Fica só no servidor
-//   startConnection ({ clientRef, connectionId, redirectUri }) → { mode, ... } para a página abrir
+//   startConnection ({ avoidDuplicates, clientRef, connectionId, noticeUrl, redirectUri }) → { mode, ... }
+//                     para a página abrir. `noticeUrl` é onde o provedor avisa que a conexão terminou
 //   describeConnection (id) → { id, clientRef, institution } perguntando AO PROVEDOR de quem é a
 //                     conexão. É isso que impede uma pessoa de registrar a conexão de outra: o id
 //                     que chega do navegador nunca basta

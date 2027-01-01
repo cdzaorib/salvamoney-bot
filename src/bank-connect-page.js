@@ -4,6 +4,21 @@
 // carrega a tela oficial dele: a senha do banco é digitada lá dentro e nunca passa pelo servidor
 // do SalvaMoney. Com o banco de demonstração, não carrega nada de fora e diz que os dados são inventados.
 
+const STYLE = `*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#0a1628;color:#f0f4ff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+main{width:100%;max-width:440px;background:#1a3060;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:26px}
+h1{font-size:1.25rem;color:#00c896;margin-bottom:14px}
+ul{list-style:none;margin-bottom:20px}
+li{font-size:.9rem;line-height:1.45;padding:8px 0 8px 26px;position:relative;border-bottom:1px solid rgba(255,255,255,.06)}
+li::before{content:"✓";position:absolute;left:2px;color:#00c896;font-weight:700}
+button{width:100%;background:#00c896;color:#03120e;border:none;border-radius:10px;padding:14px;font-size:1rem;font-weight:700;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+.status{margin-top:16px;font-size:.9rem;line-height:1.45;color:#8ba0cc;min-height:1.4em}
+.status.ok{color:#00c896}
+.status.err{color:#ff8a8a}
+.hidden{display:none}
+`;
+
 function escapeHtml(value) {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -68,20 +83,7 @@ function bankConnectPage({ label = 'Pluggy', mode = 'widget', nonce, scriptUrl }
 <meta name="robots" content="noindex,nofollow"/>
 <title>SalvaMoney · Conectar banco</title>
 <style>
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:system-ui,sans-serif;background:#0a1628;color:#f0f4ff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-main{width:100%;max-width:440px;background:#1a3060;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:26px}
-h1{font-size:1.25rem;color:#00c896;margin-bottom:14px}
-ul{list-style:none;margin-bottom:20px}
-li{font-size:.9rem;line-height:1.45;padding:8px 0 8px 26px;position:relative;border-bottom:1px solid rgba(255,255,255,.06)}
-li::before{content:"✓";position:absolute;left:2px;color:#00c896;font-weight:700}
-button{width:100%;background:#00c896;color:#03120e;border:none;border-radius:10px;padding:14px;font-size:1rem;font-weight:700;cursor:pointer}
-button:disabled{opacity:.45;cursor:default}
-.status{margin-top:16px;font-size:.9rem;line-height:1.45;color:#8ba0cc;min-height:1.4em}
-.status.ok{color:#00c896}
-.status.err{color:#ff8a8a}
-.hidden{display:none}
-</style>
+${STYLE}</style>
 </head>
 <body>
 <main>
@@ -186,7 +188,7 @@ ${demo ? '' : `<script nonce="${safeNonce}" src="${escapeHtml(scriptUrl)}"></scr
         if (finished) { return; }
         button.disabled = false;
         button.textContent = 'Conectar meu banco';
-        if (statusEl.className.indexOf('err') === -1) { setStatus('Janela fechada. Quando quiser, é só continuar.'); }
+        if (statusEl.className.indexOf('err') === -1) { setStatus('Janela fechada. Se você já autorizou no banco, pode voltar ao WhatsApp: eu aviso por lá. Se não, é só continuar.'); }
       }
     };
 
@@ -213,7 +215,31 @@ ${demo ? '' : `<script nonce="${safeNonce}" src="${escapeHtml(scriptUrl)}"></scr
 </html>`;
 }
 
+// O celular chega aqui depois de autorizar no aplicativo ou no site do banco. Quem registra a conexão é o aviso que o
+// provedor manda para o servidor, então esta página só diz o que fazer, e não promete o que ainda não aconteceu.
+function bankReturnPage() {
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<meta name="robots" content="noindex,nofollow"/>
+<title>SalvaMoney · Voltar ao WhatsApp</title>
+<style>
+${STYLE}</style>
+</head>
+<body>
+<main>
+<h1>Pode voltar ao WhatsApp</h1>
+<p class="status">Se você autorizou no banco, eu aviso por lá assim que a conexão terminar. Costuma levar alguns minutos.</p>
+<p class="status">Se não chegar nada em 15 minutos, envie <b>conectar banco</b> no WhatsApp e tente de novo.</p>
+</main>
+</body>
+</html>`;
+}
+
 module.exports = {
   bankConnectCsp,
   bankConnectPage,
+  bankReturnPage,
 };

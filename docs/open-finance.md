@@ -156,6 +156,18 @@ O que o receptor garante, com teste para cada linha:
 Um aviso é só um sinal de que algo mudou. Ele nunca é tratado como a movimentação: o dado sempre
 vem de uma consulta ao provedor.
 
+### O aviso do Pluggy de que um banco foi conectado
+
+O Pluggy não assina este aviso, então ele não passa pelo receptor acima. Ele só serve para o bot ir conferir:
+
+- Cada pessoa tem um endereço próprio (`/api/banco/aviso/<resumo do código dela>`), enviado ao Pluggy quando a
+  tela do banco é aberta. Num endereço desconhecido, nada é feito e o Pluggy nem é consultado.
+- O bot pergunta ao Pluggy de quem é a conexão. Só registra se ela nasceu com o código daquela pessoa.
+- A página do link e o aviso podem chegar juntos ou repetidos: o banco é registrado uma vez, com uma mensagem só.
+- O número, o aceite e o limite de bancos são conferidos de novo. Banco desconectado não volta por um aviso atrasado.
+- A resposta é a mesma para o que serviu e para o que não serviu. Se o Pluggy não responder à consulta, o bot
+  devolve 502 e o Pluggy tenta de novo mais tarde.
+
 ## Variáveis
 
 | Variável | Valor | Para quê |

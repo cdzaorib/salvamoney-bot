@@ -10,7 +10,7 @@ function createPluggyProvider({ clientId = '', clientSecret = '', fetchImpl = fe
   const reader = createPluggyClient({ fetchImpl, now });
 
   return {
-    capabilities: { connect: 'widget', payments: false, read: true, simulated: false, webhooks: false },
+    capabilities: { connect: 'widget', payments: false, read: true, simulated: false, webhooks: true },
     closeConnection: async (id) => await linker.deleteItem(id),
     // As chaves ficam junto dos ids só dentro do servidor, a caminho do leitor.
     connectionOf: (ids) => ({ clientId, clientSecret, itemIds: ids }),
@@ -25,9 +25,9 @@ function createPluggyProvider({ clientId = '', clientSecret = '', fetchImpl = fe
     isReady: Boolean(clientId && clientSecret),
     label: 'Pluggy',
     name: 'pluggy',
-    async startConnection({ clientRef, connectionId = null }) {
+    async startConnection({ avoidDuplicates, clientRef, connectionId = null, noticeUrl, redirectUri }) {
       return {
-        accessToken: await linker.createConnectToken({ clientUserId: clientRef, itemId: connectionId }),
+        accessToken: await linker.createConnectToken({ avoidDuplicates, clientUserId: clientRef, itemId: connectionId, noticeUrl, redirectUri }),
         includeSandbox: includeSandbox === true,
         mode: 'widget',
       };
