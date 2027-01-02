@@ -53,6 +53,9 @@ export const css = `
 .sm details{padding-bottom:4px}
 .sm .source{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .sm .entry b{margin-left:auto;text-align:right;white-space:nowrap}
+.sm .tip{margin-top:8px}
+.sm .bank h2{margin-bottom:12px}
+.sm .bank p{margin:0;text-wrap:pretty}
 .sm .overdue h2{display:flex;align-items:center;gap:8px;margin-bottom:12px}
 .sm .overdue .entry:last-child{padding-bottom:0}
 .sm .negative,.sm .balance .negative,.sm .overdue svg{color:#ff9aa2}

@@ -905,7 +905,7 @@ Mostre o horário e o limite de `hours` e `maxPerDay`, e esconda a chave com `av
 ## 11. Números e conversa
 
 ```ts
-type Panel = Record<string, unknown>;          // o Panel de mobile/src/lib/types.ts está certo; falta nele só o `banco` (veja "Compras do banco")
+type Panel = Record<string, unknown>;          // o Panel de mobile/src/lib/types.ts está certo (o `banco` está em "Compras do banco")
 type Expense = {
   id: Id;                                      // com o mês, serve em POST /splits para dividir este gasto
   date: Day | '';
@@ -1463,8 +1463,8 @@ Em `GET /dashboard`, `painel.banco` diz isso:
 | `{ "comprasParaLancar": 11, "paraLancarCents": 57876 }` | O banco mostrou 11 compras que esperam o sim |
 | `null` | Nada esperando, banco não conectado ou banco fora do ar agora |
 
-- O mesmo aviso já vem escrito em `painel.livre.dicas`, que a tela de início mostra hoje. Falta mostrar na tela **Gastos**, que é
-  onde a pessoa procura: "11 compras do banco esperam você. Na conversa, envie *conciliar banco* e depois *sim*."
+- A tela de início mostra isso em um cartão próprio. O mesmo aviso vem escrito em `painel.livre.dicas`, e o painel não o repete
+  quando o cartão está na tela. Falta mostrar na tela **Gastos**, que é onde a pessoa procura: "11 compras do banco esperam você. Na conversa, envie *conciliar banco* e depois *sim*."
 - A conversa do painel (`POST /chat/messages`) aceita os dois comandos: um botão pode abrir a conversa com *conciliar banco* escrito.
 - Cada compra fica **no mês em que foi feita**. No começo do mês, quase tudo está no mês anterior (`GET /expenses?month=`).
 - Saldo, extrato e fatura do banco não têm rota: quem mostra é a conversa (*saldo bancário*, *extrato bancário*).

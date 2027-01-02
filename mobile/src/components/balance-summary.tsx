@@ -1,5 +1,5 @@
 import { formatCents as money, formatDate, formatDay } from '@/lib/format';
-import type { FreeBalance, Nature } from '@/lib/types';
+import type { BankWaiting, FreeBalance, Nature } from '@/lib/types';
 import { NatureTag, Rich } from './ui';
 
 function Amount({label, cents, nature}: {label: string; cents: number; nature?: Nature}) {
@@ -9,7 +9,12 @@ function Amount({label, cents, nature}: {label: string; cents: number; nature?: 
   </div>;
 }
 
-export function BalanceSummary({free}: {free?: FreeBalance}) {
+// O aviso que o servidor também escreve nas dicas: com o cartão do banco na tela, ele não se repete.
+const WAITING_TIP = '*conciliar banco* e depois *sim*';
+
+export function BalanceSummary({bank, free}: {bank?: BankWaiting | null; free?: FreeBalance}) {
+  const waiting = bank?.comprasParaLancar ?? 0;
+  const tips = (free?.dicas ?? []).filter(tip => tip && !(waiting > 0 && tip.includes(WAITING_TIP)));
   const forecast = free?.previsao;
   const available = free?.faltaDado ? undefined : free?.livreCents;
   const deadline = forecast ? formatDay(forecast.ate) : 'o próximo pagamento';
@@ -51,10 +56,18 @@ export function BalanceSummary({free}: {free?: FreeBalance}) {
             <Amount label="Sobra provável" cents={remainder.cents} nature={remainder.natureza}/>
             <small>Ritmo dos últimos {estimate.diasDeHistorico} dias · {money(estimate.ritmoPorDiaCents)} por dia</small>
           </> : forecast && <small>Histórico insuficiente para estimar a sobra.</small>}
-          {free?.dicas?.filter(Boolean).map(tip => <Rich key={tip} size="small" text={tip} tone="muted"/>)}
+          {tips.map(tip => <div className="tip" key={tip}><Rich size="small" text={tip} tone="muted"/></div>)}
         </details>
       </>}
     </article>
+    {bank && waiting > 0 && <article className="bank">
+      <h2>Compras do banco esperando você</h2>
+      <div className="entry">
+        <span>{waiting} {waiting === 1 ? 'compra' : 'compras'}<small>Ainda não {waiting === 1 ? 'está' : 'estão'} nos seus gastos</small></span>
+        <b>{money(bank.paraLancarCents)}</b>
+      </div>
+      <p>Na Conversa, envie <b>conciliar banco</b> e depois <b>sim</b>.</p>
+    </article>}
     {overdue.length > 0 && <article className="overdue">
       <h2><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
         <path d="M12 3L22 21H2Z M12 9V14 M12 16V18"/>

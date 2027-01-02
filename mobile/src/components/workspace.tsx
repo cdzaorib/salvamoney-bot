@@ -91,10 +91,10 @@ export function Workspace({panel:p, hidden, children}: {hidden: boolean; panel: 
       {['Visão geral','Assistentes','Simular','Amigos','Detalhes'].map(name=>
         <button key={name} aria-pressed={section===name} onClick={event=>{select(name); event.currentTarget.scrollIntoView({block:"nearest",inline:"nearest"});}}>{name}</button>)}
     </div>
-    {hidden ? <article>Valores ocultos nesta visão. Use “Mostrar valores” para continuar.</article> :
+    {hidden ? <article>Valores ocultos. Toque no olho, no alto da tela, para mostrar.</article> :
     <div className="sm-body" key={section}>
       {section==='Visão geral' && <>
-        <BalanceSummary free={free}/>
+        <BalanceSummary bank={p.banco} free={free}/>
         <div className="sm-grid">
           <article>
             <h2>Gastos por categoria</h2><p>{formatMonth(month ?? undefined)}</p>
