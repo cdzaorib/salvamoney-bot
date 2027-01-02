@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 
 import { AccessKeysCard } from '@/components/access-keys-card';
 import { Button, Card, ErrorBox, Loading, Row, Screen, Txt } from '@/components/ui';
@@ -38,7 +38,7 @@ export default function AccountScreen() {
       {account.data ? (
         <>
           <Card testID="cartao-perfil">
-            <Txt size="heading" testID="nome-conta">{account.data.me.user.name || 'Sua conta'}</Txt>
+            <Txt size="title" testID="nome-conta">{account.data.me.user.name || 'Sua conta'}</Txt>
             {api.isDemo ? (
               <Txt tone="muted">Você está na demonstração. Nenhuma conta está conectada.</Txt>
             ) : (
@@ -58,9 +58,9 @@ export default function AccountScreen() {
 
       <Card>
         <Txt size="heading">Aparência</Txt>
-        <Row style={{ flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+        <Row style={{ flexWrap: 'wrap', gap: Space.sm, justifyContent: 'flex-start' }}>
           {THEMES.map(([value, label]) => (
-            <Button key={value} kind={preference === value ? 'primary' : 'secondary'} label={label} onPress={() => setPreference(value)} testID={`tema-${value}`} />
+            <View key={value} style={Platform.OS === "web" ? {flexGrow: 1} : undefined}><Button kind={preference === value ? 'primary' : 'secondary'} label={label} onPress={() => setPreference(value)} testID={`tema-${value}`} /></View>
           ))}
         </Row>
       </Card>

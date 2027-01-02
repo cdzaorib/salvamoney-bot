@@ -43,7 +43,7 @@ export default function ChatScreen() {
           style={styles.fill}
           testID="mensagens">
           {messages.length === 0 ? (
-            <View style={{ gap: Space.sm }} testID="conversa-vazia">
+            <View style={{ gap: Space.sm, backgroundColor: colors.card, padding: Space.lg, borderRadius: 18 }} testID="conversa-vazia">
               <Txt tone="muted">Escreva como você escreveria no WhatsApp. Por exemplo: padaria 12, quanto gastei este mês, ou quanto posso gastar hoje.</Txt>
               <Txt size="small" tone="muted">{status === 'demo' ? DEMO_NOTE : EMPTY_NOTE[history]}</Txt>
             </View>
@@ -75,6 +75,7 @@ export default function ChatScreen() {
                 submit();
               }
             }}
+            numberOfLines={Platform.OS === 'web' ? 1 : undefined}
             placeholder="Escreva uma mensagem"
             placeholderTextColor={colors.muted}
             style={[styles.input, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
@@ -128,16 +129,16 @@ function Bubble({ message, onRetry, retryDisabled }: { message: ChatMessage; onR
 }
 
 const styles = StyleSheet.create({
-  bubble: { borderRadius: 14, borderWidth: 1, maxWidth: '88%', paddingHorizontal: Space.md, paddingVertical: Space.sm },
+  bubble: { borderRadius: 16, borderWidth: 1, maxWidth: '88%', paddingHorizontal: Space.md, paddingVertical: Space.md },
   bubbleRow: { gap: Space.xs },
   composer: { alignItems: 'flex-end', borderTopWidth: 1, flexDirection: 'row', gap: Space.sm, paddingTop: Space.md },
-  fill: { flex: 1 },
-  input: { borderRadius: 10, borderWidth: 1, flex: 1, fontSize: 16, maxHeight: 140, minHeight: 48, paddingHorizontal: Space.md, paddingVertical: Space.md },
+  fill: { flex: 1, minHeight: 0 },
+  input: { minWidth: 0, borderRadius: 14, borderWidth: 1, flex: 1, fontSize: 16, maxHeight: 140, minHeight: 48, paddingHorizontal: Space.md, paddingVertical: Space.md },
   left: { alignItems: 'flex-start' },
   list: { gap: Space.md, paddingBottom: Space.md },
   note: { alignSelf: 'center', borderRadius: 10, borderStyle: 'dashed', borderWidth: 1, maxWidth: '92%', padding: Space.sm },
   retry: { fontSize: 14, fontWeight: '700', textDecorationLine: 'underline' },
   right: { alignItems: 'flex-end' },
-  send: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', minHeight: 48, paddingHorizontal: Space.lg },
-  sendLabel: { fontSize: 16, fontWeight: '700' },
+  send: { alignItems: 'center', borderRadius: 14, justifyContent: 'center', minHeight: 48, paddingHorizontal: Space.lg },
+  sendLabel: { fontSize: 14, fontWeight: '700' },
 });

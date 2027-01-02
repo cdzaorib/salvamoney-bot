@@ -1,4 +1,5 @@
-import { Workspace } from '@/components/workspace';
+import { useState } from 'react';
+import { PrivacyButton, Workspace } from '@/components/workspace';
 import { Platform, View } from 'react-native';
 
 import { InstallmentsCard, RecurringCard, ReviewCard, UncategorizedCard } from '@/components/home-cards';
@@ -13,16 +14,19 @@ import { useResource } from '@/lib/use-resource';
 // Início: quanto ainda está livre até o próximo pagamento, a previsão e o mês em categorias.
 // Todos os números vêm prontos do servidor; a tela não faz conta com dinheiro.
 export default function HomeScreen() {
+  const [hidden, hide] = useState(false);
   const { api, dataVersion, status } = useSession();
   const panel = useResource(() => api.dashboard(), `painel:${status}`, dataVersion);
   const { acting, done, failed, run } = usePanelActions(panel.set);
 
   return (
-    <Screen onRefresh={panel.reload} refreshing={panel.refreshing} testID="tela-inicio" title={panel.data?.nome ? `Olá, ${panel.data.nome}` : 'Início'}>
+    <Screen
+      headerAction={Platform.OS === 'web' && panel.data ? <PrivacyButton hidden={hidden} toggle={() => hide(!hidden)} /> : null}
+      onRefresh={panel.reload} refreshing={panel.refreshing} testID="tela-inicio" title={panel.data?.nome ? `Olá, ${panel.data.nome}` : 'Início'}>
       {panel.loading ? <Loading /> : null}
       {panel.error ? <ErrorBox message={panel.error} onRetry={panel.reload} /> : null}
       {failed ? <ErrorBox message={failed} /> : null}
-      {done ? (
+      {done && !hidden ? (
         <Card testID="aviso-acao">
           <Rich text={done.text} />
           {done.undo ? (
@@ -30,19 +34,19 @@ export default function HomeScreen() {
           ) : null}
         </Card>
       ) : null}
-      {panel.data ? <Content acting={acting} panel={panel.data} run={(key, action) => void run(key, action)} /> : null}
+      {panel.data ? <Content hidden={hidden} acting={acting} panel={panel.data} run={(key, action) => void run(key, action)} /> : null}
     </Screen>
   );
 }
 
-function Content({ acting, panel, run }: { panel: Panel; acting: string; run(key: string, action: PanelAction): void }) {
+function Content({ acting, hidden, panel, run }: { hidden: boolean; panel: Panel; acting: string; run(key: string, action: PanelAction): void }) {
   const { gastos, livre, metas } = panel;
   const top = Math.max(1, ...(gastos?.categorias ?? []).map(({ cents }) => cents));
 
   const details = (
     <>
       <ReviewCard acting={acting} issues={panel.revisar ?? []} run={run} />
-      <Free livre={livre} />
+      {Platform.OS !== 'web' && <Free livre={livre} />}
 
       <Card testID="cartao-mes">
         <Row>
@@ -82,7 +86,7 @@ function Content({ acting, panel, run }: { panel: Panel; acting: string; run(key
 
     </>
   );
-  return Platform.OS === 'web' ? <Workspace panel={panel}>{details}</Workspace> : details;
+  return Platform.OS === 'web' ? <Workspace hidden={hidden} panel={panel}>{details}</Workspace> : details;
 }
 
 function Free({ livre }: { livre: FreeBalance | undefined }) {

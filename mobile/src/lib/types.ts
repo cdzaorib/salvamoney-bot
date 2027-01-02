@@ -64,9 +64,16 @@ export interface InstallmentMonth {
   itens: { nome: string; cents: number; numero: number | null; total: number | null }[];
 }
 
+// Compras que o banco mostrou e só viram gasto depois do sim da pessoa na conversa.
+export interface BankWaiting {
+  comprasParaLancar: number;
+  paraLancarCents: number;
+}
+
 export interface Panel {
   nome?: string;
   atualizadoEm?: string;
+  banco?: BankWaiting | null;
   gastos?: { mes: string; totalCents: number; categorias: { nome: string; cents: number }[] };
   livre?: FreeBalance;
   metas?: { comNome?: Goal[] };

@@ -6,6 +6,7 @@ import { useSession } from '@/lib/session';
 import { useAppTheme } from '@/lib/theme';
 import type { Panel } from '@/lib/types';
 import { useResource } from '@/lib/use-resource';
+import { BalanceSummary } from './balance-summary';
 import { css } from './workspace-style';
 
 const palette = ['#32e59d','#76b6ff','#b49afa','#ffc575','#ff939d','#75dbe5'];
@@ -25,12 +26,24 @@ export function Landscape() {
   </svg>;
 }
 
-export function Workspace({panel:p, children}: {panel: Panel; children: ReactNode}) {
+export function PrivacyButton({hidden, toggle}: {hidden: boolean; toggle(): void}) {
+  const {colors} = useAppTheme();
+  const label = hidden ? 'Mostrar valores' : 'Ocultar valores';
+  return <button aria-label={label} title={label} onClick={toggle}
+    style={{display:'grid', placeItems:'center', width:44, height:44, borderRadius:12, border:'1px solid '+colors.border, color:colors.accent, background:colors.card, cursor:'pointer'}}>
+    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+      <path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/>
+      <circle cx="12" cy="12" r="3"/>
+      {hidden && <path d="M3 3L21 21"/>}
+    </svg>
+  </button>;
+}
+
+export function Workspace({panel:p, hidden, children}: {hidden: boolean; panel: Panel; children: ReactNode}) {
   const {api,status,dataVersion} = useSession();
   const {dark} = useAppTheme();
   const chat = useChat();
   const router = useRouter();
-  const [hidden, hide] = useState(false);
   const [section, select] = useState('Visão geral');
   const [category, filter] = useState('');
   const [expert, choose] = useState(0);
@@ -74,27 +87,14 @@ export function Workspace({panel:p, children}: {panel: Panel; children: ReactNod
   const daily = forecast?.gastoAtePagamento?.cents;
   return <div className={'sm '+(dark?'':'light')}>
     <style>{css}</style>
-    <div className="sm-nav">
+    <div className="sm-nav sections" role="group" aria-label="Seções do início">
       {['Visão geral','Assistentes','Simular','Amigos','Detalhes'].map(name=>
-        <button key={name} aria-pressed={section===name} onClick={()=>select(name)}>{name}</button>)}
-      <button className="privacy" onClick={()=>hide(!hidden)}>{hidden?'Mostrar valores':'Ocultar valores'}</button>
+        <button key={name} aria-pressed={section===name} onClick={event=>{select(name); event.currentTarget.scrollIntoView({block:"nearest",inline:"nearest"});}}>{name}</button>)}
     </div>
-    {hidden ? <article>Valores ocultos nesta visão. Use “Mostrar valores” para continuar.</article> :
+    {hidden ? <article>Valores ocultos. Toque no olho, no alto da tela, para mostrar.</article> :
     <div className="sm-body" key={section}>
       {section==='Visão geral' && <>
-        <div className="sm-grid">
-          <article className="hero">
-            <Landscape/>
-            <small>LIVRE ATÉ {forecast ? formatDay(forecast.ate) : 'O PRÓXIMO PAGAMENTO'}</small>
-            <strong>{available == null ? 'A calcular' : money(available)}</strong>
-            <p>{available == null ? 'Confira seus dados em Detalhes.' : 'Disponível depois dos valores já separados.'}</p>
-            <button onClick={()=>select('Simular')}>Simular uma compra ↗</button>
-          </article>
-          <article className="stats">
-            {[['Saldo de hoje', money(forecast?.saldoDeHoje?.cents)], ['Gastos do mês',money(g?.totalCents)], ['Sobra prevista no pagamento',money(forecast?.sobraNoPagamento?.cents)]].map(([label,value])=>
-              <div key={label}><span>{label}</span><b>{value}</b></div>)}
-          </article>
-        </div>
+        <BalanceSummary bank={p.banco} free={free}/>
         <div className="sm-grid">
           <article>
             <h2>Gastos por categoria</h2><p>{formatMonth(month ?? undefined)}</p>

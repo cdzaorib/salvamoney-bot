@@ -12,12 +12,13 @@ import type { Nature } from '@/lib/types';
 type Tone = 'text' | 'muted' | 'accent' | 'danger';
 type Size = 'title' | 'heading' | 'body' | 'small' | 'big';
 
+const web = Platform.OS === 'web';
 const SIZES: Record<Size, TextStyle> = {
   big: { fontSize: 34, fontWeight: '700', lineHeight: 40 },
-  body: { fontSize: 16, lineHeight: 23 },
-  heading: { fontSize: 17, fontWeight: '700', lineHeight: 23 },
-  small: { fontSize: 14, lineHeight: 20 },
-  title: { fontSize: 24, fontWeight: '700', lineHeight: 30 },
+  body: { fontSize: web ? 14 : 16, lineHeight: web ? 20 : 23 },
+  heading: { fontSize: web ? 16 : 17, fontWeight: '700', lineHeight: 23 },
+  small: { fontSize: web ? 12 : 14, lineHeight: web ? 18 : 20 },
+  title: { fontSize: web ? 20 : 24, fontWeight: '700', lineHeight: 30 },
 };
 
 interface TxtProps {
@@ -121,6 +122,7 @@ export function DemoBanner() {
 }
 
 interface ScreenProps {
+  headerAction?: ReactNode;
   title: string;
   children: ReactNode;
   onRefresh?(): void;
@@ -129,7 +131,7 @@ interface ScreenProps {
   testID?: string;
 }
 
-export function Screen({ children, onRefresh, refreshing = false, scroll = true, testID, title }: ScreenProps) {
+export function Screen({ headerAction, children, onRefresh, refreshing = false, scroll = true, testID, title }: ScreenProps) {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const content = (
@@ -139,6 +141,7 @@ export function Screen({ children, onRefresh, refreshing = false, scroll = true,
         <Txt part="label" role="header" size="title">{title}</Txt>
         {/* No navegador não existe o gesto de puxar para atualizar. */}
         {onRefresh && Platform.OS === 'web' ? <Button busy={refreshing} kind="secondary" label="Atualizar" onPress={onRefresh} testID="atualizar" /> : null}
+        {headerAction}
       </View>
       {children}
     </View>
@@ -200,7 +203,7 @@ export function NatureTag({ nature }: { nature: Nature | undefined }) {
 
   return (
     <View accessibilityHint={info.help} accessibilityLabel={info.label} style={[styles.tag, { backgroundColor: estimate ? colors.demoSoft : colors.accentSoft }]}>
-      <Text style={[styles.tagText, { color: estimate ? colors.demo : colors.accent }]}>{info.label}</Text>
+      <Text style={[styles.tagText, { color: estimate ? colors.demo : colors.accent }]}>{web && nature === 'informado' ? 'informado' : info.label}</Text>
     </View>
   );
 }
@@ -229,9 +232,9 @@ const styles = StyleSheet.create({
   barFill: { borderRadius: 4, height: 8 },
   barTrack: { borderRadius: 4, height: 8, overflow: 'hidden' },
   bold: { fontWeight: '700' },
-  button: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', minHeight: 48, paddingHorizontal: Space.lg, paddingVertical: Space.md },
-  buttonLabel: { fontSize: 16, fontWeight: '700' },
-  card: { borderRadius: 14, borderWidth: 1, gap: Space.md, padding: Space.lg },
+  button: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', minHeight: web ? 44 : 48, minWidth: 44, paddingHorizontal: web ? Space.md : Space.lg, paddingVertical: web ? Space.sm : Space.md },
+  buttonLabel: { fontSize: web ? 14 : 16, fontWeight: '700' },
+  card: { borderRadius: web ? 18 : 14, borderWidth: 1, gap: Space.md, padding: Space.lg },
   center: { alignItems: 'center', gap: Space.md, justifyContent: 'center', paddingVertical: Space.xxl },
   content: { alignSelf: 'center', gap: Space.lg, maxWidth: MAX_WIDTH, padding: Space.lg, width: '100%' },
   demo: { borderRadius: 10, borderWidth: 1, gap: Space.xs, padding: Space.md },
@@ -239,10 +242,10 @@ const styles = StyleSheet.create({
   demoText: { fontSize: 14, fontWeight: '600', lineHeight: 20 },
   fill: { flex: 1 },
   italic: { fontStyle: 'italic' },
-  label: { flex: 1 },
+  label: { flex: 1, minWidth: 0 },
   row: { alignItems: 'center', flexDirection: 'row', gap: Space.md, justifyContent: 'space-between' },
   scroll: { flexGrow: 1, paddingBottom: Space.xl },
-  tag: { alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: Space.sm, paddingVertical: 2 },
+  tag: { alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: web ? 6 : Space.sm, paddingVertical: 2 },
   tagText: { fontSize: 12, fontWeight: '700' },
   titleRow: { alignItems: 'center', flexDirection: 'row', gap: Space.md, justifyContent: 'space-between' },
   value: { flexShrink: 0, textAlign: 'right' },

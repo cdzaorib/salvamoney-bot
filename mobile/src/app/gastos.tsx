@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 
 import { Button, Card, ErrorBox, Loading, Row, Screen, Txt } from '@/components/ui';
 import { ApiError, errorMessage } from '@/lib/api';
@@ -64,8 +64,8 @@ export default function ExpensesScreen() {
         <Row>
           <Button disabled={month <= addMonths(last, -MONTHS_BACK)} hint="Mês anterior" kind="secondary" label="‹" onPress={() => go(-1)} testID="mes-anterior" />
           <View style={{ alignItems: 'center', flex: 1, gap: Space.xs }}>
-            <Txt size="heading" testID="mes-atual">{formatMonth(month)}</Txt>
-            <Txt size="title" testID="total-gastos">{list.data ? formatCents(list.data.totalCents) : '…'}</Txt>
+            <Txt size={Platform.OS === "web" ? "body" : "heading"} tone="muted" testID="mes-atual">{formatMonth(month)}</Txt>
+            <Txt size="title" tone="accent" testID="total-gastos">{list.data ? formatCents(list.data.totalCents) : '…'}</Txt>
           </View>
           <Button disabled={month >= last} hint="Próximo mês" kind="secondary" label="›" onPress={() => go(1)} testID="mes-seguinte" />
         </Row>
@@ -94,11 +94,11 @@ function Item({ item }: { item: Expense }) {
 
   return (
     <Row style={{ alignItems: 'flex-start' }}>
-      <View style={{ flex: 1, gap: 2 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: Space.xs }}>
         <Txt>{item.description}</Txt>
         <Txt size="small" tone="muted">{[formatDay(item.date), item.category, source].filter(Boolean).join(' · ')}</Txt>
       </View>
-      <Txt part="value">{formatCents(item.cents)}</Txt>
+      <Txt part="value" style={{fontWeight: "600"}}>{formatCents(item.cents)}</Txt>
     </Row>
   );
 }
